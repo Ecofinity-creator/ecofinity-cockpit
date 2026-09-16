@@ -104,6 +104,24 @@ async function main() {
       }
     });
 
+    app.get('/admin/debug-raw-project', async (req, res) => {
+      // Tijdelijk diagnose-endpoint: toont de RUWE structuur van één project + zijn fasen,
+      // zodat we het exacte veld voor de deal-koppeling en de fase/tijd-velden met zekerheid
+      // kunnen bevestigen i.p.v. te gokken (wat al twee keer tot een foute filternaam leidde).
+      try {
+        const projectsRes = await client.call('projects-v2/projects.list', { page: { size: 1, number: 1 } });
+        const project = projectsRes.data && projectsRes.data[0];
+        let groups = null;
+        if (project) {
+          const groupsRes = await client.call('projects-v2/projectGroups.list', { filter: { project_id: project.id } });
+          groups = groupsRes.data;
+        }
+        res.json({ project, groups });
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
     app.post('/admin/register-webhooks', async (req, res) => {
       try {
         const results = await registerWebhooks(client);
