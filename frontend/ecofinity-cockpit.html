@@ -455,6 +455,8 @@ function mapLiveProject(item){
   };
 }
 
+const LOCAL_STORAGE_KEY = 'ecofinity_cockpit_api_base';
+
 async function connectToBackend(rawUrl){
   const url = rawUrl.replace(/\/+$/,'');
   state.connectionError = null;
@@ -468,6 +470,7 @@ async function connectToBackend(rawUrl){
     CONFIG.attentionThresholdDays = (data.config && data.config.attentionThresholdDays) || CONFIG.attentionThresholdDays;
     state.apiBase = url;
     state.connected = true;
+    try{ localStorage.setItem(LOCAL_STORAGE_KEY, url); }catch(e){ /* privénavigatie o.i.d. -- geen probleem, gewoon niet onthouden */ }
   }catch(err){
     state.connected = false;
     state.connectionError = err.message || 'Onbekende fout bij verbinden.';
@@ -483,6 +486,7 @@ function disconnectFromBackend(){
   state.apiBase = '';
   state.connected = false;
   state.connectionError = null;
+  try{ localStorage.removeItem(LOCAL_STORAGE_KEY); }catch(e){}
   render();
 }
 
@@ -1014,7 +1018,20 @@ function search2Focus(){
   if(el){ el.focus(); const v=el.value; el.value=''; el.value=v; }
 }
 
-render();
+/* Automatisch herverbinden bij het openen/herladen van de pagina, met het laatst gebruikte
+   backend-adres (onthouden in de browser). Zonder dit viel de pagina bij elke herlaad terug
+   op demo-mockdata tot iemand handmatig opnieuw op "Verbinden" klikte. */
+(async function init(){
+  let saved = null;
+  try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); }catch(e){ /* privénavigatie o.i.d. */ }
+  if(saved){
+    state.connecting = true;
+    render();
+    await connectToBackend(saved);
+  }else{
+    render();
+  }
+})();
 </script>
 </body>
 </html>
