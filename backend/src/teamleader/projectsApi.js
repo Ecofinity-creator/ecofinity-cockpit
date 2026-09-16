@@ -89,15 +89,25 @@ class ProjectsApi {
   }
 
   /**
-   * Zoekt het Teamleader-project dat aan een gegeven deal gekoppeld is via de `deal_id`-filter
-   * op de projects-listing (bevestigd aanwezig in de Teamleader-API-referentie als filterbaar
-   * veld). Bestaat er geen koppeling, dan geeft dit null terug — het record verschijnt dan
-   * terecht onder "Project ontbreekt" in plaats van een foute koppeling te verzinnen.
+   * Zoekt het Teamleader-project dat aan een gegeven deal gekoppeld is.
+   *
+   * BELANGRIJKE CORRECTIE: de projects-v2-listing filtert op `deal_ids` (MEERVOUD, een array),
+   * niet op `deal_id` (enkelvoud). Teamleader negeert onbekende filtersleutels stilzwijgend en
+   * geeft dan de volledige, ongefilterde lijst terug — met een eerdere, foutieve `deal_id`-filter
+   * kreeg elke deal dus gewoon het eerste project uit de hele lijst toegewezen, wat op zijn beurt
+   * de "has_linked_project=true maar geen projects-rij"-inconsistenties verklaarde (telkens de
+   * volgende foutief gekoppelde deal "stal" de rij van de vorige, via de project_id-primary key).
+   *
+   * Voor legacy-accounts bestaat er GEEN deal_id/deal_ids-filter op projects.list (enkel filters
+   * op customer/status/...); tot een betrouwbare koppeling voor die accounts gevonden is, geven
+   * we daar bewust null terug in plaats van een gok te wagen die tot verkeerde koppelingen leidt.
    */
   async findProjectIdByDealId(dealId) {
     const version = await this.detectModuleVersion();
-    const resource = version === 'v2' ? 'projects-v2/projects' : 'projects';
-    const results = await this.client.listAll(resource, { filter: { deal_id: dealId }, pageSize: 1 });
+    if (version !== 'v2') {
+      return null;
+    }
+    const results = await this.client.listAll('projects-v2/projects', { filter: { deal_ids: [dealId] }, pageSize: 1 });
     return results[0] ? results[0].id : null;
   }
 }
