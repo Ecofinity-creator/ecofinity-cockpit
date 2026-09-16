@@ -30,6 +30,7 @@ class ProjectsRepo {
         `INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, data_issue, unknown_phase_label, synced_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7, now())
          ON CONFLICT (project_id) DO UPDATE SET
+           deal_id = EXCLUDED.deal_id,
            project_title = EXCLUDED.project_title,
            current_phase_code = EXCLUDED.current_phase_code,
            closed = EXCLUDED.closed,
