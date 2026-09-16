@@ -417,7 +417,12 @@ function phaseLabelOf(pr){
   const ph = phaseByCode(pr.currentPhaseCode);
   return ph ? ph.label : '—';
 }
-function activeProjects(){ return PROJECTS.filter(p=>!p.closed); }
+/* Sectie 18: "actief" betekent hier eenvoudigweg "lopende" — een deal met een gekoppeld,
+   nog niet afgewerkt project. Geen leeftijdsgrens nodig: een deal zonder gekoppeld project
+   is per definitie niet "lopende" (er is geen fase die kan vorderen zonder project), ongeacht
+   hoe oud of recent die deal is. Dergelijke dossiers blijven wél gewoon opvraagbaar via
+   "toon afgewerkte projecten (historiek)". */
+function activeProjects(){ return PROJECTS.filter(p=>!p.closed && !p.missingProject); }
 
 /* ============================================================
    LIVE TEAMLEADER-KOPPELING
@@ -513,7 +518,10 @@ function openProject(id){ state.selectedId=id; state.view='detail'; render(); }
    VIEW: DASHBOARD
    ============================================================ */
 function viewDashboard(){
-  const live = activeProjects();
+  const live = activeProjects(); // enkel lopende dossiers (gekoppeld project, niet afgewerkt)
+  // Dossiers zonder gekoppeld project horen niet thuis in "lopende", maar zijn wél een
+  // actiepunt (iemand moet de koppeling leggen) — die tellen we apart, los van "live".
+  const nonClosed = PROJECTS.filter(p=>!p.closed);
   const count = code => live.filter(p=>p.currentPhaseCode===code).length;
   const kpis = [
     {label:'Gewonnen / actieve bestellingen', num:live.length, filter:null},
@@ -524,8 +532,8 @@ function viewDashboard(){
     {label:'Uitvoering ingepland',      num:count('05'), filter:{phase:'05'}},
     {label:'Uitvoering afgewerkt',      num:count('06'), filter:{phase:'06'}},
     {label:'Administratief af te werken', num:count('07'), filter:{phase:'07'}},
-    {label:'Project ontbreekt', num:live.filter(p=>p.missingProject).length, filter:{special:'missing'}, flag:true},
-    {label:'On hold / probleem', num:live.filter(hasIssue).length, filter:{special:'issue'}, flag:true},
+    {label:'Project ontbreekt', num:nonClosed.filter(p=>p.missingProject).length, filter:{special:'missing'}, flag:true},
+    {label:'On hold / probleem', num:nonClosed.filter(hasIssue).length, filter:{special:'issue'}, flag:true},
   ];
 
   const readyQueue = live.filter(p=>p.currentPhaseCode==='04' && !p.hold).sort((a,b)=>pd(a.dealClosedAt)-pd(b.dealClosedAt));
@@ -582,7 +590,11 @@ function bottleneckHero(){
    VIEW: ORDER QUEUE
    ============================================================ */
 function viewQueue(){
-  let list = state.showClosed ? PROJECTS.slice() : activeProjects();
+  // Bij de uitzonderingsfilters ("missing"/"issue") vertrekken we bewust van álle niet-afgewerkte
+  // dossiers (dus ook zonder gekoppeld project) — activeProjects() sluit die net uit van "lopende",
+  // maar dat zijn hier net de dossiers die getoond moeten worden.
+  const usesExceptionFilter = state.filter && state.filter.special;
+  let list = state.showClosed ? PROJECTS.slice() : (usesExceptionFilter ? PROJECTS.filter(p=>!p.closed) : activeProjects());
   let title = state.showClosed ? 'Alle bestellingen (incl. afgewerkt)' : 'Alle actieve bestellingen';
   if(state.filter){
     if(state.filter.phase){ list = list.filter(p=>p.currentPhaseCode===state.filter.phase); title = phaseByCode(state.filter.phase).label; }
