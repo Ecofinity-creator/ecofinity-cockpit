@@ -105,12 +105,19 @@ async function main() {
     });
 
     app.get('/admin/debug-raw-project', async (req, res) => {
-      // Tijdelijk diagnose-endpoint: toont de RUWE structuur van één project + zijn fasen,
-      // zodat we het exacte veld voor de deal-koppeling en de fase/tijd-velden met zekerheid
-      // kunnen bevestigen i.p.v. te gokken (wat al twee keer tot een foute filternaam leidde).
+      // Tijdelijk diagnose-endpoint: toont de RUWE structuur van een project + zijn fasen,
+      // zodat we het exacte veld voor "fase afgesloten" en de deal-koppeling met zekerheid
+      // kunnen bevestigen i.p.v. te gokken. Optioneel ?id=<project_id> om een specifiek,
+      // reeds gekend project te herbekijken i.p.v. het eerste uit de lijst.
       try {
-        const projectsRes = await client.call('projects-v2/projects.list', { page: { size: 1, number: 1 } });
-        const project = projectsRes.data && projectsRes.data[0];
+        let project;
+        if (req.query.id) {
+          const projectRes = await client.call('projects-v2/projects.info', { id: req.query.id });
+          project = projectRes.data;
+        } else {
+          const projectsRes = await client.call('projects-v2/projects.list', { page: { size: 1, number: 1 } });
+          project = projectsRes.data && projectsRes.data[0];
+        }
         let groups = null;
         if (project) {
           const groupsRes = await client.call('projects-v2/projectGroups.list', { filter: { project_id: project.id } });
