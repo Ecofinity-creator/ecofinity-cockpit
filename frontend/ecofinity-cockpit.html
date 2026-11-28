@@ -237,14 +237,20 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
 .q-fb{font-size:12px; color:var(--ink-soft); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 tr.clickrow.selected{background:#E8F3DD;}
-.q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(680px,100%); background:var(--paper-raised); border-left:1px solid var(--line-strong);
-  box-shadow:-8px 0 24px rgba(30,42,50,0.12); overflow-y:auto; padding:22px 24px 40px; z-index:20;}
+.q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(620px,94vw); background:var(--paper-raised); border-left:1px solid var(--line-strong);
+  box-shadow:-8px 0 24px rgba(30,42,50,0.12); overflow-y:auto; padding:16px 20px 24px; z-index:20;}
 .q-drawer h2{font-size:18px;}
 .q-drawer .close{all:unset; cursor:pointer; float:right; font-family:'IBM Plex Mono'; font-size:12px; color:var(--steel-dark);}
-.q-sec{margin-top:20px; padding-top:14px; border-top:1px solid var(--line);}
-.q-sec h4{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; color:var(--ink-soft); letter-spacing:0.4px; margin-bottom:8px;}
+.q-sec{margin-top:12px; padding-top:10px; border-top:1px solid var(--line);}
+.q-inline{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.q-inline h4{margin:0 6px 0 0 !important;}
+.q-inline input[type=date]{font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); border-radius:6px;}
+.q-notes{max-height:240px; overflow-y:auto;}
+.q-lose-toggle{border-color:var(--amber) !important; color:var(--amber-dark) !important;}
+.q-lose-toggle:hover{background:var(--amber) !important; color:#fff !important;}
+.q-sec h4{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; color:var(--ink-soft); letter-spacing:0.4px; margin-bottom:6px;}
 .q-form{display:flex; flex-direction:column; gap:8px;}
-.q-form textarea{min-height:84px; resize:vertical;}
+.q-form textarea{min-height:52px; resize:vertical;}
 .q-form .row{display:flex; gap:8px; align-items:center;}
 .q-btn{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11.5px; padding:7px 12px; background:var(--steel); color:#fff; text-align:center;}
 .q-btn:hover{background:var(--steel-dark);}
@@ -1028,7 +1034,7 @@ function buildDemoQuotes(){
 const quotes = {
   loaded:false, loading:false, error:null, items:[], lostReasons:[], fetchedAt:null,
   filter:'call', search:'', responsible:'', sortKey:null, sortDir:'asc',
-  picked:new Set(), callAgain:'', bulkReason:'', bulkInfo:'', bulkConfirm:false, bulkProgress:null, showCfg:false,
+  picked:new Set(), callAgain:'', showLose:false, bulkReason:'', bulkInfo:'', bulkConfirm:false, bulkProgress:null, showCfg:false,
   selectedId:null, detail:null, detailLoading:false, detailError:null,
   draft:'', followDate:'', loseReason:'', loseInfo:'', loseConfirm:false,
   busy:false, msg:null, demoLog:{},
@@ -1108,7 +1114,7 @@ async function loadQuotes(refresh){
 
 async function openQuote(dealId){
   quotes.selectedId = dealId; quotes.detail = null; quotes.detailError = null; quotes.msg = null;
-  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.callAgain = plusDays(7);
+  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.showLose = false; quotes.callAgain = plusDays(7);
   const item = quotes.items.find(q=>q.dealId===dealId);
   quotes.followDate = (item && item.estimatedClosingDate) || '';
   if(!state.connected){
@@ -1382,58 +1388,58 @@ function quoteDrawer(){
     <button class="close" data-qclose>✕ sluiten</button>
     <h2>${esc(q.customer)}</h2>
     <div class="sub" style="font-size:13px;">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div>
-    <div class="sub" style="margin-top:6px;">${money(q.estimatedValue)} · ${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}</div>
-    ${q.webUrl?`<div style="margin-top:8px;"><a href="${esc(q.webUrl)}" target="teamleader" class="backlink">↗ Open deal in Teamleader</a></div>`:''}
+    <div class="sub" style="margin-top:4px;">${money(q.estimatedValue)} · ${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}
+      ${q.webUrl?` · <a href="${esc(q.webUrl)}" target="teamleader" class="backlink" style="margin:0;">↗ Open in Teamleader</a>`:''}</div>
     ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
+
+    <div class="q-sec">
+      <h4>TELEFONISCHE OPVOLGING</h4>
+      <div class="q-form">
+        <textarea id="qDraft" rows="2" placeholder="Wat zei de klant? Bv. wacht nog op premie-info, beslist volgende week…">${esc(quotes.draft)}</textarea>
+        <div class="row" style="flex-wrap:wrap;">
+          <button class="q-btn" data-qcall="reached" ${dis} title="Notitie in Teamleader + opvolgdatum op de gekozen dag">📞 Bereikt</button>
+          <span class="sub">opnieuw bellen op</span>
+          <input type="date" id="qCallAgain" value="${esc(quotes.callAgain)}">
+          <button class="q-btn ghost" data-qcall="noanswer" ${dis} title="Notitie in Teamleader + opvolgdatum op de volgende werkdag">📞 Niet bereikt</button>
+          <button class="q-btn ghost" data-qsave ${dis} title="Notitie in Teamleader zonder de opvolgdatum te wijzigen">Enkel notitie</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="q-sec q-inline">
+      <h4>VOLGENDE OPVOLGING</h4>
+      <input type="date" id="qFollow" value="${esc(quotes.followDate)}" title="Wordt bewaard als verwachte afsluitdatum van de deal">
+      <button class="q-btn ghost" data-qfollow ${dis}>Instellen</button>
+      <span style="flex:1"></span>
+      <button class="q-btn ${quotes.showLose?'danger':'ghost q-lose-toggle'}" data-qlosetoggle>${quotes.showLose?'✕ Annuleren':'Verloren / elders besteld…'}</button>
+    </div>
+    ${quotes.showLose ? `
+    <div class="q-danger q-form" style="margin-top:10px;">
+      <div style="font-size:12.5px;">Zet de deal in Teamleader op <b>verloren</b>. Dit kan je niet vanuit de cockpit ongedaan maken.</div>
+      <div class="row">
+        <select id="qReason" style="flex:1;"><option value="">— kies een reden —</option>${quotes.lostReasons.map(r=>`<option value="${esc(r.id)}" ${quotes.loseReason===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
+        <input type="text" id="qLoseInfo" style="flex:1.4;" placeholder="Toelichting (bv. besteld bij concurrent X)" value="${esc(quotes.loseInfo)}">
+      </div>
+      <div class="row">
+        <label style="font-size:12px; display:flex; gap:6px; align-items:center; flex:1;"><input type="checkbox" id="qLoseConfirm" ${quotes.loseConfirm?'checked':''}> Ik bevestig dat deze deal verloren is</label>
+        <button class="q-btn danger" data-qlose ${quotes.loseConfirm && !quotes.busy && (quotes.loseReason || !quotes.lostReasons.length)?'':'disabled'}>Verloren zetten in Teamleader</button>
+      </div>
+    </div>` : ''}
 
     <div class="q-sec">
       <h4>OFFERTES</h4>
       ${quotes.detailLoading?'<div class="sub">Laden…</div>' : quotes.detailError?`<div class="warnbox crit">${esc(quotes.detailError)}</div>` :
-        (d && d.quotations.length ? d.quotations.map(o=>`<div style="display:flex; justify-content:space-between; padding:4px 0; font-size:12.5px;">
+        (d && d.quotations.length ? d.quotations.map(o=>`<div style="display:flex; justify-content:space-between; padding:2px 0; font-size:12.5px;">
           <span>${esc(o.name||o.id)}${o.createdAt?` <span class="sub">· ${fmt(o.createdAt.slice(0,10))}</span>`:''}</span>
           <span>${o.error?`<span class="sub">${esc(o.error)}</span>`:`<span class="badge ${o.status==='accepted'?'ok':o.status==='expired'||o.status==='rejected'?'late':'unknown'}">${esc(QUOTE_STATUS_NL[o.status]||o.status||'?')}</span>`}</span>
         </div>`).join('') : '<div class="sub">Geen offertes gekoppeld aan deze deal.</div>')}
     </div>
 
     <div class="q-sec">
-      <h4>TELEFONISCHE OPVOLGING / FEEDBACK</h4>
-      <div class="q-form">
-        <textarea id="qDraft" placeholder="Wat zei de klant? Bv. wacht nog op premie-info, beslist volgende week…">${esc(quotes.draft)}</textarea>
-        <div class="row" style="flex-wrap:wrap;">
-          <button class="q-btn" data-qcall="reached" ${dis}>📞 Gebeld — bereikt</button>
-          <span style="font-size:12.5px;">opnieuw bellen op</span>
-          <input type="date" id="qCallAgain" value="${esc(quotes.callAgain)}">
-        </div>
-        <div class="row" style="flex-wrap:wrap;">
-          <button class="q-btn ghost" data-qcall="noanswer" ${dis}>📞 Niet bereikt — volgende werkdag opnieuw</button>
-          <button class="q-btn ghost" data-qsave ${dis}>Enkel notitie opslaan</button>
-        </div>
-        <div class="sub">Alles wordt als notitie op de deal in Teamleader bewaard, en de opvolgdatum wordt meteen aangepast. De klant blijft in "Te bellen" tot de deal gewonnen of verloren is — tussendoor verdwijnt hij enkel tot de volgende beldatum.</div>
-      </div>
-    </div>
-
-    <div class="q-sec">
-      <h4>VOLGENDE OPVOLGING</h4>
-      <div class="q-form"><div class="row">
-        <input type="date" id="qFollow" value="${esc(quotes.followDate)}">
-        <button class="q-btn ghost" data-qfollow ${dis}>Instellen in Teamleader</button>
-      </div><div class="sub">Wordt bewaard als "verwachte afsluitdatum" van de deal.</div></div>
-    </div>
-
-    <div class="q-sec">
       <h4>NOTITIES IN TEAMLEADER</h4>
+      <div class="q-notes">
       ${quotes.detailLoading?'<div class="sub">Laden…</div>' : d && d.notesError ? `<div class="warnbox">${esc(d.notesError)}</div>` :
         (d && d.notes.length ? d.notes.map(n=>`<div class="q-note"><div class="who">${fmtDateTime(n.addedAt)}${n.author?' · '+esc(n.author):''}</div>${esc(n.content)}</div>`).join('') : '<div class="sub">Nog geen notities op deze deal.</div>')}
-    </div>
-
-    <div class="q-sec">
-      <h4>AFSLUITEN</h4>
-      <div class="q-danger q-form">
-        <div style="font-size:12.5px;"><b>Verloren / elders besteld</b> — zet de deal in Teamleader op verloren. Dit kan je niet vanuit de cockpit ongedaan maken.</div>
-        <select id="qReason"><option value="">— kies een reden —</option>${quotes.lostReasons.map(r=>`<option value="${esc(r.id)}" ${quotes.loseReason===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
-        <input type="text" id="qLoseInfo" placeholder="Toelichting (bv. besteld bij concurrent X)" value="${esc(quotes.loseInfo)}">
-        <label style="font-size:12px; display:flex; gap:6px; align-items:center;"><input type="checkbox" id="qLoseConfirm" ${quotes.loseConfirm?'checked':''}> Ik bevestig dat deze deal verloren is</label>
-        <div class="row"><button class="q-btn danger" data-qlose ${quotes.loseConfirm && !quotes.busy && (quotes.loseReason || !quotes.lostReasons.length)?'':'disabled'}>Deal verloren zetten in Teamleader</button></div>
       </div>
     </div>
   </aside>`;
@@ -1459,6 +1465,7 @@ function bindQuotes(main){
   on('[data-qclose]','click', ()=>{ quotes.selectedId=null; quotes.msg=null; render(); });
   on('#qDraft','input', el=>{ quotes.draft=el.value; });
   on('#qCallAgain','change', el=>{ quotes.callAgain=el.value; });
+  on('[data-qlosetoggle]','click', ()=>{ quotes.showLose=!quotes.showLose; if(!quotes.showLose){ quotes.loseConfirm=false; } render(); });
   on('#qFollow','change', el=>{ quotes.followDate=el.value; });
   on('#qReason','change', el=>{ quotes.loseReason=el.value; render(); });
   on('#qLoseInfo','input', el=>{ quotes.loseInfo=el.value; });
