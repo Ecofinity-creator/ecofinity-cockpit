@@ -57,6 +57,22 @@ class ProjectsRepo {
         );
       }
 
+      // Begin van de huidige fase vastleggen (voedt "dagen in fase" en de doorlooptijdanalyse).
+      // Eén keer per fase: zolang het project in dezelfde fase blijft, verandert dit niet.
+      // Eerste waarneming: de (geplande) startdatum van die fase uit Teamleader als die al
+      // voorbij is, anders nu.
+      if (currentPhaseCode) {
+        const cur = phaseHistory[currentPhaseCode] || {};
+        const today = new Date().toISOString().slice(0, 10);
+        const startedOn = cur.startedOn && cur.startedOn <= today ? cur.startedOn : null;
+        await client.query(
+          `UPDATE project_phase_history
+              SET entered_at = COALESCE(entered_at, $3::timestamptz, now())
+            WHERE project_id = $1 AND phase_code = $2`,
+          [projectId, currentPhaseCode, startedOn]
+        );
+      }
+
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');

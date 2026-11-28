@@ -353,10 +353,12 @@ const KANBAN_LABELS = [
 
 function phaseByCode(c){ return PHASES.find(p=>p.code===c); }
 function phaseIdx(c){ return PHASES.findIndex(p=>p.code===c); }
-function pd(s){ const [y,m,d]=s.split('-').map(Number); return new Date(y,m-1,d); }
+function pd(s){ if(!s) return null; const [y,m,d]=String(s).slice(0,10).split('-').map(Number); return new Date(y,m-1,d); }
 function fmt(s){ if(!s) return '—'; const d=pd(s); return d.toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'}); }
 function fmtLong(s){ if(!s) return '—'; const d=pd(s); return d.toLocaleDateString('nl-BE',{day:'numeric',month:'long',year:'numeric'}); }
-function daysBetween(a,b){ return Math.round((b-a)/86400000); }
+function daysBetween(a,b){ if(!a || !b) return null; return Math.round((b-a)/86400000); }
+/* toont een aantal dagen, of '—' als het onbekend is */
+function dd(n, suffix=''){ return n==null ? '—' : n+suffix; }
 
 const FALLBACK_PROJECTS = [
   { id:'p1', dealId:'DEAL-1042', priority:14, customer:'Familie De Smet', type:'Warmtepomp lucht/water', projectId:'PRJ-284',
@@ -747,11 +749,11 @@ function rowQueue(p){
       <td class="prio">#${String(p.priority).padStart(3,'0')}</td>
       <td class="cust">${p.customer}${p.hold?`<div class="sub">⏸ ${p.hold.reason}</div>`:''}</td>
       <td>${fmt(p.dealClosedAt)}</td>
-      <td class="mono">${daysSinceOrder(p)}</td>
+      <td class="mono">${dd(daysSinceOrder(p))}</td>
       <td>${p.type}</td>
       <td class="mono">${p.projectId || '⚠ geen'}${p.dealId ? `<div class="sub">${p.dealId}</div>` : ''}</td>
       <td><span class="phase-pill"><span class="code">${p.currentPhaseCode || '?'}</span>${phaseLabelOf(p)}</span>${p.unknownPhase?' <span class="badge unknown">onbekend</span>':''}</td>
-      <td class="mono">${p.currentPhaseCode ? daysInPhase(p)+'d' : '—'}</td>
+      <td class="mono">${p.currentPhaseCode ? dd(daysInPhase(p),'d') : '—'}</td>
       <td>${st ? `<span class="badge ${st.cls}">${st.text}</span>` : `<span class="sub">${install}</span>`}</td>
     </tr>`;
 }
@@ -777,7 +779,7 @@ function viewPlanning(){
             <div class="name">${p.customer}</div>
             <div class="meta">${p.type} · besteld ${fmt(p.dealClosedAt)} · oorspronkelijke prioriteit #${String(p.priority).padStart(3,'0')}</div>
           </div>
-          <div class="days">${daysInPhase(p)} dagen<br>klaar voor planning</div>
+          <div class="days">${dd(daysInPhase(p),' dagen')}<br>klaar voor planning</div>
         </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">Geen projecten klaar voor planning.</div>`}
       ${skipped.length ? `
         <div class="plan-skip">
@@ -810,7 +812,7 @@ function viewKanban(){
                 <div class="kc-name">${p.customer}</div>
                 <div class="kc-type">${p.type}</div>
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
-                <div class="kc-meta"><span>${daysInPhase(p)} d. in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
+                <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
@@ -946,7 +948,7 @@ function viewDetail(){
         <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${p.dealId}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
         <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? p.projectId : '⚠ geen koppeling'}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
-        <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${daysInPhase(p)} dagen in fase</div>` : ''}</div></div>
+        <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
@@ -973,7 +975,7 @@ function viewDetail(){
         const mark = done ? '✓' : (isCurrent ? '●' : '○');
         let info = '';
         if(done) info = `klaar ${fmt(hist.date)}`;
-        else if(isCurrent) info = `${daysInPhase(p)} dagen actief${p.deadlines[ph.code] ? ' · deadline '+fmt(p.deadlines[ph.code]) : ''}`;
+        else if(isCurrent) info = `${dd(daysInPhase(p),' dagen')} actief${p.deadlines[ph.code] ? ' · deadline '+fmt(p.deadlines[ph.code]) : ''}`;
         else if(p.deadlines[ph.code]) info = `deadline ${fmt(p.deadlines[ph.code])}`;
         return `
         <div class="tstep ${cls}">
