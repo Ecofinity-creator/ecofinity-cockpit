@@ -237,7 +237,7 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
 .q-fb{font-size:12px; color:var(--ink-soft); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 tr.clickrow.selected{background:#E8F3DD;}
-.q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(520px,100%); background:var(--paper-raised); border-left:1px solid var(--line-strong);
+.q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(680px,100%); background:var(--paper-raised); border-left:1px solid var(--line-strong);
   box-shadow:-8px 0 24px rgba(30,42,50,0.12); overflow-y:auto; padding:22px 24px 40px; z-index:20;}
 .q-drawer h2{font-size:18px;}
 .q-drawer .close{all:unset; cursor:pointer; float:right; font-family:'IBM Plex Mono'; font-size:12px; color:var(--steel-dark);}
@@ -1507,7 +1507,17 @@ function render(){
     case 'quotes': html = viewQuotes(); break;
     default: html = viewDashboard();
   }
+  // Scrollpositie van het detailpaneel en de focus bewaren: anders springt het paneel bij elke
+  // keuze (bv. verliesreden) terug naar boven, omdat de view opnieuw opgebouwd wordt.
+  const oldDrawer = main.querySelector('.q-drawer');
+  const drawerScroll = oldDrawer ? oldDrawer.scrollTop : null;
+  const focusedId = document.activeElement && document.activeElement.id;
+  const winScroll = window.scrollY;
   main.innerHTML = html;
+  const newDrawer = main.querySelector('.q-drawer');
+  if(newDrawer && drawerScroll!=null) newDrawer.scrollTop = drawerScroll;
+  if(focusedId && focusedId!=='qSearch'){ const f=document.getElementById(focusedId); if(f && f.tagName!=='BUTTON') f.focus({preventScroll:true}); }
+  window.scrollTo(0, winScroll);
 
   main.querySelectorAll('[data-kpi]').forEach(el=>{
     el.addEventListener('click', ()=>{
