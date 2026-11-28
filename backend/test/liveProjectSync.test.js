@@ -13,6 +13,12 @@ const SEVEN = (dates) => ['Bij bestelling', 'Materiaal bestellen', 'Materialen i
   assert.deepEqual(ph.map((p) => [p.title, p.closed]), [['A', true], ['B', false]], 'gesorteerd op start + afgerond als einddatum voorbij');
   assert.equal(mapV2Groups([G('X', null, '2026-11-28')], '2026-11-28')[0].closed, false, 'einddatum vandaag = nog niet afgerond');
 
+  const { toSeconds } = require('../src/teamleader/projectsApi');
+  assert.equal(toSeconds({ value: 3600, unit: 'seconds' }), 3600);
+  assert.equal(toSeconds({ value: 2, unit: 'hours' }), 7200);
+  assert.equal(toSeconds(null), null);
+  assert.equal(mapV2Groups([{ title: 'X', time_estimated: { value: 3600, unit: 'seconds' }, time_tracked: null }])[0].timeEstimated, 3600);
+
   // --- volledige ronde met fakes
   const db = { deals: new Map([['dOld', {}]]), snaps: [], closedUpdate: null };
   const pool = { query: async (sql, params) => {

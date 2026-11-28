@@ -133,6 +133,18 @@ class ProjectsApi {
   }
 }
 
+/**
+ * Teamleader geeft tijden in projects-v2 als object: { value: 3600, unit: 'seconds' }.
+ * Omzetten naar een geheel aantal seconden (de database verwacht een integer).
+ */
+function toSeconds(t) {
+  if (t == null) return null;
+  if (typeof t === 'number') return Math.round(t);
+  if (typeof t !== 'object' || typeof t.value !== 'number') return null;
+  const factor = { seconds: 1, minutes: 60, hours: 3600, days: 86400 }[t.unit] || 1;
+  return Math.round(t.value * factor);
+}
+
 /** Vandaag als 'YYYY-MM-DD' in Belgische tijd. */
 function todayBrussels(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
@@ -152,8 +164,8 @@ function mapV2Groups(groups, today = todayBrussels()) {
       id: g.id,
       title: g.title,
       plannedEndsOn: g.end_date || null,
-      timeEstimated: g.time_estimated || null,
-      timeRegistered: g.time_tracked || null,
+      timeEstimated: toSeconds(g.time_estimated),
+      timeRegistered: toSeconds(g.time_tracked),
       closed: !!g.end_date && g.end_date < today,
       startedOn: g.start_date || null,
     }));
@@ -162,3 +174,4 @@ function mapV2Groups(groups, today = todayBrussels()) {
 module.exports = ProjectsApi;
 module.exports.mapV2Groups = mapV2Groups;
 module.exports.todayBrussels = todayBrussels;
+module.exports.toSeconds = toSeconds;
