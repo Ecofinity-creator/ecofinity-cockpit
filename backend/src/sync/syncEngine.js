@@ -105,6 +105,21 @@ class SyncEngine {
    * deals) kan dit een tijd duren; dat is de bedoeling, in plaats van in één keer te veel te
    * willen doen en halverwege vast te lopen.
    */
+  /**
+   * Volledige herberekening van alle gewonnen deals, nieuwste bestelling eerst (zodat de actieve
+   * projecten — en dus de planningswachtrij — als eerste terug correct staan). Draait op de
+   * achtergrond porties af tot de wachtrij leeg is.
+   */
+  async resyncAllNewestFirst() {
+    const ids = await this.dealsApi.listWonDealIdsNewestFirst();
+    await this.settingsRepo.setPendingSyncQueue(ids);
+    console.log(`[sync] volledige hersync gestart: ${ids.length} deals, nieuwste eerst`);
+    this.runUntilQueueEmpty({ incremental: true })
+      .then(() => console.log('[sync] volledige hersync klaar'))
+      .catch((err) => console.error('[sync] volledige hersync mislukt:', err.message));
+    return ids.length;
+  }
+
   async runUntilQueueEmpty({ incremental = true } = {}) {
     let first = true;
     let result;
