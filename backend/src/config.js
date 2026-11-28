@@ -37,6 +37,14 @@ const config = {
   // Hoe vaak de veiligheids-poll draait naast de webhook-triggers (in minuten).
   // Webhooks houden de data vers; deze poll vangt gemiste/onbetrouwbare webhook-events op.
   pollIntervalMinutes: parseInt(process.env.POLL_INTERVAL_MINUTES || '15', 10),
+  // Live projectsync: om de hoeveel minuten de lopende projecten opnieuw opgehaald worden.
+  projectSyncMinutes: parseInt(process.env.PROJECT_SYNC_MINUTES || '5', 10),
+  // Gewonnen deals zonder project tellen enkel als "project ontbreekt" als ze recenter dan dit gewonnen zijn
+  // (oudere, historische deals zonder project worden niet meer getoond).
+  missingProjectWindowDays: parseInt(process.env.MISSING_PROJECT_WINDOW_DAYS || '60', 10),
+  // Minimale tijd tussen twee Teamleader-aanroepen. Bij "te veel aanvragen" (HTTP 429) wacht de
+  // client sowieso automatisch; dit hoeft dus niet meer zo voorzichtig als vroeger (2000 ms).
+  teamleaderMinIntervalMs: parseInt(process.env.TEAMLEADER_MIN_INTERVAL_MS || '400', 10),
 };
 
 module.exports = config;

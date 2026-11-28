@@ -154,3 +154,23 @@ Koppelingen opnieuw opbouwen (nieuwste bestellingen eerst):
 Invoke-RestMethod -Method Post https://ecofinity-cockpit-backend.onrender.com/admin/resync-all
 Invoke-RestMethod https://ecofinity-cockpit-backend.onrender.com/admin/sync-status
 ```
+
+
+## Live projectsync (sinds 28/11/2026)
+
+De projectsync werkt zoals de offerte-opvolging: enkel wat **loopt** wordt opgehaald.
+
+Elke `PROJECT_SYNC_MINUTES` (standaard 5) één ronde:
+1. alle lopende projecten (`projects-v2/projects.list`, filter `status: open`);
+2. per lopend project de fasegroepen → huidige fase (fase afgerond = einddatum voorbij;
+   groepen hebben in Teamleader geen status-veld);
+3. onbekende deals → `deals.info` (besteldatum + klant);
+4. projecten die niet meer lopen → afgewerkt;
+5. de 300 meest recente gewonnen deals → "project ontbreekt" klopt.
+
+Geen wachtrij of hersync meer. `POST /admin/sync-now` start meteen een ronde (de cron-pinger
+mag blijven pingen); `GET /admin/sync-status` toont onder `liveSync` de laatste ronde.
+
+Instellingen (env): `PROJECT_SYNC_MINUTES` (5), `MISSING_PROJECT_WINDOW_DAYS` (60 — oudere
+gewonnen deals zonder project worden niet meer als actiepunt getoond),
+`TEAMLEADER_MIN_INTERVAL_MS` (400 — bij HTTP 429 wacht de client automatisch).

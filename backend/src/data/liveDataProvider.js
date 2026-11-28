@@ -31,7 +31,15 @@ class LiveDataProvider {
     }
     const installByProject = new Map(installRes.rows.map((i) => [i.project_id, i]));
 
-    return dealsRes.rows.map((deal) => {
+    const config = require('../config');
+    const cutoff = Date.now() - config.missingProjectWindowDays * 86400000;
+    const relevant = dealsRes.rows.filter((deal) => {
+      if (projectByDeal.has(deal.deal_id)) return true; // heeft (lopend of afgewerkt) project
+      // geen project: enkel recent gewonnen deals zijn een echt actiepunt
+      return deal.deal_closed_at && new Date(deal.deal_closed_at).getTime() >= cutoff;
+    });
+
+    return relevant.map((deal) => {
       try {
         return this._buildView(deal, projectByDeal, phasesByProject, installByProject);
       } catch (err) {
@@ -87,7 +95,7 @@ class LiveDataProvider {
 
   /** Bouwt één ProjectView op uit reeds opgehaalde (in-memory) tabeldata — geen eigen queries meer. */
   _buildView(deal, projectByDeal, phasesByProject, installByProject) {
-    if (!deal.has_linked_project) {
+    if (!deal.has_linked_project && !projectByDeal.get(deal.deal_id)) {
       return {
         dealId: deal.deal_id,
         projectId: null,

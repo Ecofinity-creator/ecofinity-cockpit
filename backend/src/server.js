@@ -97,6 +97,12 @@ async function main() {
     const dealsApi = new DealsApi(client);
     const projectsApi = new ProjectsApi(client);
     syncEngine = new SyncEngine({ dealsApi, projectsApi, dealsRepo, projectsRepo, settingsRepo });
+    const LiveProjectSync = require('./sync/liveProjectSync');
+    const liveSync = new LiveProjectSync({ client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo });
+    // De oude wachtrij-aanpak is vervangen door de live sync: een eventueel achtergebleven
+    // wachtrij van een vorige versie wordt leeggemaakt, en meteen een eerste ronde gestart.
+    settingsRepo.setPendingSyncQueue([]).catch(() => {});
+    setTimeout(() => liveSync.run().catch(() => {}), 5000);
 
     const QuotesApi = require('./teamleader/quotesApi');
     const QuoteFollowupService = require('./quotes/quoteFollowupService');
@@ -149,31 +155,17 @@ async function main() {
     });
 
     app.post('/admin/sync-now', (req, res) => {
-      // BELANGRIJK: dit verwerkt bewust maar ÉÉN portie en stopt dan. Render's gratis laag
-      // zet de service na ~15 minuten zonder inkomend HTTP-verzoek stil, ongeacht of er
-      // intern nog werk loopt -- een aanpak die zelf urenlang op de achtergrond zou
-      // doorlopen zonder nieuwe binnenkomende requests, overleeft dat niet. Roep dit
-      // endpoint dus herhaaldelijk aan (bv. elke 5 minuten) tot de wachtrij leeg is --
-      // handmatig, of automatisch via een gratis externe pingdienst (zie backend/README.md).
-      res.status(202).json({
-        started: true,
-        message: 'Eén portie van de synchronisatie gestart. Bevraag /admin/sync-status om de voortgang te volgen, en roep dit endpoint herhaaldelijk aan (bv. elke 5 min) tot remainingInQueue op 0 staat.',
-      });
-      syncEngine
-        .syncAll({ incremental: req.query.full !== 'true' })
-        .then((result) => console.log('[admin] portie afgerond:', result))
-        .catch((err) => console.error('[admin] portie mislukt:', err.message));
+      // Start één ronde van de live projectsync (enkel lopende projecten) op de achtergrond.
+      // De externe pinger (cron-job.org) mag dit gewoon elke 5 min blijven aanroepen: loopt er al
+      // een ronde, dan wordt deze aanroep overgeslagen.
+      res.status(202).json({ started: true, message: 'Ronde live projectsync gestart. Volg via /admin/sync-status.' });
+      liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
     });
 
-    // Bouwt alle projectkoppelingen opnieuw op (nieuwste bestellingen eerst). Bedoeld na een
-    // incident of een gewijzigde koppeling; zie backend/README.md.
-    app.post('/admin/resync-all', async (req, res) => {
-      try {
-        const r = await syncEngine.resyncAllNewestFirst();
-        res.status(202).json({ started: true, ...r, message: `${r.toSync} lopende projecten worden gesynchroniseerd (nieuwste eerst); ${r.closed} afgesloten projecten meteen als afgewerkt gezet. Volg via /admin/sync-status.` });
-      } catch (err) {
-        res.status(500).json({ error: err.message });
-      }
+    // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
+    app.post('/admin/resync-all', (req, res) => {
+      res.status(202).json({ started: true, message: 'Ronde live projectsync gestart (enkel lopende projecten). Volg via /admin/sync-status.' });
+      liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
     });
 
     app.get('/admin/sync-status', async (req, res) => {
@@ -186,6 +178,7 @@ async function main() {
         const projectCountRes = await pool.query(`SELECT COUNT(*) FROM deals`);
         res.json({
           lastSyncAt,
+          liveSync: liveSync.lastRun ? { ...liveSync.lastRun, running: liveSync._running } : { running: liveSync._running },
           syncComplete: pendingQueue.length === 0 && !!lastSyncAt,
           remainingInQueue: pendingQueue.length,
           totalDealsInDatabase: Number(projectCountRes.rows[0].count),
@@ -196,7 +189,7 @@ async function main() {
       }
     });
 
-    startPollJob(syncEngine);
+    startPollJob(liveSync);
   }
 
   const buildQuoteRouter = require('./api/quoteRoutes');

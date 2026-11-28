@@ -21,7 +21,7 @@ class TeamleaderClient {
     // niet enkel op de frequentie per deal.
     this._queue = Promise.resolve();
     this._lastCallAt = 0;
-    this._minIntervalMs = 2000;
+    this._minIntervalMs = config.teamleaderMinIntervalMs;
   }
 
   async _throttle() {

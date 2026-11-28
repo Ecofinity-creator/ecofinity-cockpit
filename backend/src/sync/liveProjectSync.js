@@ -1,0 +1,118 @@
+/**
+ * Live projectsync — zelfde principe als de offerte-opvolging: enkel wat LOOPT ophalen.
+ *
+ * Per ronde (elke paar minuten):
+ *  1. alle lopende projecten (projects-v2/projects.list, filter status 'open') — enkele calls;
+ *  2. per lopend project zijn fasegroepen (1 call/project) -> huidige fase afleiden en opslaan;
+ *  3. deals die we nog niet kennen (nieuw project) -> deals.info voor besteldatum + klant;
+ *  4. projecten die vorige ronde nog liepen maar nu niet meer in de lijst staan -> afgewerkt;
+ *  5. recent gewonnen deals (eerste pagina's van deals.list) -> zodat "project ontbreekt" klopt.
+ * Geen wachtrij, geen hersync: elke ronde is op zichzelf volledig en herstelt zichzelf.
+ */
+const RECENT_DEALS_PAGES = 3; // 3 x 100 meest recent aangemaakte gewonnen deals
+
+class LiveProjectSync {
+  constructor({ client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo }) {
+    Object.assign(this, { client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo });
+    this._running = false;
+    this.lastRun = null; // { startedAt, finishedAt, openProjects, synced, newDeals, closedNow, errors, error }
+  }
+
+  async run() {
+    if (this._running) return { skipped: true, reason: 'ronde loopt al' };
+    this._running = true;
+    const started = Date.now();
+    const stats = { startedAt: new Date(started).toISOString(), openProjects: 0, synced: 0, newDeals: 0, closedNow: 0, withoutDeal: 0, errors: [] };
+    try {
+      const version = await this.projectsApi.detectModuleVersion();
+      if (version !== 'v2') throw new Error('Live projectsync vereist de nieuwe Teamleader-projectmodule (projects-v2).');
+
+      const open = await this.projectsApi.listOpenProjectsV2();
+      stats.openProjects = open.length;
+      const aliases = await this.settingsRepo.getPhaseAliases();
+      const known = new Set((await this.pool.query('SELECT deal_id FROM deals')).rows.map((r) => r.deal_id));
+      const seenProjectIds = [];
+
+      for (const p of open) {
+        const dealId = p.dealIds[0];
+        if (!dealId) { stats.withoutDeal += 1; continue; }
+        try {
+          if (!known.has(dealId)) {
+            // eslint-disable-next-line no-await-in-loop
+            const deal = await this.dealsApi.getDeal(dealId);
+            // eslint-disable-next-line no-await-in-loop
+            await this.dealsRepo.upsertDeal({ dealId, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at });
+            known.add(dealId);
+            stats.newDeals += 1;
+          }
+          // eslint-disable-next-line no-await-in-loop
+          const groups = await this.projectsApi.listGroupsV2(p.id);
+          const { mapV2Groups } = require('../teamleader/projectsApi');
+          // eslint-disable-next-line no-await-in-loop
+          await this.syncEngine.saveProjectSnapshot(dealId, { id: p.id, title: p.title, phases: mapV2Groups(groups) }, aliases, { projectOpen: true });
+          seenProjectIds.push(p.id);
+          stats.synced += 1;
+        } catch (err) {
+          stats.errors.push(`${p.title || p.id}: ${err.message}`);
+          seenProjectIds.push(p.id); // bij een fout NIET als afgewerkt markeren
+        }
+      }
+
+      // 4. niet meer lopend -> afgewerkt (enkel als de lijst volledig binnenkwam, wat hier zo is)
+      const closedRes = await this.pool.query(
+        `UPDATE projects SET closed = TRUE, current_phase_code = '07', synced_at = now()
+          WHERE closed = FALSE AND NOT (project_id = ANY($1::text[]))
+          RETURNING project_id`,
+        [seenProjectIds]
+      );
+      stats.closedNow = closedRes.rowCount;
+
+      // 5. recent gewonnen deals bijhouden (voor "project ontbreekt")
+      try {
+        stats.newDeals += await this._upsertRecentWonDeals(known);
+      } catch (err) {
+        stats.errors.push(`recente deals: ${err.message}`);
+      }
+
+      await this.syncEngine._recomputePriorityRanking();
+      await this.settingsRepo.setLastSyncTimestamp(new Date().toISOString());
+      stats.error = null;
+    } catch (err) {
+      stats.error = err.message;
+      console.error('[live-sync] ronde mislukt:', err.message);
+    } finally {
+      stats.finishedAt = new Date().toISOString();
+      stats.durationSeconds = Math.round((Date.now() - started) / 1000);
+      this.lastRun = stats;
+      this._running = false;
+      console.log('[live-sync] ronde:', JSON.stringify({ ...stats, errors: stats.errors.length }));
+    }
+    return stats;
+  }
+
+  async _upsertRecentWonDeals(known) {
+    let added = 0;
+    for (let page = 1; page <= RECENT_DEALS_PAGES; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await this.client.call('deals.list', {
+        filter: { status: ['won'] },
+        page: { size: 100, number: page },
+        sort: [{ field: 'created_at', order: 'desc' }],
+      });
+      const items = res.data || [];
+      for (const d of items) {
+        if (known.has(d.id)) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const deal = await this.dealsApi.getDeal(d.id);
+        // eslint-disable-next-line no-await-in-loop
+        await this.dealsRepo.upsertDeal({ dealId: d.id, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at });
+        known.add(d.id);
+        added += 1;
+      }
+      if (items.length < 100) break;
+    }
+    return added;
+  }
+}
+
+module.exports = LiveProjectSync;
