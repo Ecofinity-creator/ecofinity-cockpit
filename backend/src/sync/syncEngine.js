@@ -222,7 +222,16 @@ class SyncEngine {
     }
 
     const project = await this.projectsApi.getProjectWithPhases(linkedProjectId);
-    const aliases = await this.settingsRepo.getPhaseAliases();
+    await this.saveProjectSnapshot(deal.id, project);
+    await this._recomputePriorityRanking();
+  }
+
+  /**
+   * Leidt de huidige Ecofinity-fase af uit een genormaliseerd project ({id,title,phases}) en
+   * slaat het op. Gedeeld door de per-deal-sync (webhooks) en de live projectsync.
+   */
+  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false } = {}) {
+    if (!aliases) aliases = await this.settingsRepo.getPhaseAliases();
 
     const phaseHistory = {};
     let unknownPhase = null;
@@ -246,15 +255,25 @@ class SyncEngine {
       }
     }
 
-    const derived = deriveCurrentProjectPhase({
+    let derived = deriveCurrentProjectPhase({
       hasLinkedProject: true,
       hasUnknownPhase: unknownPhase,
       phaseHistory,
       teamleaderActivePhaseCode: explicitActiveCode,
     });
+    if (projectOpen && derived.closed) {
+      // Alle fase-einddatums verstreken, maar Teamleader zegt dat het project nog loopt:
+      // niet als afgewerkt behandelen (dan verdwijnt het uit de wachtrijen), wel signaleren.
+      derived = {
+        ...derived,
+        currentPhaseCode: '07',
+        closed: false,
+        dataIssue: 'Alle fase-einddatums zijn verstreken, maar het project staat in Teamleader nog open.',
+      };
+    }
 
     await this.projectsRepo.upsertProjectSnapshot({
-      dealId: deal.id,
+      dealId,
       projectId: project.id,
       projectTitle: project.title,
       phaseHistory,
@@ -264,8 +283,7 @@ class SyncEngine {
       dataIssue: derived.dataIssue,
       syncedAt: new Date().toISOString(),
     });
-
-    await this._recomputePriorityRanking();
+    return derived;
   }
 
   async _resolveLinkedProjectId(deal) {

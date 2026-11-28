@@ -86,42 +86,26 @@ class ProjectsApi {
   async _getProjectV2(projectId) {
     const projectRes = await this.client.call('projects-v2/projects.info', { id: projectId });
     const project = projectRes.data;
-
-    const groups = await this.client.listAll('projects-v2/projectGroups', { filter: { project_id: projectId } });
-
-    // LET OP: net als bij de legacy-mapping hierboven — `planned_end_date`, `time_estimated`
-    // en `time_tracked` zijn plausibele veldnamen op basis van de projects-v2 changelog
-    // (die time_estimated/amount_unbilled op projects-v2/projects.list bevestigt), maar
-    // verifieer tegen een echte projectGroups.list-respons voordat dit in productie gaat.
-    const phases = groups
-      .sort((a, b) => (a.order_number || 0) - (b.order_number || 0))
-      .map((g) => ({
-        id: g.id,
-        title: g.title,
-        plannedEndsOn: g.planned_end_date || g.due_on || null,
-        timeEstimated: g.time_estimated || null,
-        timeRegistered: g.time_tracked || null,
-        closed: !!g.closed || g.status === 'closed',
-        startedOn: g.planned_start_date || null,
-      }));
-
-    return { id: project.id, title: project.title, phases };
+    const groups = await this.listGroupsV2(projectId);
+    return { id: project.id, title: project.title, phases: mapV2Groups(groups) };
   }
 
-  /**
-   * Zoekt het Teamleader-project dat aan een gegeven deal gekoppeld is.
-   *
-   * BELANGRIJKE CORRECTIE: de projects-v2-listing filtert op `deal_ids` (MEERVOUD, een array),
-   * niet op `deal_id` (enkelvoud). Teamleader negeert onbekende filtersleutels stilzwijgend en
-   * geeft dan de volledige, ongefilterde lijst terug — met een eerdere, foutieve `deal_id`-filter
-   * kreeg elke deal dus gewoon het eerste project uit de hele lijst toegewezen, wat op zijn beurt
-   * de "has_linked_project=true maar geen projects-rij"-inconsistenties verklaarde (telkens de
-   * volgende foutief gekoppelde deal "stal" de rij van de vorige, via de project_id-primary key).
-   *
-   * Voor legacy-accounts bestaat er GEEN deal_id/deal_ids-filter op projects.list (enkel filters
-   * op customer/status/...); tot een betrouwbare koppeling voor die accounts gevonden is, geven
-   * we daar bewust null terug in plaats van een gok te wagen die tot verkeerde koppelingen leidt.
-   */
+  /** Alle LOPENDE projects-v2-projecten (status-filter 'open'), met deal-koppeling. */
+  async listOpenProjectsV2() {
+    const projects = await this.client.listAll('projects-v2/projects', { filter: { status: 'open' } });
+    return projects.map((p) => ({
+      id: p.id,
+      title: p.title,
+      status: p.status,
+      dealIds: (p.deals || []).map((d) => d.id).filter(Boolean),
+      updatedAt: p.updated_at || null,
+    }));
+  }
+
+  async listGroupsV2(projectId) {
+    return this.client.listAll('projects-v2/projectGroups', { filter: { project_id: projectId } });
+  }
+
   /**
    * Alle projects-v2-projecten in een paar gepagineerde calls (100 per pagina), met per project
    * zijn status ('open' | 'closed') en de gekoppelde deals (`deals: [{type:'deal', id}]`).
@@ -149,4 +133,32 @@ class ProjectsApi {
   }
 }
 
+/** Vandaag als 'YYYY-MM-DD' in Belgische tijd. */
+function todayBrussels(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+/**
+ * projects-v2-groepen (= Ecofinity-fasen) -> genormaliseerde fasen.
+ * Een groep heeft in Teamleader GEEN status/closed-veld (bevestigd: "a group doesn't have a
+ * status"), enkel start_date/end_date. Afgesproken regel: een fase is afgerond zodra haar
+ * einddatum voorbij is. Volgorde: zoals Teamleader ze teruggeeft, stabiel gesorteerd op startdatum.
+ */
+function mapV2Groups(groups, today = todayBrussels()) {
+  return groups
+    .map((g, i) => ({ g, i }))
+    .sort((a, b) => String(a.g.start_date || '').localeCompare(String(b.g.start_date || '')) || a.i - b.i)
+    .map(({ g }) => ({
+      id: g.id,
+      title: g.title,
+      plannedEndsOn: g.end_date || null,
+      timeEstimated: g.time_estimated || null,
+      timeRegistered: g.time_tracked || null,
+      closed: !!g.end_date && g.end_date < today,
+      startedOn: g.start_date || null,
+    }));
+}
+
 module.exports = ProjectsApi;
+module.exports.mapV2Groups = mapV2Groups;
+module.exports.todayBrussels = todayBrussels;
