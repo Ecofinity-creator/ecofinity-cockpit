@@ -213,6 +213,39 @@ table.ledger tr.clickrow:hover{background:#F8F6EF;}
 .section-title{font-family:'IBM Plex Mono'; font-size:11px; color:var(--ink-soft); letter-spacing:0.4px; margin:26px 0 10px;}
 .section-title:first-child{margin-top:0;}
 
+/* offerte-opvolging */
+.q-toolbar{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px;}
+.q-toolbar input[type=text], .q-toolbar select, .q-form input, .q-form select, .q-form textarea{
+  font-family:'IBM Plex Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); background:var(--paper-raised); color:var(--ink);}
+.q-chip{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11px; padding:5px 9px; border:1px solid var(--line-strong); background:var(--paper-raised);}
+.q-chip.active{background:var(--ink); color:#fff; border-color:var(--ink);}
+.q-chip .c{opacity:0.7; margin-left:4px;}
+.q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
+.q-fb{font-size:12px; color:var(--ink-soft); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+tr.clickrow.selected{background:#EEF4F6;}
+.q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(520px,100%); background:var(--paper-raised); border-left:1px solid var(--line-strong);
+  box-shadow:-8px 0 24px rgba(30,42,50,0.12); overflow-y:auto; padding:22px 24px 40px; z-index:20;}
+.q-drawer h2{font-size:18px;}
+.q-drawer .close{all:unset; cursor:pointer; float:right; font-family:'IBM Plex Mono'; font-size:12px; color:var(--steel-dark);}
+.q-sec{margin-top:20px; padding-top:14px; border-top:1px solid var(--line);}
+.q-sec h4{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; color:var(--ink-soft); letter-spacing:0.4px; margin-bottom:8px;}
+.q-form{display:flex; flex-direction:column; gap:8px;}
+.q-form textarea{min-height:84px; resize:vertical;}
+.q-form .row{display:flex; gap:8px; align-items:center;}
+.q-btn{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11.5px; padding:7px 12px; background:var(--steel); color:#fff; text-align:center;}
+.q-btn:hover{background:var(--steel-dark);}
+.q-btn[disabled]{opacity:0.45; cursor:not-allowed;}
+.q-btn.danger{background:var(--brick);}
+.q-btn.ghost{background:transparent; color:var(--steel-dark); border:1px solid var(--steel);}
+.q-btn.ghost:hover{background:var(--steel); color:#fff;}
+.q-note{padding:9px 0; border-bottom:1px solid var(--line); font-size:12.5px; white-space:pre-wrap;}
+.q-note:last-child{border-bottom:none;}
+.q-note .who{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-bottom:3px;}
+.q-danger{border:1px solid var(--brick); background:#FBEAE7; padding:12px;}
+.q-msg{font-size:12px; padding:7px 10px; margin-top:6px;}
+.q-msg.ok{background:#E7F1E7; color:#2F5A2F; border:1px solid var(--moss);}
+.q-msg.err{background:#FBEAE7; color:#7A2E22; border:1px solid var(--brick);}
+
 @media (max-width: 980px){
   .kpi-grid{grid-template-columns:repeat(2,1fr);}
   .cols{grid-template-columns:1fr;}
@@ -470,6 +503,7 @@ async function connectToBackend(rawUrl){
     CONFIG.attentionThresholdDays = (data.config && data.config.attentionThresholdDays) || CONFIG.attentionThresholdDays;
     state.apiBase = url;
     state.connected = true;
+    quotes.loaded = false; quotes.items = []; quotes.selectedId = null; // offertes opnieuw ophalen bij (her)verbinden
     try{ localStorage.setItem(LOCAL_STORAGE_KEY, url); }catch(e){ /* privénavigatie o.i.d. -- geen probleem, gewoon niet onthouden */ }
   }catch(err){
     state.connected = false;
@@ -485,6 +519,7 @@ function disconnectFromBackend(){
   CONFIG.attentionThresholdDays = 7;
   state.apiBase = '';
   state.connected = false;
+  quotes.loaded = false; quotes.items = []; quotes.selectedId = null;
   state.connectionError = null;
   try{ localStorage.removeItem(LOCAL_STORAGE_KEY); }catch(e){}
   render();
@@ -501,6 +536,7 @@ const NAV = [
   {key:'planning', n:'▶', label:'Planningswachtrij'},
   {key:'kanban', n:'▦', label:'Kanban'},
   {key:'duration', n:'∅', label:'Doorlooptijd'},
+  {key:'quotes', n:'✎', label:'Offerte-opvolging'},
   {key:'settings', n:'⚙', label:'Fase-instellingen'},
 ];
 
@@ -904,6 +940,331 @@ function renderWorkOverview(p){
 }
 
 /* ============================================================
+   VIEW: OFFERTE-OPVOLGING
+   Open deals uit Teamleader. Feedback = notitie op de deal in Teamleader; "verloren" =
+   deals.lose; opvolgdatum = estimated_closing_date. Niets wordt stilzwijgend weggeschreven:
+   elke schrijfactie is een expliciete knop, verloren zetten vraagt een extra bevestiging.
+   ============================================================ */
+const QUOTE_AUTHOR_KEY = 'ecofinity_cockpit_author';
+const DEMO_LOST_REASONS = [{id:'lr-1',name:'Elders besteld'},{id:'lr-2',name:'Te duur'},{id:'lr-3',name:'Project uitgesteld'},{id:'lr-4',name:'Geen reactie meer'}];
+function demoIso(off){ const d=new Date(REF_DATE); d.setDate(d.getDate()+off); return d.toISOString().slice(0,10); }
+function demoFollow(off){
+  if(off==null) return {code:'none', text:'Geen opvolgdatum'};
+  if(off<0) return {code:'late', text:`${-off}d te laat`};
+  if(off===0) return {code:'today', text:'Vandaag'};
+  if(off<=7) return {code:'soon', text:`Binnen ${off}d`};
+  return {code:'later', text:`Over ${off}d`};
+}
+function buildDemoQuotes(){
+  const rows = [
+    ['Familie Maes','Warmtepomp lucht/water',34,-3,14200,'Offerte verstuurd','Steven'],
+    ['Familie Wouters','Zonnepanelen 10 st.',21,0,6850,'Offerte verstuurd','Steven'],
+    ['Familie Lambrecht','Thuisbatterij 10 kWh',15,4,7400,'Nabellen','Jonas'],
+    ['Bakkerij Verhaeghe','Zonnepanelen 32 st.',48,-12,21900,'Onderhandeling','Steven'],
+    ['Familie Goossens','Laadpaal',6,12,1650,'Offerte verstuurd','Jonas'],
+    ['Familie De Clercq','Warmtepomp lucht/lucht',62,null,4900,'Nabellen',null],
+    ['Familie Van Damme','Zonnepanelen + batterij',9,2,13300,'Offerte verstuurd','Steven'],
+  ];
+  return rows.map(([customer,title,age,follow,value,phase,resp],i)=>({
+    dealId:'DEMO-Q'+(i+1), title, reference:'2026/'+(500+i), customer,
+    createdAt: demoIso(-age), daysOpen: age, estimatedValue:{amount:value,currency:'EUR'},
+    estimatedClosingDate: follow==null?null:demoIso(follow), followUp: demoFollow(follow),
+    phaseName: phase, responsible: resp, webUrl:null, lastFeedback:null,
+  }));
+}
+
+const quotes = {
+  loaded:false, loading:false, error:null, items:[], lostReasons:[], fetchedAt:null,
+  filter:'all', search:'', responsible:'', sort:'urgency',
+  selectedId:null, detail:null, detailLoading:false, detailError:null,
+  draft:'', followDate:'', loseReason:'', loseInfo:'', loseConfirm:false,
+  busy:false, msg:null, demoLog:{},
+};
+function quoteAuthor(){ try{ return localStorage.getItem(QUOTE_AUTHOR_KEY)||''; }catch(e){ return ''; } }
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function money(v){
+  if(!v || v.amount==null) return '—';
+  try{ return new Intl.NumberFormat('nl-BE',{style:'currency',currency:v.currency||'EUR',maximumFractionDigits:0}).format(v.amount); }
+  catch(e){ return v.amount+' '+(v.currency||''); }
+}
+function fmtDateTime(s){ if(!s) return '—'; const d=new Date(s); return isNaN(d)?'—':d.toLocaleString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
+const FOLLOW_BADGE = {late:'late', today:'due', soon:'warn', later:'ok', none:'hold'};
+const QUOTE_STATUS_NL = {open:'Open', accepted:'Aanvaard', expired:'Vervallen', rejected:'Geweigerd', closed:'Afgesloten'};
+
+async function loadQuotes(refresh){
+  quotes.loading = true; quotes.error = null;
+  if(state.view==='quotes') render();
+  try{
+    if(!state.connected){
+      if(!quotes.loaded){ quotes.items = buildDemoQuotes(); quotes.lostReasons = DEMO_LOST_REASONS; }
+      quotes.fetchedAt = new Date().toISOString();
+    }else{
+      const res = await fetch(state.apiBase + '/api/quotes' + (refresh?'?refresh=true':''));
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+      quotes.items = data.items || [];
+      quotes.lostReasons = data.lostReasons || [];
+      quotes.fetchedAt = data.fetchedAt;
+    }
+    quotes.loaded = true;
+  }catch(err){
+    quotes.error = err.message;
+  }
+  quotes.loading = false;
+  if(state.view==='quotes') render();
+}
+
+async function openQuote(dealId){
+  quotes.selectedId = dealId; quotes.detail = null; quotes.detailError = null; quotes.msg = null;
+  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false;
+  const item = quotes.items.find(q=>q.dealId===dealId);
+  quotes.followDate = (item && item.estimatedClosingDate) || '';
+  if(!state.connected){
+    const log = quotes.demoLog[dealId] || [];
+    quotes.detail = { dealId, quotations:[{id:dealId+'-OFF', name:item.title, status:'open', createdAt:item.createdAt, total:{tax_exclusive:item.estimatedValue}}],
+      notes: log.filter(l=>l.action==='note').slice().reverse().map(l=>({content:l.content, addedAt:l.at, author:l.author})), notesError:null };
+    render(); return;
+  }
+  quotes.detailLoading = true; render();
+  try{
+    const res = await fetch(state.apiBase + '/api/quotes/' + encodeURIComponent(dealId));
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    if(quotes.selectedId===dealId) quotes.detail = data;
+  }catch(err){
+    if(quotes.selectedId===dealId) quotes.detailError = err.message;
+  }
+  quotes.detailLoading = false;
+  render();
+}
+
+async function quoteWrite(path, method, body){
+  const res = await fetch(state.apiBase + '/api/quotes/' + path, {
+    method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+
+function demoRecord(dealId, action, content){
+  (quotes.demoLog[dealId] = quotes.demoLog[dealId] || []).push({action, content, author:quoteAuthor()||null, at:new Date().toISOString()});
+}
+
+async function saveQuoteFeedback(){
+  const id = quotes.selectedId, text = quotes.draft.trim();
+  if(!text) return;
+  quotes.busy = true; quotes.msg = null; render();
+  try{
+    if(state.connected) await quoteWrite(encodeURIComponent(id)+'/notes', 'POST', {content:text, author:quoteAuthor()});
+    else demoRecord(id, 'note', text);
+    const item = quotes.items.find(q=>q.dealId===id);
+    if(item) item.lastFeedback = {action:'note', content:text, author:quoteAuthor()||null, at:new Date().toISOString(), daysAgo:0};
+    const msg = {ok:true, text: state.connected ? 'Feedback opgeslagen als notitie op de deal in Teamleader.' : 'Demo: feedback lokaal bewaard (niet naar Teamleader).'};
+    quotes.busy = false;
+    await openQuote(id); // herlaadt de notities uit Teamleader (en wist het concept)
+    quotes.msg = msg; render();
+  }catch(err){
+    quotes.busy = false; quotes.msg = {ok:false, text:'Niet opgeslagen: '+err.message}; render();
+  }
+}
+
+async function saveQuoteFollowUp(){
+  const id = quotes.selectedId, date = quotes.followDate;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  quotes.busy = true; quotes.msg = null; render();
+  try{
+    if(state.connected) await quoteWrite(encodeURIComponent(id)+'/follow-up', 'PUT', {date, author:quoteAuthor()});
+    else demoRecord(id, 'follow_up', 'Volgende opvolging: '+date);
+    const item = quotes.items.find(q=>q.dealId===id);
+    if(item){
+      item.estimatedClosingDate = date;
+      item.followUp = demoFollow(daysBetween(state.connected? new Date(new Date().setHours(0,0,0,0)) : REF_DATE, pd(date)));
+    }
+    quotes.msg = {ok:true, text: state.connected ? 'Opvolgdatum bijgewerkt in Teamleader (verwachte afsluitdatum).' : 'Demo: opvolgdatum lokaal aangepast.'};
+  }catch(err){
+    quotes.msg = {ok:false, text:'Niet opgeslagen: '+err.message};
+  }
+  quotes.busy = false; render();
+}
+
+async function markQuoteLost(){
+  const id = quotes.selectedId;
+  const item = quotes.items.find(q=>q.dealId===id);
+  if(!quotes.loseConfirm || !item) return;
+  if(!confirm(`Deal "${item.customer} — ${item.title}" definitief op VERLOREN zetten in Teamleader?`)) return;
+  quotes.busy = true; quotes.msg = null; render();
+  try{
+    if(state.connected) await quoteWrite(encodeURIComponent(id)+'/lose', 'POST', {reasonId:quotes.loseReason||null, extraInfo:quotes.loseInfo, author:quoteAuthor(), confirm:true});
+    quotes.items = quotes.items.filter(q=>q.dealId!==id);
+    quotes.selectedId = null; quotes.detail = null;
+    quotes.msg = {ok:true, text:`${item.customer} staat nu op verloren${state.connected?' in Teamleader':' (demo)'} en is uit de lijst verwijderd.`};
+  }catch(err){
+    quotes.msg = {ok:false, text:'Niet verloren gezet: '+err.message};
+  }
+  quotes.busy = false; render();
+}
+
+const QUOTE_FILTERS = [
+  {key:'all', label:'Alle open', test:()=>true},
+  {key:'late', label:'Opvolging te laat', test:q=>q.followUp.code==='late'},
+  {key:'today', label:'Vandaag opvolgen', test:q=>q.followUp.code==='today'},
+  {key:'week', label:'Deze week', test:q=>q.followUp.code==='soon'},
+  {key:'nodate', label:'Geen opvolgdatum', test:q=>q.followUp.code==='none'},
+  {key:'stale', label:'Geen feedback > 14d', test:q=>!q.lastFeedback || q.lastFeedback.daysAgo>14},
+];
+const URGENCY = {late:0, today:1, soon:2, none:3, later:4};
+
+function filteredQuotes(){
+  const f = QUOTE_FILTERS.find(x=>x.key===quotes.filter) || QUOTE_FILTERS[0];
+  let list = quotes.items.filter(f.test);
+  if(quotes.responsible) list = list.filter(q=>(q.responsible||'—')===quotes.responsible);
+  if(quotes.search){
+    const s = quotes.search.toLowerCase();
+    list = list.filter(q=>[q.customer,q.title,q.reference].some(v=>(v||'').toLowerCase().includes(s)));
+  }
+  const by = {
+    urgency:(a,b)=>(URGENCY[a.followUp.code]-URGENCY[b.followUp.code]) || String(a.estimatedClosingDate||'').localeCompare(String(b.estimatedClosingDate||'')) || (b.daysOpen-a.daysOpen),
+    oldest:(a,b)=>(b.daysOpen||0)-(a.daysOpen||0),
+    value:(a,b)=>((b.estimatedValue||{}).amount||0)-((a.estimatedValue||{}).amount||0),
+  }[quotes.sort];
+  return list.slice().sort(by);
+}
+
+function viewQuotes(){
+  if(!quotes.loaded && !quotes.loading && !quotes.error){ setTimeout(()=>loadQuotes(false),0); }
+  const list = quotes.loaded ? filteredQuotes() : [];
+  const responsibles = Array.from(new Set(quotes.items.map(q=>q.responsible||'—'))).sort();
+  const totalValue = list.reduce((s,q)=>s+((q.estimatedValue||{}).amount||0),0);
+  return `
+    <div class="pagehead">
+      <h1>Offerte-opvolging</h1>
+      <div class="desc">Alle <b>open deals</b> uit Teamleader. Feedback wordt als notitie op de deal in Teamleader bewaard;
+        "verloren / elders besteld" zet de deal in Teamleader op verloren met de gekozen reden.${state.connected?'':' <b>Demo-modus: er wordt niets naar Teamleader geschreven.</b>'}</div>
+    </div>
+    <div class="q-toolbar">
+      ${QUOTE_FILTERS.map(f=>`<button class="q-chip ${quotes.filter===f.key?'active':''}" data-qfilter="${f.key}">${f.label}<span class="c">${quotes.items.filter(f.test).length}</span></button>`).join('')}
+    </div>
+    <div class="q-toolbar">
+      <input type="text" id="qSearch" placeholder="Zoek klant, titel of referentie…" value="${esc(quotes.search)}" style="flex:1; max-width:280px;">
+      <select id="qResp"><option value="">Alle verantwoordelijken</option>${responsibles.map(r=>`<option ${quotes.responsible===r?'selected':''}>${esc(r)}</option>`).join('')}</select>
+      <select id="qSort">
+        <option value="urgency" ${quotes.sort==='urgency'?'selected':''}>Sorteer: dringendst eerst</option>
+        <option value="oldest" ${quotes.sort==='oldest'?'selected':''}>Sorteer: oudste offerte eerst</option>
+        <option value="value" ${quotes.sort==='value'?'selected':''}>Sorteer: hoogste bedrag</option>
+      </select>
+      <input type="text" id="qAuthor" placeholder="Jouw naam (bij notities)" value="${esc(quoteAuthor())}" style="width:170px;">
+      <button class="q-btn ghost" data-qrefresh ${quotes.loading?'disabled':''}>${quotes.loading?'Bezig…':'↻ Vernieuwen uit Teamleader'}</button>
+      <span class="q-meta">${quotes.fetchedAt?'opgehaald '+fmtDateTime(quotes.fetchedAt):''}</span>
+    </div>
+    ${quotes.msg && !quotes.selectedId ? `<div class="q-msg ${quotes.msg.ok?'ok':'err'}" style="margin-bottom:10px;">${esc(quotes.msg.text)}</div>`:''}
+    ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
+    <table class="ledger">
+      <thead><tr><th>Klant / offerte</th><th>Sinds</th><th>Bedrag</th><th>Fase</th><th>Verantw.</th><th>Volgende opvolging</th><th>Laatste feedback</th></tr></thead>
+      <tbody>
+        ${!quotes.loaded ? `<tr><td colspan="7" style="color:var(--ink-soft); padding:20px;">${quotes.loading?'Open deals worden uit Teamleader opgehaald… (kan even duren bij veel deals)':'—'}</td></tr>`
+          : list.map(rowQuote).join('') || `<tr><td colspan="7" style="color:var(--ink-soft); padding:20px;">Geen open offertes in deze selectie.</td></tr>`}
+      </tbody>
+    </table>
+    ${quotes.loaded?`<div class="sub" style="margin-top:8px;">${list.length} deals · totaal geschat ${money({amount:totalValue,currency:'EUR'})}</div>`:''}
+    ${quotes.selectedId ? quoteDrawer() : ''}
+  `;
+}
+
+function rowQuote(q){
+  const fb = q.lastFeedback;
+  return `
+    <tr class="clickrow ${quotes.selectedId===q.dealId?'selected':''}" data-qopen="${esc(q.dealId)}">
+      <td><div class="cust">${esc(q.customer)}</div><div class="sub">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div></td>
+      <td>${q.createdAt?fmt(q.createdAt.slice(0,10)):'—'}<div class="sub">${q.daysOpen!=null?q.daysOpen+' dagen':''}</div></td>
+      <td class="mono">${money(q.estimatedValue)}</td>
+      <td>${esc(q.phaseName||'—')}</td>
+      <td>${esc(q.responsible||'—')}</td>
+      <td><span class="badge ${FOLLOW_BADGE[q.followUp.code]}">${esc(q.followUp.text)}</span>${q.estimatedClosingDate?`<div class="sub">${fmt(q.estimatedClosingDate)}</div>`:''}</td>
+      <td>${fb?`<div class="q-fb" title="${esc(fb.content)}">${esc(fb.content)}</div><div class="sub">${fb.daysAgo===0?'vandaag':fb.daysAgo+'d geleden'}${fb.author?' · '+esc(fb.author):''}</div>`:'<span class="sub">—</span>'}</td>
+    </tr>`;
+}
+
+function quoteDrawer(){
+  const q = quotes.items.find(x=>x.dealId===quotes.selectedId);
+  if(!q) return '';
+  const d = quotes.detail;
+  const dis = quotes.busy ? 'disabled' : '';
+  return `
+  <aside class="q-drawer">
+    <button class="close" data-qclose>✕ sluiten</button>
+    <h2>${esc(q.customer)}</h2>
+    <div class="sub" style="font-size:13px;">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div>
+    <div class="sub" style="margin-top:6px;">${money(q.estimatedValue)} · ${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}</div>
+    ${q.webUrl?`<div style="margin-top:8px;"><a href="${esc(q.webUrl)}" target="_blank" rel="noopener" class="backlink">↗ Open deal in Teamleader</a></div>`:''}
+    ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
+
+    <div class="q-sec">
+      <h4>OFFERTES</h4>
+      ${quotes.detailLoading?'<div class="sub">Laden…</div>' : quotes.detailError?`<div class="warnbox crit">${esc(quotes.detailError)}</div>` :
+        (d && d.quotations.length ? d.quotations.map(o=>`<div style="display:flex; justify-content:space-between; padding:4px 0; font-size:12.5px;">
+          <span>${esc(o.name||o.id)}${o.createdAt?` <span class="sub">· ${fmt(o.createdAt.slice(0,10))}</span>`:''}</span>
+          <span>${o.error?`<span class="sub">${esc(o.error)}</span>`:`<span class="badge ${o.status==='accepted'?'ok':o.status==='expired'||o.status==='rejected'?'late':'unknown'}">${esc(QUOTE_STATUS_NL[o.status]||o.status||'?')}</span>`}</span>
+        </div>`).join('') : '<div class="sub">Geen offertes gekoppeld aan deze deal.</div>')}
+    </div>
+
+    <div class="q-sec">
+      <h4>FEEDBACK TOEVOEGEN</h4>
+      <div class="q-form">
+        <textarea id="qDraft" placeholder="Bv. klant gebeld, wacht nog op premie-info, terugbellen begin volgende week…">${esc(quotes.draft)}</textarea>
+        <div class="row"><button class="q-btn" data-qsave ${dis}>Opslaan als notitie in Teamleader</button></div>
+      </div>
+    </div>
+
+    <div class="q-sec">
+      <h4>VOLGENDE OPVOLGING</h4>
+      <div class="q-form"><div class="row">
+        <input type="date" id="qFollow" value="${esc(quotes.followDate)}">
+        <button class="q-btn ghost" data-qfollow ${dis}>Instellen in Teamleader</button>
+      </div><div class="sub">Wordt bewaard als "verwachte afsluitdatum" van de deal.</div></div>
+    </div>
+
+    <div class="q-sec">
+      <h4>NOTITIES IN TEAMLEADER</h4>
+      ${quotes.detailLoading?'<div class="sub">Laden…</div>' : d && d.notesError ? `<div class="warnbox">${esc(d.notesError)}</div>` :
+        (d && d.notes.length ? d.notes.map(n=>`<div class="q-note"><div class="who">${fmtDateTime(n.addedAt)}${n.author?' · '+esc(n.author):''}</div>${esc(n.content)}</div>`).join('') : '<div class="sub">Nog geen notities op deze deal.</div>')}
+    </div>
+
+    <div class="q-sec">
+      <h4>AFSLUITEN</h4>
+      <div class="q-danger q-form">
+        <div style="font-size:12.5px;"><b>Verloren / elders besteld</b> — zet de deal in Teamleader op verloren. Dit kan je niet vanuit de cockpit ongedaan maken.</div>
+        <select id="qReason"><option value="">— kies een reden —</option>${quotes.lostReasons.map(r=>`<option value="${esc(r.id)}" ${quotes.loseReason===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
+        <input type="text" id="qLoseInfo" placeholder="Toelichting (bv. besteld bij concurrent X)" value="${esc(quotes.loseInfo)}">
+        <label style="font-size:12px; display:flex; gap:6px; align-items:center;"><input type="checkbox" id="qLoseConfirm" ${quotes.loseConfirm?'checked':''}> Ik bevestig dat deze deal verloren is</label>
+        <div class="row"><button class="q-btn danger" data-qlose ${quotes.loseConfirm && !quotes.busy && (quotes.loseReason || !quotes.lostReasons.length)?'':'disabled'}>Deal verloren zetten in Teamleader</button></div>
+      </div>
+    </div>
+  </aside>`;
+}
+
+function bindQuotes(main){
+  main.querySelectorAll('[data-qfilter]').forEach(b=>b.addEventListener('click',()=>{ quotes.filter=b.dataset.qfilter; render(); }));
+  main.querySelectorAll('[data-qopen]').forEach(r=>r.addEventListener('click',()=>openQuote(r.dataset.qopen)));
+  const on = (sel, ev, fn)=>{ const el=main.querySelector(sel); if(el) el.addEventListener(ev, ()=>fn(el)); };
+  on('#qSearch','input', el=>{ quotes.search=el.value; render(); const n=document.getElementById('qSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } });
+  on('#qResp','change', el=>{ quotes.responsible=el.value; render(); });
+  on('#qSort','change', el=>{ quotes.sort=el.value; render(); });
+  on('#qAuthor','change', el=>{ try{ localStorage.setItem(QUOTE_AUTHOR_KEY, el.value.trim()); }catch(e){} });
+  on('[data-qrefresh]','click', ()=>loadQuotes(true));
+  on('[data-qclose]','click', ()=>{ quotes.selectedId=null; quotes.msg=null; render(); });
+  on('#qDraft','input', el=>{ quotes.draft=el.value; });
+  on('#qFollow','change', el=>{ quotes.followDate=el.value; });
+  on('#qReason','change', el=>{ quotes.loseReason=el.value; render(); });
+  on('#qLoseInfo','input', el=>{ quotes.loseInfo=el.value; });
+  on('#qLoseConfirm','change', el=>{ quotes.loseConfirm=el.checked; render(); });
+  on('[data-qsave]','click', saveQuoteFeedback);
+  on('[data-qfollow]','click', saveQuoteFollowUp);
+  on('[data-qlose]','click', markQuoteLost);
+}
+
+/* ============================================================
    RENDER + EVENTS
    ============================================================ */
 function render(){
@@ -919,6 +1280,7 @@ function render(){
     case 'duration': html = viewDuration(); break;
     case 'settings': html = viewSettings(); break;
     case 'detail': html = viewDetail(); break;
+    case 'quotes': html = viewQuotes(); break;
     default: html = viewDashboard();
   }
   main.innerHTML = html;
@@ -941,6 +1303,8 @@ function render(){
   if(search){
     search.addEventListener('input', ()=>{ state.search = search.value; render(); search2Focus(); });
   }
+  if(state.view==='quotes') bindQuotes(main);
+
   const closedToggle = main.querySelector('#showClosedToggle');
   if(closedToggle) closedToggle.addEventListener('change', ()=>{ state.showClosed = closedToggle.checked; render(); });
 
