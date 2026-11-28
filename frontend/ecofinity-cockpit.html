@@ -218,6 +218,8 @@ table.ledger tr.clickrow:hover{background:#F8F6EF;}
 .q-toolbar input[type=text], .q-toolbar select, .q-form input, .q-form select, .q-form textarea{
   font-family:'IBM Plex Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); background:var(--paper-raised); color:var(--ink);}
 .q-chip{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11px; padding:5px 9px; border:1px solid var(--line-strong); background:var(--paper-raised);}
+.q-tl{font-family:'IBM Plex Mono'; font-size:10.5px; padding:2px 6px; border:1px solid var(--steel); color:var(--steel-dark); text-decoration:none; white-space:nowrap;}
+.q-tl:hover{background:var(--steel); color:#fff;}
 .q-sortable{cursor:pointer; user-select:none; white-space:nowrap;}
 .q-sortable:hover{color:var(--ink); background:#EFEDE6;}
 .q-sortable.active{color:var(--ink); font-weight:600;}
@@ -974,14 +976,14 @@ function buildDemoQuotes(){
     dealId:'DEMO-Q'+(i+1), title, reference:'2026/'+(500+i), customer,
     createdAt: demoIso(-age), daysOpen: age, estimatedValue:{amount:value,currency:'EUR'},
     estimatedClosingDate: follow==null?null:demoIso(follow), followUp: demoFollow(follow),
-    phaseName: phase, responsible: resp, webUrl:null, lastFeedback:null,
+    phaseName: phase, responsible: resp, webUrl:'https://focus.teamleader.eu/', lastFeedback:null,
   }));
 }
 
 const quotes = {
   loaded:false, loading:false, error:null, items:[], lostReasons:[], fetchedAt:null,
   filter:'call', search:'', responsible:'', sortKey:null, sortDir:'asc',
-  picked:new Set(), bulkReason:'', bulkInfo:'', bulkConfirm:false, bulkProgress:null, showCfg:false,
+  picked:new Set(), callAgain:'', bulkReason:'', bulkInfo:'', bulkConfirm:false, bulkProgress:null, showCfg:false,
   selectedId:null, detail:null, detailLoading:false, detailError:null,
   draft:'', followDate:'', loseReason:'', loseInfo:'', loseConfirm:false,
   busy:false, msg:null, demoLog:{},
@@ -994,17 +996,18 @@ function quoteCfg(){
 }
 function saveQuoteCfg(cfg){ try{ localStorage.setItem(QUOTE_CFG_KEY, JSON.stringify(cfg)); }catch(e){} }
 const FUTURE_FOLLOW = ['soon','later'];
-/* Te bellen: open sinds ≥ X dagen, en ofwel de opvolgdatum is vandaag/verstreken, ofwel er is nog
-   geen opvolgdatum én nog geen feedback geregistreerd. Na een belnotitie of een nieuwe (toekomstige)
-   opvolgdatum verdwijnt de offerte uit de lijst tot die datum bereikt is. */
+/* Te bellen: open sinds ≥ X dagen en geen opvolgdatum in de toekomst. Een deal blijft in de lijst
+   tot hij in Teamleader gewonnen of verloren is (dan is hij niet meer "open"). Enkel een opvolgdatum
+   in de toekomst haalt hem tijdelijk weg — tot die dag. */
 function isToCall(q){
   const c = quoteCfg();
   if(q.daysOpen==null || q.daysOpen < c.callAfterDays) return false;
-  if(q.followUp.code==='late' || q.followUp.code==='today'){
-    // al opgevolgd op of na de opvolgdatum? dan is het afgehandeld
-    return !(q.lastFeedback && q.estimatedClosingDate && String(q.lastFeedback.at).slice(0,10) >= q.estimatedClosingDate);
-  }
-  return q.followUp.code==='none' && !q.lastFeedback;
+  return !FUTURE_FOLLOW.includes(q.followUp.code);
+}
+function plusDays(n){
+  const d = state.connected ? new Date() : new Date(REF_DATE);
+  d.setDate(d.getDate()+n);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 /* Kandidaat om af te sluiten: lang open, geen recente feedback, en geen opvolgdatum vandaag/in de toekomst. */
 function isCloseCandidate(q){
@@ -1060,7 +1063,7 @@ async function loadQuotes(refresh){
 
 async function openQuote(dealId){
   quotes.selectedId = dealId; quotes.detail = null; quotes.detailError = null; quotes.msg = null;
-  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false;
+  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.callAgain = plusDays(7);
   const item = quotes.items.find(q=>q.dealId===dealId);
   quotes.followDate = (item && item.estimatedClosingDate) || '';
   if(!state.connected){
@@ -1259,7 +1262,7 @@ function viewQuotes(){
       <button class="q-chip" data-qcfg>⚙ termijnen</button>
       <span class="q-meta">${quotes.fetchedAt?'opgehaald '+fmtDateTime(quotes.fetchedAt):''}</span>
     </div>
-    ${quotes.filter==='call' ? `<div class="sub" style="margin-bottom:10px;">Offertes die ${quoteCfg().callAfterDays}+ dagen open staan en nog niet opgevolgd zijn, of waarvan de opvolgdatum vandaag of verstreken is. Klik een klant open en registreer het gesprek — dan verdwijnt hij uit deze lijst.</div>` : ''}
+    ${quotes.filter==='call' ? `<div class="sub" style="margin-bottom:10px;">Open offertes van ${quoteCfg().callAfterDays}+ dagen zonder opvolgdatum in de toekomst. Ze blijven hier staan tot de deal gewonnen of verloren is; na een gesprek verdwijnen ze tot de volgende beldatum. Klik ↗ om de deal in Teamleader te openen.</div>` : ''}
     ${quotes.filter==='close' ? bulkBar(list) : ''}
     ${quotes.msg && !quotes.selectedId ? `<div class="q-msg ${quotes.msg.ok?'ok':'err'}" style="margin-bottom:10px;">${esc(quotes.msg.text)}</div>`:''}
     ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
@@ -1280,7 +1283,10 @@ function rowQuote(q){
   return `
     <tr class="clickrow ${quotes.selectedId===q.dealId?'selected':''}" data-qopen="${esc(q.dealId)}">
       ${quotes.filter==='close'?`<td data-qpickcell><input type="checkbox" data-qpick="${esc(q.dealId)}" ${quotes.picked.has(q.dealId)?'checked':''}></td>`:''}
-      <td><div class="cust">${esc(q.customer)}</div><div class="sub">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div></td>
+      <td><div style="display:flex; gap:8px; align-items:flex-start;">
+        <div style="flex:1;"><div class="cust">${esc(q.customer)}</div><div class="sub">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div></div>
+        ${q.webUrl?`<a href="${esc(q.webUrl)}" target="_blank" rel="noopener" class="q-tl" data-qtl title="Open deal in Teamleader">↗ TL</a>`:''}
+      </div></td>
       <td>${q.createdAt?fmt(q.createdAt.slice(0,10)):'—'}<div class="sub">${q.daysOpen!=null?q.daysOpen+' dagen':''}</div></td>
       <td class="mono">${money(q.estimatedValue)}</td>
       <td>${esc(q.phaseName||'—')}</td>
@@ -1350,10 +1356,14 @@ function quoteDrawer(){
         <textarea id="qDraft" placeholder="Wat zei de klant? Bv. wacht nog op premie-info, beslist volgende week…">${esc(quotes.draft)}</textarea>
         <div class="row" style="flex-wrap:wrap;">
           <button class="q-btn" data-qcall="reached" ${dis}>📞 Gebeld — bereikt</button>
-          <button class="q-btn ghost" data-qcall="noanswer" ${dis}>📞 Niet bereikt — volgende werkdag opnieuw</button>
+          <span style="font-size:12.5px;">opnieuw bellen op</span>
+          <input type="date" id="qCallAgain" value="${esc(quotes.callAgain)}">
         </div>
-        <div class="row"><button class="q-btn ghost" data-qsave ${dis}>Enkel notitie opslaan</button></div>
-        <div class="sub">Alles wordt als notitie op de deal in Teamleader bewaard. Wil je na een gesprek later opnieuw bellen, zet dan ook hieronder een opvolgdatum.</div>
+        <div class="row" style="flex-wrap:wrap;">
+          <button class="q-btn ghost" data-qcall="noanswer" ${dis}>📞 Niet bereikt — volgende werkdag opnieuw</button>
+          <button class="q-btn ghost" data-qsave ${dis}>Enkel notitie opslaan</button>
+        </div>
+        <div class="sub">Alles wordt als notitie op de deal in Teamleader bewaard, en de opvolgdatum wordt meteen aangepast. De klant blijft in "Te bellen" tot de deal gewonnen of verloren is — tussendoor verdwijnt hij enkel tot de volgende beldatum.</div>
       </div>
     </div>
 
@@ -1403,13 +1413,14 @@ function bindQuotes(main){
   on('[data-qrefresh]','click', ()=>loadQuotes(true));
   on('[data-qclose]','click', ()=>{ quotes.selectedId=null; quotes.msg=null; render(); });
   on('#qDraft','input', el=>{ quotes.draft=el.value; });
+  on('#qCallAgain','change', el=>{ quotes.callAgain=el.value; });
   on('#qFollow','change', el=>{ quotes.followDate=el.value; });
   on('#qReason','change', el=>{ quotes.loseReason=el.value; render(); });
   on('#qLoseInfo','input', el=>{ quotes.loseInfo=el.value; });
   on('#qLoseConfirm','change', el=>{ quotes.loseConfirm=el.checked; render(); });
   on('[data-qsave]','click', ()=>saveQuoteFeedback());
   main.querySelectorAll('[data-qcall]').forEach(b=>b.addEventListener('click',()=>{
-    if(b.dataset.qcall==='reached') saveQuoteFeedback('📞 Gebeld — bereikt');
+    if(b.dataset.qcall==='reached') saveQuoteFeedback('📞 Gebeld — bereikt', /^\d{4}-\d{2}-\d{2}$/.test(quotes.callAgain) ? quotes.callAgain : null);
     else saveQuoteFeedback('📞 Gebeld — niet bereikt', nextWorkday());
   }));
   on('[data-qcfg]','click', ()=>{ quotes.showCfg=!quotes.showCfg; render(); });
@@ -1418,6 +1429,7 @@ function bindQuotes(main){
     if(!(v>=1 && v<=999)) return render();
     const c = quoteCfg(); c[inp.dataset.qcfgfield]=v; saveQuoteCfg(c); render();
   }));
+  main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-qpickcell]').forEach(td=>td.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-qpick]').forEach(cb=>cb.addEventListener('change',()=>{
     if(cb.checked) quotes.picked.add(cb.dataset.qpick); else quotes.picked.delete(cb.dataset.qpick); render();
