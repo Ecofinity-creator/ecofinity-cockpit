@@ -10,7 +10,9 @@
  */
 const { buildListItem, sanitizeText, isIsoDate } = require('./quoteHelpers');
 
-const LIST_TTL_MS = 5 * 60 * 1000;
+const LIST_TTL_MS = 2 * 60 * 1000;
+const REFRESH_WAIT_MS = 45 * 1000; // langer wachten we niet op Teamleader; daarna lijst tonen en verder verversen op de achtergrond
+const STUCK_FETCH_MS = 5 * 60 * 1000; // een ophaling die zo lang hangt, laten we vallen
 const LOOKUP_TTL_MS = 60 * 60 * 1000;
 
 class QuoteFollowupService {
@@ -39,15 +41,45 @@ class QuoteFollowupService {
     return this._lookups;
   }
 
+  _startFetch() {
+    const stuck = this._listPromise && Date.now() - this._listPromiseAt > STUCK_FETCH_MS;
+    if (this._listPromise && !stuck) return this._listPromise;
+    if (stuck) console.warn('[offertes] vorige ophaling hing >5 min — nieuwe gestart');
+    const startedAt = Date.now();
+    const promise = this.api
+      .listOpenDeals()
+      .then((r) => {
+        this._list = { ...r, at: Date.now() };
+        this._lastError = null;
+        console.log(`[offertes] ${r.deals.length} open deals opgehaald in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+        return this._list;
+      })
+      .catch((err) => { this._lastError = err.message; console.error('[offertes] ophalen mislukt:', err.message); throw err; })
+      .finally(() => { if (this._listPromise === promise) this._listPromise = null; });
+    this._listPromise = promise;
+    this._listPromiseAt = startedAt;
+    return promise;
+  }
+
+  /**
+   * Stale-while-revalidate: is de lijst ouder dan LIST_TTL_MS (of wordt vernieuwen gevraagd), dan
+   * halen we opnieuw op. Hebben we al een (oudere) lijst, dan wachten we max. REFRESH_WAIT_MS en
+   * geven anders de vorige lijst terug met `refreshing: true` — de frontend vraagt dan later opnieuw.
+   */
   async _getOpenDeals(force) {
-    if (!force && this._list && Date.now() - this._list.at < LIST_TTL_MS) return this._list;
-    if (!this._listPromise) {
-      this._listPromise = this.api
-        .listOpenDeals()
-        .then((r) => { this._list = { at: Date.now(), ...r }; return this._list; })
-        .finally(() => { this._listPromise = null; });
-    }
-    return this._listPromise;
+    const fresh = this._list && Date.now() - this._list.at < LIST_TTL_MS;
+    if (!force && fresh) return { ...this._list, refreshing: false };
+    const fetching = this._startFetch();
+    if (!this._list) return { ...(await fetching), refreshing: false };
+    fetching.catch(() => {}); // fout wordt gelogd en als lastError gerapporteerd
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), REFRESH_WAIT_MS));
+    const result = await Promise.race([fetching.catch(() => null), timeout]);
+    return result ? { ...result, refreshing: false } : { ...this._list, refreshing: true };
+  }
+
+  /** Haalt één deal uit de gecachete lijst (bv. intussen gewonnen/verloren in Teamleader). */
+  _dropFromList(dealId) {
+    if (this._list) this._list.deals = this._list.deals.filter((x) => x.id !== dealId);
   }
 
   async _lastFeedbackByDeal() {
@@ -67,17 +99,25 @@ class QuoteFollowupService {
   }
 
   async listOpenQuotes({ refresh = false, now = new Date() } = {}) {
-    const [{ deals, included, at }, lookups, feedback] = await Promise.all([
+    const [{ deals, included, at, refreshing }, lookups, feedback] = await Promise.all([
       this._getOpenDeals(refresh),
       this._getLookups(),
       this._lastFeedbackByDeal(),
     ]);
     const items = deals.map((d) => buildListItem(d, { included, lookups, feedback: feedback.get(d.id) || null, now }));
-    return { items, fetchedAt: new Date(at).toISOString(), lostReasons: lookups.lostReasons };
+    return {
+      items,
+      fetchedAt: new Date(at).toISOString(),
+      refreshing: !!refreshing,
+      lastError: this._lastError || null,
+      lostReasons: lookups.lostReasons,
+    };
   }
 
   async getQuoteDetail(dealId) {
     const [deal, lookups] = await Promise.all([this.api.getDeal(dealId), this._getLookups()]);
+    // Intussen in Teamleader gewonnen of verloren? Dan hoort hij niet meer in de opvolglijst.
+    if (deal.status && deal.status !== 'open') this._dropFromList(dealId);
     const quotationRefs = deal.quotations || [];
     const quotations = [];
     for (const ref of quotationRefs.slice(0, 10)) {
@@ -155,7 +195,7 @@ class QuoteFollowupService {
     await this.api.loseDeal(dealId, { reasonId, extraInfo: extra });
     const reasonName = (lookups.lostReasons.find((r) => r.id === reasonId) || {}).name || null;
     await this._log(dealId, 'lost', [reasonName, info].filter(Boolean).join(' — '), who, { reasonId });
-    if (this._list) this._list.deals = this._list.deals.filter((x) => x.id !== dealId);
+    this._dropFromList(dealId);
     return { ok: true };
   }
 }

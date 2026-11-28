@@ -43,3 +43,21 @@ const pool = { query: async (sql, p) => { if (/INSERT/.test(sql)) rows.push(p); 
   await s.listOpenQuotes({ now, refresh: true }); assert.equal(calls.filter(c=>c==='list').length, 2, 'refresh');
   console.log('ALLE TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// Stale-while-revalidate + intussen gewonnen deal valt uit de lijst
+(async () => {
+  let slow = false; let n = 0;
+  const api2 = {
+    listOpenDeals: async () => { n++; if (slow) await new Promise((r) => setTimeout(r, 200)); return { deals: [{ id: 'a', created_at: '2026-11-01' }, { id: 'b', created_at: '2026-11-01' }], included: [] }; },
+    listDealPhases: async () => [], listUsers: async () => [], listLostReasons: async () => [],
+    getDeal: async (id) => ({ status: id === 'a' ? 'won' : 'open', quotations: [] }),
+    listDealNotes: async () => [],
+  };
+  const pool2 = { query: async () => ({ rows: [] }) };
+  const s2 = new Svc({ quotesApi: api2, pool: pool2 });
+  let r = await s2.listOpenQuotes({}); assert.equal(r.items.length, 2); assert.equal(r.refreshing, false);
+  await s2.getQuoteDetail('a');
+  r = await s2.listOpenQuotes({}); assert.equal(r.items.length, 1, 'gewonnen deal verdwijnt na detail-check');
+  r = await s2.listOpenQuotes({ refresh: true }); assert.equal(r.items.length, 2); assert.equal(n, 2, 'refresh haalt opnieuw op');
+  console.log('STALE/WON TESTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });
