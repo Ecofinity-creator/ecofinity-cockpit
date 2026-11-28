@@ -106,18 +106,61 @@ class SyncEngine {
    * willen doen en halverwege vast te lopen.
    */
   /**
-   * Volledige herberekening van alle gewonnen deals, nieuwste bestelling eerst (zodat de actieve
-   * projecten — en dus de planningswachtrij — als eerste terug correct staan). Draait op de
-   * achtergrond porties af tot de wachtrij leeg is.
+   * Hersync van de projectkoppelingen, beperkt tot wat nodig is:
+   *  1. alle projecten in een paar gepagineerde calls ophalen (met status + gekoppelde deals);
+   *  2. gewonnen deals met een LOPEND project (status 'open') -> volledige sync (fasen ophalen),
+   *     nieuwste bestelling eerst;
+   *  3. gewonnen deals met enkel AFGESLOTEN projecten -> meteen als afgewerkt opslaan, zonder
+   *     extra Teamleader-calls (verschijnen niet meer in de actieve wachtrijen);
+   *  4. gewonnen deals zonder project -> niets doen (blijven "project ontbreekt").
    */
   async resyncAllNewestFirst() {
-    const ids = await this.dealsApi.listWonDealIdsNewestFirst();
-    await this.settingsRepo.setPendingSyncQueue(ids);
-    console.log(`[sync] volledige hersync gestart: ${ids.length} deals, nieuwste eerst`);
+    const wonIds = await this.dealsApi.listWonDealIdsNewestFirst();
+    const projects = await this.projectsApi.listAllProjectsWithDeals();
+    if (projects && projects.length && !projects.some((p) => p.dealIds.length)) {
+      // projects.list gaf geen deal-koppelingen mee -> niet gokken, alles per deal syncen
+      console.warn('[sync] projects.list bevat geen deals-koppeling; val terug op sync per deal');
+      await this.settingsRepo.setPendingSyncQueue(wonIds);
+      this._runInBackground();
+      return { total: wonIds.length, toSync: wonIds.length, closed: 0, withoutProject: 0 };
+    }
+    if (!projects) {
+      // legacy-account: geen deal-koppeling via de lijst mogelijk -> alles per deal
+      await this.settingsRepo.setPendingSyncQueue(wonIds);
+      this._runInBackground();
+      return { total: wonIds.length, toSync: wonIds.length, closed: 0, withoutProject: 0 };
+    }
+    const byDeal = new Map();
+    for (const p of projects) for (const id of p.dealIds) {
+      if (!byDeal.has(id)) byDeal.set(id, []);
+      byDeal.get(id).push(p);
+    }
+    const toSync = [];
+    let closed = 0;
+    let withoutProject = 0;
+    for (const dealId of wonIds) {
+      const linked = byDeal.get(dealId) || [];
+      if (!linked.length) { withoutProject += 1; continue; }
+      if (linked.some((p) => p.status !== 'closed')) { toSync.push(dealId); continue; }
+      const p = linked[0];
+      // eslint-disable-next-line no-await-in-loop
+      await this.projectsRepo.upsertProjectSnapshot({
+        dealId, projectId: p.id, projectTitle: p.title, phaseHistory: {},
+        unknownPhaseLabel: null, currentPhaseCode: '07', closed: true, dataIssue: null,
+      });
+      closed += 1;
+    }
+    await this.settingsRepo.setPendingSyncQueue(toSync);
+    if (closed) await this._recomputePriorityRanking();
+    console.log(`[sync] hersync: ${toSync.length} lopende projecten te syncen, ${closed} afgesloten meteen afgewerkt, ${withoutProject} deals zonder project`);
+    this._runInBackground();
+    return { total: wonIds.length, toSync: toSync.length, closed, withoutProject };
+  }
+
+  _runInBackground() {
     this.runUntilQueueEmpty({ incremental: true })
-      .then(() => console.log('[sync] volledige hersync klaar'))
-      .catch((err) => console.error('[sync] volledige hersync mislukt:', err.message));
-    return ids.length;
+      .then(() => console.log('[sync] hersync klaar'))
+      .catch((err) => console.error('[sync] hersync mislukt:', err.message));
   }
 
   async runUntilQueueEmpty({ incremental = true } = {}) {
