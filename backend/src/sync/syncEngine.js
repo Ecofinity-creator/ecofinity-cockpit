@@ -247,6 +247,7 @@ class SyncEngine {
         done: phase.closed,
         completedAt: phase.closed ? phase.plannedEndsOn : null, // best-effort; zie noot hieronder
         plannedEndsOn: phase.plannedEndsOn,
+        startedOn: phase.startedOn || null,
         timeEstimated: phase.timeEstimated,
         timeRegistered: phase.timeRegistered,
       };
