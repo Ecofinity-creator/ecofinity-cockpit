@@ -329,7 +329,13 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 /* ============================================================
    DATA MODEL — de 7 vaste Ecofinity/Teamleader-projectfasen
    ============================================================ */
-const REF_DATE = new Date(2026,8,27); // 27/09/2026 — vaste peildatum voor dit concept
+const DEMO_REF_DATE = new Date(2026,8,27); // 27/09/2026 — vaste peildatum voor de demodata
+let REF_DATE = DEMO_REF_DATE;             // live: altijd vandaag (zie setRefDate)
+function setRefDate(){
+  REF_DATE = state.connected ? new Date(new Date().setHours(0,0,0,0)) : DEMO_REF_DATE;
+  const el = document.querySelector('.rail .peildatum');
+  if(el) el.textContent = (state.connected ? 'VANDAAG · ' : 'PEILDATUM DEMO · ') + REF_DATE.toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'});
+}
 
 const PHASES = [
   {code:'01', label:'Bij bestelling'},
@@ -559,12 +565,14 @@ async function connectToBackend(rawUrl){
     CONFIG.attentionThresholdDays = (data.config && data.config.attentionThresholdDays) || CONFIG.attentionThresholdDays;
     state.apiBase = url;
     state.connected = true;
+    setRefDate();
     quotes.loaded = false; quotes.items = []; quotes.selectedId = null; quotes.picked.clear(); // offertes opnieuw ophalen bij (her)verbinden
     setTimeout(()=>loadQuotes(false), 0); // op de achtergrond: voedt de "te bellen"-teller in het menu en de ochtendbriefing
     try{ localStorage.setItem(LOCAL_STORAGE_KEY, url); }catch(e){ /* privénavigatie o.i.d. -- geen probleem, gewoon niet onthouden */ }
   }catch(err){
     state.connected = false;
     state.connectionError = err.message || 'Onbekende fout bij verbinden.';
+    console.error('[cockpit] verbinden mislukt:', err);
   }
   state.connecting = false;
   render();
@@ -576,6 +584,7 @@ function disconnectFromBackend(){
   CONFIG.attentionThresholdDays = 7;
   state.apiBase = '';
   state.connected = false;
+  setRefDate();
   quotes.loaded = false; quotes.items = []; quotes.selectedId = null;
   state.connectionError = null;
   try{ localStorage.removeItem(LOCAL_STORAGE_KEY); }catch(e){}
@@ -670,7 +679,10 @@ function viewDashboard(){
 
 function bottleneckHero(){
   const b = [...DURATION_STATS].filter(d=>d.avg!=null).sort((a,b)=>b.avg-a.avg)[0];
-  const ph = phaseByCode(b.code);
+  if(!b) return `<div class="bottleneck-hero"><div class="k">HOOGSTE GEMIDDELDE DOORLOOPTIJD</div>
+    <h2 style="font-size:16px;">Nog onvoldoende fasehistoriek</h2>
+    <div class="stats"><div>De doorlooptijden verschijnen zodra projecten van fase wisselen terwijl de cockpit ze volgt.</div></div></div>`;
+  const ph = phaseByCode(b.code) || {label: b.code};
   return `
   <div class="bottleneck-hero">
     <div class="k">HOOGSTE GEMIDDELDE DOORLOOPTIJD</div>
@@ -814,7 +826,7 @@ function viewKanban(){
    VIEW: DURATION / BOTTLENECK
    ============================================================ */
 function viewDuration(){
-  const maxAvg = Math.max(...DURATION_STATS.filter(d=>d.avg).map(d=>d.avg));
+  const maxAvg = Math.max(1, ...DURATION_STATS.filter(d=>d.avg).map(d=>d.avg));
   const worst = [...DURATION_STATS].filter(d=>d.avg).sort((a,b)=>b.avg-a.avg)[0];
   return `
     <div class="pagehead">
@@ -1522,16 +1534,28 @@ function render(){
   renderConnectionBadge();
   const main = document.getElementById('main');
   let html = '';
-  switch(state.view){
-    case 'dashboard': html = viewDashboard(); break;
-    case 'queue': html = viewQueue(); break;
-    case 'planning': html = viewPlanning(); break;
-    case 'kanban': html = viewKanban(); break;
-    case 'duration': html = viewDuration(); break;
-    case 'settings': html = viewSettings(); break;
-    case 'detail': html = viewDetail(); break;
-    case 'quotes': html = viewQuotes(); break;
-    default: html = viewDashboard();
+  try{
+    if(state.connecting && !state.connected){
+      // Tijdens het verbinden géén demodata tonen — die werd vroeger voor echte data aangezien.
+      html = `<div class="pagehead"><h1>Verbinden met Teamleader…</h1><div class="desc">De actuele bestellingen en projecten worden geladen.</div></div>`;
+    } else switch(state.view){
+      case 'dashboard': html = viewDashboard(); break;
+      case 'queue': html = viewQueue(); break;
+      case 'planning': html = viewPlanning(); break;
+      case 'kanban': html = viewKanban(); break;
+      case 'duration': html = viewDuration(); break;
+      case 'settings': html = viewSettings(); break;
+      case 'detail': html = viewDetail(); break;
+      case 'quotes': html = viewQuotes(); break;
+      default: html = viewDashboard();
+    }
+
+  }catch(err){
+    // Nooit stilzwijgend het vorige (bv. demo-)scherm laten staan als een weergave crasht.
+    console.error('[cockpit] weergave mislukt:', err);
+    html = `<div class="pagehead"><h1>Er ging iets mis</h1></div>
+      <div class="warnbox crit">Deze pagina kon niet getoond worden: ${String(err && err.message || err).replace(/[<>&]/g,'')}.
+      Probeer een andere pagina of herlaad (Ctrl+F5). Blijft het, geef deze melding door.</div>`;
   }
   // Scrollpositie van het detailpaneel en de focus bewaren: anders springt het paneel bij elke
   // keuze (bv. verliesreden) terug naar boven, omdat de view opnieuw opgebouwd wordt.
