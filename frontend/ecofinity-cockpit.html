@@ -1039,6 +1039,8 @@ const quotes = {
   draft:'', followDate:'', loseReason:'', loseInfo:'', loseConfirm:false,
   busy:false, msg:null, demoLog:{},
 };
+// Zolang de offertepagina openstaat: elke 3 minuten de lijst opnieuw ophalen (niet tijdens een bewerking).
+setInterval(()=>{ if(state.view==='quotes' && state.connected && !quotes.loading && !quotes.busy && !quotes.selectedId) loadQuotes(false); }, 3*60*1000);
 const QUOTE_CFG_KEY = 'ecofinity_cockpit_quote_cfg';
 const QUOTE_CFG_DEFAULT = { callAfterDays:3, closeAfterDays:90, closeNoFeedbackDays:30 };
 function quoteCfg(){
@@ -1098,6 +1100,12 @@ async function loadQuotes(refresh){
       quotes.items = data.items || [];
       quotes.lostReasons = data.lostReasons || [];
       quotes.fetchedAt = data.fetchedAt;
+      quotes.refreshing = !!data.refreshing;
+      quotes.syncError = data.lastError || null;
+      quotes.loadedAt = Date.now();
+      clearTimeout(quotes._pollTimer);
+      // Teamleader was nog bezig: binnen 20s opnieuw vragen (backend ververst intussen verder)
+      if(data.refreshing) quotes._pollTimer = setTimeout(()=>loadQuotes(false), 20000);
     }
     quotes.loaded = true;
     if(!quotes.bulkReason){
@@ -1128,7 +1136,16 @@ async function openQuote(dealId){
     const res = await fetch(state.apiBase + '/api/quotes/' + encodeURIComponent(dealId));
     const data = await res.json().catch(()=>({}));
     if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
-    if(quotes.selectedId===dealId) quotes.detail = data;
+    if(quotes.selectedId===dealId){
+      if(data.status && data.status!=='open'){
+        const item = quotes.items.find(q=>q.dealId===dealId);
+        quotes.items = quotes.items.filter(q=>q.dealId!==dealId);
+        quotes.selectedId = null; quotes.detail = null;
+        quotes.msg = {ok:true, text:`${item?item.customer:'Deze deal'} is intussen ${data.status==='won'?'gewonnen':'verloren'} in Teamleader en uit de opvolglijst gehaald.`};
+        quotes.detailLoading = false; render(); return;
+      }
+      quotes.detail = data;
+    }
   }catch(err){
     if(quotes.selectedId===dealId) quotes.detailError = err.message;
   }
@@ -1290,7 +1307,8 @@ function filteredQuotes(){
 }
 
 function viewQuotes(){
-  if(!quotes.loaded && !quotes.loading && !quotes.error){ setTimeout(()=>loadQuotes(false),0); }
+  const stale = state.connected && quotes.loaded && quotes.loadedAt && Date.now()-quotes.loadedAt > 2*60*1000;
+  if((!quotes.loaded || stale) && !quotes.loading && !quotes.error){ setTimeout(()=>loadQuotes(false),0); }
   const list = quotes.loaded ? filteredQuotes() : [];
   const responsibles = Array.from(new Set(quotes.items.map(q=>q.responsible||'—'))).sort();
   const totalValue = list.reduce((s,q)=>s+((q.estimatedValue||{}).amount||0),0);
@@ -1311,12 +1329,13 @@ function viewQuotes(){
       <input type="text" id="qAuthor" placeholder="Jouw naam (bij notities)" value="${esc(quoteAuthor())}" style="width:170px;">
       <button class="q-btn ghost" data-qrefresh ${quotes.loading?'disabled':''}>${quotes.loading?'Bezig…':'↻ Vernieuwen uit Teamleader'}</button>
       <button class="q-chip" data-qcfg>⚙ termijnen</button>
-      <span class="q-meta">${quotes.fetchedAt?'opgehaald '+fmtDateTime(quotes.fetchedAt):''}</span>
+      <span class="q-meta">${quotes.refreshing?'<b style="color:var(--amber-dark)">bijwerken uit Teamleader…</b> · ':''}${quotes.fetchedAt?'stand Teamleader '+fmtDateTime(quotes.fetchedAt):''}</span>
     </div>
     ${quotes.filter==='call' ? `<div class="sub" style="margin-bottom:10px;">Open offertes van ${quoteCfg().callAfterDays}+ dagen zonder opvolgdatum in de toekomst. Ze blijven hier staan tot de deal gewonnen of verloren is; na een gesprek verdwijnen ze tot de volgende beldatum. Klik ↗ om de deal in Teamleader te openen.</div>` : ''}
     ${quotes.filter==='close' ? bulkBar(list) : ''}
     ${quotes.msg && !quotes.selectedId ? `<div class="q-msg ${quotes.msg.ok?'ok':'err'}" style="margin-bottom:10px;">${esc(quotes.msg.text)}</div>`:''}
     ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
+    ${quotes.syncError && !quotes.error ? `<div class="warnbox">Laatste ophaling uit Teamleader mislukte (${esc(quotes.syncError)}) — je ziet de vorige stand.</div>` : ''}
     <table class="ledger">
       <thead><tr>${quotes.filter==='close'?`<th style="width:28px;"><input type="checkbox" data-qpickall ${list.length && list.every(q=>quotes.picked.has(q.dealId))?'checked':''} title="Alles selecteren"></th>`:''}${QUOTE_COLUMNS.map(quoteHeader).join('')}</tr></thead>
       <tbody>

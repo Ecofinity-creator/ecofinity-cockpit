@@ -22,6 +22,7 @@ function buildQuoteRouter(service, { allowedOrigins }) {
   const dealIdOk = (id) => typeof id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(id);
 
   const wrap = (fn) => async (req, res) => {
+    res.set('Cache-Control', 'no-store'); // altijd de actuele lijst, nooit uit een tussencache
     if (req.params.dealId && !dealIdOk(req.params.dealId)) return res.status(400).json({ error: 'Ongeldig deal-ID.' });
     try {
       res.json(await fn(req));
