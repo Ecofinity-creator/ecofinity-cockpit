@@ -218,6 +218,9 @@ table.ledger tr.clickrow:hover{background:#F8F6EF;}
 .q-toolbar input[type=text], .q-toolbar select, .q-form input, .q-form select, .q-form textarea{
   font-family:'IBM Plex Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); background:var(--paper-raised); color:var(--ink);}
 .q-chip{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11px; padding:5px 9px; border:1px solid var(--line-strong); background:var(--paper-raised);}
+.q-sortable{cursor:pointer; user-select:none; white-space:nowrap;}
+.q-sortable:hover{color:var(--ink); background:#EFEDE6;}
+.q-sortable.active{color:var(--ink); font-weight:600;}
 .q-chip.active{background:var(--ink); color:#fff; border-color:var(--ink);}
 .q-chip .c{opacity:0.7; margin-left:4px;}
 .q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
@@ -975,7 +978,7 @@ function buildDemoQuotes(){
 
 const quotes = {
   loaded:false, loading:false, error:null, items:[], lostReasons:[], fetchedAt:null,
-  filter:'all', search:'', responsible:'', sort:'urgency',
+  filter:'all', search:'', responsible:'', sortKey:null, sortDir:'asc',
   selectedId:null, detail:null, detailLoading:false, detailError:null,
   draft:'', followDate:'', loseReason:'', loseInfo:'', loseConfirm:false,
   busy:false, msg:null, demoLog:{},
@@ -1115,6 +1118,21 @@ const QUOTE_FILTERS = [
   {key:'stale', label:'Geen feedback > 14d', test:q=>!q.lastFeedback || q.lastFeedback.daysAgo>14},
 ];
 const URGENCY = {late:0, today:1, soon:2, none:3, later:4};
+// Klikbare kolommen: eerste klik = de "logische" richting (firstDir), tweede klik = omgekeerd, derde klik = standaard.
+const QUOTE_COLUMNS = [
+  {key:'customer', label:'Klant / offerte', firstDir:'asc', value:q=>q.customer||null},
+  {key:'days', label:'Dagen open', firstDir:'desc', value:q=>q.daysOpen},
+  {key:'value', label:'Bedrag', firstDir:'desc', value:q=>(q.estimatedValue && q.estimatedValue.amount!=null) ? q.estimatedValue.amount : null},
+  {key:'phase', label:'Fase', firstDir:'asc', value:q=>q.phaseName||null},
+  {key:'resp', label:'Verantw.', firstDir:'asc', value:q=>q.responsible||null},
+  {key:'follow', label:'Volgende opvolging', firstDir:'asc', value:q=>q.estimatedClosingDate||null},
+  {key:'feedback', label:'Laatste feedback', firstDir:'desc', value:q=>q.lastFeedback ? q.lastFeedback.daysAgo : null},
+];
+function quoteHeader(c){
+  const active = quotes.sortKey===c.key;
+  const arrow = active ? (quotes.sortDir==='asc'?' ▲':' ▼') : '';
+  return `<th class="q-sortable ${active?'active':''}" data-qsort="${c.key}" title="Klik om te sorteren">${c.label}${arrow}</th>`;
+}
 
 function filteredQuotes(){
   const f = QUOTE_FILTERS.find(x=>x.key===quotes.filter) || QUOTE_FILTERS[0];
@@ -1124,12 +1142,21 @@ function filteredQuotes(){
     const s = quotes.search.toLowerCase();
     list = list.filter(q=>[q.customer,q.title,q.reference].some(v=>(v||'').toLowerCase().includes(s)));
   }
-  const by = {
-    urgency:(a,b)=>(URGENCY[a.followUp.code]-URGENCY[b.followUp.code]) || String(a.estimatedClosingDate||'').localeCompare(String(b.estimatedClosingDate||'')) || (b.daysOpen-a.daysOpen),
-    oldest:(a,b)=>(b.daysOpen||0)-(a.daysOpen||0),
-    value:(a,b)=>((b.estimatedValue||{}).amount||0)-((a.estimatedValue||{}).amount||0),
-  }[quotes.sort];
-  return list.slice().sort(by);
+  const col = QUOTE_COLUMNS.find(c=>c.key===quotes.sortKey);
+  if(!col){
+    // standaard: dringendste opvolging eerst
+    return list.slice().sort((a,b)=>(URGENCY[a.followUp.code]-URGENCY[b.followUp.code]) || String(a.estimatedClosingDate||'').localeCompare(String(b.estimatedClosingDate||'')) || (b.daysOpen-a.daysOpen));
+  }
+  const dir = quotes.sortDir==='desc' ? -1 : 1;
+  return list.slice().sort((a,b)=>{
+    const va = col.value(a), vb = col.value(b);
+    // lege waarden altijd onderaan, ongeacht de richting
+    if(va==null && vb==null) return 0;
+    if(va==null) return 1;
+    if(vb==null) return -1;
+    const c = (typeof va==='string') ? va.localeCompare(vb,'nl',{sensitivity:'base'}) : va-vb;
+    return c*dir;
+  });
 }
 
 function viewQuotes(){
@@ -1149,11 +1176,7 @@ function viewQuotes(){
     <div class="q-toolbar">
       <input type="text" id="qSearch" placeholder="Zoek klant, titel of referentie…" value="${esc(quotes.search)}" style="flex:1; max-width:280px;">
       <select id="qResp"><option value="">Alle verantwoordelijken</option>${responsibles.map(r=>`<option ${quotes.responsible===r?'selected':''}>${esc(r)}</option>`).join('')}</select>
-      <select id="qSort">
-        <option value="urgency" ${quotes.sort==='urgency'?'selected':''}>Sorteer: dringendst eerst</option>
-        <option value="oldest" ${quotes.sort==='oldest'?'selected':''}>Sorteer: oudste offerte eerst</option>
-        <option value="value" ${quotes.sort==='value'?'selected':''}>Sorteer: hoogste bedrag</option>
-      </select>
+      ${quotes.sortKey?`<button class="q-chip" data-qsortreset>✕ sortering wissen</button>`:''}
       <input type="text" id="qAuthor" placeholder="Jouw naam (bij notities)" value="${esc(quoteAuthor())}" style="width:170px;">
       <button class="q-btn ghost" data-qrefresh ${quotes.loading?'disabled':''}>${quotes.loading?'Bezig…':'↻ Vernieuwen uit Teamleader'}</button>
       <span class="q-meta">${quotes.fetchedAt?'opgehaald '+fmtDateTime(quotes.fetchedAt):''}</span>
@@ -1161,13 +1184,13 @@ function viewQuotes(){
     ${quotes.msg && !quotes.selectedId ? `<div class="q-msg ${quotes.msg.ok?'ok':'err'}" style="margin-bottom:10px;">${esc(quotes.msg.text)}</div>`:''}
     ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
     <table class="ledger">
-      <thead><tr><th>Klant / offerte</th><th>Sinds</th><th>Bedrag</th><th>Fase</th><th>Verantw.</th><th>Volgende opvolging</th><th>Laatste feedback</th></tr></thead>
+      <thead><tr>${QUOTE_COLUMNS.map(quoteHeader).join('')}</tr></thead>
       <tbody>
         ${!quotes.loaded ? `<tr><td colspan="7" style="color:var(--ink-soft); padding:20px;">${quotes.loading?'Open deals worden uit Teamleader opgehaald… (kan even duren bij veel deals)':'—'}</td></tr>`
           : list.map(rowQuote).join('') || `<tr><td colspan="7" style="color:var(--ink-soft); padding:20px;">Geen open offertes in deze selectie.</td></tr>`}
       </tbody>
     </table>
-    ${quotes.loaded?`<div class="sub" style="margin-top:8px;">${list.length} deals · totaal geschat ${money({amount:totalValue,currency:'EUR'})}</div>`:''}
+    ${quotes.loaded?`<div class="sub" style="margin-top:8px;">${list.length} deals · totaal geschat ${money({amount:totalValue,currency:'EUR'})} · ${quotes.sortKey?'gesorteerd op '+QUOTE_COLUMNS.find(c=>c.key===quotes.sortKey).label.toLowerCase():'standaard: dringendste opvolging eerst'} — klik op een kolomtitel om te sorteren</div>`:''}
     ${quotes.selectedId ? quoteDrawer() : ''}
   `;
 }
@@ -1250,7 +1273,15 @@ function bindQuotes(main){
   const on = (sel, ev, fn)=>{ const el=main.querySelector(sel); if(el) el.addEventListener(ev, ()=>fn(el)); };
   on('#qSearch','input', el=>{ quotes.search=el.value; render(); const n=document.getElementById('qSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } });
   on('#qResp','change', el=>{ quotes.responsible=el.value; render(); });
-  on('#qSort','change', el=>{ quotes.sort=el.value; render(); });
+  main.querySelectorAll('[data-qsort]').forEach(th=>th.addEventListener('click',()=>{
+    const col = QUOTE_COLUMNS.find(c=>c.key===th.dataset.qsort);
+    const rev = col.firstDir==='asc'?'desc':'asc';
+    if(quotes.sortKey!==col.key){ quotes.sortKey=col.key; quotes.sortDir=col.firstDir; }
+    else if(quotes.sortDir===col.firstDir){ quotes.sortDir=rev; }
+    else { quotes.sortKey=null; }
+    render();
+  }));
+  on('[data-qsortreset]','click', ()=>{ quotes.sortKey=null; render(); });
   on('#qAuthor','change', el=>{ try{ localStorage.setItem(QUOTE_AUTHOR_KEY, el.value.trim()); }catch(e){} });
   on('[data-qrefresh]','click', ()=>loadQuotes(true));
   on('[data-qclose]','click', ()=>{ quotes.selectedId=null; quotes.msg=null; render(); });
