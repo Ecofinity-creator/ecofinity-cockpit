@@ -22,6 +22,10 @@ const config = {
   webhookSecretPath: process.env.WEBHOOK_SECRET_PATH || 'CHANGE_ME_TO_A_RANDOM_STRING',
   publicBaseUrl: process.env.PUBLIC_BASE_URL || 'http://localhost:4000',
 
+  // Origins die via de cockpit naar Teamleader mogen SCHRIJVEN (offerte-feedback, verloren zetten).
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || 'https://ecofinity-creator.github.io,http://localhost:4000,http://localhost:5500')
+    .split(',').map((s) => s.trim()).filter(Boolean),
+
   db: {
     connectionString: process.env.DATABASE_URL || 'postgres://localhost:5432/ecofinity_cockpit',
   },

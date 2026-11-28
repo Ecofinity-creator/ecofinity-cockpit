@@ -71,3 +71,17 @@ CREATE TABLE IF NOT EXISTS sync_issues (
   message    TEXT NOT NULL,
   occurred_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Offerte-opvolging: log van acties die via de cockpit naar Teamleader geschreven werden.
+-- Teamleader blijft de bron (notitie op de deal / deals.lose / deals.update); dit is enkel
+-- een spoor van wie wat wanneer deed, en voedt de kolom "laatste feedback" in de lijst.
+CREATE TABLE IF NOT EXISTS quote_followup_log (
+  id         SERIAL PRIMARY KEY,
+  deal_id    TEXT NOT NULL,
+  action     TEXT NOT NULL CHECK (action IN ('note','follow_up','lost')),
+  content    TEXT,
+  author     TEXT,
+  extra      JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_quote_log_deal ON quote_followup_log(deal_id, created_at DESC);

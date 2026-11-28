@@ -114,3 +114,30 @@ preview-sandbox), niet op hetzelfde toestel als deze backend. Zorg dat de backen
 publiek/binnen het netwerk bereikbaar is vanaf waar de cockpit geopend wordt (lokaal:
 `localhost` werkt enkel als beide op dezelfde machine draaien; anders een gedeeld
 netwerkadres, een tunnel zoals ngrok voor test, of een echte hosting-omgeving).
+
+## Offerte-opvolging (pagina "Offerte-opvolging")
+
+Lijst van alle **open deals** uit Teamleader, met feedback en afsluiten vanuit de cockpit.
+Alles wordt rechtstreeks naar Teamleader geschreven — Teamleader blijft de source of truth.
+
+| Actie in de cockpit | Teamleader-call | Resultaat in Teamleader |
+|---|---|---|
+| Lijst laden | `deals.list` (`status: ['open']`, gecachet 5 min, knop "Vernieuwen") | — |
+| Detail | `deals.info` → `quotations.info`, `notes.list` | — |
+| Feedback opslaan | `notes.create` (subject = deal) | Notitie op de deal |
+| Volgende opvolging | `deals.update` `estimated_closing_date` | Verwachte afsluitdatum |
+| Verloren / elders besteld | `deals.lose` (`reason_id`, `extra_info`) | Deal verloren met reden |
+
+REST-endpoints: `GET /api/quotes`, `GET /api/quotes/:dealId`, `POST /api/quotes/:dealId/notes`,
+`PUT /api/quotes/:dealId/follow-up`, `POST /api/quotes/:dealId/lose` (vereist `"confirm": true`).
+
+**Veiligheid:** schrijven kan enkel vanaf de origins in `ALLOWED_ORIGINS`
+(standaard `https://ecofinity-creator.github.io`). Elke actie wordt gelogd in de tabel
+`quote_followup_log` (wie/wat/wanneer); die tabel wordt automatisch aangemaakt bij opstart.
+
+**Teamleader-rechten:** de integratie heeft naast `deals` ook leesrechten nodig op offertes,
+notities, gebruikers en verliesredenen. Vink die scopes aan in de Teamleader Marketplace-app en
+koppel daarna opnieuw via `/oauth/authorize`. Ontbreekt een scope, dan toont de pagina een
+duidelijke foutmelding i.p.v. te crashen (namen van verantwoordelijken vallen dan terug op "—").
+
+Test: `npm test` (businesslogica met een gesimuleerde Teamleader-API).

@@ -11,15 +11,21 @@ async function main() {
   // enkel leesoperaties + de settings-endpoints blootstelt (geen gevoelige klant-/betaaldata
   // buiten wat toch al in de cockpit te zien is), laten we alle origins toe. Vervang dit door
   // een whitelist van jullie eigen domein zodra de cockpit een vaste hosting-locatie heeft.
-  app.use('/api', cors());
+  const corsAll = cors();
+  // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
+  // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
+  let quoteService;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
     const MockDataProvider = require('./data/mockDataProvider');
     dataProvider = new MockDataProvider();
+    const MockQuoteFollowupService = require('./quotes/mockQuoteFollowupService');
+    quoteService = new MockQuoteFollowupService();
   } else {
     console.log('▶ LIVE-modus — koppelt met Postgres + Teamleader.');
     const fs = require('fs');
@@ -91,6 +97,10 @@ async function main() {
     const dealsApi = new DealsApi(client);
     const projectsApi = new ProjectsApi(client);
     syncEngine = new SyncEngine({ dealsApi, projectsApi, dealsRepo, projectsRepo, settingsRepo });
+
+    const QuotesApi = require('./teamleader/quotesApi');
+    const QuoteFollowupService = require('./quotes/quoteFollowupService');
+    quoteService = new QuoteFollowupService({ quotesApi: new QuotesApi(client), pool });
 
     app.use('/oauth', buildOAuthRouter(tokenStore));
     app.use('/webhooks', buildWebhookRouter(syncEngine));
@@ -178,6 +188,8 @@ async function main() {
     startPollJob(syncEngine);
   }
 
+  const buildQuoteRouter = require('./api/quoteRoutes');
+  app.use('/api/quotes', buildQuoteRouter(quoteService, { allowedOrigins: config.allowedOrigins }));
   app.use('/api', buildCockpitRouter(dataProvider));
 
   app.get('/health', (req, res) => res.json({ ok: true, mockMode: config.mockMode }));
