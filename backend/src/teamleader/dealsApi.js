@@ -53,6 +53,15 @@ class DealsApi {
     });
   }
 
+  /** Alle gewonnen deal-ID's, nieuwste besteldatum (closed_at) eerst. */
+  async listWonDealIdsNewestFirst() {
+    const deals = await this.listWonDeals();
+    return deals
+      .slice()
+      .sort((a, b) => String(b.closed_at || '').localeCompare(String(a.closed_at || '')))
+      .map((d) => d.id);
+  }
+
   async getDeal(id) {
     const res = await this.client.call('deals.info', { id, include: 'lead.customer' });
     const deal = res.data;

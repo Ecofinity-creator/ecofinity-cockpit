@@ -15,16 +15,36 @@ class ProjectsApi {
     this._moduleVersion = null; // 'legacy' | 'v2', gecached na eerste check
   }
 
+  /**
+   * Bepaalt of het account de nieuwe (v2) of de legacy projectmodule gebruikt.
+   *
+   * BELANGRIJK (incident 28/11/2026): vroeger viel een MISLUKTE controle (tijdelijke fout, rate
+   * limit, ontbrekend recht na opnieuw koppelen, ...) stilzwijgend terug op 'legacy' — en die
+   * keuze bleef in het geheugen tot de volgende herstart. In legacy-modus vindt de sync nooit een
+   * project, waardoor bij elke gesyncte deal de projectkoppeling GEWIST werd. Daarom nu:
+   *  - 'legacy' enkel als Teamleader dat expliciet zegt (enabled === false);
+   *  - lukt de statuscontrole niet, dan proberen we projects-v2 rechtstreeks;
+   *  - lukt ook dat niet, dan GOOIEN we een fout (en cachen niets) — de deal-sync faalt dan en
+   *    wordt gelogd, maar er wordt niets gewist.
+   */
   async detectModuleVersion() {
     if (this._moduleVersion) return this._moduleVersion;
     try {
       const res = await this.client.call('accounts.projects-v2-status', {});
-      this._moduleVersion = res.data && res.data.enabled ? 'v2' : 'legacy';
+      if (res.data && typeof res.data.enabled === 'boolean') {
+        this._moduleVersion = res.data.enabled ? 'v2' : 'legacy';
+        return this._moduleVersion;
+      }
     } catch (err) {
-      // Als het endpoint (nog) niet beschikbaar is voor dit account, val terug op legacy.
-      this._moduleVersion = 'legacy';
+      console.warn('[projects] accounts.projects-v2-status mislukt, probeer projects-v2 rechtstreeks:', err.message);
     }
-    return this._moduleVersion;
+    try {
+      await this.client.call('projects-v2/projects.list', { page: { size: 1, number: 1 } });
+      this._moduleVersion = 'v2';
+      return this._moduleVersion;
+    } catch (err) {
+      throw new Error(`Kon de Teamleader-projectmodule niet bepalen (${err.message}) — sync overgeslagen, niets gewist.`);
+    }
   }
 
   /**

@@ -141,3 +141,16 @@ koppel daarna opnieuw via `/oauth/authorize`. Ontbreekt een scope, dan toont de 
 duidelijke foutmelding i.p.v. te crashen (namen van verantwoordelijken vallen dan terug op "—").
 
 Test: `npm test` (businesslogica met een gesimuleerde Teamleader-API).
+
+## Incident 28/11/2026 — alle projectkoppelingen weg
+
+Een mislukte controle van de projectmodule (`accounts.projects-v2-status`) viel vroeger stilzwijgend
+terug op "legacy", waardoor de sync geen projecten meer vond en bij elke deal de koppeling wiste.
+Sindsdien gooit de detectie een fout i.p.v. te gokken (er wordt dan niets gewist).
+
+Koppelingen opnieuw opbouwen (nieuwste bestellingen eerst):
+
+```powershell
+Invoke-RestMethod -Method Post https://ecofinity-cockpit-backend.onrender.com/admin/resync-all
+Invoke-RestMethod https://ecofinity-cockpit-backend.onrender.com/admin/sync-status
+```

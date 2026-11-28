@@ -165,6 +165,17 @@ async function main() {
         .catch((err) => console.error('[admin] portie mislukt:', err.message));
     });
 
+    // Bouwt alle projectkoppelingen opnieuw op (nieuwste bestellingen eerst). Bedoeld na een
+    // incident of een gewijzigde koppeling; zie backend/README.md.
+    app.post('/admin/resync-all', async (req, res) => {
+      try {
+        const total = await syncEngine.resyncAllNewestFirst();
+        res.status(202).json({ started: true, total, message: 'Volledige hersync gestart (nieuwste eerst). Volg via /admin/sync-status.' });
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
     app.get('/admin/sync-status', async (req, res) => {
       try {
         const lastSyncAt = await settingsRepo.getLastSyncTimestamp();
