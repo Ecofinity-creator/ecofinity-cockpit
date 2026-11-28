@@ -1330,7 +1330,7 @@ function rowQuote(q){
       ${quotes.filter==='close'?`<td data-qpickcell><input type="checkbox" data-qpick="${esc(q.dealId)}" ${quotes.picked.has(q.dealId)?'checked':''}></td>`:''}
       <td><div style="display:flex; gap:8px; align-items:flex-start;">
         <div style="flex:1;"><div class="cust">${esc(q.customer)}</div><div class="sub">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div></div>
-        ${q.webUrl?`<a href="${esc(q.webUrl)}" target="_blank" rel="noopener" class="q-tl" data-qtl title="Open deal in Teamleader">↗ TL</a>`:''}
+        ${q.webUrl?`<a href="${esc(q.webUrl)}" target="teamleader" class="q-tl" data-qtl title="Open deal in Teamleader">↗ TL</a>`:''}
       </div></td>
       <td>${q.createdAt?fmt(q.createdAt.slice(0,10)):'—'}<div class="sub">${q.daysOpen!=null?q.daysOpen+' dagen':''}</div></td>
       <td class="mono">${money(q.estimatedValue)}</td>
@@ -1383,7 +1383,7 @@ function quoteDrawer(){
     <h2>${esc(q.customer)}</h2>
     <div class="sub" style="font-size:13px;">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div>
     <div class="sub" style="margin-top:6px;">${money(q.estimatedValue)} · ${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}</div>
-    ${q.webUrl?`<div style="margin-top:8px;"><a href="${esc(q.webUrl)}" target="_blank" rel="noopener" class="backlink">↗ Open deal in Teamleader</a></div>`:''}
+    ${q.webUrl?`<div style="margin-top:8px;"><a href="${esc(q.webUrl)}" target="teamleader" class="backlink">↗ Open deal in Teamleader</a></div>`:''}
     ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
 
     <div class="q-sec">
