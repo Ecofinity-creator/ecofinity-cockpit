@@ -169,8 +169,8 @@ async function main() {
     // incident of een gewijzigde koppeling; zie backend/README.md.
     app.post('/admin/resync-all', async (req, res) => {
       try {
-        const total = await syncEngine.resyncAllNewestFirst();
-        res.status(202).json({ started: true, total, message: 'Volledige hersync gestart (nieuwste eerst). Volg via /admin/sync-status.' });
+        const r = await syncEngine.resyncAllNewestFirst();
+        res.status(202).json({ started: true, ...r, message: `${r.toSync} lopende projecten worden gesynchroniseerd (nieuwste eerst); ${r.closed} afgesloten projecten meteen als afgewerkt gezet. Volg via /admin/sync-status.` });
       } catch (err) {
         res.status(500).json({ error: err.message });
       }

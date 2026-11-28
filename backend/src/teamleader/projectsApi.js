@@ -122,6 +122,23 @@ class ProjectsApi {
    * op customer/status/...); tot een betrouwbare koppeling voor die accounts gevonden is, geven
    * we daar bewust null terug in plaats van een gok te wagen die tot verkeerde koppelingen leidt.
    */
+  /**
+   * Alle projects-v2-projecten in een paar gepagineerde calls (100 per pagina), met per project
+   * zijn status ('open' | 'closed') en de gekoppelde deals (`deals: [{type:'deal', id}]`).
+   * Enkel voor v2-accounts; voor legacy geven we null terug (daar bestaat geen deal-koppeling).
+   */
+  async listAllProjectsWithDeals() {
+    const version = await this.detectModuleVersion();
+    if (version !== 'v2') return null;
+    const projects = await this.client.listAll('projects-v2/projects');
+    return projects.map((p) => ({
+      id: p.id,
+      title: p.title,
+      status: p.status,
+      dealIds: (p.deals || []).map((d) => d.id).filter(Boolean),
+    }));
+  }
+
   async findProjectIdByDealId(dealId) {
     const version = await this.detectModuleVersion();
     if (version !== 'v2') {
