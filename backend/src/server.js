@@ -221,6 +221,20 @@ async function main() {
       }
     });
 
+    app.get('/admin/quote-log-summary', async (req, res) => {
+      // Diagnose scorebord: welke acties staan in het opvolglogboek (gegroepeerd, zonder klantgegevens).
+      try {
+        const r = await pool.query(`
+          SELECT action, LEFT(COALESCE(content,''), 120) AS content, extra->>'bulk' AS bulk,
+                 COALESCE(author,'') AS author, date_trunc('hour', created_at) AS uur, COUNT(*)::int AS n
+            FROM quote_followup_log
+           GROUP BY 1,2,3,4,5 ORDER BY uur, n DESC`);
+        res.json(r.rows);
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
     app.post('/admin/register-webhooks', async (req, res) => {
       try {
         const results = await registerWebhooks(client);
