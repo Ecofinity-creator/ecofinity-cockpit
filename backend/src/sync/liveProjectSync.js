@@ -31,6 +31,20 @@ class LiveProjectSync {
       stats.openProjects = open.length;
       const aliases = await this.settingsRepo.getPhaseAliases();
       const known = new Set((await this.pool.query('SELECT deal_id FROM deals')).rows.map((r) => r.deal_id));
+
+      // Fasestatus komt uit de OUDE projectmodule: daar zet Ecofinity fasen op "klaar". De nieuwe
+      // module heeft geen status per fase (enkel sjabloondatums). Lukt het ophalen niet, dan
+      // vallen we terug op de datumregel en melden dat per project.
+      let legacyByDeal = null;
+      try {
+        legacyByDeal = await this.projectsApi.listLegacyProjectsByDeal();
+        stats.legacyProjects = [...legacyByDeal.values()].reduce((n, a) => n + a.length, 0);
+      } catch (err) {
+        stats.errors.push(`oude projectmodule: ${err.message}`);
+      }
+      stats.phaseFromLegacy = 0;
+      stats.phaseFromDates = 0;
+      const { pickLegacyProject, mapV2Groups } = require('../teamleader/projectsApi');
       const seenProjectIds = [];
 
       for (const p of open) {
@@ -45,11 +59,22 @@ class LiveProjectSync {
             known.add(dealId);
             stats.newDeals += 1;
           }
+          const legacy = legacyByDeal ? pickLegacyProject(legacyByDeal.get(dealId), p.title) : null;
+          let phases;
+          let statusSource;
+          if (legacy) {
+            // eslint-disable-next-line no-await-in-loop
+            phases = await this.projectsApi.listLegacyPhases(legacy.id);
+            statusSource = 'legacy';
+            stats.phaseFromLegacy += 1;
+          } else {
+            // eslint-disable-next-line no-await-in-loop
+            phases = mapV2Groups(await this.projectsApi.listGroupsV2(p.id));
+            statusSource = 'dates';
+            stats.phaseFromDates += 1;
+          }
           // eslint-disable-next-line no-await-in-loop
-          const groups = await this.projectsApi.listGroupsV2(p.id);
-          const { mapV2Groups } = require('../teamleader/projectsApi');
-          // eslint-disable-next-line no-await-in-loop
-          await this.syncEngine.saveProjectSnapshot(dealId, { id: p.id, title: p.title, phases: mapV2Groups(groups) }, aliases, { projectOpen: true });
+          await this.syncEngine.saveProjectSnapshot(dealId, { id: p.id, title: p.title, phases }, aliases, { projectOpen: true, statusSource });
           seenProjectIds.push(p.id);
           stats.synced += 1;
         } catch (err) {
