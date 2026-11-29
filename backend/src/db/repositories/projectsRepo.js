@@ -19,6 +19,7 @@ class ProjectsRepo {
     currentPhaseCode,
     closed,
     dataIssue,
+    legacyProjectId = null,
   }) {
     const client = await this.pool.connect();
     try {
@@ -27,8 +28,8 @@ class ProjectsRepo {
       await client.query(`UPDATE deals SET has_linked_project = TRUE WHERE deal_id = $1`, [dealId]);
 
       await client.query(
-        `INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, data_issue, unknown_phase_label, synced_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+        `INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, data_issue, unknown_phase_label, legacy_project_id, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())
          ON CONFLICT (project_id) DO UPDATE SET
            deal_id = EXCLUDED.deal_id,
            project_title = EXCLUDED.project_title,
@@ -36,8 +37,9 @@ class ProjectsRepo {
            closed = EXCLUDED.closed,
            data_issue = EXCLUDED.data_issue,
            unknown_phase_label = EXCLUDED.unknown_phase_label,
+           legacy_project_id = COALESCE(EXCLUDED.legacy_project_id, projects.legacy_project_id),
            synced_at = now()`,
-        [projectId, dealId, projectTitle, currentPhaseCode, closed, dataIssue, unknownPhaseLabel]
+        [projectId, dealId, projectTitle, currentPhaseCode, closed, dataIssue, unknownPhaseLabel, legacyProjectId]
       );
 
       for (const phase of PHASES) {

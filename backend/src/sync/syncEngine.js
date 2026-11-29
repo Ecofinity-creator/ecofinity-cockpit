@@ -231,7 +231,7 @@ class SyncEngine {
    * Leidt de huidige Ecofinity-fase af uit een genormaliseerd project ({id,title,phases}) en
    * slaat het op. Gedeeld door de per-deal-sync (webhooks) en de live projectsync.
    */
-  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false, statusSource = null } = {}) {
+  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false, statusSource = null, legacyProjectId = null } = {}) {
     if (!aliases) aliases = await this.settingsRepo.getPhaseAliases();
 
     const phaseHistory = {};
@@ -296,6 +296,7 @@ class SyncEngine {
       currentPhaseCode: derived.currentPhaseCode,
       closed: derived.closed,
       dataIssue: derived.dataIssue,
+      legacyProjectId,
       syncedAt: new Date().toISOString(),
     });
     return derived;

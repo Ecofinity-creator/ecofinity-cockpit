@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_deal ON projects(deal_id);
+-- ID van hetzelfde project in de oude projectmodule (daar werkt Ecofinity; nodig voor de link
+-- https://focus.teamleader.eu/web/projects/<id>/work-breakdown).
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS legacy_project_id TEXT;
 
 -- Eén rij per fase per project: historiek + opleverdata + geregistreerde/geschatte tijd
 -- (dit voedt zowel de "Werkoverzicht"-tabel als de doorlooptijd-KPI's in sectie 14).

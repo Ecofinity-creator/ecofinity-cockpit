@@ -74,7 +74,7 @@ class LiveProjectSync {
             stats.phaseFromDates += 1;
           }
           // eslint-disable-next-line no-await-in-loop
-          await this.syncEngine.saveProjectSnapshot(dealId, { id: p.id, title: p.title, phases }, aliases, { projectOpen: true, statusSource });
+          await this.syncEngine.saveProjectSnapshot(dealId, { id: p.id, title: p.title, phases }, aliases, { projectOpen: true, statusSource, legacyProjectId: legacy ? legacy.id : null });
           seenProjectIds.push(p.id);
           stats.synced += 1;
         } catch (err) {

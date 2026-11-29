@@ -157,6 +157,9 @@ class LiveDataProvider {
       projectId: project.project_id,
       dealTitle: deal.title || null,
       projectTitle: project.project_title || null,
+      projectWebUrl: project.legacy_project_id
+        ? `https://focus.teamleader.eu/web/projects/${encodeURIComponent(project.legacy_project_id)}/work-breakdown`
+        : null,
       priority: deal.priority_rank,
       customer: deal.customer,
       type: project.project_title || deal.title,
