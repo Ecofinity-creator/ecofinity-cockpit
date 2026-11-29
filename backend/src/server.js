@@ -194,6 +194,33 @@ async function main() {
       }
     });
 
+    app.get('/admin/debug-legacy-projects', async (req, res) => {
+      // Diagnose oude projectmodule: in de Teamleader-UI werkt Ecofinity nog in de oude module,
+      // waar elke fase (milestone) een status open/klaar heeft. Hier kijken we of die data via
+      // de API bereikbaar is en hoe we een oud project aan zijn deal kunnen koppelen.
+      // Optioneel ?term=<klantnaam of titel> om gericht te zoeken.
+      const tryCall = async (endpoint, body) => {
+        try { return (await client.call(endpoint, body)).data; } catch (e) { return { error: e.message }; }
+      };
+      try {
+        const filter = req.query.term ? { term: String(req.query.term).slice(0, 100) } : {};
+        const projects = await tryCall('projects.list', { filter, page: { size: 3, number: 1 } });
+        const out = [];
+        if (Array.isArray(projects)) {
+          for (const p of projects) {
+            // eslint-disable-next-line no-await-in-loop
+            const info = await tryCall('projects.info', { id: p.id });
+            // eslint-disable-next-line no-await-in-loop
+            const milestones = await tryCall('milestones.list', { filter: { project_id: p.id }, page: { size: 20, number: 1 } });
+            out.push({ listItem: p, info, milestones });
+          }
+        }
+        res.json({ projects: Array.isArray(projects) ? out : projects });
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
     app.post('/admin/register-webhooks', async (req, res) => {
       try {
         const results = await registerWebhooks(client);
