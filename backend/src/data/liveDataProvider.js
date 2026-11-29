@@ -152,6 +152,13 @@ class LiveDataProvider {
 
     const install = installByProject.get(project.project_id);
 
+    // Cockpit-fase (enkel in de cockpit, Teamleader blijft op 04): toon "Geleverd, wachten op OK".
+    const cockpitOnly = project.cockpit_phase_code === '03b' && project.current_phase_code === '04' && !project.closed;
+    if (cockpitOnly) {
+      history['03b'] = { done: false, date: null, cockpitOnly: true };
+      phaseEnteredDate = toDateStr(project.cockpit_phase_since) || phaseEnteredDate;
+    }
+
     return {
       dealId: deal.deal_id,
       projectId: project.project_id,
@@ -174,7 +181,8 @@ class LiveDataProvider {
         : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,
-      currentPhaseCode: project.current_phase_code,
+      currentPhaseCode: cockpitOnly ? '03b' : project.current_phase_code,
+      cockpitPhase: cockpitOnly ? { code: '03b', since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null } : null,
       closed: project.closed,
       dataIssue: project.data_issue,
       unknownPhaseLabel: project.unknown_phase_label,

@@ -51,6 +51,40 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
   const fail = (status, message) => Object.assign(new Error(message), { status });
 
+  /**
+   * Cockpit-fase "Geleverd, wachten op OK" voor lopende projecten zonder die fase in Teamleader.
+   * Schrijft NIETS naar Teamleader: het project blijft daar op "Uitvoering in te plannen".
+   * body: { action: 'set' | 'clear', confirm: true, author }
+   */
+  router.options('/:projectId/cockpit-phase', writeCors);
+  router.post('/:projectId/cockpit-phase', writeCors, express.json(), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Fasen wijzigen is enkel toegelaten vanuit de cockpit zelf.');
+      const { projectId } = req.params;
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const body = req.body || {};
+      if (body.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+      if (!['set', 'clear'].includes(body.action)) throw fail(400, 'Ongeldige actie.');
+      const author = typeof body.author === 'string' ? body.author.trim().slice(0, 80) || null : null;
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row) throw fail(404, 'Project niet gevonden.');
+      if (body.action === 'set' && (row.current_phase_code !== '04' || row.closed)) {
+        throw fail(409, 'Dit kan enkel voor projecten die in Teamleader op "Uitvoering in te plannen" staan.');
+      }
+      await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? '03b' : null, author);
+      await pool.query(
+        `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
+        [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', '03b', author]);
+      console.log(`[fase] ${projectId}: cockpit-fase 03b ${body.action === 'set' ? 'gezet' : 'gewist'} (${author || 'onbekend'})`);
+      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? '03b' : row.current_phase_code });
+    } catch (err) {
+      const status = err.status && err.status < 500 ? err.status : 502;
+      console.error('[fase]', err.message);
+      res.status(status).json({ error: err.message });
+    }
+  });
+
   router.options('/:projectId', writeCors);
   router.post('/:projectId', writeCors, express.json(), async (req, res) => {
     res.set('Cache-Control', 'no-store');

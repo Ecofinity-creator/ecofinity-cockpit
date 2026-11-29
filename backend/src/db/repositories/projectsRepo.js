@@ -34,6 +34,9 @@ class ProjectsRepo {
            deal_id = EXCLUDED.deal_id,
            project_title = EXCLUDED.project_title,
            current_phase_code = EXCLUDED.current_phase_code,
+           cockpit_phase_code = CASE WHEN EXCLUDED.current_phase_code = '04' AND NOT EXCLUDED.closed THEN projects.cockpit_phase_code END,
+           cockpit_phase_since = CASE WHEN EXCLUDED.current_phase_code = '04' AND NOT EXCLUDED.closed THEN projects.cockpit_phase_since END,
+           cockpit_phase_by = CASE WHEN EXCLUDED.current_phase_code = '04' AND NOT EXCLUDED.closed THEN projects.cockpit_phase_by END,
            closed = EXCLUDED.closed,
            data_issue = EXCLUDED.data_issue,
            unknown_phase_label = EXCLUDED.unknown_phase_label,
@@ -118,6 +121,17 @@ class ProjectsRepo {
       reason,
       note,
     ]);
+  }
+
+  async getProjectRow(projectId) {
+    const res = await this.pool.query(`SELECT * FROM projects WHERE project_id = $1`, [projectId]);
+    return res.rows[0] || null;
+  }
+
+  async setCockpitPhase(projectId, code, author) {
+    await this.pool.query(
+      `UPDATE projects SET cockpit_phase_code = $2, cockpit_phase_since = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
+         cockpit_phase_by = $3 WHERE project_id = $1`, [projectId, code, code ? author : null]);
   }
 
   async clearHold(projectId) {
