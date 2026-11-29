@@ -2,7 +2,8 @@
  * Teamleader-endpoints voor de offerte-opvolging (open deals + offertes + notities).
  * Alleen endpoints/velden die in de officiële API-referentie (apiary.apib) staan:
  *  - deals.list     filter.status ['open'], include 'lead.customer'
- *  - deals.info     bevat `quotations: [{type,id}]`
+ *  - deals.info     bevat `quotations: [{type,id}]`, include 'lead.customer'
+ *  - contacts.info / companies.info  telephones, emails, addresses (fallback)
  *  - quotations.info status: open | accepted | expired | rejected | closed
  *  - dealPhases.list id + name
  *  - lostReasons.list id + name
@@ -38,8 +39,15 @@ class QuotesApi {
     return { deals, included };
   }
 
-  async getDeal(id) {
-    const res = await this.client.call('deals.info', { id });
+  /** deals.info met sideloaded klant. Geeft { deal, included } terug. */
+  async getDealWithCustomer(id) {
+    const res = await this.client.call('deals.info', { id, include: 'lead.customer' });
+    return { deal: res.data, included: res.included || null };
+  }
+
+  /** contacts.info of companies.info — voor telefoon/e-mail/adres als de sideload die niet bevat. */
+  async getCustomer(type, id) {
+    const res = await this.client.call(type === 'company' ? 'companies.info' : 'contacts.info', { id });
     return res.data;
   }
 

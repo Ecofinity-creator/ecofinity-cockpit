@@ -67,4 +67,47 @@ function buildListItem(deal, { included, lookups, feedback, now }) {
   };
 }
 
-module.exports = { buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };
+/** Zoekt het sideloaded klantobject (contact of company) van een deal op in `included`. */
+function findIncludedCustomer(deal, included) {
+  const ref = deal && deal.lead && deal.lead.customer;
+  if (!ref || !included) return null;
+  const list = Array.isArray(included)
+    ? included
+    : Object.entries(included).flatMap(([type, arr]) => (arr || []).map((i) => ({ ...i, type: i.type || type })));
+  return list.find((i) => i.id === ref.id) || null;
+}
+
+const ADDRESS_ORDER = ['primary', 'visiting', 'delivery', 'invoicing'];
+const addressRank = (t) => { const i = ADDRESS_ORDER.indexOf(t); return i < 0 ? 99 : i; };
+const PHONE_LABEL = { phone: 'Tel', mobile: 'GSM', fax: 'Fax' };
+
+/**
+ * Contactgegevens uit een Teamleader contact/company (vorm van contacts.info / companies.info):
+ *   telephones: [{ type, number }], emails: [{ type, email }],
+ *   addresses:  [{ type, address: { line_1, postal_code, city, country } }]
+ * Geeft null terug als het object geen van die velden bevat (dan moet het opgehaald worden).
+ */
+function extractContactInfo(customer) {
+  if (!customer) return null;
+  const has = ['telephones', 'emails', 'addresses'].some((k) => Array.isArray(customer[k]));
+  if (!has) return null;
+  const phones = (customer.telephones || [])
+    .filter((t) => t && t.number && t.type !== 'fax')
+    .map((t) => ({ label: PHONE_LABEL[t.type] || 'Tel', number: String(t.number) }));
+  const emails = (customer.emails || []).filter((e) => e && e.email).map((e) => String(e.email));
+  const addrs = (customer.addresses || [])
+    .filter((a) => a && a.address)
+    .sort((a, b) => addressRank(a.type) - addressRank(b.type));
+  const seen = new Set();
+  const addresses = [];
+  for (const a of addrs) {
+    const x = a.address;
+    const line = [x.line_1, [x.postal_code, x.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    if (!line || seen.has(line)) continue;
+    seen.add(line);
+    addresses.push({ type: a.type || null, text: line });
+  }
+  return { phones, emails, addresses };
+}
+
+module.exports = { findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };

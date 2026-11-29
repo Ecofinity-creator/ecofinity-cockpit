@@ -9,7 +9,9 @@ const api = {
   listDealPhases: async () => [{ id: 'p1', name: 'Offerte verstuurd' }],
   listUsers: async () => { throw new Error('scope ontbreekt'); },
   listLostReasons: async () => [{ id: 'r1', name: 'Elders besteld' }],
-  getDeal: async () => ({ status: 'open', quotations: [{ type: 'quotation', id: 'q1' }] }),
+  getDealWithCustomer: async () => ({ deal: { status: 'open', quotations: [{ type: 'quotation', id: 'q1' }], lead: { customer: { type: 'contact', id: 'c1' } } },
+    included: { contact: [{ id: 'c1', first_name: 'Jan', telephones: [{ type: 'fax', number: '09 1' }, { type: 'mobile', number: '0470 11 22 33' }], emails: [{ type: 'primary', email: 'jan@x.be' }],
+      addresses: [{ type: 'invoicing', address: { line_1: 'Kerkstraat 1', postal_code: '9660', city: 'Brakel' } }, { type: 'primary', address: { line_1: 'Markt 5', postal_code: '9600', city: 'Ronse' } }] }] } }),
   getQuotation: async () => ({ id: 'q1', name: 'Offerte 1', status: 'expired', created_at: '2026-11-01' }),
   listDealNotes: async () => [{ id: 'n1', content: 'oud', added_at: '2026-11-02T09:00:00+00:00', author: { id: 'u1' } }],
   addDealNote: async (id, c) => calls.push(['note', id, c]),
@@ -39,6 +41,9 @@ const pool = { query: async (sql, p) => { if (/INSERT/.test(sql)) rows.push(p); 
   r = await s.listOpenQuotes({ now }); assert.equal(r.items[0].followUp.code, 'soon');
   assert.equal(r.items[0].lastFeedback.content, 'Volgende opvolging: 2026-12-01');
   const det = await s.getQuoteDetail('d1');
+  assert.deepEqual(det.contact.phones, [{ label: 'GSM', number: '0470 11 22 33' }]);
+  assert.deepEqual(det.contact.emails, ['jan@x.be']);
+  assert.deepEqual(det.contact.addresses.map((a) => a.text), ['Markt 5, 9600 Ronse', 'Kerkstraat 1, 9660 Brakel']);
   assert.equal(det.quotations[0].status, 'expired'); assert.equal(det.notes[0].content, 'oud');
   await s.listOpenQuotes({ now, refresh: true }); assert.equal(calls.filter(c=>c==='list').length, 2, 'refresh');
   console.log('ALLE TESTS OK');
@@ -50,13 +55,15 @@ const pool = { query: async (sql, p) => { if (/INSERT/.test(sql)) rows.push(p); 
   const api2 = {
     listOpenDeals: async () => { n++; if (slow) await new Promise((r) => setTimeout(r, 200)); return { deals: [{ id: 'a', created_at: '2026-11-01' }, { id: 'b', created_at: '2026-11-01' }], included: [] }; },
     listDealPhases: async () => [], listUsers: async () => [], listLostReasons: async () => [],
-    getDeal: async (id) => ({ status: id === 'a' ? 'won' : 'open', quotations: [] }),
+    getDealWithCustomer: async (id) => ({ deal: { status: id === 'a' ? 'won' : 'open', quotations: [], lead: { customer: { type: 'company', id: 'x' } } }, included: [{ id: 'x', name: 'X' }] }),
+    getCustomer: async () => { throw new Error('scope ontbreekt'); },
     listDealNotes: async () => [],
   };
   const pool2 = { query: async () => ({ rows: [] }) };
   const s2 = new Svc({ quotesApi: api2, pool: pool2 });
   let r = await s2.listOpenQuotes({}); assert.equal(r.items.length, 2); assert.equal(r.refreshing, false);
-  await s2.getQuoteDetail('a');
+  const da = await s2.getQuoteDetail('a');
+  assert.equal(da.contact, null); assert.match(da.contactError, /scope ontbreekt/, 'fallback-fout netjes gemeld');
   r = await s2.listOpenQuotes({}); assert.equal(r.items.length, 1, 'gewonnen deal verdwijnt na detail-check');
   r = await s2.listOpenQuotes({ refresh: true }); assert.equal(r.items.length, 2); assert.equal(n, 2, 'refresh haalt opnieuw op');
   console.log('STALE/WON TESTS OK');

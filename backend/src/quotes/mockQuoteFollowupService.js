@@ -63,6 +63,12 @@ class MockQuoteFollowupService {
     return {
       dealId,
       status: 'open',
+      contact: {
+        phones: [{ label: 'GSM', number: `+32 47${dealId.slice(-1)} 12 34 5${dealId.slice(-1)}` }],
+        emails: [`${d._customer.split(' ').pop().toLowerCase()}@voorbeeld.be`],
+        addresses: [{ type: 'primary', text: `Stationsstraat ${dealId.slice(-1)}, 9660 Brakel` }],
+      },
+      contactError: null,
       quotations: [{ id: `${dealId}-OFF`, name: d.title, status: 'open', createdAt: d.created_at, total: { tax_exclusive: d.estimated_value } }],
       notes,
       notesError: null,
