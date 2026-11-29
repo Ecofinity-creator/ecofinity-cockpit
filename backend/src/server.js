@@ -245,6 +245,30 @@ async function main() {
       }
     });
 
+    app.get('/admin/debug-billing', async (req, res) => {
+      // Diagnose facturatie (alleen lezen): werken de scopes invoices/products, en wat hebben we
+      // nodig om een conceptfactuur te maken (afdeling, btw-tarieven, artikels).
+      const tryCall = async (endpoint, body) => {
+        try { return (await client.call(endpoint, body)).data; } catch (e) { return { error: e.message }; }
+      };
+      const products = {};
+      for (const term of ['Documentatie', 'Onderhoud']) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await tryCall('products.list', { filter: { term }, page: { size: 10, number: 1 } });
+        products[term] = Array.isArray(r)
+          ? r.map((p) => ({ id: p.id, code: p.code, name: p.name, price: p.selling_price, tax: p.tax || null })) : r;
+      }
+      const departments = await tryCall('departments.list', {});
+      const taxRates = await tryCall('taxRates.list', { page: { size: 50, number: 1 } });
+      const invoices = await tryCall('invoices.list', { page: { size: 2, number: 1 }, sort: [{ field: 'invoice_date', order: 'desc' }] });
+      res.json({
+        products,
+        departments: Array.isArray(departments) ? departments.map((d) => ({ id: d.id, name: d.name, status: d.status })) : departments,
+        taxRates: Array.isArray(taxRates) ? taxRates.map((t) => ({ id: t.id, rate: t.rate, description: t.description, department: t.department })) : taxRates,
+        invoicesSample: Array.isArray(invoices) ? invoices.map((i) => ({ id: i.id, number: i.invoice_number, status: i.status, department: i.department, project: i.project || null })) : invoices,
+      });
+    });
+
     app.get('/admin/quote-log-summary', async (req, res) => {
       // Diagnose scorebord: welke acties staan in het opvolglogboek (gegroepeerd, zonder klantgegevens).
       try {
