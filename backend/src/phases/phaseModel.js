@@ -10,6 +10,9 @@ const PHASES = [
   { code: '01', label: 'Bij bestelling' },
   { code: '02', label: 'Materiaal bestellen' },
   { code: '03', label: 'Materialen in afwachting van levering' },
+  // Optionele fase (sinds nov. 2026 in de Teamleader-sjabloon). Projecten zonder deze fase slaan
+  // ze gewoon over. Code '03b' sorteert tussen '03' en '04', zodat bestaande codes/historiek blijven.
+  { code: '03b', label: 'Geleverd, wachten op OK', optional: true },
   { code: '04', label: 'Uitvoering in te plannen' },
   { code: '05', label: 'Uitvoering ingepland' },
   { code: '06', label: 'Uitvoering afgewerkt' },
@@ -72,6 +75,11 @@ function resolvePhaseCode(rawLabel, configuredAliases = []) {
  *  4. Als Teamleader expliciet een latere fase actief meldt, gebruik die.
  *  5. Bij inconsistenties: NIET stilzwijgend corrigeren — flaggen.
  */
+/** De fasen van één project: alle vaste fasen + de optionele die het project heeft. */
+function phasesFor(history) {
+  return PHASES.filter((ph) => !ph.optional || (history && history[ph.code]));
+}
+
 function deriveCurrentProjectPhase(input) {
   if (!input.hasLinkedProject) {
     return { currentPhaseCode: null, closed: false, inconsistent: false, dataIssue: null, unknown: false };
@@ -88,18 +96,20 @@ function deriveCurrentProjectPhase(input) {
   }
 
   const history = input.phaseHistory || {};
-  const seqIdx = PHASES.findIndex((ph) => !(history[ph.code] && history[ph.code].done));
+  // Optionele fasen tellen enkel mee als het project ze effectief heeft.
+  const phases = phasesFor(history);
+  const seqIdx = phases.findIndex((ph) => !(history[ph.code] && history[ph.code].done));
 
   if (seqIdx === -1) {
     // Regel 2: alles voltooid -> project volledig afgewerkt, verdwijnt uit actieve wachtrij
     return { currentPhaseCode: '07', closed: true, inconsistent: false, dataIssue: null, unknown: false };
   }
 
-  const seqCode = PHASES[seqIdx].code; // Regel 3
+  const seqCode = phases[seqIdx].code; // Regel 3
   const explicit = input.teamleaderActivePhaseCode;
 
   if (explicit && explicit !== seqCode) {
-    const explicitIdx = phaseIndex(explicit);
+    const explicitIdx = phases.findIndex((ph) => ph.code === explicit);
     if (explicitIdx > seqIdx) {
       // Regel 4 + Regel 5: latere fase actief, eerdere fase niet afgevinkt -> inconsistentie
       return {
@@ -118,4 +128,4 @@ function deriveCurrentProjectPhase(input) {
   return { currentPhaseCode: seqCode, closed: false, inconsistent: false, dataIssue: null, unknown: false };
 }
 
-module.exports = { PHASES, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase };
+module.exports = { PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase };

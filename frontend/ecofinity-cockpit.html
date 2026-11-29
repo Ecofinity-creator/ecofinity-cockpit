@@ -145,7 +145,7 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .plan-skip .row{display:flex; justify-content:space-between; padding:4px 0;}
 
 /* kanban */
-.kanban{display:grid; grid-template-columns:repeat(7,1fr); gap:8px; align-items:start;}
+.kanban{display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:8px; align-items:start;}
 .kcol{background:#EAF1E3; border:1px solid var(--line); min-height:120px;}
 .kcol .khead{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; line-height:1.3; padding:9px 8px; border-bottom:3px solid var(--steel); background:#DDEACF;}
 .kcol .kbody{padding:7px; display:flex; flex-direction:column; gap:7px;}
@@ -352,18 +352,21 @@ const PHASES = [
   {code:'01', label:'Bij bestelling'},
   {code:'02', label:'Materiaal bestellen'},
   {code:'03', label:'Materialen in afwachting van levering'},
+  {code:'03b', label:'Geleverd, wachten op OK', optional:true}, // enkel bij projecten die deze fase hebben
   {code:'04', label:'Uitvoering in te plannen'},
   {code:'05', label:'Uitvoering ingepland'},
   {code:'06', label:'Uitvoering afgewerkt'},
   {code:'07', label:'Administratie afgewerkt'},
 ];
 const KANBAN_LABELS = [
-  'BIJ<br>BESTELLING','MATERIAAL<br>BESTELLEN','WACHT OP<br>LEVERING',
+  'BIJ<br>BESTELLING','MATERIAAL<br>BESTELLEN','WACHT OP<br>LEVERING','GELEVERD,<br>WACHTEN OP OK',
   'UITVOERING<br>IN TE PLANNEN','UITVOERING<br>INGEPLAND','UITVOERING<br>AFGEWERKT','ADMINISTRATIE<br>AFGEWERKT'
 ];
 
 function phaseByCode(c){ return PHASES.find(p=>p.code===c); }
 function phaseIdx(c){ return PHASES.findIndex(p=>p.code===c); }
+/** Fasen van één project: vaste fasen + optionele die het project effectief heeft. */
+function phasesOf(p){ return PHASES.filter(ph=>!ph.optional || (p && p.history && p.history[ph.code])); }
 function pd(s){ if(!s) return null; const [y,m,d]=String(s).slice(0,10).split('-').map(Number); return new Date(y,m-1,d); }
 function fmt(s){ if(!s) return '—'; const d=pd(s); return d.toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'}); }
 function fmtLong(s){ if(!s) return '—'; const d=pd(s); return d.toLocaleDateString('nl-BE',{day:'numeric',month:'long',year:'numeric'}); }
@@ -472,12 +475,13 @@ const FALLBACK_DURATION_STATS = [
    ============================================================ */
 function deriveCurrentProjectPhase(pr){
   if(pr.missingProject || pr.unknownPhase) return; // buiten de 7-fasenlogica, apart behandeld
-  const seqIdx = PHASES.findIndex(ph => !(pr.history && pr.history[ph.code] && pr.history[ph.code].done));
+  const phs = phasesOf(pr);
+  const seqIdx = phs.findIndex(ph => !(pr.history && pr.history[ph.code] && pr.history[ph.code].done));
   if(seqIdx === -1){ pr.currentPhaseCode='07'; pr.closed=true; return; } // Regel 2: alles voltooid
-  const seqCode = PHASES[seqIdx].code; // Regel 3
+  const seqCode = phs[seqIdx].code; // Regel 3
 
   const explicit = pr.teamleaderActivePhase; // wat Teamleader zelf als actief meldt
-  if(explicit && explicit !== seqCode && phaseIdx(explicit) > seqIdx){
+  if(explicit && explicit !== seqCode && phs.findIndex(ph=>ph.code===explicit) > seqIdx){
     // Regel 4 + Regel 5: latere fase is actief terwijl een eerdere fase niet is afgevinkt
     pr.currentPhaseCode = explicit;
     pr.closed = false;
@@ -669,6 +673,7 @@ function viewDashboard(){
     {label:'Bij bestelling',            num:count('01'), filter:{phase:'01'}},
     {label:'Materiaal bestellen',       num:count('02'), filter:{phase:'02'}},
     {label:'Wacht op materiaal',        num:count('03'), filter:{phase:'03'}},
+    {label:'Geleverd, wachten op OK',   num:count('03b'), filter:{phase:'03b'}},
     {label:'Uitvoering in te plannen',  num:count('04'), filter:{phase:'04'}},
     {label:'Uitvoering ingepland',      num:count('05'), filter:{phase:'05'}},
     {label:'Uitvoering afgewerkt',      num:count('06'), filter:{phase:'06'}},
@@ -926,7 +931,8 @@ function bindKanban(main){
     });
     card.addEventListener('dragend', ()=>{ card.classList.remove('dragging'); main.querySelectorAll('.kcol').forEach(c=>c.classList.remove('drop-ok','drop-no')); });
   });
-  const next = code => { const i = PHASES.findIndex(p=>p.code===code); return i>=0 && i<PHASES.length-1 ? PHASES[i+1].code : null; };
+  // volgende fase VAN DIT PROJECT (optionele fase overslaan als het project ze niet heeft)
+  const next = code => { const phs = phasesOf(PROJECTS.find(x=>x.projectId===dragId)); const i = phs.findIndex(p=>p.code===code); return i>=0 && i<phs.length-1 ? phs[i+1].code : null; };
   main.querySelectorAll('[data-drop]').forEach(col=>{
     col.addEventListener('dragover', e=>{
       if(!dragId) return;
@@ -941,7 +947,13 @@ function bindKanban(main){
       const to = col.getAttribute('data-drop');
       col.classList.remove('drop-ok','drop-no');
       if(!dragId || to===dragFrom){ dragId=null; return; }
-      if(to!==next(dragFrom)){ kanbanToast('Een project kan enkel naar de volgende fase. Grotere wijzigingen doe je in Teamleader.'); dragId=null; return; }
+      if(to!==next(dragFrom)){
+        const dp = PROJECTS.find(x=>x.projectId===dragId);
+        const missing = phaseByCode(to) && phaseByCode(to).optional && !phasesOf(dp).some(ph=>ph.code===to);
+        kanbanToast(missing ? `Dit project heeft de fase "${phaseByCode(to).label}" niet in Teamleader (ouder project). Het gaat rechtstreeks naar "${phaseByCode(next(dragFrom)).label}".`
+                            : 'Een project kan enkel naar de volgende fase. Grotere wijzigingen doe je in Teamleader.');
+        dragId=null; return;
+      }
       state.kAdvance = {projectId:dragId, from:dragFrom, to, busy:false, error:null};
       dragId = null; render();
     });
@@ -957,7 +969,7 @@ function viewKanban(){
   return `
     <div class="pagehead">
       <h1>Kanban</h1>
-      <div class="desc">Kolommen volgen exact de zeven vaste Teamleader-fasen, in vaste volgorde. Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging).</div>
+      <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde ("Geleverd, wachten op OK" enkel voor projecten die die fase hebben). Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging).</div>
     </div>
     ${searchBox(state.search ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : '')}
     ${kanbanModal()}
@@ -1129,7 +1141,7 @@ function viewDetail(){
 
     <div class="section-title">PROJECTVERLOOP</div>
     <div class="timeline">
-      ${PHASES.map(ph=>{
+      ${phasesOf(p).map(ph=>{
         const hist = p.history && p.history[ph.code];
         const isCurrent = p.currentPhaseCode===ph.code;
         const done = hist && hist.done;
@@ -1157,7 +1169,7 @@ function renderWorkOverview(p){
   <table class="workoverview" style="margin-bottom:24px;">
     <thead><tr><th>Fase</th><th class="num">Geregistreerde tijd</th><th class="num">Geschatte tijd</th><th class="num">Opleverdatum</th></tr></thead>
     <tbody>
-      ${PHASES.map(ph=>{
+      ${phasesOf(p).map(ph=>{
         const hist = p.history && p.history[ph.code];
         const done = hist && hist.done;
         const wo = (p.workOverview && p.workOverview[ph.code]) || {reg:'-', est:'-'};
