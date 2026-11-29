@@ -49,6 +49,8 @@ class LiveDataProvider {
         return {
           dealId: deal.deal_id,
           projectId: null,
+          dealTitle: deal.title || null,
+          projectTitle: null,
           priority: deal.priority_rank,
           customer: deal.customer,
           type: deal.title,
@@ -100,6 +102,8 @@ class LiveDataProvider {
       return {
         dealId: deal.deal_id,
         projectId: null,
+        dealTitle: deal.title || null,
+        projectTitle: null,
         priority: deal.priority_rank,
         customer: deal.customer,
         type: deal.title,
@@ -151,6 +155,8 @@ class LiveDataProvider {
     return {
       dealId: deal.deal_id,
       projectId: project.project_id,
+      dealTitle: deal.title || null,
+      projectTitle: project.project_title || null,
       priority: deal.priority_rank,
       customer: deal.customer,
       type: project.project_title || deal.title,

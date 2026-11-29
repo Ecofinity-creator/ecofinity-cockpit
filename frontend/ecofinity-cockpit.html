@@ -534,6 +534,8 @@ function mapLiveProject(item){
     id: item.dealId,
     dealId: item.dealId,
     projectId: item.projectId,
+    dealTitle: item.dealTitle || null,
+    projectTitle: item.projectTitle || null,
     priority: item.priority,
     customer: item.customer,
     type: item.type,
@@ -716,7 +718,7 @@ function viewQueue(){
   }
   if(state.search){
     const q = state.search.toLowerCase();
-    list = list.filter(p=>p.customer.toLowerCase().includes(q) || (p.projectId||'').toLowerCase().includes(q));
+    list = list.filter(p=>p.customer.toLowerCase().includes(q) || (p.projectTitle||'').toLowerCase().includes(q) || (p.dealTitle||'').toLowerCase().includes(q));
   }
   list = [...list].sort((a,b)=>a.priority-b.priority);
 
@@ -726,7 +728,7 @@ function viewQueue(){
       <div class="desc">${title}${state.filter?' <button class="backlink" data-clearfilter style="margin-left:8px;">(filter wissen)</button>':''}</div>
     </div>
     <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
-      <input type="text" id="searchInput" placeholder="Zoek op klant of projectnummer…" value="${state.search||''}"
+      <input type="text" id="searchInput" placeholder="Zoek op klant, deal of project…" value="${state.search||''}"
         style="flex:1; max-width:320px; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
       <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;">
         <input type="checkbox" id="showClosedToggle" ${state.showClosed?'checked':''}> toon afgewerkte projecten (historiek)
@@ -764,7 +766,7 @@ function rowQueue(p){
       <td>${fmt(p.dealClosedAt)}</td>
       <td class="mono">${dd(daysSinceOrder(p))}</td>
       <td>${p.type}</td>
-      <td class="mono">${p.projectId || '⚠ geen'}${p.dealId ? `<div class="sub">${p.dealId}</div>` : ''}</td>
+      <td>${p.projectId ? esc(p.projectTitle || p.type || 'project') : '⚠ geen'}${p.dealTitle && p.dealTitle !== (p.projectTitle || p.type) ? `<div class="sub">deal: ${esc(p.dealTitle)}</div>` : ''}</td>
       <td><span class="phase-pill"><span class="code">${p.currentPhaseCode || '?'}</span>${phaseLabelOf(p)}</span>${p.unknownPhase?' <span class="badge unknown">onbekend</span>':''}</td>
       <td class="mono">${p.currentPhaseCode ? dd(daysInPhase(p),'d') : '—'}</td>
       <td>${st ? `<span class="badge ${st.cls}">${st.text}</span>` : `<span class="sub">${install}</span>`}</td>
@@ -946,7 +948,7 @@ function viewDetail(){
   const st = deadlineStatus(p);
 
   const warnings = [];
-  if(p.missingProject) warnings.push({crit:true, text:`Deal ${p.dealId} is gewonnen op ${fmt(p.dealClosedAt)}, maar er is nog geen gekoppeld Teamleader-project. De planningswachtrij en projectfasen kunnen pas gevuld worden zodra de koppeling deal → project gemaakt is.`});
+  if(p.missingProject) warnings.push({crit:true, text:`Deal "${esc(p.dealTitle || p.type || '')}" is gewonnen op ${fmt(p.dealClosedAt)}, maar er is nog geen gekoppeld Teamleader-project. De planningswachtrij en projectfasen kunnen pas gevuld worden zodra de koppeling deal → project gemaakt is.`});
   if(p.unknownPhase) warnings.push({crit:false, text:`Onbekende projectfase in Teamleader: "${p.unknownPhase}". Fase wordt getoond zoals ze in Teamleader staat, niet genegeerd.`});
   if(p.dataIssue) warnings.push({crit:true, text:'Projectfasen lijken inconsistent: '+p.dataIssue});
   if(p.hold) warnings.push({crit:false, text:`On hold — ${p.hold.reason}: ${p.hold.note}`});
@@ -958,8 +960,8 @@ function viewDetail(){
       <h2>${p.customer.toUpperCase()}</h2>
       <div class="type">${p.type}</div>
       <div class="detail-grid">
-        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${p.dealId} ${tlLink(p)}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
-        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? p.projectId : '⚠ geen koppeling'}</div></div>
+        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${esc(p.dealTitle || p.type || 'deal')} ${tlLink(p)}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
+        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? esc(p.projectTitle || p.type || 'project') : '⚠ geen koppeling'}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
