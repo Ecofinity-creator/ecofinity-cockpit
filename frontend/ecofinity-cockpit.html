@@ -809,7 +809,7 @@ function searchBox(extra=''){
   return `<div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
       <input type="text" id="searchInput" placeholder="Zoek op klant, deal of project…" value="${esc(state.search||'')}"
         style="flex:1; max-width:320px; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
-      ${state.search ? '<button class="backlink" data-clearsearch style="font-family:'Open Sans'; font-size:12px; margin:0;">zoekterm wissen</button>' : ''}
+      ${state.search ? '<button class="backlink" data-clearsearch style="font-family:inherit; font-size:12px; margin:0;">zoekterm wissen</button>' : ''}
       ${extra}
     </div>`;
 }
