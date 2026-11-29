@@ -168,7 +168,7 @@ async function main() {
         let lines = null;
         const taskDetails = [];
         if (project) {
-          lines = await tryCall('projects-v2/projectLines.list', { filter: { project_id: project.id }, page: { size: 100, number: 1 } });
+          lines = await tryCall('projects-v2/projectLines.list', { project_id: project.id });
           if (Array.isArray(lines)) {
             for (const l of lines.slice(0, 15)) {
               const ref = l.line || l;
