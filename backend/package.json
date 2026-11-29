@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test/quoteFollowup.test.js && node test/detectModule.test.js && node test/resync.test.js && node test/liveProjectSync.test.js && node test/legacyPhases.test.js && node test/quoteStats.test.js && node test/phaseAdvance.test.js && node test/frontendSyntax.test.js"
+    "test": "node test/quoteFollowup.test.js && node test/detectModule.test.js && node test/resync.test.js && node test/liveProjectSync.test.js && node test/legacyPhases.test.js && node test/quoteStats.test.js && node test/phaseAdvance.test.js && node test/frontendSyntax.test.js && node test/optionalPhase.test.js"
   },
   "keywords": [],
   "author": "",
