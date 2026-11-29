@@ -3,6 +3,37 @@ const cors = require('cors');
 const { PHASES, resolvePhaseCode } = require('../phases/phaseModel');
 
 /**
+ * Projectfase op klaar -> deal mee verzetten naar deze dealfase (naam zoals in Teamleader).
+ * Enkel VOORUIT: staat de deal al verder, dan blijft hij staan.
+ */
+const DEAL_PHASE_ON_CLOSE = {
+  '02': 'Materialen besteld', // "Materiaal bestellen" klaar
+  '03': 'Materialen geleverd', // "Materialen in afwachting van levering" klaar
+};
+const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Verzet de deal naar de dealfase die bij de afgewerkte projectfase hoort. Fouten hier
+ * maken de projectfase-wijziging niet ongedaan; ze worden teruggemeld.
+ */
+async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
+  const targetName = DEAL_PHASE_ON_CLOSE[closedPhaseCode];
+  if (!targetName || !dealId) return null;
+  const deal = await dealsApi.getDeal(dealId);
+  const pipelineId = deal.pipeline && deal.pipeline.id;
+  const all = await client.listAll('dealPhases', pipelineId ? { filter: { pipeline_id: pipelineId } } : {});
+  // Teamleader negeert onbekende filters stil: daarom zelf nog eens op pipeline filteren als dat veld er is
+  const phases = all.filter((ph) => !pipelineId || !ph.pipeline || ph.pipeline.id === pipelineId);
+  const targetIdx = phases.findIndex((ph) => norm(ph.name) === norm(targetName));
+  if (targetIdx < 0) return { moved: false, reason: `dealfase "${targetName}" niet gevonden in de pijplijn van deze deal` };
+  const currentId = deal.current_phase && deal.current_phase.id;
+  const currentIdx = phases.findIndex((ph) => ph.id === currentId);
+  if (currentIdx >= targetIdx) return { moved: false, reason: `deal staat al op "${phases[currentIdx].name}"` };
+  await client.call('deals.move', { id: dealId, phase_id: phases[targetIdx].id });
+  return { moved: true, from: currentIdx >= 0 ? phases[currentIdx].name : null, to: phases[targetIdx].name };
+}
+
+/**
  * Kanban -> Teamleader: de huidige fase van een project op "klaar" zetten, zodat het naar de
  * volgende fase schuift. Werkt op de OUDE projectmodule (milestones), want daar zet Ecofinity
  * fasen op klaar.
@@ -14,7 +45,7 @@ const { PHASES, resolvePhaseCode } = require('../phases/phaseModel');
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -55,8 +86,18 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         [projectId, current.ph.id, current.code, author]);
       console.log(`[fase] ${projectId}: fase ${current.code} op klaar gezet in Teamleader (${author || 'onbekend'})`);
 
+      let deal = null;
+      try {
+        const dealId = await projectsRepo.findDealIdByProjectId(projectId);
+        deal = await moveDealAlong({ client, dealsApi, dealId, closedPhaseCode: current.code });
+        if (deal && deal.moved) console.log(`[fase] deal ${dealId}: "${deal.from}" -> "${deal.to}"`);
+      } catch (err) {
+        deal = { moved: false, error: err.message };
+        console.error('[fase] deal verzetten mislukt:', err.message);
+      }
+
       const derived = await syncEngine.syncByLegacyProjectId(legacyId);
-      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null });
+      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);
@@ -67,3 +108,4 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
 }
 
 module.exports = buildPhaseAdvanceRouter;
+module.exports.DEAL_PHASE_ON_CLOSE = DEAL_PHASE_ON_CLOSE;

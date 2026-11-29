@@ -266,7 +266,8 @@ class SyncEngine {
       }
       phaseHistory[code] = {
         done: phase.closed,
-        completedAt: phase.closed ? phase.plannedEndsOn : null, // best-effort; zie noot hieronder
+        // Oude module: geen afsluitdatum beschikbaar -> geen (geplande) datum als 'afgewerkt op' tonen.
+        completedAt: phase.closed && statusSource !== 'legacy' ? phase.plannedEndsOn : null, // best-effort; zie noot hieronder
         plannedEndsOn: phase.plannedEndsOn,
         startedOn: phase.startedOn || null,
         timeEstimated: phase.timeEstimated,

@@ -133,7 +133,7 @@ async function main() {
     app.use('/webhooks', buildWebhookRouter(syncEngine));
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
-      syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins,
+      syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
     }));
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
