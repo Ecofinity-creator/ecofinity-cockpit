@@ -361,14 +361,17 @@ class QuoteFollowupService {
 }
 
 /**
- * Bulk-afsluiting ("Kandidaten afsluiten"): sinds nu gemarkeerd met extra.bulk. Oudere bulk-acties
- * herkennen we aan de standaardtoelichting van de bulkbalk.
+ * Afschrijving zonder klantcontact: bulk-afsluiting (extra.bulk, of de standaardtoelichting van de
+ * bulkbalk) of verloren gezet met enkel een reden en geen eigen toelichting. De log-inhoud is
+ * "<reden> — <toelichting>"; zonder " — " is er geen toelichting.
  */
 function isBulkLost(row) {
   let extra = row.extra;
   if (typeof extra === 'string') { try { extra = JSON.parse(extra); } catch (e) { extra = null; } }
   if (extra && extra.bulk === true) return true;
-  return /afgesloten via cockpit-opvolging/i.test(String(row.content || ''));
+  const content = String(row.content || '');
+  if (/afgesloten via cockpit-opvolging/i.test(content)) return true;
+  return !content.includes(' — ');
 }
 
 function badRequest(message) {
