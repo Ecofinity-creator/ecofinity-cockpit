@@ -226,6 +226,25 @@ async function main() {
       }
     });
 
+    app.get('/admin/debug-quotation', async (req, res) => {
+      // Diagnose facturatie: volledige offerte(s) van een deal (lijnen, aankoopprijzen, btw,
+      // teksten/voorwaarden met facturatieschijven). Alleen lezen. ?dealId=<uuid>
+      const dealId = String(req.query.dealId || '');
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(dealId)) return res.status(400).json({ error: 'dealId ontbreekt' });
+      try {
+        const deal = (await client.call('deals.info', { id: dealId })).data;
+        const quotations = [];
+        for (const ref of (deal.quotations || []).slice(0, 3)) {
+          // eslint-disable-next-line no-await-in-loop
+          const q = await client.call('quotations.info', { id: ref.id }).then((r) => r.data).catch((e) => ({ error: e.message }));
+          quotations.push(q);
+        }
+        res.json({ deal: { id: deal.id, title: deal.title, status: deal.status, estimated_value: deal.estimated_value, custom_fields: deal.custom_fields }, quotations });
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
     app.get('/admin/quote-log-summary', async (req, res) => {
       // Diagnose scorebord: welke acties staan in het opvolglogboek (gegroepeerd, zonder klantgegevens).
       try {
