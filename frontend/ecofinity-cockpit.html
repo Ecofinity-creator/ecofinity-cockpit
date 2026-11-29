@@ -586,6 +586,23 @@ async function connectToBackend(rawUrl){
   render();
 }
 
+/** Stil verversen van projectdata (Kanban, wachtrijen, dashboard) zodat fasewijzigingen
+ *  uit Teamleader verschijnen zonder de pagina te herladen. */
+async function refreshCockpitData(){
+  if(!state.connected || !state.apiBase || document.visibilityState!=='visible') return;
+  try{
+    const res = await fetch(state.apiBase + '/api/cockpit-data');
+    if(!res.ok) return;
+    const data = await res.json();
+    PROJECTS = (data.projects || []).map(mapLiveProject);
+    DURATION_STATS = data.durationStats || DURATION_STATS;
+    setRefDate();
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if(state.view!=='quotes' && !typing) render();
+  }catch(e){ /* volgende poging over een minuut */ }
+}
+setInterval(refreshCockpitData, 60*1000);
+
 function disconnectFromBackend(){
   PROJECTS = FALLBACK_PROJECTS;
   DURATION_STATS = FALLBACK_DURATION_STATS;

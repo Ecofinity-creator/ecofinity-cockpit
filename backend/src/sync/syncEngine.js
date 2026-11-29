@@ -223,8 +223,28 @@ class SyncEngine {
     }
 
     const project = await this.projectsApi.getProjectWithPhases(linkedProjectId);
-    await this.saveProjectSnapshot(deal.id, project);
+    // Fasestatus uit de oude module (daar zet Ecofinity fasen op klaar), zodra we het oude
+    // project kennen. Anders zou een webhook de fase tijdelijk weer op de datumregel zetten.
+    const legacyId = await this.projectsRepo.getLegacyProjectId(linkedProjectId);
+    if (legacyId) {
+      const phases = await this.projectsApi.listLegacyPhases(legacyId);
+      await this.saveProjectSnapshot(deal.id, { ...project, phases }, null,
+        { projectOpen: true, statusSource: 'legacy', legacyProjectId: legacyId });
+    } else {
+      await this.saveProjectSnapshot(deal.id, project);
+    }
     await this._recomputePriorityRanking();
+  }
+
+  /** Eén project opnieuw berekenen op basis van het oude project (milestone-/project-webhook). */
+  async syncByLegacyProjectId(legacyId) {
+    const row = await this.projectsRepo.findByLegacyProjectId(legacyId);
+    if (!row) return false;
+    const phases = await this.projectsApi.listLegacyPhases(legacyId);
+    await this.saveProjectSnapshot(row.deal_id, { id: row.project_id, title: row.project_title, phases }, null,
+      { projectOpen: true, statusSource: 'legacy', legacyProjectId: legacyId });
+    await this._recomputePriorityRanking();
+    return true;
   }
 
   /**
@@ -322,6 +342,17 @@ class SyncEngine {
 
   /** Verwerkt één webhook-event: bepaalt welke deal erdoor geraakt is en synct die gericht. */
   async handleWebhookEvent(event) {
+    this.recentWebhooks = [{ type: event && event.type, at: new Date().toISOString() }, ...(this.recentWebhooks || [])].slice(0, 30);
+    const type = String((event && event.type) || '');
+    const detailId = event && event.details && event.details.id;
+    // Oude projectmodule: een fase (milestone) op klaar zetten -> meteen dat project herberekenen.
+    if (detailId && type.startsWith('milestone.')) {
+      const legacyId = await this.projectsApi.getLegacyProjectIdForMilestone(detailId).catch(() => null);
+      if (legacyId) await this.syncByLegacyProjectId(legacyId);
+      return;
+    }
+    if (detailId && type.startsWith('project.') && await this.syncByLegacyProjectId(detailId)) return;
+
     const dealId =
       (event.details && event.details.id && event.type && event.type.startsWith('deal.') && event.details.id) ||
       (event.details && event.details.deal_id) ||

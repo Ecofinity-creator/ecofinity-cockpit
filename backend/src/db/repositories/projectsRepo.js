@@ -96,6 +96,17 @@ class ProjectsRepo {
     `);
   }
 
+  async getLegacyProjectId(projectId) {
+    const res = await this.pool.query(`SELECT legacy_project_id FROM projects WHERE project_id = $1`, [projectId]);
+    return res.rows[0] ? res.rows[0].legacy_project_id : null;
+  }
+
+  async findByLegacyProjectId(legacyProjectId) {
+    const res = await this.pool.query(
+      `SELECT project_id, deal_id, project_title FROM projects WHERE legacy_project_id = $1`, [legacyProjectId]);
+    return res.rows[0] || null;
+  }
+
   async findDealIdByProjectId(projectId) {
     const res = await this.pool.query(`SELECT deal_id FROM projects WHERE project_id = $1`, [projectId]);
     return res.rows[0] ? res.rows[0].deal_id : null;

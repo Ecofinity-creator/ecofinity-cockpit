@@ -46,3 +46,23 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
   assert.equal(s('p4').closed, false); assert.ok(s('p4').dataIssue, 'terugval gemeld');
   console.log('LEGACY PHASE TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// --- webhooks: milestone op klaar -> project meteen herberekend met de status uit de oude module
+(async () => {
+  const snaps = [];
+  const projectsRepo = {
+    findByLegacyProjectId: async (id) => (id === 'L9' ? { project_id: 'p9', deal_id: 'd9', project_title: 'WP' } : null),
+    getLegacyProjectId: async () => null,
+    upsertProjectSnapshot: async (s) => snaps.push(s),
+    recomputePriorityByDealClosedAt: async () => {},
+  };
+  const projectsApi = {
+    getLegacyProjectIdForMilestone: async (id) => (id === 'm-x' ? 'L9' : null),
+    listLegacyPhases: async () => mapLegacyMilestones(MS(4)),
+  };
+  const engine = new SyncEngine({ dealsApi: {}, projectsApi, dealsRepo: {}, projectsRepo, settingsRepo: { getPhaseAliases: async () => [] } });
+  await engine.handleWebhookEvent({ type: 'milestone.updated', details: { id: 'm-x', type: 'milestone' } });
+  assert.equal(snaps.length, 1); assert.equal(snaps[0].projectId, 'p9'); assert.equal(snaps[0].currentPhaseCode, '05');
+  assert.equal(engine.recentWebhooks[0].type, 'milestone.updated');
+  console.log('WEBHOOK MILESTONE TESTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -107,6 +107,12 @@ class ProjectsApi {
     return byDeal;
   }
 
+  /** Oud project waartoe een milestone (fase) behoort — voor milestone-webhooks. */
+  async getLegacyProjectIdForMilestone(milestoneId) {
+    const res = await this.client.call('milestones.info', { id: milestoneId });
+    return res.data && res.data.project ? res.data.project.id : null;
+  }
+
   /** Fasen (milestones) van een oud project, met de echte status: 'closed' = in Teamleader op klaar gezet. */
   async listLegacyPhases(legacyProjectId) {
     const milestones = await this.client.listAll('milestones', { filter: { project_id: legacyProjectId } });
