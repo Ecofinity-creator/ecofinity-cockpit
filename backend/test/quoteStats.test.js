@@ -1,0 +1,72 @@
+const assert = require('assert');
+const Svc = require('../src/quotes/quoteFollowupService');
+const { extractContactInfo, addDaysIso, isRealFollowUp } = require('../src/quotes/quoteHelpers');
+
+// adres via primary_address (vorm van de sideload / contacts.list)
+const c = extractContactInfo({ telephones: [{ type: 'mobile', number: '0474' }], primary_address: { line_1: 'Kerkstraat 1', postal_code: '9660', city: 'Brakel' } });
+assert.deepEqual(c.addresses.map((a) => a.text), ['Kerkstraat 1, 9660 Brakel']);
+assert.equal(addDaysIso('2026-11-27T10:00:00+01:00', 3), '2026-11-30');
+assert.equal(addDaysIso('2026-11-27T23:30:00Z', 3), '2026-12-01', 'Belgische datum telt (00:30 op 28/11)');
+assert.equal(isRealFollowUp('note', '📞 Gebeld — niet bereikt'), false);
+assert.equal(isRealFollowUp('note', '📞 Gebeld — bereikt: beslist volgende week'), true);
+assert.equal(isRealFollowUp('note', 'Klant bestelt niet'), true);
+assert.equal(isRealFollowUp('follow_up', 'x'), false);
+assert.equal(isRealFollowUp('lost', ''), true);
+
+function makePool(state) {
+  return { query: async (sql, p = []) => {
+    if (/SELECT deal_id FROM quote_auto_followup/.test(sql)) return { rows: [...state.auto.keys()].map((deal_id) => ({ deal_id })) };
+    if (/INSERT INTO quote_auto_followup/.test(sql)) { if (!state.auto.has(p[0])) state.auto.set(p[0], { status: /baseline/.test(sql) ? 'baseline' : /skipped/.test(sql) ? 'skipped' : 'set', date: p[1] }); return { rows: [] }; }
+    if (/FROM quote_followup_log ORDER BY created_at ASC/.test(sql)) return { rows: state.log };
+    if (/SELECT \* FROM quote_outcomes/.test(sql)) return { rows: [...state.outcomes.values()] };
+    if (/INSERT INTO quote_outcomes/.test(sql)) { state.outcomes.set(p[0], { deal_id: p[0], status: p[1], value: p[2], closed_at: p[4] }); return { rows: [] }; }
+    return { rows: [] };
+  } };
+}
+const wait = () => new Promise((r) => setTimeout(r, 20));
+
+(async () => {
+  // --- automatische opvolgdatum
+  const state = { auto: new Map(), log: [], outcomes: new Map() };
+  let deals = [{ id: 'old1', created_at: '2026-10-01' }];
+  const updates = [];
+  const api = {
+    listOpenDeals: async () => ({ deals: deals.map((d) => ({ ...d })), included: [] }),
+    listDealPhases: async () => [], listUsers: async () => [], listLostReasons: async () => [],
+    getDealWithCustomer: async (id) => ({ deal: {
+      new1: { quotations: [{ id: 'q1' }] }, new2: { quotations: [] }, newOld: { quotations: [{ id: 'q2' }] },
+      won1: { status: 'won', estimated_value: { amount: 12000, currency: 'EUR' }, closed_at: '2026-11-20T10:00:00+00:00' },
+      lost1: { status: 'lost', estimated_value: { amount: 5000 } },
+    }[id] || { status: 'open' }, included: null }),
+    getQuotation: async (id) => ({ id, created_at: id === 'q1' ? '2099-01-10T09:00:00+00:00' : '2026-01-01T09:00:00+00:00' }),
+    setEstimatedClosingDate: async (id, d) => updates.push([id, d]),
+  };
+  const s = new Svc({ quotesApi: api, pool: makePool(state) });
+  await s.listOpenQuotes({}); await wait();
+  assert.equal(state.auto.get('old1').status, 'baseline'); assert.equal(updates.length, 0, 'bestaande deals niet aangeraakt');
+
+  deals = [...deals, { id: 'new1', created_at: '2099-01-09' }, { id: 'new2', created_at: new Date().toISOString() }, { id: 'newOld', created_at: '2026-01-01' }];
+  await s.listOpenQuotes({ refresh: true }); await wait();
+  assert.deepEqual(updates.find((u) => u[0] === 'new1'), ['new1', '2099-01-13'], 'offertedatum + 3');
+  assert.deepEqual(updates.find((u) => u[0] === 'newOld'), ['newOld', addDaysIso(new Date(), 0)], 'verleden -> vandaag');
+  assert.ok(!state.auto.has('new2'), 'nog geen offerte: later opnieuw proberen');
+  assert.equal(updates.length, 2);
+
+  // --- scorebord
+  const now = new Date('2026-11-29T12:00:00');
+  deals = [{ id: 'a', created_at: '2026-11-01' }, { id: 'b', created_at: '2026-11-02' }, { id: 'c', created_at: '2026-11-28' }];
+  state.log = [
+    { deal_id: 'a', action: 'note', content: '📞 Gebeld — niet bereikt', created_at: '2026-11-10' },
+    { deal_id: 'b', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-10' },
+    { deal_id: 'won1', action: 'note', content: 'Klant twijfelt nog', created_at: '2026-11-15' },
+    { deal_id: 'lost1', action: 'lost', content: 'Elders besteld', created_at: '2026-11-16' },
+  ];
+  const s2 = new Svc({ quotesApi: api, pool: makePool(state) });
+  let st = await s2.getStats({ callAfterDays: 3, now });
+  // te volgen: a, b (c te jong) + won1, lost1 (niet meer open) = 4; opgevolgd: b, won1, lost1 = 3
+  assert.equal(st.due, 4); assert.equal(st.followed, 3); assert.equal(st.followedPct, 75);
+  assert.equal(st.pendingOutcomes, 2); await wait();
+  st = await s2.getStats({ callAfterDays: 3, now });
+  assert.equal(st.wonCount, 1); assert.equal(st.wonValue, 12000); assert.equal(st.pendingOutcomes, 0);
+  console.log('QUOTE STATS TESTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });

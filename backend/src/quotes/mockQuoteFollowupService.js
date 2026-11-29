@@ -76,6 +76,12 @@ class MockQuoteFollowupService {
     };
   }
 
+  async getStats() {
+    const real = new Set(this.log.filter((l) => l.action === 'lost' || (l.action === 'note' && !/niet bereikt/.test(l.content))).map((l) => l.dealId));
+    const due = this.deals.length + this.log.filter((l) => l.action === 'lost').length;
+    return { due, followed: real.size, followedPct: due ? Math.round((real.size / due) * 100) : null, wonCount: 0, wonValue: 0, currency: 'EUR', pendingOutcomes: 0, since: null, demo: true };
+  }
+
   async addFeedback(dealId, { content, author }) {
     const text = sanitizeText(content, 5000);
     if (!text) throw Object.assign(new Error('Feedback mag niet leeg zijn.'), { status: 400 });

@@ -1140,6 +1140,7 @@ async function loadQuotes(refresh){
       if(r) quotes.bulkReason = r.id;
     }
     if(!quotes.bulkInfo) quotes.bulkInfo = 'Geen reactie op offerte — afgesloten via cockpit-opvolging';
+    loadQuoteStats();
   }catch(err){
     quotes.error = err.message;
   }
@@ -1346,6 +1347,7 @@ function viewQuotes(){
         "verloren / elders besteld" zet de deal in Teamleader op verloren met de gekozen reden.${state.connected?'':' <b>Demo-modus: er wordt niets naar Teamleader geschreven.</b>'}</div>
     </div>
     ${quoteCfgPanel()}
+    ${quoteScoreboard()}
     <div class="q-toolbar">
       ${QUOTE_FILTERS.map(f=>`<button class="q-chip ${quotes.filter===f.key?'active':''}" data-qfilter="${f.key}">${f.label}<span class="c">${quotes.items.filter(f.test).length}</span></button>`).join('')}
     </div>
@@ -1391,6 +1393,40 @@ function rowQuote(q){
       <td><span class="badge ${FOLLOW_BADGE[q.followUp.code]}">${esc(q.followUp.text)}</span>${q.estimatedClosingDate?`<div class="sub">${fmt(q.estimatedClosingDate)}</div>`:''}</td>
       <td>${fb?`<div class="q-fb" title="${esc(fb.content)}">${esc(fb.content)}</div><div class="sub">${fb.daysAgo===0?'vandaag':fb.daysAgo+'d geleden'}${fb.author?' · '+esc(fb.author):''}</div>`:'<span class="sub">—</span>'}</td>
     </tr>`;
+}
+
+function quoteScoreboard(){
+  const st = quotes.stats;
+  if(!st) return quotes.statsError ? `<div class="sub" style="margin-bottom:12px;">Scorebord niet beschikbaar: ${esc(quotes.statsError)}</div>` : '';
+  const pct = st.followedPct==null ? '—' : st.followedPct+'%';
+  const pctFlag = st.followedPct!=null && st.followedPct<50;
+  return `<div class="kpi-grid" style="grid-template-columns:repeat(2,minmax(0,280px)); margin-bottom:16px;">
+    <div class="kpi ${pctFlag?'flag':''}" style="cursor:default;" title="Te volgen: open offertes van ${quoteCfg().callAfterDays}+ dagen + deals die via de cockpit opgevolgd werden en intussen gewonnen/verloren zijn. Opgevolgd: notitie via de cockpit (ook 'klant bestelt niet'), of verloren gezet. Enkel 'niet bereikt' telt niet.">
+      <div class="num">${pct}</div>
+      <div class="lbl">offertes opgevolgd · ${st.followed} van ${st.due}</div>
+    </div>
+    <div class="kpi" style="cursor:default;" title="Deals die na een opvolging via de cockpit gewonnen werden. Waarde = geschatte dealwaarde in Teamleader.">
+      <div class="num">${money({amount:st.wonValue, currency:st.currency})}</div>
+      <div class="lbl">besteld na opvolging · ${st.wonCount} deal${st.wonCount===1?'':'s'}${st.pendingOutcomes?` · ${st.pendingOutcomes} nog na te kijken`:''}</div>
+    </div>
+  </div>`;
+}
+
+async function loadQuoteStats(){
+  try{
+    if(!state.connected){
+      const items = quotes.items, c = quoteCfg();
+      const due = items.filter(q=>(q.daysOpen||0)>=c.callAfterDays);
+      const followed = due.filter(q=>q.lastFeedback && q.lastFeedback.action==='note' && !/niet bereikt/.test(q.lastFeedback.content||''));
+      quotes.stats = {due:due.length, followed:followed.length, followedPct: due.length?Math.round(followed.length/due.length*100):null, wonCount:0, wonValue:0, currency:'EUR', pendingOutcomes:0};
+    }else{
+      const res = await fetch(state.apiBase + '/api/quotes/stats?callAfterDays=' + encodeURIComponent(quoteCfg().callAfterDays));
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+      quotes.stats = data; quotes.statsError = null;
+    }
+  }catch(err){ quotes.statsError = err.message; }
+  if(state.view==='quotes') render();
 }
 
 function quoteCfgPanel(){
