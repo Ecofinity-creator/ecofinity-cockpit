@@ -65,7 +65,7 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
   let st = await s2.getStats({ callAfterDays: 3, now });
   // te volgen: a, b (c te jong) + won1, lost1 (niet meer open) = 4; opgevolgd: b, won1, lost1 = 3
   assert.equal(st.due, 4); assert.equal(st.followed, 3); assert.equal(st.followedPct, 75);
-  assert.equal(st.pendingOutcomes, 2); await wait();
+  assert.equal(st.pendingOutcomes, 1, 'via cockpit verloren: niet opzoeken'); await wait();
   st = await s2.getStats({ callAfterDays: 3, now });
   assert.equal(st.wonCount, 1); assert.equal(st.wonValue, 12000); assert.equal(st.pendingOutcomes, 0);
   console.log('QUOTE STATS TESTS OK');

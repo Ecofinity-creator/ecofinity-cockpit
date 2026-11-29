@@ -263,8 +263,10 @@ class QuoteFollowupService {
       `SELECT deal_id, action, content, created_at FROM quote_followup_log ORDER BY created_at ASC`)).rows;
     const firstReal = new Map();
     const touched = new Set();
+    const lostViaCockpit = new Set(); // afloop al gekend: niet opnieuw in Teamleader opzoeken
     for (const r of logRows) {
       touched.add(r.deal_id);
+      if (r.action === 'lost') lostViaCockpit.add(r.deal_id);
       if (isRealFollowUp(r.action, r.content) && !firstReal.has(r.deal_id)) firstReal.set(r.deal_id, r.created_at);
     }
     const due = new Set(deals.filter((d) => d.created_at && daysBetween(new Date(d.created_at), now) >= callAfterDays).map((d) => d.id));
@@ -273,7 +275,7 @@ class QuoteFollowupService {
     for (const id of due) if (firstReal.has(id)) followed += 1;
 
     const outcomes = new Map((await this.pool.query('SELECT * FROM quote_outcomes')).rows.map((r) => [r.deal_id, r]));
-    const unresolved = [...firstReal.keys()].filter((id) => !openIds.has(id) && !outcomes.has(id));
+    const unresolved = [...firstReal.keys()].filter((id) => !openIds.has(id) && !outcomes.has(id) && !lostViaCockpit.has(id));
     this._resolveOutcomes(unresolved).catch((err) => console.warn('[offertes] afloop opzoeken mislukt:', err.message));
 
     let wonCount = 0;
