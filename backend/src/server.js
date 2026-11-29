@@ -274,6 +274,7 @@ async function main() {
           remainingInQueue: pendingQueue.length,
           totalDealsInDatabase: Number(projectCountRes.rows[0].count),
           recentIssues: issuesRes.rows,
+          recentWebhooks: syncEngine.recentWebhooks || [],
         });
       } catch (err) {
         res.status(500).json({ error: err.message });
