@@ -746,10 +746,7 @@ function viewQueue(){
     if(state.filter.special==='missing'){ list = list.filter(p=>p.missingProject); title='Project ontbreekt'; }
     if(state.filter.special==='issue'){ list = list.filter(hasIssue); title='On hold / probleem'; }
   }
-  if(state.search){
-    const q = state.search.toLowerCase();
-    list = list.filter(p=>p.customer.toLowerCase().includes(q) || (p.projectTitle||'').toLowerCase().includes(q) || (p.dealTitle||'').toLowerCase().includes(q));
-  }
+  list = list.filter(matchesSearch);
   list = [...list].sort((a,b)=>a.priority-b.priority);
 
   return `
@@ -757,13 +754,9 @@ function viewQueue(){
       <h1>Bestelwachtrij</h1>
       <div class="desc">${title}${state.filter?' <button class="backlink" data-clearfilter style="margin-left:8px;">(filter wissen)</button>':''}</div>
     </div>
-    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
-      <input type="text" id="searchInput" placeholder="Zoek op klant, deal of project…" value="${state.search||''}"
-        style="flex:1; max-width:320px; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
-      <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;">
+    ${searchBox(`<label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;">
         <input type="checkbox" id="showClosedToggle" ${state.showClosed?'checked':''}> toon afgewerkte projecten (historiek)
-      </label>
-    </div>
+      </label>`)}
     <table class="ledger">
       <thead><tr>
         <th>#</th><th>Klant</th><th>Besteld</th><th>Dagen</th><th>Type</th><th>Project</th><th>Huidige fase</th><th>Dagen in fase</th><th>Uitvoering</th>
@@ -806,26 +799,45 @@ function rowQueue(p){
 /* ============================================================
    VIEW: PLANNING QUEUE
    ============================================================ */
+/* Gedeelde zoekbalk (bestelwachtrij, planningswachtrij, Kanban): zelfde zoekterm over de schermen heen. */
+function matchesSearch(p){
+  if(!state.search) return true;
+  const q = state.search.toLowerCase();
+  return p.customer.toLowerCase().includes(q) || (p.projectTitle||'').toLowerCase().includes(q) || (p.dealTitle||'').toLowerCase().includes(q) || (p.type||'').toLowerCase().includes(q);
+}
+function searchBox(extra=''){
+  return `<div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
+      <input type="text" id="searchInput" placeholder="Zoek op klant, deal of project…" value="${esc(state.search||'')}"
+        style="flex:1; max-width:320px; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
+      ${state.search ? '<button class="backlink" data-clearsearch style="font-family:'Open Sans'; font-size:12px; margin:0;">zoekterm wissen</button>' : ''}
+      ${extra}
+    </div>`;
+}
+
 function viewPlanning(){
   const all = activeProjects().filter(p=>p.currentPhaseCode==='04');
   const ready = all.filter(p=>!p.hold).sort((a,b)=>pd(a.dealClosedAt)-pd(b.dealClosedAt));
-  const skipped = all.filter(p=>p.hold).sort((a,b)=>a.priority-b.priority);
+  const skippedAll = all.filter(p=>p.hold).sort((a,b)=>a.priority-b.priority);
+  // plaats in de planningswachtrij blijft die van de volledige lijst, ook als er gezocht wordt
+  const readyShown = ready.map((p,i)=>({p, pos:i+1})).filter(x=>matchesSearch(x.p));
+  const skipped = skippedAll.filter(matchesSearch);
 
   return `
     <div class="pagehead">
       <h1>Planningswachtrij</h1>
       <div class="desc">Welke klant moet volgens de oorspronkelijke bestelvolgorde nu eerst ingepland worden? Gesorteerd op besteldatum van de gewonnen deal.</div>
     </div>
+    ${searchBox(state.search ? `<span class="sub">${readyShown.length} van ${ready.length} klaar voor planning</span>` : '')}
     <div class="plan-list">
-      ${ready.map((p,i)=>`
+      ${readyShown.map(({p, pos})=>`
         <div class="plan-row" data-open="${p.id}">
-          <div class="rank">${i+1}</div>
+          <div class="rank">${pos}</div>
           <div class="who">
             <div class="name">${p.customer}</div>
             <div class="meta">${p.type} · besteld ${fmt(p.dealClosedAt)} · oorspronkelijke prioriteit #${String(p.priority).padStart(3,'0')}</div>
           </div>
           <div class="days">${dd(daysInPhase(p),' dagen')}<br>klaar voor planning</div>
-        </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">Geen projecten klaar voor planning.</div>`}
+        </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">${state.search ? 'Geen projecten klaar voor planning die overeenkomen met de zoekterm.' : 'Geen projecten klaar voor planning.'}</div>`}
       ${skipped.length ? `
         <div class="plan-skip">
           <div style="font-weight:600; margin-bottom:4px;">Overgeslagen wegens blokkade</div>
@@ -941,11 +953,12 @@ function viewKanban(){
       <h1>Kanban</h1>
       <div class="desc">Kolommen volgen exact de zeven vaste Teamleader-fasen, in vaste volgorde. Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging).</div>
     </div>
+    ${searchBox(state.search ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : '')}
     ${kanbanModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
-        const items = live.filter(p=>p.currentPhaseCode===ph.code).sort((a,b)=>a.priority-b.priority);
+        const items = live.filter(p=>p.currentPhaseCode===ph.code && matchesSearch(p)).sort((a,b)=>a.priority-b.priority);
         return `
         <div class="kcol" data-drop="${ph.code}">
           <div class="khead">${KANBAN_LABELS[i]}</div>
@@ -1838,6 +1851,8 @@ function render(){
   if(search){
     search.addEventListener('input', ()=>{ state.search = search.value; render(); search2Focus(); });
   }
+  const clearSearch = main.querySelector('[data-clearsearch]');
+  if(clearSearch) clearSearch.addEventListener('click', ()=>{ state.search = ''; render(); });
   if(state.view==='quotes') bindQuotes(main);
   const goCall = main.querySelector('[data-gocall]');
   if(goCall) goCall.addEventListener('click', e=>{ e.preventDefault(); quotes.filter='call'; goTo('quotes'); });
