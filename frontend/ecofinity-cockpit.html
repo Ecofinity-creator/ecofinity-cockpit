@@ -844,6 +844,9 @@ function kanbanToast(msg){
   clearTimeout(kanbanToast._t); kanbanToast._t = setTimeout(()=>{ state.kToast = null; if(state.view==='kanban') render(); }, 5000);
 }
 
+// Moet overeenkomen met DEAL_PHASE_ON_CLOSE in backend/src/api/phaseAdvanceRoutes.js
+const DEAL_PHASE_ON_CLOSE = {'02':'Materialen besteld', '03':'Materialen geleverd'};
+
 function kanbanModal(){
   const a = state.kAdvance;
   if(!a) return '';
@@ -856,6 +859,7 @@ function kanbanModal(){
         <b>${esc(p ? p.customer : '')}</b> · ${esc(p ? (p.projectTitle || p.type || '') : '')}<br>
         Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>
         Het project schuift daarmee naar <b>"${esc(toL)}"</b>.
+        ${DEAL_PHASE_ON_CLOSE[a.from] ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
         ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
       </div>
       ${a.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(a.error)}</div>` : ''}
@@ -884,11 +888,13 @@ async function confirmKanbanAdvance(){
         throw new Error(data.error || ('HTTP '+res.status));
       }
       newCode = data.currentPhaseCode || a.to;
+      a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
+        : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
     }
     if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
     state.kAdvance = null;
-    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.`);
+    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.dealInfo || ''}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
   }catch(err){
     a.busy = false; a.error = err.message; render();
