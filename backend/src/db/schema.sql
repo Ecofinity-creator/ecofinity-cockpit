@@ -87,3 +87,23 @@ CREATE TABLE IF NOT EXISTS quote_followup_log (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_quote_log_deal ON quote_followup_log(deal_id, created_at DESC);
+
+-- Afloop van deals die via de cockpit opgevolgd werden (voor het scorebord). Gewonnen/verloren
+-- is definitief, dus één keer opzoeken volstaat.
+CREATE TABLE IF NOT EXISTS quote_outcomes (
+  deal_id    TEXT PRIMARY KEY,
+  status     TEXT NOT NULL,
+  value      NUMERIC,
+  currency   TEXT,
+  closed_at  TIMESTAMPTZ,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Automatische opvolgdatum (offertedatum + 3 dagen) voor nieuwe open deals. 'baseline' = deals die
+-- er al waren toen dit aanging (niet aangeraakt), 'set' = datum gezet, 'skipped' = geen offerte gevonden.
+CREATE TABLE IF NOT EXISTS quote_auto_followup (
+  deal_id     TEXT PRIMARY KEY,
+  status      TEXT NOT NULL,
+  follow_date DATE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

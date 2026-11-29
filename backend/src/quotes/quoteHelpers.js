@@ -89,18 +89,21 @@ const PHONE_LABEL = { phone: 'Tel', mobile: 'GSM', fax: 'Fax' };
  */
 function extractContactInfo(customer) {
   if (!customer) return null;
-  const has = ['telephones', 'emails', 'addresses'].some((k) => Array.isArray(customer[k]));
+  const has = ['telephones', 'emails', 'addresses'].some((k) => Array.isArray(customer[k])) || !!customer.primary_address;
   if (!has) return null;
   const phones = (customer.telephones || [])
     .filter((t) => t && t.number && t.type !== 'fax')
     .map((t) => ({ label: PHONE_LABEL[t.type] || 'Tel', number: String(t.number) }));
   const emails = (customer.emails || []).filter((e) => e && e.email).map((e) => String(e.email));
-  const addrs = (customer.addresses || [])
+  const addrs = [...(customer.addresses || [])];
+  // contacts.list / sideload geeft enkel `primary_address` (geen `addresses`-array)
+  if (customer.primary_address && !addrs.length) addrs.push({ type: 'primary', address: customer.primary_address });
+  const sorted = addrs
     .filter((a) => a && a.address)
     .sort((a, b) => addressRank(a.type) - addressRank(b.type));
   const seen = new Set();
   const addresses = [];
-  for (const a of addrs) {
+  for (const a of sorted) {
     const x = a.address;
     const line = [x.line_1, [x.postal_code, x.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     if (!line || seen.has(line)) continue;
@@ -110,4 +113,19 @@ function extractContactInfo(customer) {
   return { phones, emails, addresses };
 }
 
-module.exports = { findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };
+/** 'YYYY-MM-DD' + n dagen (kalenderdagen, Belgische datum van het startmoment). */
+function addDaysIso(dateLike, n) {
+  const base = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(dateLike));
+  const d = new Date(`${base}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Telt als "opgevolgd": een echte notitie (niet enkel 'niet bereikt') of via de cockpit verloren gezet. */
+function isRealFollowUp(action, content) {
+  if (action === 'lost') return true;
+  if (action !== 'note') return false;
+  return !/^📞 Gebeld — niet bereikt/.test(String(content || ''));
+}
+
+module.exports = { addDaysIso, isRealFollowUp, findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };

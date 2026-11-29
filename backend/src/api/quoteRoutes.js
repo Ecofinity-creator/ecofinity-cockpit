@@ -35,6 +35,10 @@ function buildQuoteRouter(service, { allowedOrigins }) {
 
   const readCors = cors();
   router.get('/', readCors, wrap((req) => service.listOpenQuotes({ refresh: req.query.refresh === 'true' })));
+  router.get('/stats', readCors, wrap((req) => {
+    const n = parseInt(req.query.callAfterDays, 10);
+    return service.getStats({ callAfterDays: n >= 0 && n <= 999 ? n : 3 });
+  }));
   router.get('/:dealId', readCors, wrap((req) => service.getQuoteDetail(req.params.dealId)));
 
   router.options('/:dealId/*splat', writeCors);

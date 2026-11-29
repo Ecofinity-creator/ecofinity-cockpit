@@ -8,7 +8,12 @@
  * Lokaal bewaren we enkel een log van wat via de cockpit gebeurde (wie/wanneer/wat), zodat de
  * lijst "laatste feedback" kan tonen zonder per deal de notities op te halen.
  */
-const { buildListItem, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo } = require('./quoteHelpers');
+const { buildListItem, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo, addDaysIso, isRealFollowUp, daysBetween } = require('./quoteHelpers');
+
+const AUTO_FOLLOW_DAYS = 3; // opvolgdatum = offertedatum + 3 dagen
+const AUTO_MAX_PER_RUN = 10; // Teamleader-client is gethrottled; nieuwe deals zijn er per ronde maar enkele
+const AUTO_GIVE_UP_DAYS = 30; // deal zonder offerte na 30 dagen: niet meer proberen
+const OUTCOME_MAX_PER_RUN = 15;
 
 const LIST_TTL_MS = 2 * 60 * 1000;
 const REFRESH_WAIT_MS = 45 * 1000; // langer wachten we niet op Teamleader; daarna lijst tonen en verder verversen op de achtergrond
@@ -51,6 +56,7 @@ class QuoteFollowupService {
       .then((r) => {
         this._list = { ...r, at: Date.now() };
         this._lastError = null;
+        this._autoFollowUp(r.deals).catch((err) => console.warn('[offertes] automatische opvolgdatum mislukt:', err.message));
         console.log(`[offertes] ${r.deals.length} open deals opgehaald in ${Math.round((Date.now() - startedAt) / 1000)}s`);
         return this._list;
       })
@@ -168,14 +174,147 @@ class QuoteFollowupService {
 
   async _contactFor(deal, included) {
     let contact = extractContactInfo(findIncludedCustomer(deal, included));
-    if (contact) return { contact, contactError: null };
     const ref = deal.lead && deal.lead.customer;
+    if (contact && contact.addresses.length) return { contact, contactError: null };
+    if (contact && ref) {
+      // telefoon/e-mail kwamen mee, het adres niet: volledige fiche ophalen voor het adres
+      try {
+        const full = extractContactInfo(await this.api.getCustomer(ref.type, ref.id));
+        if (full) contact = { ...contact, addresses: full.addresses };
+      } catch (err) { /* adres blijft leeg; telefoon/e-mail tonen we wel */ }
+      return { contact, contactError: null };
+    }
     if (!ref) return { contact: null, contactError: null };
     try {
       contact = extractContactInfo(await this.api.getCustomer(ref.type, ref.id));
       return { contact, contactError: null };
     } catch (err) {
       return { contact: null, contactError: 'Contactgegevens konden niet uit Teamleader gehaald worden (' + err.message + ')' };
+    }
+  }
+
+  /**
+   * Nieuwe open deals krijgen automatisch een opvolgdatum = aanmaakdatum van de (eerste) offerte + 3
+   * dagen (ligt die al in het verleden: vandaag). Bij de eerste keer worden alle bestaande open deals
+   * enkel als 'baseline' genoteerd en niet aangeraakt.
+   */
+  async _autoFollowUp(deals) {
+    if (this._autoRunning) return;
+    this._autoRunning = true;
+    try {
+      const seen = new Set((await this.pool.query('SELECT deal_id FROM quote_auto_followup')).rows.map((r) => r.deal_id));
+      if (!seen.size) {
+        for (const d of deals) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(`INSERT INTO quote_auto_followup (deal_id, status) VALUES ($1,'baseline') ON CONFLICT DO NOTHING`, [d.id]);
+        }
+        console.log(`[offertes] automatische opvolgdatum: ${deals.length} bestaande deals als baseline genoteerd`);
+        return;
+      }
+      const todo = deals.filter((d) => !seen.has(d.id)).slice(0, AUTO_MAX_PER_RUN);
+      const today = addDaysIso(new Date(), 0);
+      for (const d of todo) {
+        // eslint-disable-next-line no-await-in-loop
+        const { deal } = await this.api.getDealWithCustomer(d.id);
+        const refs = (deal.quotations || []).slice(0, 3);
+        const dates = [];
+        for (const ref of refs) {
+          // eslint-disable-next-line no-await-in-loop
+          const q = await this.api.getQuotation(ref.id).catch(() => null);
+          if (q && q.created_at) dates.push(q.created_at);
+        }
+        if (!dates.length) {
+          const age = d.created_at ? daysBetween(new Date(d.created_at), new Date()) : 0;
+          if (age > AUTO_GIVE_UP_DAYS) {
+            // eslint-disable-next-line no-await-in-loop
+            await this.pool.query(`INSERT INTO quote_auto_followup (deal_id, status) VALUES ($1,'skipped') ON CONFLICT DO NOTHING`, [d.id]);
+          }
+          continue; // nog geen offerte: volgende ronde opnieuw kijken
+        }
+        dates.sort();
+        let date = addDaysIso(dates[0], AUTO_FOLLOW_DAYS);
+        if (date < today) date = today;
+        // eslint-disable-next-line no-await-in-loop
+        await this.api.setEstimatedClosingDate(d.id, date);
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query(
+          `INSERT INTO quote_auto_followup (deal_id, status, follow_date) VALUES ($1,'set',$2) ON CONFLICT DO NOTHING`, [d.id, date]);
+        if (this._list) {
+          const cached = this._list.deals.find((x) => x.id === d.id);
+          if (cached) cached.estimated_closing_date = date;
+        }
+        console.log(`[offertes] automatische opvolgdatum ${date} gezet op deal ${d.id}`);
+      }
+    } finally {
+      this._autoRunning = false;
+    }
+  }
+
+  /**
+   * Scorebord. Te volgen = open offertes van >= callAfterDays dagen + deals die via de cockpit
+   * opgevolgd werden en intussen niet meer open zijn. Opgevolgd = echte notitie (niet enkel
+   * 'niet bereikt') of via de cockpit verloren gezet. Besteld na opvolging = opgevolgde deal die
+   * daarna gewonnen werd (afloop één keer opgezocht in Teamleader en bewaard).
+   */
+  async getStats({ callAfterDays = 3, now = new Date() } = {}) {
+    const { deals } = await this._getOpenDeals(false);
+    const openIds = new Set(deals.map((d) => d.id));
+    const logRows = (await this.pool.query(
+      `SELECT deal_id, action, content, created_at FROM quote_followup_log ORDER BY created_at ASC`)).rows;
+    const firstReal = new Map();
+    const touched = new Set();
+    for (const r of logRows) {
+      touched.add(r.deal_id);
+      if (isRealFollowUp(r.action, r.content) && !firstReal.has(r.deal_id)) firstReal.set(r.deal_id, r.created_at);
+    }
+    const due = new Set(deals.filter((d) => d.created_at && daysBetween(new Date(d.created_at), now) >= callAfterDays).map((d) => d.id));
+    for (const id of touched) if (!openIds.has(id)) due.add(id);
+    let followed = 0;
+    for (const id of due) if (firstReal.has(id)) followed += 1;
+
+    const outcomes = new Map((await this.pool.query('SELECT * FROM quote_outcomes')).rows.map((r) => [r.deal_id, r]));
+    const unresolved = [...firstReal.keys()].filter((id) => !openIds.has(id) && !outcomes.has(id));
+    this._resolveOutcomes(unresolved).catch((err) => console.warn('[offertes] afloop opzoeken mislukt:', err.message));
+
+    let wonCount = 0;
+    let wonValue = 0;
+    for (const [id, first] of firstReal) {
+      const o = outcomes.get(id);
+      if (!o || o.status !== 'won') continue;
+      if (o.closed_at && new Date(o.closed_at) < new Date(first)) continue; // al gewonnen vóór de opvolging
+      wonCount += 1;
+      wonValue += Number(o.value) || 0;
+    }
+    return {
+      due: due.size,
+      followed,
+      followedPct: due.size ? Math.round((followed / due.size) * 100) : null,
+      wonCount,
+      wonValue: Math.round(wonValue * 100) / 100,
+      currency: 'EUR',
+      pendingOutcomes: unresolved.length,
+      since: logRows.length ? logRows[0].created_at : null,
+    };
+  }
+
+  async _resolveOutcomes(ids) {
+    if (this._outcomeRunning || !ids.length) return;
+    this._outcomeRunning = true;
+    try {
+      for (const id of ids.slice(0, OUTCOME_MAX_PER_RUN)) {
+        // eslint-disable-next-line no-await-in-loop
+        const { deal } = await this.api.getDealWithCustomer(id);
+        if (!deal || deal.status === 'open') continue;
+        const v = deal.estimated_value || {};
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query(
+          `INSERT INTO quote_outcomes (deal_id, status, value, currency, closed_at) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (deal_id) DO UPDATE SET status = EXCLUDED.status, value = EXCLUDED.value, currency = EXCLUDED.currency,
+             closed_at = EXCLUDED.closed_at, checked_at = now()`,
+          [id, deal.status, v.amount != null ? v.amount : null, v.currency || null, deal.closed_at || null]);
+      }
+    } finally {
+      this._outcomeRunning = false;
     }
   }
 
