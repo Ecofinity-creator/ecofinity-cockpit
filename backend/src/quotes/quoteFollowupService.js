@@ -290,6 +290,13 @@ class QuoteFollowupService {
       wonCount += 1;
       wonValue += Number(o.value) || 0;
     }
+    const day = addDaysIso(now, 0);
+    await this.pool.query(
+      `INSERT INTO quote_stats_daily (day, call_after_days, due, followed, won_count, won_value, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6, now())
+       ON CONFLICT (day) DO UPDATE SET call_after_days = EXCLUDED.call_after_days, due = EXCLUDED.due,
+         followed = EXCLUDED.followed, won_count = EXCLUDED.won_count, won_value = EXCLUDED.won_value, updated_at = now()`,
+      [day, callAfterDays, due.size, followed, wonCount, Math.round(wonValue * 100) / 100]);
     return {
       due: due.size,
       followed,
@@ -300,6 +307,28 @@ class QuoteFollowupService {
       pendingOutcomes: unresolved.length,
       since: logRows.length ? logRows[0].created_at : null,
     };
+  }
+
+  /** Verloop van het scorebord: één punt per dag. */
+  async getStatsHistory({ days = 365 } = {}) {
+    const r = await this.pool.query(
+      `SELECT to_char(day, 'YYYY-MM-DD') AS day, due, followed, won_count, won_value
+         FROM quote_stats_daily WHERE day >= CURRENT_DATE - $1::int ORDER BY day`, [days]);
+    return r.rows.map((x) => ({
+      day: x.day,
+      due: x.due,
+      followed: x.followed,
+      followedPct: x.due ? Math.round((x.followed / x.due) * 100) : null,
+      wonCount: x.won_count,
+      wonValue: Number(x.won_value) || 0,
+    }));
+  }
+
+  /** Voor de externe pinger: zorgt dat er ook op dagen zonder bezoek een punt bewaard wordt (max. 1x per uur). */
+  async snapshotIfDue(callAfterDays = 3) {
+    if (this._lastSnapshot && Date.now() - this._lastSnapshot < 60 * 60 * 1000) return;
+    this._lastSnapshot = Date.now();
+    await this.getStats({ callAfterDays });
   }
 
   async _resolveOutcomes(ids) {

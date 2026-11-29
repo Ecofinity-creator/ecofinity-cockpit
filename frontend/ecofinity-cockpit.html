@@ -1353,6 +1353,7 @@ function viewQuotes(){
     </div>
     ${quoteCfgPanel()}
     ${quoteScoreboard()}
+    ${quoteHistoryCharts()}
     <div class="q-toolbar">
       ${QUOTE_FILTERS.map(f=>`<button class="q-chip ${quotes.filter===f.key?'active':''}" data-qfilter="${f.key}">${f.label}<span class="c">${quotes.items.filter(f.test).length}</span></button>`).join('')}
     </div>
@@ -1417,6 +1418,56 @@ function quoteScoreboard(){
   </div>`;
 }
 
+/** Eén lijn, één as (bewust geen dubbele as: % en € staan elk in hun eigen grafiek). */
+function miniLineChart(points, {title, yMax, fmtY, fmtTip}){
+  const W=520, H=150, L=44, R=12, T=12, B=26;
+  const iw=W-L-R, ih=H-T-B, n=points.length;
+  const x = i => L + (n<=1 ? iw/2 : i*iw/(n-1));
+  const top = Math.max(yMax||0, ...points.map(p=>p.v||0)) || 1;
+  const y = v => T + ih - (v/top)*ih;
+  const ticks=[0, top/2, top];
+  const grid = ticks.map(t=>`<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/>
+    <text x="${L-6}" y="${y(t)+4}" text-anchor="end" font-size="10" fill="var(--ink-soft)">${esc(fmtY(t))}</text>`).join('');
+  const fmtD = d => d.slice(8,10)+'/'+d.slice(5,7);
+  const xl = n ? [0, Math.floor((n-1)/2), n-1].filter((v,i,a)=>a.indexOf(v)===i).map(i=>
+    `<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--ink-soft)">${fmtD(points[i].day)}</text>`).join('') : '';
+  const path = points.map((p,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(p.v||0).toFixed(1)}`).join(' ');
+  const dots = points.map((p,i)=>`<g><circle cx="${x(i)}" cy="${y(p.v||0)}" r="${n<=10 || i===n-1 ? 4 : 0}" fill="var(--steel)" stroke="var(--paper-raised)" stroke-width="2"/>
+    <rect x="${x(i)-Math.max(6, iw/Math.max(n,1)/2)}" y="${T}" width="${Math.max(12, iw/Math.max(n,1))}" height="${ih}" fill="transparent"><title>${esc(fmtD(p.day))}: ${esc(fmtTip(p))}</title></rect></g>`).join('');
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); padding:10px 12px;">
+    <div style="font-size:12px; font-weight:600; margin-bottom:4px;">${esc(title)}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(title)}">${grid}
+      ${n>1?`<path d="${path}" fill="none" stroke="var(--steel)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`:''}
+      ${dots}${xl}</svg></div>`;
+}
+
+function quoteHistoryCharts(){
+  const h = quotes.history;
+  if(!h || !h.length) return '';
+  const eur = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
+  const pct = h.filter(p=>p.followedPct!=null).map(p=>({day:p.day, v:p.followedPct, p}));
+  const won = h.map(p=>({day:p.day, v:p.wonValue, p}));
+  const note = h.length<2 ? `<div class="sub" style="margin:-6px 0 14px;">Het verloop wordt vanaf ${esc(h[0].day.slice(8,10)+'/'+h[0].day.slice(5,7))} elke dag bijgehouden; de lijn verschijnt vanaf de tweede dag.</div>` : '';
+  return `<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:10px; margin-bottom:${h.length<2?'14':'16'}px;">
+    ${miniLineChart(pct, {title:'% offertes opgevolgd', yMax:100, fmtY:v=>Math.round(v)+'%', fmtTip:x=>`${x.v}% (${x.p.followed} van ${x.p.due})`})}
+    ${miniLineChart(won, {title:'€ besteld na opvolging (totaal)', yMax:0, fmtY:v=>v>=1000?Math.round(v/1000)+'k':String(Math.round(v)), fmtTip:x=>`${eur(x.v)} · ${x.p.wonCount} deal${x.p.wonCount===1?'':'s'}`})}
+  </div>${note}`;
+}
+
+async function loadQuoteHistory(){
+  try{
+    if(!state.connected){
+      const out=[]; for(let i=29;i>=0;i--){ const d=new Date(Date.now()-i*864e5).toISOString().slice(0,10); const v=Math.min(85,20+(29-i)*2); out.push({day:d,due:100,followed:v,followedPct:v,wonCount:Math.floor((29-i)/4),wonValue:Math.floor((29-i)/4)*8500}); }
+      quotes.history = out;
+    }else{
+      const res = await fetch(state.apiBase + '/api/quotes/stats/history');
+      if(!res.ok) throw new Error('HTTP '+res.status);
+      quotes.history = await res.json();
+    }
+  }catch(err){ quotes.history = null; }
+  if(state.view==='quotes') render();
+}
+
 async function loadQuoteStats(){
   try{
     if(!state.connected){
@@ -1430,6 +1481,7 @@ async function loadQuoteStats(){
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
       quotes.stats = data; quotes.statsError = null;
     }
+    loadQuoteHistory();
   }catch(err){ quotes.statsError = err.message; }
   if(state.view==='quotes') render();
 }

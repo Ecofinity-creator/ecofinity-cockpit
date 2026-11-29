@@ -19,6 +19,8 @@ function makePool(state) {
     if (/INSERT INTO quote_auto_followup/.test(sql)) { if (!state.auto.has(p[0])) state.auto.set(p[0], { status: /baseline/.test(sql) ? 'baseline' : /skipped/.test(sql) ? 'skipped' : 'set', date: p[1] }); return { rows: [] }; }
     if (/FROM quote_followup_log ORDER BY created_at ASC/.test(sql)) return { rows: state.log };
     if (/SELECT \* FROM quote_outcomes/.test(sql)) return { rows: [...state.outcomes.values()] };
+    if (/INSERT INTO quote_stats_daily/.test(sql)) { state.daily.set(p[0], { day: p[0], due: p[2], followed: p[3], won_count: p[4], won_value: p[5] }); return { rows: [] }; }
+    if (/FROM quote_stats_daily/.test(sql)) return { rows: [...state.daily.values()] };
     if (/INSERT INTO quote_outcomes/.test(sql)) { state.outcomes.set(p[0], { deal_id: p[0], status: p[1], value: p[2], closed_at: p[4] }); return { rows: [] }; }
     return { rows: [] };
   } };
@@ -27,7 +29,7 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
 
 (async () => {
   // --- automatische opvolgdatum
-  const state = { auto: new Map(), log: [], outcomes: new Map() };
+  const state = { auto: new Map(), log: [], outcomes: new Map(), daily: new Map() };
   let deals = [{ id: 'old1', created_at: '2026-10-01' }];
   const updates = [];
   const api = {
@@ -71,5 +73,8 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
   assert.equal(st.pendingOutcomes, 1, 'via cockpit verloren: niet opzoeken'); await wait();
   st = await s2.getStats({ callAfterDays: 3, now });
   assert.equal(st.wonCount, 1); assert.equal(st.wonValue, 12000); assert.equal(st.pendingOutcomes, 0);
+  const hist = await s2.getStatsHistory();
+  assert.equal(hist.length, 1, 'één punt per dag (laatste stand)');
+  assert.deepEqual([hist[0].due, hist[0].followed, hist[0].followedPct, hist[0].wonValue], [4, 3, 75, 12000]);
   console.log('QUOTE STATS TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

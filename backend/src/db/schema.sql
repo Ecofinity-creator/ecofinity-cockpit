@@ -102,6 +102,17 @@ CREATE TABLE IF NOT EXISTS quote_outcomes (
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Dagelijkse stand van het scorebord (laatste stand van die dag), voor de grafiek.
+CREATE TABLE IF NOT EXISTS quote_stats_daily (
+  day             DATE PRIMARY KEY,
+  call_after_days INT NOT NULL,
+  due             INT NOT NULL,
+  followed        INT NOT NULL,
+  won_count       INT NOT NULL,
+  won_value       NUMERIC NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Automatische opvolgdatum (offertedatum + 3 dagen) voor nieuwe open deals. 'baseline' = deals die
 -- er al waren toen dit aanging (niet aangeraakt), 'set' = datum gezet, 'skipped' = geen offerte gevonden.
 CREATE TABLE IF NOT EXISTS quote_auto_followup (
