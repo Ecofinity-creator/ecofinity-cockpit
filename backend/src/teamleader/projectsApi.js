@@ -90,6 +90,29 @@ class ProjectsApi {
     return { id: project.id, title: project.title, phases: mapV2Groups(groups) };
   }
 
+  /**
+   * Oude projectmodule (waarin Ecofinity in de Teamleader-UI werkt): index deal-id -> projecten.
+   * Bevestigd via live data: projects.list geeft `source: {type:'deal', id}` en `status`.
+   * Geen statusfilter: alle pagina's (enkele calls), zodat we niets missen.
+   */
+  async listLegacyProjectsByDeal() {
+    const projects = await this.client.listAll('projects');
+    const byDeal = new Map();
+    for (const p of projects) {
+      const dealId = p.source && p.source.type === 'deal' ? p.source.id : null;
+      if (!dealId) continue;
+      if (!byDeal.has(dealId)) byDeal.set(dealId, []);
+      byDeal.get(dealId).push({ id: p.id, title: p.title || '', status: p.status || null });
+    }
+    return byDeal;
+  }
+
+  /** Fasen (milestones) van een oud project, met de echte status: 'closed' = in Teamleader op klaar gezet. */
+  async listLegacyPhases(legacyProjectId) {
+    const milestones = await this.client.listAll('milestones', { filter: { project_id: legacyProjectId } });
+    return mapLegacyMilestones(milestones);
+  }
+
   /** Alle LOPENDE projects-v2-projecten (status-filter 'open'), met deal-koppeling. */
   async listOpenProjectsV2() {
     const projects = await this.client.listAll('projects-v2/projects', { filter: { status: 'open' } });
@@ -171,7 +194,41 @@ function mapV2Groups(groups, today = todayBrussels()) {
     }));
 }
 
+/** Oude milestones -> genormaliseerde fasen. Afgerond = status 'closed' (NIET op basis van datums). */
+function mapLegacyMilestones(milestones) {
+  return milestones
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => String(a.m.starts_on || '').localeCompare(String(b.m.starts_on || '')) || a.i - b.i)
+    .map(({ m }) => ({
+      id: m.id,
+      title: m.name || m.title,
+      plannedEndsOn: m.due_on || null,
+      timeEstimated: m.allocated_time ? toSeconds({ value: m.allocated_time.value, unit: m.allocated_time.unit === 's' ? 'seconds' : m.allocated_time.unit }) : null,
+      timeRegistered: null,
+      closed: m.status === 'closed',
+      startedOn: m.starts_on || null,
+    }));
+}
+
+/**
+ * Kiest bij een v2-project het bijhorende oude project (zelfde deal). Meerdere oude projecten
+ * op één deal: eerst op gelijke titel, anders het enige lopende. Geen eenduidige match -> null
+ * (dan niet gokken).
+ */
+function pickLegacyProject(candidates, title) {
+  if (!candidates || !candidates.length) return null;
+  if (candidates.length === 1) return candidates[0];
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const sameTitle = candidates.filter((c) => norm(c.title) === norm(title));
+  if (sameTitle.length === 1) return sameTitle[0];
+  const pool = sameTitle.length ? sameTitle : candidates;
+  const active = pool.filter((c) => c.status !== 'done' && c.status !== 'cancelled');
+  return active.length === 1 ? active[0] : null;
+}
+
 module.exports = ProjectsApi;
+module.exports.mapLegacyMilestones = mapLegacyMilestones;
+module.exports.pickLegacyProject = pickLegacyProject;
 module.exports.mapV2Groups = mapV2Groups;
 module.exports.todayBrussels = todayBrussels;
 module.exports.toSeconds = toSeconds;

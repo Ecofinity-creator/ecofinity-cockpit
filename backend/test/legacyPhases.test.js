@@ -1,0 +1,48 @@
+const assert = require('assert');
+const { mapLegacyMilestones, pickLegacyProject } = require('../src/teamleader/projectsApi');
+const LiveProjectSync = require('../src/sync/liveProjectSync');
+const SyncEngine = require('../src/sync/syncEngine');
+
+const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachting van levering', 'Uitvoering in te plannen',
+  'Uitvoering ingepland', 'Uitvoering afgewerkt', 'Administratie afgewerkt'];
+// alle datums in het verleden: de status moet beslissen, niet de datum
+const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + i, name, starts_on: `2026-0${i + 1}-01`, due_on: `2026-0${i + 1}-08`, status: i < closedCount ? 'closed' : 'open' })), ...extra];
+
+(async () => {
+  assert.deepEqual(mapLegacyMilestones(MS(3)).map((p) => p.closed), [true, true, true, false, false, false, false]);
+
+  assert.equal(pickLegacyProject([{ id: 'a', title: 'X' }], 'Y').id, 'a', 'enige kandidaat');
+  assert.equal(pickLegacyProject([{ id: 'a', title: 'WP' }, { id: 'b', title: 'PV' }], 'pv').id, 'b', 'op titel');
+  assert.equal(pickLegacyProject([{ id: 'a', title: 'PV', status: 'done' }, { id: 'b', title: 'PV', status: 'active' }], 'PV').id, 'b', 'lopende');
+  assert.equal(pickLegacyProject([{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], 'C'), null, 'niet gokken');
+  assert.equal(pickLegacyProject(undefined, 'C'), null);
+
+  const snaps = [];
+  const pool = { query: async (sql) => (/SELECT deal_id FROM deals/.test(sql) ? { rows: [{ deal_id: 'd1' }, { deal_id: 'd2' }, { deal_id: 'd3' }, { deal_id: 'd4' }] } : { rows: [], rowCount: 0 }) };
+  const projectsRepo = { upsertProjectSnapshot: async (s) => snaps.push(s), recomputePriorityByDealClosedAt: async () => {} };
+  const settingsRepo = { getPhaseAliases: async () => [], setLastSyncTimestamp: async () => {} };
+  const legacyPhases = { L1: MS(3), L2: MS(7), L3: MS(1, [{ id: 'x', name: '10% na oplevering', starts_on: '2026-09-01', status: 'open' }]) };
+  const projectsApi = {
+    detectModuleVersion: async () => 'v2',
+    listOpenProjectsV2: async () => [
+      { id: 'p1', title: 'WP', dealIds: ['d1'] }, { id: 'p2', title: 'PV', dealIds: ['d2'] },
+      { id: 'p3', title: 'Batt', dealIds: ['d3'] }, { id: 'p4', title: 'Laadpaal', dealIds: ['d4'] },
+    ],
+    listLegacyProjectsByDeal: async () => new Map([['d1', [{ id: 'L1', title: 'WP' }]], ['d2', [{ id: 'L2', title: 'PV' }]], ['d3', [{ id: 'L3', title: 'Batt' }]]]),
+    listLegacyPhases: async (id) => mapLegacyMilestones(legacyPhases[id]),
+    listGroupsV2: async () => NAMES.map((title) => ({ id: title, title, start_date: '2026-01-01', end_date: '2026-01-02' })),
+  };
+  const engine = new SyncEngine({ dealsApi: {}, projectsApi, dealsRepo: {}, projectsRepo, settingsRepo });
+  const live = new LiveProjectSync({ client: { call: async () => ({ data: [] }) }, projectsApi, dealsApi: {}, dealsRepo: {}, syncEngine: engine, pool, settingsRepo });
+  const r = await live.run();
+  assert.equal(r.error, null, r.error);
+  assert.equal(r.phaseFromLegacy, 3); assert.equal(r.phaseFromDates, 1);
+  const s = (id) => snaps.find((x) => x.projectId === id);
+  assert.equal(s('p1').currentPhaseCode, '04', 'eerste fase die niet klaar staat, ook al zijn alle datums voorbij');
+  assert.equal(s('p1').closed, false); assert.equal(s('p1').dataIssue, null);
+  assert.equal(s('p2').closed, true, 'Administratie afgewerkt klaar = project afgewerkt');
+  assert.equal(s('p3').currentPhaseCode, '02', 'extra groep blokkeert de fase niet');
+  assert.equal(s('p3').unknownPhaseLabel, '10% na oplevering', 'extra groep wel zichtbaar');
+  assert.equal(s('p4').closed, false); assert.ok(s('p4').dataIssue, 'terugval gemeld');
+  console.log('LEGACY PHASE TESTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });

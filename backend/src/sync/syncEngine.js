@@ -231,7 +231,7 @@ class SyncEngine {
    * Leidt de huidige Ecofinity-fase af uit een genormaliseerd project ({id,title,phases}) en
    * slaat het op. Gedeeld door de per-deal-sync (webhooks) en de live projectsync.
    */
-  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false } = {}) {
+  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false, statusSource = null } = {}) {
     if (!aliases) aliases = await this.settingsRepo.getPhaseAliases();
 
     const phaseHistory = {};
@@ -257,13 +257,26 @@ class SyncEngine {
       }
     }
 
+    // Een extra, niet-gekende groep (bv. "10% na oplevering") mag de fase niet wegvegen als het
+    // project de gekende fasen wél heeft: fase gewoon bepalen, onbekende groep apart tonen.
+    const hasKnownPhases = Object.keys(phaseHistory).length > 0;
     let derived = deriveCurrentProjectPhase({
       hasLinkedProject: true,
-      hasUnknownPhase: unknownPhase,
+      hasUnknownPhase: hasKnownPhases ? null : unknownPhase,
       phaseHistory,
       teamleaderActivePhaseCode: explicitActiveCode,
     });
-    if (projectOpen && derived.closed) {
+    if (unknownPhase && hasKnownPhases) {
+      derived = { ...derived, unknown: true, unknownLabel: unknownPhase.label };
+    }
+    if (statusSource === 'dates' && !derived.closed && derived.currentPhaseCode) {
+      derived = {
+        ...derived,
+        dataIssue: derived.dataIssue || 'Fasestatus niet gevonden in Teamleader (oude projectmodule) — fase geschat op basis van de fasedatums.',
+      };
+    }
+    // Uit de oude module: alle fasen op klaar = project echt afgewerkt (Administratie afgewerkt is klaar).
+    if (projectOpen && derived.closed && statusSource !== 'legacy') {
       // Alle fase-einddatums verstreken, maar Teamleader zegt dat het project nog loopt:
       // niet als afgewerkt behandelen (dan verdwijnt het uit de wachtrijen), wel signaleren.
       derived = {
