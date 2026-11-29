@@ -134,6 +134,9 @@ async function main() {
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
+      billing: new (require('./billing/billingService'))({
+        client, projectsRepo, pool, paymentDays: parseInt(process.env.INVOICE_PAYMENT_DAYS, 10) || 14,
+      }),
     }));
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {

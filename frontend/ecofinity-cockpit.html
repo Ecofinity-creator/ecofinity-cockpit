@@ -866,6 +866,49 @@ function kanbanToast(msg){
 // Moet overeenkomen met DEAL_PHASE_ON_CLOSE in backend/src/api/phaseAdvanceRoutes.js
 const DEAL_PHASE_ON_CLOSE = {'02':'Materialen besteld', '03':'Materialen geleverd'};
 
+const eur2 = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(v);
+
+/** Conceptfactuur die bij deze fasewijziging hoort (vinkje staat standaard aan). */
+async function loadInvoicePreview(a){
+  if(!a || (a.mode!=='advance' && a.mode!=='advance+overlay')) return;
+  a.previewLoading = true; render();
+  try{
+    if(!state.connected){
+      a.preview = a.from==='01' ? {installment:{label:'Voorschot 30% bij bestelling'}, lines:[{description:'Voorschot 30% bij bestelling', amount:3000.78, rate:0.06}], totalExcl:3000.78, existingInvoices:[], warnings:[], blocked:null, scheme:'30/70'} : {installment:null};
+    }else{
+      const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/invoice-preview?fromPhaseCode=' + encodeURIComponent(a.from));
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+      a.preview = data;
+    }
+    a.invoiceOn = !!(a.preview && a.preview.installment && !a.preview.blocked);
+  }catch(err){ a.preview = {installment:null, error:err.message}; a.invoiceOn = false; }
+  a.previewLoading = false;
+  if(state.kAdvance===a) render();
+}
+
+function invoicePreviewBlock(a){
+  if(a.mode!=='advance' && a.mode!=='advance+overlay') return '';
+  if(a.previewLoading) return '<div class="sub" style="margin-top:10px;">Facturatie controleren…</div>';
+  const pv = a.preview;
+  if(!pv) return '';
+  if(pv.error) return `<div class="warnbox" style="margin-top:10px;">Facturatie kon niet gecontroleerd worden: ${esc(pv.error)}. Er wordt geen factuur gemaakt.</div>`;
+  if(!pv.installment) return '';
+  const ex = (pv.existingInvoices||[]);
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+    <label style="display:flex; gap:8px; align-items:flex-start; cursor:${pv.blocked?'default':'pointer'};">
+      <input type="checkbox" data-kinvoice ${a.invoiceOn?'checked':''} ${pv.blocked||a.busy?'disabled':''} style="margin-top:2px;">
+      <span><b>Conceptfactuur aanmaken in Teamleader</b> — ${esc(pv.installment.label)} · <b>${eur2(pv.totalExcl)}</b> excl. btw
+        <span class="sub">(schema ${esc(pv.scheme||'')})</span></span>
+    </label>
+    ${pv.blocked ? `<div class="sub" style="margin-top:6px; color:var(--rust, #b5502b);">Geen factuur: ${esc(pv.blocked)}</div>` : `
+      <div class="sub" style="margin:6px 0 0 24px;">${(pv.lines||[]).map(l=>`${esc(l.description)}: ${eur2(l.amount)}${l.rate!=null?` · btw ${Math.round(l.rate*100)}%`:''}`).join('<br>')}</div>`}
+    ${(pv.warnings||[]).map(w=>`<div class="sub" style="margin:4px 0 0 24px;">⚠ ${esc(w)}</div>`).join('')}
+    ${ex.length ? `<div class="sub" style="margin:6px 0 0 24px;">Al ${ex.length} factu${ex.length===1?'ur':'ren'} op dit project: ${ex.map(i=>`${esc(i.number||'concept')} ${eur2(i.totalExcl)}`).join(', ')}</div>` : ''}
+    <div class="sub" style="margin:6px 0 0 24px;">Enkel een concept: de boekhouding kijkt na en verstuurt.</div>
+  </div>`;
+}
+
 function kanbanModal(){
   const a = state.kAdvance;
   if(!a) return '';
@@ -882,10 +925,11 @@ function kanbanModal(){
         ${DEAL_PHASE_ON_CLOSE[a.from] && a.mode!=='overlay-set' && a.mode!=='overlay-clear' ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
         ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
       </div>
+      ${invoicePreviewBlock(a)}
       ${a.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(a.error)}</div>` : ''}
       <div class="row">
         <button class="q-btn ghost" data-kcancel ${a.busy?'disabled':''}>Annuleren</button>
-        <button class="q-btn" data-kconfirm ${a.busy?'disabled':''}>${a.busy ? 'Bezig…' : 'Bevestigen'}</button>
+        <button class="q-btn" data-kconfirm ${a.busy||a.previewLoading?'disabled':''}>${a.busy ? 'Bezig…' : 'Bevestigen'}</button>
       </div>
     </div>
   </div>`;
@@ -921,7 +965,7 @@ async function confirmKanbanAdvance(){
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked)}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){
@@ -932,6 +976,9 @@ async function confirmKanbanAdvance(){
       a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
+      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}, ${eur2(data.invoice.totalExcl)}).`
+        : ` ⚠ Geen factuur: ${data.invoice.error || data.invoice.reason || 'onbekende reden'}.`;
+      if(state.fin) delete state.fin[a.projectId];
     }
     if(a.mode==='advance+overlay'){
       await cockpitPhase('set'); newCode = '03b';
@@ -939,7 +986,7 @@ async function confirmKanbanAdvance(){
     }
     if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
     state.kAdvance = null;
-    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.dealInfo || ''}`);
+    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
   }catch(err){
     a.busy = false; a.error = err.message; render();
@@ -989,7 +1036,7 @@ function bindKanban(main){
       if(mode){
         // bij advance+overlay zet Teamleader fase 03 op klaar; de request gebruikt 'from' = 03
         state.kAdvance = {projectId:dragId, from:dragFrom, to, mode, busy:false, error:null};
-        dragId = null; render(); return;
+        dragId = null; render(); loadInvoicePreview(state.kAdvance); return;
       }
       if(dp && dp.cockpitPhase){ kanbanToast('Dit project staat enkel in de cockpit op "Geleverd, wachten op OK". Sleep het eerst terug naar "Uitvoering in te plannen".'); dragId=null; return; }
       if(to!==next(dragFrom)){
@@ -1000,13 +1047,14 @@ function bindKanban(main){
         dragId=null; return;
       }
       state.kAdvance = {projectId:dragId, from:dragFrom, to, mode:'advance', busy:false, error:null};
-      dragId = null; render();
+      dragId = null; render(); loadInvoicePreview(state.kAdvance);
     });
   });
   main.querySelectorAll('[data-kcancel]').forEach(el=>el.addEventListener('click', e=>{
     if(e.target!==el) return; if(state.kAdvance && state.kAdvance.busy) return; state.kAdvance=null; render();
   }));
   main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
+  main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
 }
 
 function viewKanban(){
@@ -1146,6 +1194,38 @@ function viewSettings(){
 /* ============================================================
    VIEW: PROJECT DETAIL
    ============================================================ */
+/* ---------- Financieel (aanvaarde offerte) + facturen via de cockpit ---------- */
+async function loadFinancials(projectId){
+  state.fin = state.fin || {};
+  state.fin[projectId] = {loading:true};
+  try{
+    const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/financials');
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    state.fin[projectId] = {data};
+  }catch(err){ state.fin[projectId] = {error: err.message}; }
+  if(state.view==='detail') render();
+}
+function financialBlock(p){
+  if(!p.projectId || !state.connected) return '';
+  state.fin = state.fin || {};
+  const f = state.fin[p.projectId];
+  if(!f){ setTimeout(()=>loadFinancials(p.projectId), 0); return '<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Laden…</div>'; }
+  if(f.loading) return '<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Laden…</div>';
+  if(f.error) return `<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Niet beschikbaar: ${esc(f.error)}</div>`;
+  const fin = f.data.financials, inv = f.data.invoices || [];
+  if(!fin || !fin.hasAcceptedQuotation) return '<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Geen aanvaarde offerte gevonden bij de deal.</div>';
+  const cell = (k, v, sub='') => `<div><div class="k">${k}</div><div class="v">${v}</div>${sub?`<div class="sub">${sub}</div>`:''}</div>`;
+  return `<div class="section-title">FINANCIEEL (AANVAARDE OFFERTE)</div>
+    <div class="detail-grid" style="margin-bottom:${inv.length?'10':'22'}px;">
+      ${cell('TOTAAL EXCL. BTW', eur2(fin.totalExcl), esc(fin.quotationName||''))}
+      ${cell('KOSTPRIJS', eur2(fin.purchasePrice), fin.purchasePrice ? '' : 'geen aankoopprijzen op de offerte')}
+      ${cell('MARGE', eur2(fin.margin), fin.marginPct!=null ? fin.marginPct.toLocaleString('nl-BE')+'%' : '')}
+      ${cell('FACTURATIESCHEMA', esc(fin.scheme), (fin.taxes||[]).map(t=>'btw '+Math.round(t.rate*100)+'%').join(' · '))}
+    </div>
+    ${inv.length ? `<div class="sub" style="margin-bottom:22px;">Conceptfacturen via de cockpit: ${inv.map(i=>`${esc(i.label)} ${eur2(Number(i.amount_excl))} (${fmt(String(i.created_at).slice(0,10))}${i.author?', '+esc(i.author):''})`).join(' · ')}</div>` : ''}`;
+}
+
 function viewDetail(){
   const p = PROJECTS.find(x=>x.id===state.selectedId);
   if(!p) return `<div class="pagehead"><h1>Project niet gevonden</h1></div>`;
@@ -1181,6 +1261,7 @@ function viewDetail(){
           <div><div class="k">TEAM</div><div class="v" style="font-size:13px;">${p.installation.team}</div></div>
         </div>
       </div>` : ''}
+    ${financialBlock(p)}
     <div class="section-title">WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)</div>
     ${renderWorkOverview(p)}
 
