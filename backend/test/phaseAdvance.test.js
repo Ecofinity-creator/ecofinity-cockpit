@@ -8,11 +8,15 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
 
 (async () => {
   let closedCount = 2;
-  const closed = []; const writes = []; const moves = []; let dealPhase = 'dp1';
+  const closed = []; const writes = []; const moves = []; const cockpit = []; let dealPhase = 'dp1';
   const app = express();
   app.use('/api/phase-advance', build({
     allowedOrigins: ['https://cockpit.test'],
-    projectsRepo: { getLegacyProjectId: async (id) => (id === 'p1' ? 'L1' : null), findDealIdByProjectId: async () => 'd1' },
+    projectsRepo: {
+      getLegacyProjectId: async (id) => (id === 'p1' ? 'L1' : null), findDealIdByProjectId: async () => 'd1',
+      getProjectRow: async (id) => ({ p4: { current_phase_code: '04', closed: false }, p5: { current_phase_code: '05', closed: false } }[id] || null),
+      setCockpitPhase: async (id, code, author) => cockpit.push([id, code, author]),
+    },
     dealsApi: { getDeal: async () => ({ id: 'd1', pipeline: { id: 'pl' }, current_phase: { id: dealPhase } }) },
     client: {
       listAll: async () => ['Nieuw', 'Aanvaard', 'Materialen besteld', 'Materialen geleverd', 'Afgewerkt'].map((name, i) => ({ id: 'dp' + i, name, pipeline: { id: 'pl' } })),
@@ -52,6 +56,18 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     assert.equal(r.status, 200); assert.equal(r.body.deal, null); assert.equal(moves.length, 0);
     r = await post('p2', { fromPhaseCode: '01', confirm: true });
     assert.equal(r.status, 409, 'geen oud project gekend');
+    // cockpit-fase: enkel bij Teamleader-fase 04, niets naar Teamleader
+    const nClosed = closed.length;
+    r = await post('p4/cockpit-phase', { action: 'set', confirm: true, author: 'Steven' });
+    assert.equal(r.status, 200); assert.equal(r.body.currentPhaseCode, '03b');
+    assert.deepEqual(cockpit.at(-1), ['p4', '03b', 'Steven']);
+    r = await post('p5/cockpit-phase', { action: 'set', confirm: true });
+    assert.equal(r.status, 409, 'niet als Teamleader al verder staat');
+    r = await post('p4/cockpit-phase', { action: 'clear', confirm: true });
+    assert.equal(r.status, 200); assert.deepEqual(cockpit.at(-1), ['p4', null, null]);
+    r = await post('p4/cockpit-phase', { action: 'set' });
+    assert.equal(r.status, 400, 'zonder bevestiging');
+    assert.equal(closed.length, nClosed, 'cockpit-fase schrijft niets naar Teamleader');
     console.log('PHASE ADVANCE TESTS OK');
   } finally { srv.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

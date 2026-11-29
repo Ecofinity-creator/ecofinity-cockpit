@@ -552,6 +552,7 @@ function mapLiveProject(item){
     dealTitle: item.dealTitle || null,
     projectTitle: item.projectTitle || null,
     projectWebUrl: item.projectWebUrl || null,
+    cockpitPhase: item.cockpitPhase || null,
     priority: item.priority,
     customer: item.customer,
     type: item.type,
@@ -871,12 +872,13 @@ function kanbanModal(){
   const fromL = phaseByCode(a.from).label, toL = phaseByCode(a.to).label;
   return `<div class="modal-back" data-kcancel>
     <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
-      <h3>Fase op klaar zetten in Teamleader?</h3>
+      <h3>${a.mode==='overlay-set' || a.mode==='overlay-clear' ? 'Fase wijzigen in de cockpit?' : 'Fase op klaar zetten in Teamleader?'}</h3>
       <div style="font-size:13px; line-height:1.5;">
         <b>${esc(p ? p.customer : '')}</b> · ${esc(p ? (p.projectTitle || p.type || '') : '')}<br>
-        Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>
-        Het project schuift daarmee naar <b>"${esc(toL)}"</b>.
-        ${DEAL_PHASE_ON_CLOSE[a.from] ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
+        ${a.mode==='overlay-set' ? `Het project gaat in de cockpit naar <b>"${esc(toL)}"</b> en verdwijnt tijdelijk uit de planningswachtrij.<br>In Teamleader verandert er <b>niets</b> (blijft "Uitvoering in te plannen").`
+        : a.mode==='overlay-clear' ? `Het project gaat in de cockpit terug naar <b>"${esc(toL)}"</b> en komt weer in de planningswachtrij.<br>In Teamleader verandert er <b>niets</b>.`
+        : `Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>Het project schuift daarmee naar <b>"${esc(toL)}"</b>${a.mode==='advance+overlay' ? ' (enkel in de cockpit; in Teamleader wordt dat "Uitvoering in te plannen")' : ''}.`}
+        ${DEAL_PHASE_ON_CLOSE[a.from] && a.mode!=='overlay-set' && a.mode!=='overlay-clear' ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
         ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
       </div>
       ${a.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(a.error)}</div>` : ''}
@@ -894,10 +896,31 @@ async function confirmKanbanAdvance(){
   const p = PROJECTS.find(x=>x.projectId===a.projectId);
   try{
     let newCode = a.to;
+    const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
+    const cockpitPhase = async action => {
+      if(!state.connected) return;
+      const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/cockpit-phase', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, confirm:true, author}),
+      });
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok){ if(r.status===409) refreshCockpitData(); throw new Error(d.error || ('HTTP '+r.status)); }
+    };
+    if(a.mode==='overlay-set' || a.mode==='overlay-clear'){
+      await cockpitPhase(a.mode==='overlay-set' ? 'set' : 'clear');
+      if(p){
+        p.currentPhaseCode = a.to; p.phaseEnteredDate = new Date().toISOString().slice(0,10);
+        p.cockpitPhase = a.mode==='overlay-set' ? {code:'03b'} : null;
+        if(p.history){ if(a.mode==='overlay-set') p.history['03b'] = {done:false, cockpitOnly:true}; else delete p.history['03b']; }
+      }
+      state.kAdvance = null;
+      kanbanToast(`✓ ${p ? p.customer+': ' : ''}"${phaseByCode(a.to).label}" (enkel in de cockpit, Teamleader ongewijzigd).`);
+      if(state.connected) setTimeout(refreshCockpitData, 1500);
+      return;
+    }
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){
@@ -908,6 +931,10 @@ async function confirmKanbanAdvance(){
       a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
+    }
+    if(a.mode==='advance+overlay'){
+      await cockpitPhase('set'); newCode = '03b';
+      if(p){ p.cockpitPhase = {code:'03b'}; if(p.history) p.history['03b'] = {done:false, cockpitOnly:true}; }
     }
     if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
     state.kAdvance = null;
@@ -937,7 +964,11 @@ function bindKanban(main){
     col.addEventListener('dragover', e=>{
       if(!dragId) return;
       e.preventDefault();
-      const ok = col.getAttribute('data-drop')===next(dragFrom);
+      const tgt = col.getAttribute('data-drop');
+      const dp0 = PROJECTS.find(x=>x.projectId===dragId);
+      const tlHas = dp0 && dp0.history && dp0.history['03b'] && !dp0.history['03b'].cockpitOnly;
+      const ok = (dp0 && dp0.cockpitPhase) ? (dragFrom==='03b' && tgt==='04')
+        : tgt===next(dragFrom) || (tgt==='03b' && !tlHas && (dragFrom==='03' || dragFrom==='04'));
       col.classList.toggle('drop-ok', ok); col.classList.toggle('drop-no', !ok && col.getAttribute('data-drop')!==dragFrom);
       e.dataTransfer.dropEffect = 'move'; // drop altijd laten doorgaan, dan kunnen we uitleggen waarom het niet mag
     });
@@ -947,6 +978,19 @@ function bindKanban(main){
       const to = col.getAttribute('data-drop');
       col.classList.remove('drop-ok','drop-no');
       if(!dragId || to===dragFrom){ dragId=null; return; }
+      const dp = PROJECTS.find(x=>x.projectId===dragId);
+      // "Geleverd, wachten op OK" enkel in de cockpit, voor projecten die die fase niet in Teamleader hebben
+      const tlHas03b = dp && dp.history && dp.history['03b'] && !dp.history['03b'].cockpitOnly;
+      let mode = null;
+      if(dp && dp.cockpitPhase && dragFrom==='03b' && to==='04') mode = 'overlay-clear';
+      else if(to==='03b' && !tlHas03b && dragFrom==='04') mode = 'overlay-set';
+      else if(to==='03b' && !tlHas03b && dragFrom==='03') mode = 'advance+overlay';
+      if(mode){
+        // bij advance+overlay zet Teamleader fase 03 op klaar; de request gebruikt 'from' = 03
+        state.kAdvance = {projectId:dragId, from:dragFrom, to, mode, busy:false, error:null};
+        dragId = null; render(); return;
+      }
+      if(dp && dp.cockpitPhase){ kanbanToast('Dit project staat enkel in de cockpit op "Geleverd, wachten op OK". Sleep het eerst terug naar "Uitvoering in te plannen".'); dragId=null; return; }
       if(to!==next(dragFrom)){
         const dp = PROJECTS.find(x=>x.projectId===dragId);
         const missing = phaseByCode(to) && phaseByCode(to).optional && !phasesOf(dp).some(ph=>ph.code===to);
@@ -954,7 +998,7 @@ function bindKanban(main){
                             : 'Een project kan enkel naar de volgende fase. Grotere wijzigingen doe je in Teamleader.');
         dragId=null; return;
       }
-      state.kAdvance = {projectId:dragId, from:dragFrom, to, busy:false, error:null};
+      state.kAdvance = {projectId:dragId, from:dragFrom, to, mode:'advance', busy:false, error:null};
       dragId = null; render();
     });
   });
@@ -982,7 +1026,7 @@ function viewKanban(){
           <div class="khead">${KANBAN_LABELS[i]}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>
+              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.cockpitPhase ? '<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op \'Uitvoering in te plannen\'">◆ enkel in cockpit</div>' : ''}
                 <div class="kc-name">${p.customer}</div>
                 <div class="kc-type">${p.type}</div>
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>

@@ -32,6 +32,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_deal ON projects(deal_id);
 -- ID van hetzelfde project in de oude projectmodule (daar werkt Ecofinity; nodig voor de link
 -- https://focus.teamleader.eu/web/projects/<id>/work-breakdown).
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS legacy_project_id TEXT;
+-- Fase die ENKEL in de cockpit geldt ("Geleverd, wachten op OK" voor lopende projecten zonder die
+-- fase in Teamleader). Geldt alleen zolang Teamleader op "Uitvoering in te plannen" (04) staat;
+-- schuift het project in Teamleader verder, dan wist de sync ze automatisch.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_code TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_since TIMESTAMPTZ;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_by TEXT;
 
 -- Eén rij per fase per project: historiek + opleverdata + geregistreerde/geschatte tijd
 -- (dit voedt zowel de "Werkoverzicht"-tabel als de doorlooptijd-KPI's in sectie 14).
