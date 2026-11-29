@@ -538,6 +538,7 @@ function mapLiveProject(item){
     customer: item.customer,
     type: item.type,
     dealClosedAt: item.dealClosedAt,
+    dealWebUrl: item.dealWebUrl || null,
     phaseEnteredDate: item.phaseEnteredDate,
     history: item.history || {},
     deadlines: item.deadlines || {},
@@ -741,13 +742,25 @@ function viewQueue(){
     </table>
   `;
 }
+/** Link naar de deal in Teamleader: rechtstreeks als de URL bekend is, anders via de backend-doorverwijzing. */
+function dealTlUrl(p){
+  if(!p || !p.dealId) return null;
+  if(p.dealWebUrl) return p.dealWebUrl;
+  if(state.connected && state.apiBase) return state.apiBase + '/api/deals/' + encodeURIComponent(p.dealId) + '/teamleader';
+  return 'https://focus.teamleader.eu/'; // demo-modus
+}
+function tlLink(p){
+  const u = dealTlUrl(p);
+  return u ? `<a href="${esc(u)}" target="teamleader" rel="noopener" class="q-tl" data-qtl title="Open deal in Teamleader">↗ TL</a>` : '';
+}
+
 function rowQueue(p){
   const st = deadlineStatus(p);
   const install = p.installation ? `${fmt(p.installation.date)} ${p.installation.start}–${p.installation.end}` : (p.currentPhaseCode==='05' ? '⚠ ontbreekt' : '—');
   return `
     <tr class="clickrow" data-open="${p.id}">
       <td class="prio">#${String(p.priority).padStart(3,'0')}</td>
-      <td class="cust">${p.customer}${p.hold?`<div class="sub">⏸ ${p.hold.reason}</div>`:''}</td>
+      <td class="cust"><div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;"><span>${p.customer}</span>${tlLink(p)}</div>${p.hold?`<div class="sub">⏸ ${p.hold.reason}</div>`:''}</td>
       <td>${fmt(p.dealClosedAt)}</td>
       <td class="mono">${dd(daysSinceOrder(p))}</td>
       <td>${p.type}</td>
@@ -945,7 +958,7 @@ function viewDetail(){
       <h2>${p.customer.toUpperCase()}</h2>
       <div class="type">${p.type}</div>
       <div class="detail-grid">
-        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${p.dealId}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
+        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${p.dealId} ${tlLink(p)}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
         <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? p.projectId : '⚠ geen koppeling'}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
@@ -1411,6 +1424,21 @@ function bulkBar(list){
   </div>`;
 }
 
+function quoteContactBlock(d){
+  if(quotes.detailLoading) return '<div class="q-sec"><h4>CONTACT</h4><div class="sub">Laden…</div></div>';
+  if(!d) return '';
+  if(d.contactError) return `<div class="q-sec"><h4>CONTACT</h4><div class="warnbox">${esc(d.contactError)}</div></div>`;
+  const c = d.contact;
+  if(!c || (!c.phones.length && !c.emails.length && !c.addresses.length)) return '<div class="q-sec"><h4>CONTACT</h4><div class="sub">Geen telefoon of adres in Teamleader.</div></div>';
+  const tel = n => String(n).replace(/[^\d+]/g,'');
+  const row = (icon, html) => `<div style="display:flex; gap:8px; padding:2px 0; font-size:13px;"><span style="width:18px;">${icon}</span><span>${html}</span></div>`;
+  return `<div class="q-sec"><h4>CONTACT</h4>
+    ${c.phones.map(p=>row('📞', `<a href="tel:${esc(tel(p.number))}">${esc(p.number)}</a> <span class="sub">${esc(p.label)}</span>`)).join('')}
+    ${c.emails.map(e=>row('✉️', `<a href="mailto:${esc(e)}">${esc(e)}</a>`)).join('')}
+    ${c.addresses.map(a=>row('📍', `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.text)}" target="_blank" rel="noopener">${esc(a.text)}</a>`)).join('')}
+  </div>`;
+}
+
 function quoteDrawer(){
   const q = quotes.items.find(x=>x.dealId===quotes.selectedId);
   if(!q) return '';
@@ -1423,6 +1451,7 @@ function quoteDrawer(){
     <div class="sub" style="font-size:13px;">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div>
     <div class="sub" style="margin-top:4px;">${money(q.estimatedValue)} · ${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}
       ${q.webUrl?` · <a href="${esc(q.webUrl)}" target="teamleader" class="backlink" style="margin:0;">↗ Open in Teamleader</a>`:''}</div>
+    ${quoteContactBlock(d)}
     ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
 
     <div class="q-sec">
@@ -1577,6 +1606,7 @@ function render(){
       goTo('queue', f);
     });
   });
+  main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));
   });

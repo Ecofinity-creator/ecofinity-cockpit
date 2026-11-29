@@ -97,6 +97,26 @@ async function main() {
     const dealsApi = new DealsApi(client);
     const projectsApi = new ProjectsApi(client);
     syncEngine = new SyncEngine({ dealsApi, projectsApi, dealsRepo, projectsRepo, settingsRepo });
+    // "↗ TL"-knop in de bestelwachtrij: stuurt door naar de deal in Teamleader. Deals die vóór
+    // de web_url-kolom gesynchroniseerd werden, vullen we hier eenmalig aan via deals.info.
+    app.get('/api/deals/:dealId/teamleader', async (req, res) => {
+      const { dealId } = req.params;
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(dealId)) return res.status(400).send('Ongeldig deal-ID.');
+      try {
+        let url = await dealsRepo.getWebUrl(dealId);
+        if (!url) {
+          const deal = await dealsApi.getDeal(dealId);
+          url = deal && deal.web_url;
+          if (url) await dealsRepo.setWebUrl(dealId, url);
+        }
+        if (!url || !/^https:\/\/[a-z0-9.-]*teamleader\.eu\//i.test(url)) return res.status(404).send('Geen Teamleader-link gevonden voor deze deal.');
+        res.redirect(302, url);
+      } catch (err) {
+        console.error('[deal-link]', err.message);
+        res.status(502).send('Kon de deal niet in Teamleader opzoeken: ' + err.message);
+      }
+    });
+
     const LiveProjectSync = require('./sync/liveProjectSync');
     const liveSync = new LiveProjectSync({ client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo });
     // De oude wachtrij-aanpak is vervangen door de live sync: een eventueel achtergebleven
@@ -139,7 +159,27 @@ async function main() {
           const groupsRes = await client.call('projects-v2/projectGroups.list', { filter: { project_id: project.id } });
           groups = groupsRes.data;
         }
-        res.json({ project, groups });
+        // Lijnen (taken/materialen) per project + per taak de detailstatus, om te bepalen
+        // waaraan Teamleader een afgewerkte fase herkent. Elke stap apart in try/catch:
+        // dit is diagnose, een fout in één call mag de rest niet verbergen.
+        const tryCall = async (endpoint, body) => {
+          try { return (await client.call(endpoint, body)).data; } catch (e) { return { error: e.message }; }
+        };
+        let lines = null;
+        const taskDetails = [];
+        if (project) {
+          lines = await tryCall('projects-v2/projectLines.list', { filter: { project_id: project.id }, page: { size: 100, number: 1 } });
+          if (Array.isArray(lines)) {
+            for (const l of lines.slice(0, 15)) {
+              const ref = l.line || l;
+              if (ref && ref.type && /task/i.test(ref.type)) {
+                // eslint-disable-next-line no-await-in-loop
+                taskDetails.push({ ref, v2: await tryCall('projects-v2/tasks.info', { id: ref.id }) });
+              }
+            }
+          }
+        }
+        res.json({ project, groups, lines, taskDetails });
       } catch (err) {
         res.status(500).json({ error: err.message });
       }

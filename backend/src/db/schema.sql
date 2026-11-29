@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS deals (
   has_linked_project BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Link naar de deal in Teamleader (deals.info → web_url); oudere rijen worden bij de eerste klik aangevuld.
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS web_url TEXT;
 
 CREATE TABLE IF NOT EXISTS projects (
   project_id          TEXT PRIMARY KEY,

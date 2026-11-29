@@ -8,7 +8,7 @@
  * Lokaal bewaren we enkel een log van wat via de cockpit gebeurde (wie/wanneer/wat), zodat de
  * lijst "laatste feedback" kan tonen zonder per deal de notities op te halen.
  */
-const { buildListItem, sanitizeText, isIsoDate } = require('./quoteHelpers');
+const { buildListItem, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo } = require('./quoteHelpers');
 
 const LIST_TTL_MS = 2 * 60 * 1000;
 const REFRESH_WAIT_MS = 45 * 1000; // langer wachten we niet op Teamleader; daarna lijst tonen en verder verversen op de achtergrond
@@ -115,7 +115,8 @@ class QuoteFollowupService {
   }
 
   async getQuoteDetail(dealId) {
-    const [deal, lookups] = await Promise.all([this.api.getDeal(dealId), this._getLookups()]);
+    const [{ deal, included }, lookups] = await Promise.all([this.api.getDealWithCustomer(dealId), this._getLookups()]);
+    const { contact, contactError } = await this._contactFor(deal, included);
     // Intussen in Teamleader gewonnen of verloren? Dan hoort hij niet meer in de opvolglijst.
     if (deal.status && deal.status !== 'open') this._dropFromList(dealId);
     const quotationRefs = deal.quotations || [];
@@ -156,11 +157,26 @@ class QuoteFollowupService {
     return {
       dealId,
       status: deal.status,
+      contact,
+      contactError,
       quotations,
       notes,
       notesError,
       cockpitLog: log.rows.map((r) => ({ action: r.action, content: r.content, author: r.author, at: r.created_at })),
     };
+  }
+
+  async _contactFor(deal, included) {
+    let contact = extractContactInfo(findIncludedCustomer(deal, included));
+    if (contact) return { contact, contactError: null };
+    const ref = deal.lead && deal.lead.customer;
+    if (!ref) return { contact: null, contactError: null };
+    try {
+      contact = extractContactInfo(await this.api.getCustomer(ref.type, ref.id));
+      return { contact, contactError: null };
+    } catch (err) {
+      return { contact: null, contactError: 'Contactgegevens konden niet uit Teamleader gehaald worden (' + err.message + ')' };
+    }
   }
 
   async addFeedback(dealId, { content, author }) {
