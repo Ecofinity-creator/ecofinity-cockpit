@@ -150,6 +150,15 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .kcol .khead{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; line-height:1.3; padding:9px 8px; border-bottom:3px solid var(--steel); background:#DDEACF;}
 .kcol .kbody{padding:7px; display:flex; flex-direction:column; gap:7px;}
 .kcard{background:var(--paper-raised); border:1px solid var(--line); border-left:3px solid var(--steel); padding:8px 9px; font-size:11.5px; cursor:pointer;}
+.kcard[draggable="true"]{cursor:grab;}
+.kcard.dragging{opacity:.45;}
+.kcol.drop-ok{outline:2px dashed var(--steel); outline-offset:-3px; background:var(--green-tint);}
+.kcol.drop-no{outline:2px dashed var(--slate); outline-offset:-3px;}
+.modal-back{position:fixed; inset:0; background:rgba(30,40,25,.35); display:flex; align-items:center; justify-content:center; z-index:50;}
+.modal{background:var(--paper-raised); border-radius:12px; padding:20px 22px; width:min(460px,92vw); box-shadow:0 10px 40px rgba(0,0,0,.18);}
+.modal h3{margin:0 0 8px; font-size:16px;}
+.modal .row{display:flex; gap:8px; justify-content:flex-end; margin-top:16px;}
+.ktoast{position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#2f3a28; color:#fff; padding:9px 14px; border-radius:8px; font-size:13px; z-index:60;}
 .kcard:hover{border-left-color:var(--steel-dark); box-shadow:0 1px 0 var(--line-strong);}
 .kcard.hold{border-left-color:var(--slate); opacity:0.75;}
 .kcard.flag{border-left-color:var(--brick);}
@@ -598,7 +607,8 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    if(state.view!=='quotes' && !typing) render();
+    const busy = state.kAdvance || document.querySelector('.kcard.dragging');
+    if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
 }
 setInterval(refreshCockpitData, 60*1000);
@@ -828,22 +838,120 @@ function viewPlanning(){
 /* ============================================================
    VIEW: KANBAN
    ============================================================ */
+/* ---------- Kanban -> Teamleader: fase op klaar zetten (enkel na bevestiging) ---------- */
+function kanbanToast(msg){
+  state.kToast = msg; render();
+  clearTimeout(kanbanToast._t); kanbanToast._t = setTimeout(()=>{ state.kToast = null; if(state.view==='kanban') render(); }, 5000);
+}
+
+function kanbanModal(){
+  const a = state.kAdvance;
+  if(!a) return '';
+  const p = PROJECTS.find(x=>x.projectId===a.projectId);
+  const fromL = phaseByCode(a.from).label, toL = phaseByCode(a.to).label;
+  return `<div class="modal-back" data-kcancel>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <h3>Fase op klaar zetten in Teamleader?</h3>
+      <div style="font-size:13px; line-height:1.5;">
+        <b>${esc(p ? p.customer : '')}</b> · ${esc(p ? (p.projectTitle || p.type || '') : '')}<br>
+        Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>
+        Het project schuift daarmee naar <b>"${esc(toL)}"</b>.
+        ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
+      </div>
+      ${a.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(a.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-kcancel ${a.busy?'disabled':''}>Annuleren</button>
+        <button class="q-btn" data-kconfirm ${a.busy?'disabled':''}>${a.busy ? 'Bezig…' : 'Bevestigen'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function confirmKanbanAdvance(){
+  const a = state.kAdvance; if(!a || a.busy) return;
+  a.busy = true; a.error = null; render();
+  const p = PROJECTS.find(x=>x.projectId===a.projectId);
+  try{
+    let newCode = a.to;
+    if(state.connected){
+      const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null}),
+      });
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok){
+        if(res.status===409) refreshCockpitData();
+        throw new Error(data.error || ('HTTP '+res.status));
+      }
+      newCode = data.currentPhaseCode || a.to;
+      if(p && data.closed) p.closed = true;
+    }
+    if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
+    state.kAdvance = null;
+    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.`);
+    if(state.connected) setTimeout(refreshCockpitData, 1500);
+  }catch(err){
+    a.busy = false; a.error = err.message; render();
+  }
+}
+
+function bindKanban(main){
+  let dragFrom = null, dragId = null;
+  main.querySelectorAll('[data-drag]').forEach(card=>{
+    card.addEventListener('dragstart', e=>{
+      dragId = card.getAttribute('data-drag');
+      const p = PROJECTS.find(x=>x.projectId===dragId);
+      dragFrom = p ? p.currentPhaseCode : null;
+      e.dataTransfer.effectAllowed = 'move';
+      try{ e.dataTransfer.setData('text/plain', dragId); }catch(_){}
+      card.classList.add('dragging');
+    });
+    card.addEventListener('dragend', ()=>{ card.classList.remove('dragging'); main.querySelectorAll('.kcol').forEach(c=>c.classList.remove('drop-ok','drop-no')); });
+  });
+  const next = code => { const i = PHASES.findIndex(p=>p.code===code); return i>=0 && i<PHASES.length-1 ? PHASES[i+1].code : null; };
+  main.querySelectorAll('[data-drop]').forEach(col=>{
+    col.addEventListener('dragover', e=>{
+      if(!dragId) return;
+      e.preventDefault();
+      const ok = col.getAttribute('data-drop')===next(dragFrom);
+      col.classList.toggle('drop-ok', ok); col.classList.toggle('drop-no', !ok && col.getAttribute('data-drop')!==dragFrom);
+      e.dataTransfer.dropEffect = 'move'; // drop altijd laten doorgaan, dan kunnen we uitleggen waarom het niet mag
+    });
+    col.addEventListener('dragleave', ()=>col.classList.remove('drop-ok','drop-no'));
+    col.addEventListener('drop', e=>{
+      e.preventDefault();
+      const to = col.getAttribute('data-drop');
+      col.classList.remove('drop-ok','drop-no');
+      if(!dragId || to===dragFrom){ dragId=null; return; }
+      if(to!==next(dragFrom)){ kanbanToast('Een project kan enkel naar de volgende fase. Grotere wijzigingen doe je in Teamleader.'); dragId=null; return; }
+      state.kAdvance = {projectId:dragId, from:dragFrom, to, busy:false, error:null};
+      dragId = null; render();
+    });
+  });
+  main.querySelectorAll('[data-kcancel]').forEach(el=>el.addEventListener('click', e=>{
+    if(e.target!==el) return; if(state.kAdvance && state.kAdvance.busy) return; state.kAdvance=null; render();
+  }));
+  main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
+}
+
 function viewKanban(){
   const live = activeProjects();
   return `
     <div class="pagehead">
       <h1>Kanban</h1>
-      <div class="desc">Kolommen volgen exact de zeven vaste Teamleader-fasen, in vaste volgorde.</div>
+      <div class="desc">Kolommen volgen exact de zeven vaste Teamleader-fasen, in vaste volgorde. Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging).</div>
     </div>
+    ${kanbanModal()}
+    ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
         const items = live.filter(p=>p.currentPhaseCode===ph.code).sort((a,b)=>a.priority-b.priority);
         return `
-        <div class="kcol">
+        <div class="kcol" data-drop="${ph.code}">
           <div class="khead">${KANBAN_LABELS[i]}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}">
+              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>
                 <div class="kc-name">${p.customer}</div>
                 <div class="kc-type">${p.type}</div>
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
@@ -1716,6 +1824,7 @@ function render(){
       goTo('queue', f);
     });
   });
+  if(state.view==='kanban') bindKanban(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));

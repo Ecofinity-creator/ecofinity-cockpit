@@ -241,10 +241,10 @@ class SyncEngine {
     const row = await this.projectsRepo.findByLegacyProjectId(legacyId);
     if (!row) return false;
     const phases = await this.projectsApi.listLegacyPhases(legacyId);
-    await this.saveProjectSnapshot(row.deal_id, { id: row.project_id, title: row.project_title, phases }, null,
+    const derived = await this.saveProjectSnapshot(row.deal_id, { id: row.project_id, title: row.project_title, phases }, null,
       { projectOpen: true, statusSource: 'legacy', legacyProjectId: legacyId });
     await this._recomputePriorityRanking();
-    return true;
+    return derived || true;
   }
 
   /**
