@@ -159,7 +159,27 @@ async function main() {
           const groupsRes = await client.call('projects-v2/projectGroups.list', { filter: { project_id: project.id } });
           groups = groupsRes.data;
         }
-        res.json({ project, groups });
+        // Lijnen (taken/materialen) per project + per taak de detailstatus, om te bepalen
+        // waaraan Teamleader een afgewerkte fase herkent. Elke stap apart in try/catch:
+        // dit is diagnose, een fout in één call mag de rest niet verbergen.
+        const tryCall = async (endpoint, body) => {
+          try { return (await client.call(endpoint, body)).data; } catch (e) { return { error: e.message }; }
+        };
+        let lines = null;
+        const taskDetails = [];
+        if (project) {
+          lines = await tryCall('projects-v2/projectLines.list', { filter: { project_id: project.id }, page: { size: 100, number: 1 } });
+          if (Array.isArray(lines)) {
+            for (const l of lines.slice(0, 15)) {
+              const ref = l.line || l;
+              if (ref && ref.type && /task/i.test(ref.type)) {
+                // eslint-disable-next-line no-await-in-loop
+                taskDetails.push({ ref, v2: await tryCall('projects-v2/tasks.info', { id: ref.id }) });
+              }
+            }
+          }
+        }
+        res.json({ project, groups, lines, taskDetails });
       } catch (err) {
         res.status(500).json({ error: err.message });
       }
