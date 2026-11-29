@@ -179,7 +179,16 @@ async function main() {
             }
           }
         }
-        res.json({ project, groups, lines, taskDetails });
+        // Oude projectmodule: milestones hebben wél een status (open/klaar). Kijk of hetzelfde
+        // project daar ook bestaat (zelfde id) en wat de status per fase is.
+        let legacy = null;
+        if (project) {
+          legacy = {
+            project: await tryCall('projects.info', { id: project.id }),
+            milestones: await tryCall('milestones.list', { filter: { project_id: project.id }, page: { size: 50, number: 1 } }),
+          };
+        }
+        res.json({ project, groups, lines, taskDetails, legacy });
       } catch (err) {
         res.status(500).json({ error: err.message });
       }
