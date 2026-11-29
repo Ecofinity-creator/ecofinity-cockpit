@@ -52,6 +52,7 @@ function buildQuoteRouter(service, { allowedOrigins }) {
       extraInfo: req.body.extraInfo,
       author: req.body.author,
       confirm: req.body.confirm === true,
+      bulk: req.body.bulk === true,
     })));
 
   return router;

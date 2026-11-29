@@ -1266,7 +1266,7 @@ async function bulkMarkLost(){
   for(const id of ids){
     quotes.bulkProgress = `Bezig: ${done+1} / ${ids.length}…`; render();
     try{
-      if(state.connected) await quoteWrite(encodeURIComponent(id)+'/lose', 'POST', {reasonId:quotes.bulkReason||null, extraInfo:quotes.bulkInfo, author:quoteAuthor(), confirm:true});
+      if(state.connected) await quoteWrite(encodeURIComponent(id)+'/lose', 'POST', {reasonId:quotes.bulkReason||null, extraInfo:quotes.bulkInfo, author:quoteAuthor(), confirm:true, bulk:true});
       quotes.items = quotes.items.filter(q=>q.dealId!==id);
       quotes.picked.delete(id);
       done++;

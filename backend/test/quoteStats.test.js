@@ -60,6 +60,8 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
     { deal_id: 'b', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-10' },
     { deal_id: 'won1', action: 'note', content: 'Klant twijfelt nog', created_at: '2026-11-15' },
     { deal_id: 'lost1', action: 'lost', content: 'Elders besteld', created_at: '2026-11-16' },
+    { deal_id: 'bulk1', action: 'lost', content: 'Geen reactie — Geen reactie op offerte — afgesloten via cockpit-opvolging', created_at: '2026-11-28' },
+    { deal_id: 'bulk2', action: 'lost', content: 'Geen reactie', extra: { bulk: true }, created_at: '2026-11-28' },
   ];
   const s2 = new Svc({ quotesApi: api, pool: makePool(state) });
   let st = await s2.getStats({ callAfterDays: 3, now });
