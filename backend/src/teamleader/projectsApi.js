@@ -107,6 +107,11 @@ class ProjectsApi {
     return byDeal;
   }
 
+  /** Fase (milestone) in de oude projectmodule op klaar zetten. */
+  async closeLegacyMilestone(milestoneId) {
+    await this.client.call('milestones.close', { id: milestoneId });
+  }
+
   /** Oud project waartoe een milestone (fase) behoort — voor milestone-webhooks. */
   async getLegacyProjectIdForMilestone(milestoneId) {
     const res = await this.client.call('milestones.info', { id: milestoneId });

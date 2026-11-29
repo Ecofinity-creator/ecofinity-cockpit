@@ -14,7 +14,8 @@ async function main() {
   const corsAll = cors();
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') ? next() : corsAll(req, res, next)));
+  // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -130,6 +131,10 @@ async function main() {
 
     app.use('/oauth', buildOAuthRouter(tokenStore));
     app.use('/webhooks', buildWebhookRouter(syncEngine));
+    const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
+    app.use('/api/phase-advance', buildPhaseAdvanceRouter({
+      syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins,
+    }));
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
       try {

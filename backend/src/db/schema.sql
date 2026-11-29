@@ -102,6 +102,16 @@ CREATE TABLE IF NOT EXISTS quote_outcomes (
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Fasewijzigingen die vanuit de Kanban naar Teamleader geschreven werden (audit).
+CREATE TABLE IF NOT EXISTS phase_writes (
+  id                  BIGSERIAL PRIMARY KEY,
+  project_id          TEXT NOT NULL,
+  legacy_milestone_id TEXT NOT NULL,
+  phase_code          TEXT NOT NULL,
+  author              TEXT,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Dagelijkse stand van het scorebord (laatste stand van die dag), voor de grafiek.
 CREATE TABLE IF NOT EXISTS quote_stats_daily (
   day             DATE PRIMARY KEY,
