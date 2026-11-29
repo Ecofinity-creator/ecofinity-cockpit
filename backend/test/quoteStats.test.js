@@ -60,12 +60,14 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
     { deal_id: 'b', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-10' },
     { deal_id: 'won1', action: 'note', content: 'Klant twijfelt nog', created_at: '2026-11-15' },
     { deal_id: 'lost1', action: 'lost', content: 'Elders besteld', created_at: '2026-11-16' },
+    { deal_id: 'bulk1', action: 'lost', content: 'Geen reactie — Geen reactie op offerte — afgesloten via cockpit-opvolging', created_at: '2026-11-28' },
+    { deal_id: 'bulk2', action: 'lost', content: 'Geen reactie', extra: { bulk: true }, created_at: '2026-11-28' },
   ];
   const s2 = new Svc({ quotesApi: api, pool: makePool(state) });
   let st = await s2.getStats({ callAfterDays: 3, now });
   // te volgen: a, b (c te jong) + won1, lost1 (niet meer open) = 4; opgevolgd: b, won1, lost1 = 3
   assert.equal(st.due, 4); assert.equal(st.followed, 3); assert.equal(st.followedPct, 75);
-  assert.equal(st.pendingOutcomes, 2); await wait();
+  assert.equal(st.pendingOutcomes, 1, 'via cockpit verloren: niet opzoeken'); await wait();
   st = await s2.getStats({ callAfterDays: 3, now });
   assert.equal(st.wonCount, 1); assert.equal(st.wonValue, 12000); assert.equal(st.pendingOutcomes, 0);
   console.log('QUOTE STATS TESTS OK');

@@ -260,20 +260,25 @@ class QuoteFollowupService {
     const { deals } = await this._getOpenDeals(false);
     const openIds = new Set(deals.map((d) => d.id));
     const logRows = (await this.pool.query(
-      `SELECT deal_id, action, content, created_at FROM quote_followup_log ORDER BY created_at ASC`)).rows;
+      `SELECT deal_id, action, content, extra, created_at FROM quote_followup_log ORDER BY created_at ASC`)).rows;
     const firstReal = new Map();
     const touched = new Set();
+    const lostViaCockpit = new Set(); // afloop al gekend: niet opnieuw in Teamleader opzoeken
+    const bulkLost = new Set(); // in bulk afgeschreven zonder contact: geen opvolging, en ook niet "te volgen"
     for (const r of logRows) {
       touched.add(r.deal_id);
-      if (isRealFollowUp(r.action, r.content) && !firstReal.has(r.deal_id)) firstReal.set(r.deal_id, r.created_at);
+      const bulk = r.action === 'lost' && isBulkLost(r);
+      if (r.action === 'lost') lostViaCockpit.add(r.deal_id);
+      if (bulk) bulkLost.add(r.deal_id);
+      if (!bulk && isRealFollowUp(r.action, r.content) && !firstReal.has(r.deal_id)) firstReal.set(r.deal_id, r.created_at);
     }
     const due = new Set(deals.filter((d) => d.created_at && daysBetween(new Date(d.created_at), now) >= callAfterDays).map((d) => d.id));
-    for (const id of touched) if (!openIds.has(id)) due.add(id);
+    for (const id of touched) if (!openIds.has(id) && !(bulkLost.has(id) && !firstReal.has(id))) due.add(id);
     let followed = 0;
     for (const id of due) if (firstReal.has(id)) followed += 1;
 
     const outcomes = new Map((await this.pool.query('SELECT * FROM quote_outcomes')).rows.map((r) => [r.deal_id, r]));
-    const unresolved = [...firstReal.keys()].filter((id) => !openIds.has(id) && !outcomes.has(id));
+    const unresolved = [...firstReal.keys()].filter((id) => !openIds.has(id) && !outcomes.has(id) && !lostViaCockpit.has(id));
     this._resolveOutcomes(unresolved).catch((err) => console.warn('[offertes] afloop opzoeken mislukt:', err.message));
 
     let wonCount = 0;
@@ -338,7 +343,7 @@ class QuoteFollowupService {
     return { ok: true };
   }
 
-  async markLost(dealId, { reasonId, extraInfo, author, confirm }) {
+  async markLost(dealId, { reasonId, extraInfo, author, confirm, bulk = false }) {
     if (confirm !== true) throw badRequest('Bevestiging ontbreekt — een deal verloren zetten moet expliciet bevestigd worden.');
     const lookups = await this._getLookups();
     if (reasonId && lookups.lostReasons.length && !lookups.lostReasons.some((r) => r.id === reasonId)) {
@@ -349,10 +354,21 @@ class QuoteFollowupService {
     const extra = [info, who ? `(via cockpit, ${who})` : '(via cockpit)'].filter(Boolean).join(' ');
     await this.api.loseDeal(dealId, { reasonId, extraInfo: extra });
     const reasonName = (lookups.lostReasons.find((r) => r.id === reasonId) || {}).name || null;
-    await this._log(dealId, 'lost', [reasonName, info].filter(Boolean).join(' — '), who, { reasonId });
+    await this._log(dealId, 'lost', [reasonName, info].filter(Boolean).join(' — '), who, { reasonId, bulk: !!bulk });
     this._dropFromList(dealId);
     return { ok: true };
   }
+}
+
+/**
+ * Bulk-afsluiting ("Kandidaten afsluiten"): sinds nu gemarkeerd met extra.bulk. Oudere bulk-acties
+ * herkennen we aan de standaardtoelichting van de bulkbalk.
+ */
+function isBulkLost(row) {
+  let extra = row.extra;
+  if (typeof extra === 'string') { try { extra = JSON.parse(extra); } catch (e) { extra = null; } }
+  if (extra && extra.bulk === true) return true;
+  return /afgesloten via cockpit-opvolging/i.test(String(row.content || ''));
 }
 
 function badRequest(message) {
