@@ -250,6 +250,7 @@ async function main() {
       // een ronde, dan wordt deze aanroep overgeslagen.
       res.status(202).json({ started: true, message: 'Ronde live projectsync gestart. Volg via /admin/sync-status.' });
       liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
+      quoteService.snapshotIfDue().catch((err) => console.warn('[admin] scorebord-snapshot mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).

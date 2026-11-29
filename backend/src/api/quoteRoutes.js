@@ -39,6 +39,10 @@ function buildQuoteRouter(service, { allowedOrigins }) {
     const n = parseInt(req.query.callAfterDays, 10);
     return service.getStats({ callAfterDays: n >= 0 && n <= 999 ? n : 3 });
   }));
+  router.get('/stats/history', readCors, wrap((req) => {
+    const n = parseInt(req.query.days, 10);
+    return service.getStatsHistory({ days: n > 0 && n <= 3650 ? n : 365 });
+  }));
   router.get('/:dealId', readCors, wrap((req) => service.getQuoteDetail(req.params.dealId)));
 
   router.options('/:dealId/*splat', writeCors);

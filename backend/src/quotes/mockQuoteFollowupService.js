@@ -82,6 +82,19 @@ class MockQuoteFollowupService {
     return { due, followed: real.size, followedPct: due ? Math.round((real.size / due) * 100) : null, wonCount: 0, wonValue: 0, currency: 'EUR', pendingOutcomes: 0, since: null, demo: true };
   }
 
+  async getStatsHistory() {
+    // demo: 30 dagen oplopend verloop
+    const out = [];
+    for (let i = 29; i >= 0; i -= 1) {
+      const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+      const pct = Math.min(85, 20 + (29 - i) * 2);
+      out.push({ day: d, due: 100, followed: pct, followedPct: pct, wonCount: Math.floor((29 - i) / 4), wonValue: Math.floor((29 - i) / 4) * 8500 });
+    }
+    return out;
+  }
+
+  async snapshotIfDue() {}
+
   async addFeedback(dealId, { content, author }) {
     const text = sanitizeText(content, 5000);
     if (!text) throw Object.assign(new Error('Feedback mag niet leeg zijn.'), { status: 400 });
