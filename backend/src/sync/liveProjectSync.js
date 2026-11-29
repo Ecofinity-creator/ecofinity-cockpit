@@ -41,7 +41,7 @@ class LiveProjectSync {
             // eslint-disable-next-line no-await-in-loop
             const deal = await this.dealsApi.getDeal(dealId);
             // eslint-disable-next-line no-await-in-loop
-            await this.dealsRepo.upsertDeal({ dealId, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at });
+            await this.dealsRepo.upsertDeal({ dealId, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at, webUrl: deal.web_url || null });
             known.add(dealId);
             stats.newDeals += 1;
           }
@@ -105,7 +105,7 @@ class LiveProjectSync {
         // eslint-disable-next-line no-await-in-loop
         const deal = await this.dealsApi.getDeal(d.id);
         // eslint-disable-next-line no-await-in-loop
-        await this.dealsRepo.upsertDeal({ dealId: d.id, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at });
+        await this.dealsRepo.upsertDeal({ dealId: d.id, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at, webUrl: deal.web_url || null });
         known.add(d.id);
         added += 1;
       }

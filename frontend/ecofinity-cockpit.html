@@ -538,6 +538,7 @@ function mapLiveProject(item){
     customer: item.customer,
     type: item.type,
     dealClosedAt: item.dealClosedAt,
+    dealWebUrl: item.dealWebUrl || null,
     phaseEnteredDate: item.phaseEnteredDate,
     history: item.history || {},
     deadlines: item.deadlines || {},
@@ -741,13 +742,25 @@ function viewQueue(){
     </table>
   `;
 }
+/** Link naar de deal in Teamleader: rechtstreeks als de URL bekend is, anders via de backend-doorverwijzing. */
+function dealTlUrl(p){
+  if(!p || !p.dealId) return null;
+  if(p.dealWebUrl) return p.dealWebUrl;
+  if(state.connected && state.apiBase) return state.apiBase + '/api/deals/' + encodeURIComponent(p.dealId) + '/teamleader';
+  return 'https://focus.teamleader.eu/'; // demo-modus
+}
+function tlLink(p){
+  const u = dealTlUrl(p);
+  return u ? `<a href="${esc(u)}" target="teamleader" rel="noopener" class="q-tl" data-qtl title="Open deal in Teamleader">↗ TL</a>` : '';
+}
+
 function rowQueue(p){
   const st = deadlineStatus(p);
   const install = p.installation ? `${fmt(p.installation.date)} ${p.installation.start}–${p.installation.end}` : (p.currentPhaseCode==='05' ? '⚠ ontbreekt' : '—');
   return `
     <tr class="clickrow" data-open="${p.id}">
       <td class="prio">#${String(p.priority).padStart(3,'0')}</td>
-      <td class="cust">${p.customer}${p.hold?`<div class="sub">⏸ ${p.hold.reason}</div>`:''}</td>
+      <td class="cust"><div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;"><span>${p.customer}</span>${tlLink(p)}</div>${p.hold?`<div class="sub">⏸ ${p.hold.reason}</div>`:''}</td>
       <td>${fmt(p.dealClosedAt)}</td>
       <td class="mono">${dd(daysSinceOrder(p))}</td>
       <td>${p.type}</td>
@@ -945,7 +958,7 @@ function viewDetail(){
       <h2>${p.customer.toUpperCase()}</h2>
       <div class="type">${p.type}</div>
       <div class="detail-grid">
-        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${p.dealId}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
+        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${p.dealId} ${tlLink(p)}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
         <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? p.projectId : '⚠ geen koppeling'}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
@@ -1593,6 +1606,7 @@ function render(){
       goTo('queue', f);
     });
   });
+  main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));
   });

@@ -205,6 +205,7 @@ class SyncEngine {
       dealId: deal.id,
       customer: deal._resolvedCustomerName || deal.title,
       title: deal.title,
+      webUrl: deal.web_url || null,
       dealClosedAt: deal.closed_at, // BESTELDATUM — uitsluitend dit veld, nooit project.created_at
       priorityRank: null, // ingevuld hieronder t.o.v. andere open orders (sectie 6)
     };
