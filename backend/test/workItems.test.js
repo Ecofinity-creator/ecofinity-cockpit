@@ -5,7 +5,8 @@ const build = require('../src/api/workItemsRoutes');
 (async () => {
   const q = [];
   const pool = { query: async (sql, p) => { q.push([sql, p]); return { rows: [{ id: 1, sql }] }; } };
-  const client = { call: async (ep, b) => {
+  const client = { listAll: async () => [{ id: 'u1', first_name: 'Isabel', last_name: 'V', status: 'active' }, { id: 'u2', first_name: 'Steven', last_name: 'DG', status: 'active' }, { id: 'u3', first_name: 'Oud', status: 'deactivated' }],
+    call: async (ep, b) => {
     if (ep === 'contacts.list') return { data: [{ id: 'c1', first_name: 'Emily', last_name: 'Motte', telephones: [{ type: 'mobile', number: '0470 11' }], emails: [{ email: 'e@x.be' }], primary_address: { line_1: 'Markt 1', postal_code: '9660', city: 'Brakel' } }] };
     if (ep === 'companies.list') throw new Error('scope');
     return { data: [] };
@@ -29,6 +30,12 @@ const build = require('../src/api/workItemsRoutes');
     r = await req('/loans', { customer: { name: 'Jan Peeters' }, item: 'Bouwdroger', expectedBack: '2026-12-15' });
     assert.equal(r.status, 200); assert.equal(q.at(-1)[1][7], '2026-12-15');
     r = await req('/loans', { customer: { name: 'Jan' }, item: 'x', expectedBack: '15/12' }); assert.equal(r.status, 400, 'datumformaat');
+    r = await req('/users'); assert.deepEqual(r.body.map((u) => u.name), ['Isabel V', 'Steven DG'], 'enkel actieve medewerkers');
+    r = await req('/loans', { customer: { name: 'Jan' }, item: 'Ladder', loanedById: 'u1' });
+    assert.equal(r.status, 200); assert.deepEqual(q.at(-1)[1].slice(-2), ['u1', 'Isabel V']);
+    r = await req('/loans', { customer: { name: 'Jan' }, item: 'Ladder', loanedById: 'bestaat-niet' }); assert.equal(r.status, 400);
+    r = await req('/loans/1', { returnedOn: '2026-12-10', receivedById: 'u2' });
+    assert.match(q.at(-1)[0], /received_by_id = \$3, received_by_name = \$4/); assert.deepEqual(q.at(-1)[1].slice(1, 4), ['2026-12-10', 'u2', 'Steven DG']);
     r = await req('/loans/1', { returnedOn: '2026-12-10' }); assert.equal(r.status, 200); assert.match(q.at(-1)[0], /returned_on = \$2/);
     r = await req('/loans'); assert.match(q.at(-1)[0], /returned_on IS NULL/, 'standaard enkel openstaande');
     console.log('WORK ITEMS TESTS OK');
