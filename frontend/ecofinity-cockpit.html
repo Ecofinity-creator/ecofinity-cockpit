@@ -149,6 +149,8 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 /* kolommen even hoog (en minstens schermhoogte) zodat je overal in een kolom kan neerzetten */
 .kcol{background:#EAF1E3; border:1px solid var(--line); min-height:calc(100vh - 230px); display:flex; flex-direction:column;}
 .kcol .khead{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; line-height:1.3; padding:9px 8px; border-bottom:3px solid var(--steel); background:#DDEACF;}
+.q-chip{font-family:'Open Sans'; font-size:11.5px; padding:3px 8px; border:1px solid var(--line-strong); background:var(--paper-raised); border-radius:999px; cursor:pointer;}
+.q-chip.on{background:var(--steel); color:#fff; border-color:var(--steel);}
 .w-res{display:block; width:100%; text-align:left; font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; margin:2px 0; border:1px solid var(--line); background:var(--paper-raised); cursor:pointer;}
 .w-res:hover{background:#EEF5E6;}
 .fu-chip{display:block; width:100%; text-align:left; font-family:'Open Sans'; font-size:10.5px; line-height:1.35; margin:0 0 6px; padding:4px 6px; border:1px dashed var(--line-strong); background:#F6F9F2; color:var(--ink); cursor:pointer; border-radius:4px;}
@@ -1884,8 +1886,10 @@ async function loadQuotes(refresh){
 
 async function openQuote(dealId){
   quotes.selectedId = dealId; quotes.detail = null; quotes.detailError = null; quotes.msg = null;
-  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.showLose = false; quotes.callAgain = plusDays(7);
+  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.showLose = false;
   const item = quotes.items.find(q=>q.dealId===dealId);
+  // één datumveld: bestaande opvolgdatum als die nog moet komen, anders over een week
+  quotes.callAgain = (item && item.estimatedClosingDate && item.estimatedClosingDate > plusDays(0)) ? item.estimatedClosingDate : plusDays(7);
   quotes.followDate = (item && item.estimatedClosingDate) || '';
   if(!state.connected){
     const log = quotes.demoLog[dealId] || [];
@@ -1932,7 +1936,7 @@ async function saveQuoteFeedback(prefix, followDate){
   const id = quotes.selectedId;
   const draft = quotes.draft.trim();
   const text = prefix ? (prefix + (draft ? ': '+draft : '')) : draft;
-  if(!text) return;
+  if(!text){ quotes.msg = {ok:false, text:'Typ eerst een notitie, of gebruik "Enkel datum".'}; render(); return; }
   quotes.busy = true; quotes.msg = null; render();
   try{
     if(state.connected) await quoteWrite(encodeURIComponent(id)+'/notes', 'POST', {content:text, author:quoteAuthor()});
@@ -1954,7 +1958,7 @@ async function saveQuoteFeedback(prefix, followDate){
 }
 
 async function saveQuoteFollowUp(){
-  const id = quotes.selectedId, date = quotes.followDate;
+  const id = quotes.selectedId, date = quotes.callAgain;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
   quotes.busy = true; quotes.msg = null; render();
   try{
@@ -2280,20 +2284,22 @@ function quoteDrawer(){
       <h4>TELEFONISCHE OPVOLGING</h4>
       <div class="q-form">
         <textarea id="qDraft" rows="2" placeholder="Wat zei de klant? Bv. wacht nog op premie-info, beslist volgende week…">${esc(quotes.draft)}</textarea>
-        <div class="row" style="flex-wrap:wrap;">
-          <button class="q-btn" data-qcall="reached" ${dis} title="Notitie in Teamleader + opvolgdatum op de gekozen dag">📞 Bereikt</button>
-          <span class="sub">opnieuw bellen op</span>
+        <div class="row" style="flex-wrap:wrap; align-items:center; margin-top:4px;">
+          <span class="sub" style="min-width:150px;"><b>Volgende opvolging op</b></span>
           <input type="date" id="qCallAgain" value="${esc(quotes.callAgain)}">
-          <button class="q-btn ghost" data-qcall="noanswer" ${dis} title="Notitie in Teamleader + opvolgdatum op de volgende werkdag">📞 Niet bereikt</button>
-          <button class="q-btn ghost" data-qsave ${dis} title="Notitie in Teamleader zonder de opvolgdatum te wijzigen">Enkel notitie</button>
+          ${[['morgen',nextWorkday()],['+3 d',plusDays(3)],['+1 week',plusDays(7)],['+2 weken',plusDays(14)],['+1 maand',plusDays(30)]].map(([l,d])=>`<button class="q-chip ${quotes.callAgain===d?'on':''}" data-qdate="${d}">${l}</button>`).join('')}
         </div>
+        <div class="row" style="flex-wrap:wrap; margin-top:8px;">
+          <button class="q-btn" data-qcall="reached" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum. Telt als opgevolgd.">📞 Bereikt</button>
+          <button class="q-btn ghost" data-qcall="noanswer" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum">📞 Niet bereikt</button>
+          <button class="q-btn ghost" data-qsave ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum">Enkel notitie</button>
+          <button class="q-btn ghost" data-qfollow ${dis} title="Enkel de opvolgdatum aanpassen, zonder notitie">Enkel datum</button>
+        </div>
+        <div class="sub" style="margin-top:6px;">Elke knop zet de volgende opvolging op ${quotes.callAgain ? '<b>'+fmt(quotes.callAgain)+'</b>' : 'de gekozen datum'}; tot dan staat de offerte niet meer bij "Te bellen". Enkel "Bereikt" (of verloren mét toelichting) telt als opgevolgd in het scorebord.</div>
       </div>
     </div>
 
     <div class="q-sec q-inline">
-      <h4>VOLGENDE OPVOLGING</h4>
-      <input type="date" id="qFollow" value="${esc(quotes.followDate)}" title="Wordt bewaard als verwachte afsluitdatum van de deal">
-      <button class="q-btn ghost" data-qfollow ${dis}>Instellen</button>
       <span style="flex:1"></span>
       <button class="q-btn ${quotes.showLose?'danger':'ghost q-lose-toggle'}" data-qlosetoggle>${quotes.showLose?'✕ Annuleren':'Verloren / elders besteld…'}</button>
     </div>
@@ -2348,16 +2354,18 @@ function bindQuotes(main){
   on('[data-qrefresh]','click', ()=>loadQuotes(true));
   on('[data-qclose]','click', ()=>{ quotes.selectedId=null; quotes.msg=null; render(); });
   on('#qDraft','input', el=>{ quotes.draft=el.value; });
-  on('#qCallAgain','change', el=>{ quotes.callAgain=el.value; });
+  on('#qCallAgain','change', el=>{ quotes.callAgain=el.value; render(); });
   on('[data-qlosetoggle]','click', ()=>{ quotes.showLose=!quotes.showLose; if(!quotes.showLose){ quotes.loseConfirm=false; } render(); });
   on('#qFollow','change', el=>{ quotes.followDate=el.value; });
   on('#qReason','change', el=>{ quotes.loseReason=el.value; render(); });
   on('#qLoseInfo','input', el=>{ quotes.loseInfo=el.value; });
   on('#qLoseConfirm','change', el=>{ quotes.loseConfirm=el.checked; render(); });
-  on('[data-qsave]','click', ()=>saveQuoteFeedback());
+  on('[data-qsave]','click', ()=>saveQuoteFeedback(null, /^\d{4}-\d{2}-\d{2}$/.test(quotes.callAgain) ? quotes.callAgain : null));
+  main.querySelectorAll('[data-qdate]').forEach(b=>b.addEventListener('click',()=>{ quotes.callAgain = b.dataset.qdate; render(); }));
   main.querySelectorAll('[data-qcall]').forEach(b=>b.addEventListener('click',()=>{
-    if(b.dataset.qcall==='reached') saveQuoteFeedback('📞 Gebeld — bereikt', /^\d{4}-\d{2}-\d{2}$/.test(quotes.callAgain) ? quotes.callAgain : null);
-    else saveQuoteFeedback('📞 Gebeld — niet bereikt', nextWorkday());
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(quotes.callAgain) ? quotes.callAgain : null;
+    if(b.dataset.qcall==='reached') saveQuoteFeedback('📞 Gebeld — bereikt', d);
+    else saveQuoteFeedback('📞 Gebeld — niet bereikt', d || nextWorkday());
   }));
   on('[data-qcfg]','click', ()=>{ quotes.showCfg=!quotes.showCfg; render(); });
   main.querySelectorAll('[data-qcfgfield]').forEach(inp=>inp.addEventListener('change',()=>{
