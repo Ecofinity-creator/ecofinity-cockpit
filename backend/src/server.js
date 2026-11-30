@@ -12,6 +12,13 @@ async function main() {
   // buiten wat toch al in de cockpit te zien is), laten we alle origins toe. Vervang dit door
   // een whitelist van jullie eigen domein zodra de cockpit een vaste hosting-locatie heeft.
   const corsAll = cors();
+  // Preflight (OPTIONS) voor ALLE routes centraal beantwoorden. Sinds de login stuurt de cockpit
+  // bij elke aanvraag een Authorization-header mee, waardoor de browser vooraf een OPTIONS-aanvraag
+  // doet; routers die CORS per route regelen (offertes, werk, fase-overgang) beantwoordden die niet.
+  // Dit geeft enkel toestemming om de aanvraag te sturen; wie het antwoord mag lezen blijft per
+  // router bepaald (schrijfacties enkel vanaf ALLOWED_ORIGINS).
+  const preflight = cors({ origin: true, methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], allowedHeaders: ['Authorization', 'Content-Type'], maxAge: 600 });
+  app.use((req, res, next) => (req.method === 'OPTIONS' ? preflight(req, res, next) : next()));
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
