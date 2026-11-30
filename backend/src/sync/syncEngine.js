@@ -259,13 +259,14 @@ class SyncEngine {
     const phaseHistory = {};
     let unknownPhase = null;
     let explicitActiveCode = null;
+    let ignoredGroups = 0;
 
     for (const phase of project.phases) {
       const code = resolvePhaseCode(phase.title, aliases);
       if (!code) {
         // Facturatieschijven in het project (bv. "70% na plaatsing en opstart", "10% na oplevering")
         // zijn geen fasen: niet als onbekende fase melden.
-        if (isBillingGroup(phase.title)) continue;
+        if (isBillingGroup(phase.title)) { ignoredGroups += 1; continue; }
         unknownPhase = { label: phase.title };
         continue;
       }
@@ -296,6 +297,14 @@ class SyncEngine {
     });
     if (unknownPhase && hasKnownPhases) {
       derived = { ...derived, unknown: true, unknownLabel: unknownPhase.label };
+    }
+    // Project met ENKEL facturatieschijven (bv. "30% bij bestelling" + "70% na plaatsing") en geen
+    // Ecofinity-fasen: niet in de fasestroom plaatsen (anders belandt het onterecht in "Bij bestelling").
+    if (!hasKnownPhases && !unknownPhase && ignoredGroups > 0) {
+      derived = {
+        currentPhaseCode: null, closed: false, inconsistent: false, unknown: false,
+        dataIssue: 'Dit project heeft in Teamleader enkel facturatieschijven, geen Ecofinity-fasen.',
+      };
     }
     if (statusSource === 'dates' && !derived.closed && derived.currentPhaseCode) {
       derived = {

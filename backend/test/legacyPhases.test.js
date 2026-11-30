@@ -85,3 +85,22 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
   assert2.equal(resolvePhaseCode('Materialen geleverd', [{ alias: 'Materialen geleverd', code: '03' }]), '03');
   console.log('BILLING GROUP FILTER OK');
 }
+
+// Project met ENKEL facturatieschijven -> niet in fase 01 zetten
+(async () => {
+  const assert3 = require('assert');
+  const SyncEngine = require('../src/sync/syncEngine');
+  const saved = [];
+  const engine = new SyncEngine({ dealsApi: {}, projectsApi: {}, dealsRepo: {},
+    projectsRepo: { upsertProjectSnapshot: async (x) => saved.push(x) }, settingsRepo: { getPhaseAliases: async () => [] } });
+  const d = await engine.saveProjectSnapshot('d1', { id: 'px', title: 'Lucht-lucht', phases: [
+    { title: '30% bij bestelling', closed: true }, { title: '70% na plaatsing en opstart', closed: false }] }, [], { statusSource: 'legacy' });
+  assert3.equal(d.currentPhaseCode, null, 'niet in Bij bestelling');
+  assert3.equal(saved[0].currentPhaseCode, null);
+  assert3.match(saved[0].dataIssue, /enkel facturatieschijven/);
+  // gewoon project met fasen + schijf blijft werken
+  const d2 = await engine.saveProjectSnapshot('d2', { id: 'py', title: 'WP', phases: [
+    { title: 'Bij bestelling', closed: true }, { title: '30% bij bestelling', closed: true }, { title: 'Materiaal bestellen', closed: false }] }, [], { statusSource: 'legacy' });
+  assert3.equal(d2.currentPhaseCode, '02');
+  console.log('ONLY BILLING GROUPS OK');
+})().catch((e) => { console.error(e); process.exit(1); });
