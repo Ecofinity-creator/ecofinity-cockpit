@@ -270,3 +270,39 @@ CREATE TABLE IF NOT EXISTS finance_snapshots (
   pending       INTEGER NOT NULL DEFAULT 0,
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Aanmelden op de cockpit (wachtwoord = scrypt-hash; sessietoken enkel als SHA-256-hash).
+CREATE TABLE IF NOT EXISTS users (
+  id            SERIAL PRIMARY KEY,
+  email         TEXT NOT NULL UNIQUE,
+  name          TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user')),
+  active        BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at   TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+DELETE FROM sessions WHERE expires_at < now();
+
+-- Nuttige links (leveranciersportalen e.d.). Geen wachtwoorden: enkel eventueel de gebruikersnaam.
+CREATE TABLE IF NOT EXISTS useful_links (
+  id         SERIAL PRIMARY KEY,
+  category   TEXT NOT NULL DEFAULT 'Algemeen',
+  title      TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  note       TEXT,
+  username   TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ
+);

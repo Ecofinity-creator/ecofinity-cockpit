@@ -63,6 +63,14 @@ async function main() {
     const projectsRepo = new ProjectsRepo(pool);
     dataProvider = new LiveDataProvider(pool, settingsRepo);
 
+    // Aanmelden: alle /api- en /admin-routes vragen een geldige sessie (zie auth/authRoutes.js).
+    const { AuthService } = require('./auth/authService');
+    const { buildRequireLogin, buildAuthRouter } = require('./auth/authRoutes');
+    const authService = new AuthService({ pool, setupCode: process.env.SETUP_CODE || '' });
+    app.use('/api/auth', buildAuthRouter({ authService }));
+    app.use(['/api', '/admin'], buildRequireLogin(authService, config.allowedOrigins));
+    app.use('/api/links', require('./api/linksRoutes')({ pool }));
+
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de
     // bulk-wachtrij als "has_linked_project=true" staan zonder bijhorende projects-rij (de
     // vergrendeling in syncEngine.js voorkomt dit voortaan). Idempotent. Draait automatisch bij
