@@ -39,6 +39,13 @@ r = plan.buildInvoiceLines({ quotation: quote([[0.06, 11002.59]]), installment: 
   products: { Documentatie: { id: 'pd' }, Onderhoud: { id: 'po' } } });
 assert.deepEqual(r.lines.map((l) => [l.description, l.amount, l.productId || null, l.taxRateId]),
   [['Saldo 10% na afwerking', 1100.26, null, 't6v'], ['Documentatie', 0, 'pd', 't6v'], ['Onderhoud', 0, 'po', 't6v']]);
+// extra omschrijving van het artikel gaat mee op de factuurregel
+r = plan.buildInvoiceLines({ quotation: quote([[0.06, 1000]]), installment: plan.installmentFor('06', '30/70'), taxRates: TAX,
+  products: { Documentatie: { id: 'pd', description: 'Handleidingen en attesten' }, Onderhoud: { id: 'po' } } });
+const items = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, invoiceDate: '2026-11-29' }).grouped_lines[0].line_items;
+assert.equal(items[1].extended_description, 'Handleidingen en attesten');
+assert.equal(items[1].product_id, 'pd');
+assert.equal('extended_description' in items[2], false, 'geen omschrijving -> veld weglaten');
 r = plan.buildInvoiceLines({ quotation: quote([[0.06, 1000]]), installment: plan.installmentFor('06', '30/70'), taxRates: TAX, products: {} });
 assert.equal(r.warnings.length, 2, 'ontbrekende artikels gemeld');
 let body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentTerm: { type: 'after_invoice_date', days: 30 }, invoiceDate: '2026-11-29' });
@@ -51,6 +58,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
 (async () => {
   const db = { inv: [], fin: new Map() };
   const pool = { query: async (sql, p = []) => {
+    if (/SELECT id, invoice_id FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
     if (/SELECT 1 FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
     if (/INSERT INTO cockpit_invoices/.test(sql)) {
       if (db.inv.some((i) => i.project_id === p[0] && i.installment === p[2])) return { rows: [] };
@@ -62,7 +70,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
     if (/INSERT INTO deal_financials/.test(sql)) { db.fin.set(p[0], { deal_id: p[0], quotation_id: p[1], quotation_name: p[2], total_excl: p[3], purchase_price: p[4], taxes: p[5], scheme: p[6], fetched_at: new Date() }); return { rows: [] }; }
     return { rows: [] };
   } };
-  const calls = []; let failDraft = false;
+  const calls = []; let failDraft = false; const deletedInTl = new Set(); let infoFails = false;
   const client = {
     listAll: async () => TAX,
     call: async (ep, b) => {
@@ -72,6 +80,11 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
       if (ep === 'contacts.info') return { data: { id: 'c1', payment_term: { type: 'end_of_month', days: 30 } } };
       if (ep === 'invoices.list') return { data: [{ invoice_number: '2026/0412', status: 'booked', total: { tax_exclusive: { amount: 3300.78 } } }] };
       if (ep === 'products.list') return { data: [{ id: 'p-' + b.filter.term, name: b.filter.term }, { id: 'x', name: b.filter.term + ' ventilatie' }] };
+      if (ep === 'invoices.info') {
+        if (infoFails) throw Object.assign(new Error('down'), { status: 503 });
+        if (deletedInTl.has(b.id)) throw Object.assign(new Error('not found'), { status: 404 });
+        return { data: { id: b.id } };
+      }
       if (ep === 'invoices.draft') { if (failDraft) throw new Error('boom'); return { data: { type: 'invoice', id: 'inv1' } }; }
       return { data: null };
     },
@@ -95,6 +108,16 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   assert.deepEqual(draft.payment_term, { type: 'end_of_month', days: 30 }, 'betaaltermijn uit de klantgegevens');
   c = await svc.createDraft('p1', '01', 'Steven');
   assert.equal(c.created, false); assert.match(c.reason, /al gefactureerd/, 'geen dubbele schijf');
+  // Teamleader onbereikbaar -> schijf blijft geblokkeerd
+  infoFails = true; deletedInTl.add('inv1');
+  c = await svc.createDraft('p1', '01', 'Steven');
+  assert.equal(c.created, false, 'bij twijfel nooit dubbel factureren');
+  infoFails = false;
+  // factuur in Teamleader verwijderd -> schijf automatisch vrijgegeven
+  c = await svc.createDraft('p1', '01', 'Steven');
+  assert.equal(c.created, true, 'verwijderde factuur -> opnieuw factureren mag');
+  assert.equal(db.inv.filter((i) => i.installment === 'bestelling').length, 1);
+  deletedInTl.clear();
 
   const last = await svc.createDraft('p1', '06', 'Steven');
   const lastDraft = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1];

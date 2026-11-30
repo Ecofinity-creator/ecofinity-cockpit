@@ -97,7 +97,7 @@ function buildInvoiceLines({ quotation, installment, taxRates, products = {} }) 
     for (const name of FINAL_PRODUCTS) {
       const p = products[name];
       if (!p) { warnings.push(`Artikel "${name}" niet gevonden in de artikeldatabase.`); continue; }
-      lines.push({ description: name, quantity: 1, amount: 0, rate: mainRate ? mainRate.rate : null, taxRateId: mainRate ? mainRate.taxRateId : null, productId: p.id });
+      lines.push({ description: name, quantity: 1, amount: 0, rate: mainRate ? mainRate.rate : null, taxRateId: mainRate ? mainRate.taxRateId : null, productId: p.id, extendedDescription: p.description || null });
     }
   }
   const totalExcl = round2(lines.reduce((s, l) => s + l.amount * l.quantity, 0));
@@ -121,6 +121,7 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
       line_items: lines.map((l) => ({
         quantity: l.quantity,
         description: l.description,
+        ...(l.extendedDescription ? { extended_description: l.extendedDescription } : {}),
         unit_price: { amount: l.amount, tax: 'excluding' },
         tax_rate_id: l.taxRateId,
         ...(l.productId ? { product_id: l.productId } : {}),

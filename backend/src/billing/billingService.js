@@ -35,7 +35,16 @@ class BillingService {
         // eslint-disable-next-line no-await-in-loop
         const res = await this.client.call('products.list', { filter: { term: name }, page: { size: 20, number: 1 } });
         const exact = (res.data || []).find((p) => String(p.name || '').trim().toLowerCase() === name.toLowerCase());
-        if (exact) out[name] = { id: exact.id, name: exact.name };
+        if (exact) {
+          // De extra omschrijving staat enkel volledig in products.info.
+          let description = exact.description || null;
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            const info = (await this.client.call('products.info', { id: exact.id })).data || {};
+            description = info.description || description;
+          } catch (e) { /* zonder omschrijving verder */ }
+          out[name] = { id: exact.id, name: exact.name, description: description ? String(description) : null };
+        }
       }
       return out;
     });
@@ -160,6 +169,7 @@ class BillingService {
     const installment = plan.installmentFor(closedPhaseCode, scheme);
     if (!installment) return null;
     const base = { scheme, installment: { key: installment.key, label: installment.label, pct: installment.pct, final: !!installment.final } };
+    await this._releaseIfDeletedInTeamleader(projectId, installment.key);
     const done = (await this.pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installment.key])).rows.length > 0;
     if (done) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Deze schijf werd al gefactureerd via de cockpit.' };
     if (!quotation) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Geen aanvaarde offerte gevonden bij de deal.' };
@@ -177,6 +187,28 @@ class BillingService {
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
     return { ...base, ...built, quotationName: quotation.name || null, existingInvoices, blocked, _ctx: { deal, quotation, row } };
+  }
+
+  /**
+   * Werd de factuur van deze schijf intussen in Teamleader verwijderd? Dan geven we de schijf
+   * automatisch vrij, zodat ze opnieuw gefactureerd kan worden. Enkel bij een duidelijke 404;
+   * bij elke andere fout blijft de schijf geblokkeerd (veilig: nooit dubbel factureren).
+   */
+  async _releaseIfDeletedInTeamleader(projectId, installmentKey) {
+    const rows = (await this.pool.query(
+      'SELECT id, invoice_id FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installmentKey])).rows;
+    for (const r of rows) {
+      if (!r.invoice_id) continue;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await this.client.call('invoices.info', { id: r.invoice_id });
+      } catch (err) {
+        if (err && err.status === 404) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query('DELETE FROM cockpit_invoices WHERE id = $1', [r.id]);
+        }
+      }
+    }
   }
 
   /** Conceptfactuur aanmaken voor de schijf van `closedPhaseCode`. */
