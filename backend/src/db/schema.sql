@@ -156,6 +156,44 @@ CREATE TABLE IF NOT EXISTS deal_financials (
   fetched_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- In te plannen interventies (telefoontjes van klanten die nog ingepland moeten worden).
+CREATE TABLE IF NOT EXISTS interventions (
+  id               BIGSERIAL PRIMARY KEY,
+  customer_type    TEXT,              -- contact | company | NULL (vrije naam)
+  customer_id      TEXT,
+  customer_name    TEXT NOT NULL,
+  customer_phone   TEXT,
+  customer_address TEXT,
+  description      TEXT NOT NULL,
+  urgency          TEXT NOT NULL DEFAULT 'normaal',   -- normaal | dringend
+  status           TEXT NOT NULL DEFAULT 'open',      -- open | ingepland | afgewerkt | geannuleerd
+  planned_date     DATE,
+  note             TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by       TEXT,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Uitleningen aan klanten.
+CREATE TABLE IF NOT EXISTS loans (
+  id               BIGSERIAL PRIMARY KEY,
+  customer_type    TEXT,
+  customer_id      TEXT,
+  customer_name    TEXT NOT NULL,
+  customer_phone   TEXT,
+  customer_address TEXT,
+  item             TEXT NOT NULL,
+  loaned_on        DATE NOT NULL DEFAULT CURRENT_DATE,
+  expected_back    DATE,
+  returned_on      DATE,
+  note             TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by       TEXT,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Dagelijkse stand van het scorebord (laatste stand van die dag), voor de grafiek.
 CREATE TABLE IF NOT EXISTS quote_stats_daily (
   day             DATE PRIMARY KEY,

@@ -1,0 +1,158 @@
+const express = require('express');
+const cors = require('cors');
+const { extractContactInfo } = require('../quotes/quoteHelpers');
+
+/**
+ * Interventies (in te plannen) en uitleningen. Gegevens staan enkel in de cockpit; klanten
+ * worden opgezocht in Teamleader (contacts.list / companies.list met zoekterm).
+ * Alles enkel vanaf de cockpit-origin (zelfde regel als de offerte-opvolging).
+ */
+const INTERVENTION_STATUS = ['open', 'ingepland', 'afgewerkt', 'geannuleerd'];
+const URGENCY = ['normaal', 'dringend'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
+  const router = express.Router();
+  const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
+  const corsMw = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
+  router.use(corsMw);
+  router.use(express.json());
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isAllowed(req.get('origin'))) return res.status(403).json({ error: 'Enkel vanuit de cockpit.' });
+    return next();
+  });
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const wrap = (fn) => async (req, res) => {
+    try { res.json(await fn(req)); } catch (err) {
+      const status = err.status && err.status < 500 ? err.status : 502;
+      console.error('[werk]', err.message);
+      res.status(status).json({ error: err.message });
+    }
+  };
+  const text = (v, max = 500) => (v == null ? null : String(v).trim().slice(0, max) || null);
+  const date = (v, label) => {
+    if (v == null || v === '') return null;
+    if (!DATE_RE.test(String(v))) throw fail(400, `Ongeldige datum (${label}).`);
+    return String(v);
+  };
+  const author = (b) => text(b.author, 80);
+  const customerFields = (c) => {
+    if (!c || !text(c.name, 200)) throw fail(400, 'Klant ontbreekt.');
+    const type = ['contact', 'company'].includes(c.type) ? c.type : null;
+    return {
+      customer_type: type,
+      customer_id: type && /^[A-Za-z0-9-]{1,64}$/.test(String(c.id || '')) ? String(c.id) : null,
+      customer_name: text(c.name, 200),
+      customer_phone: text(c.phone, 60),
+      customer_address: text(c.address, 300),
+    };
+  };
+
+  /** Klant zoeken in Teamleader (contacten + bedrijven). */
+  router.get('/customers', wrap(async (req) => {
+    const q = text(req.query.q, 80);
+    if (!q || q.length < 2) return [];
+    const out = [];
+    const errors = [];
+    for (const [endpoint, type] of [['contacts.list', 'contact'], ['companies.list', 'company']]) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await client.call(endpoint, { filter: { term: q }, page: { size: 8, number: 1 } });
+        for (const c of res.data || []) {
+          const info = extractContactInfo(c) || { phones: [], emails: [], addresses: [] };
+          out.push({
+            type, id: c.id,
+            name: type === 'company' ? c.name : [c.first_name, c.last_name].filter(Boolean).join(' '),
+            phone: info.phones[0] ? info.phones[0].number : null,
+            email: info.emails[0] || null,
+            address: info.addresses[0] ? info.addresses[0].text : null,
+          });
+        }
+      } catch (err) { errors.push(`${type}: ${err.message}`); }
+    }
+    if (!out.length && errors.length === 2) throw fail(502, `Zoeken in Teamleader mislukt (${errors.join('; ')})`);
+    return out;
+  }));
+
+  // ---------- Interventies ----------
+  router.get('/interventions', wrap(async (req) => {
+    const all = req.query.status === 'all';
+    return (await pool.query(
+      `SELECT * FROM interventions ${all ? '' : "WHERE status IN ('open','ingepland')"}
+       ORDER BY CASE urgency WHEN 'dringend' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`)).rows;
+  }));
+  router.post('/interventions', wrap(async (req) => {
+    const b = req.body || {};
+    const c = customerFields(b.customer);
+    const description = text(b.description, 1000);
+    if (!description) throw fail(400, 'Omschrijving ontbreekt.');
+    const urgency = URGENCY.includes(b.urgency) ? b.urgency : 'normaal';
+    const r = await pool.query(
+      `INSERT INTO interventions (customer_type, customer_id, customer_name, customer_phone, customer_address, description, urgency, planned_date, status, note, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING *`,
+      [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, description, urgency,
+        date(b.plannedDate, 'ingepland op'), b.plannedDate ? 'ingepland' : 'open', text(b.note), author(b)]);
+    return r.rows[0];
+  }));
+  router.post('/interventions/:id', wrap(async (req) => {
+    const id = parseInt(req.params.id, 10);
+    if (!(id > 0)) throw fail(400, 'Ongeldig ID.');
+    const b = req.body || {};
+    const sets = []; const vals = [id];
+    const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+    if (b.customer) { const c = customerFields(b.customer); Object.entries(c).forEach(([k, v]) => set(k, v)); }
+    if ('description' in b) { const d = text(b.description, 1000); if (!d) throw fail(400, 'Omschrijving ontbreekt.'); set('description', d); }
+    if ('urgency' in b) { if (!URGENCY.includes(b.urgency)) throw fail(400, 'Ongeldige urgentie.'); set('urgency', b.urgency); }
+    if ('plannedDate' in b) set('planned_date', date(b.plannedDate, 'ingepland op'));
+    if ('status' in b) { if (!INTERVENTION_STATUS.includes(b.status)) throw fail(400, 'Ongeldige status.'); set('status', b.status); }
+    if ('note' in b) set('note', text(b.note));
+    if (!sets.length) throw fail(400, 'Niets te wijzigen.');
+    set('updated_by', author(b)); sets.push('updated_at = now()');
+    const r = await pool.query(`UPDATE interventions SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, vals);
+    if (!r.rows.length) throw fail(404, 'Niet gevonden.');
+    return r.rows[0];
+  }));
+
+  // ---------- Uitleningen ----------
+  router.get('/loans', wrap(async (req) => {
+    const all = req.query.status === 'all';
+    return (await pool.query(
+      `SELECT * FROM loans ${all ? '' : 'WHERE returned_on IS NULL'}
+       ORDER BY (returned_on IS NULL) DESC, expected_back ASC NULLS LAST, loaned_on ASC LIMIT 500`)).rows;
+  }));
+  router.post('/loans', wrap(async (req) => {
+    const b = req.body || {};
+    const c = customerFields(b.customer);
+    const item = text(b.item, 300);
+    if (!item) throw fail(400, 'Wat werd uitgeleend?');
+    const r = await pool.query(
+      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10) RETURNING *`,
+      [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, item,
+        date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b)]);
+    return r.rows[0];
+  }));
+  router.post('/loans/:id', wrap(async (req) => {
+    const id = parseInt(req.params.id, 10);
+    if (!(id > 0)) throw fail(400, 'Ongeldig ID.');
+    const b = req.body || {};
+    const sets = []; const vals = [id];
+    const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+    if (b.customer) { const c = customerFields(b.customer); Object.entries(c).forEach(([k, v]) => set(k, v)); }
+    if ('item' in b) { const it = text(b.item, 300); if (!it) throw fail(400, 'Wat werd uitgeleend?'); set('item', it); }
+    if ('loanedOn' in b) { const d = date(b.loanedOn, 'uitgeleend op'); if (!d) throw fail(400, 'Uitgeleend op ontbreekt.'); set('loaned_on', d); }
+    if ('expectedBack' in b) set('expected_back', date(b.expectedBack, 'verwacht terug'));
+    if ('returnedOn' in b) set('returned_on', date(b.returnedOn, 'teruggebracht op'));
+    if ('note' in b) set('note', text(b.note));
+    if (!sets.length) throw fail(400, 'Niets te wijzigen.');
+    set('updated_by', author(b)); sets.push('updated_at = now()');
+    const r = await pool.query(`UPDATE loans SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, vals);
+    if (!r.rows.length) throw fail(404, 'Niet gevonden.');
+    return r.rows[0];
+  }));
+
+  return router;
+}
+
+module.exports = buildWorkItemsRouter;
