@@ -811,16 +811,51 @@ function rowQueue(p){
    VIEW: PLANNING QUEUE
    ============================================================ */
 /* Gedeelde zoekbalk (bestelwachtrij, planningswachtrij, Kanban): zelfde zoekterm over de schermen heen. */
+/* Standaardfilters op projecttype (op basis van de project-/dealnaam). Een project kan in
+   meerdere categorieën vallen (bv. "Zonnepanelen met hybride omvormer en thuisbatterij"). */
+const TYPE_FILTERS = [
+  {key:'pv',      label:'Zonnepanelen',                 re:/zonnepan|omvormer|\bpv\b/},
+  {key:'bat',     label:'Thuisbatterij',                re:/batt?t?erij|zoutbatterij/},
+  {key:'laad',    label:'Laadpunt',                     re:/laadpunt|laadpaal|laadkabel|laadstation/},
+  {key:'wp',      label:'Warmtepomp (alle)',            re:/warmtepomp(?!boiler)|lucht\s*[-\/]?\s*(lucht|water)|airco|monoblock|geotherm/},
+  {key:'wplw',    label:'– lucht-water / geothermie',   re:/lucht\s*[-\/]?\s*water|water\s*[-\/]?\s*lucht|geotherm/},
+  {key:'wpll',    label:'– lucht-lucht / airco',        re:/lucht\s*[-\/]?\s*lucht|airco|monoblock|koeling/},
+  {key:'boiler',  label:'Warmtepompboiler / boiler',    re:/boiler/},
+  {key:'verw',    label:'Verwarming (vloer, radiatoren)', re:/vloerverwarm|radiator|verwarming|thermostaat|buffervat|\bcv\b/},
+  {key:'vent',    label:'Ventilatie',                   re:/ventilat|renson|zehnder/},
+  {key:'sanitair',label:'Sanitair & water',             re:/sanit|regenwater|waterverzacht|ontharder|water station|kraan|circulatiepomp|buitenkra/},
+  {key:'elek',    label:'Elektriciteit',                re:/elektric|400\s*v|verlichting/},
+  {key:'net',     label:'Camera, videofoon & netwerk',  re:/camera|videofoon|hikvision|wifi|netwerk|mesh/},
+];
+function typeKeys(p){
+  const t = ((p.projectTitle||'')+' '+(p.dealTitle||'')+' '+(p.type||'')).toLowerCase();
+  const keys = TYPE_FILTERS.filter(f=>f.re.test(t)).map(f=>f.key);
+  return keys.length ? keys : ['overig'];
+}
+function matchesType(p){ return !state.typeFilter || typeKeys(p).includes(state.typeFilter); }
+
 function matchesSearch(p){
+  if(!matchesType(p)) return false;
   if(!state.search) return true;
   const q = state.search.toLowerCase();
   return p.customer.toLowerCase().includes(q) || (p.projectTitle||'').toLowerCase().includes(q) || (p.dealTitle||'').toLowerCase().includes(q) || (p.type||'').toLowerCase().includes(q);
 }
+function typeSelect(){
+  // tellers op basis van wat er in de huidige weergave zou staan zonder typefilter
+  const base = activeProjects().filter(p=>!state.search || p.customer.toLowerCase().includes(state.search.toLowerCase()) || (p.projectTitle||'').toLowerCase().includes(state.search.toLowerCase()) || (p.dealTitle||'').toLowerCase().includes(state.search.toLowerCase()));
+  const count = k => base.filter(p=>typeKeys(p).includes(k)).length;
+  const opts = [...TYPE_FILTERS, {key:'overig', label:'Overig'}];
+  return `<select id="typeFilter" style="font-family:'Open Sans'; font-size:13px; padding:7px 8px; border:1px solid var(--line-strong); background:var(--paper-raised);">
+      <option value="">Alle types (${base.length})</option>
+      ${opts.map(o=>`<option value="${o.key}" ${state.typeFilter===o.key?'selected':''}>${esc(o.label)} (${count(o.key)})</option>`).join('')}
+    </select>`;
+}
 function searchBox(extra=''){
-  return `<div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
+  return `<div style="display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
       <input type="text" id="searchInput" placeholder="Zoek op klant, deal of project…" value="${esc(state.search||'')}"
         style="flex:1; max-width:320px; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
-      ${state.search ? '<button class="backlink" data-clearsearch style="font-family:inherit; font-size:12px; margin:0;">zoekterm wissen</button>' : ''}
+      ${typeSelect()}
+      ${state.search || state.typeFilter ? '<button class="backlink" data-clearsearch style="font-family:inherit; font-size:12px; margin:0;">filters wissen</button>' : ''}
       ${extra}
     </div>`;
 }
@@ -838,7 +873,7 @@ function viewPlanning(){
       <h1>Planningswachtrij</h1>
       <div class="desc">Welke klant moet volgens de oorspronkelijke bestelvolgorde nu eerst ingepland worden? Gesorteerd op besteldatum van de gewonnen deal.</div>
     </div>
-    ${searchBox(state.search ? `<span class="sub">${readyShown.length} van ${ready.length} klaar voor planning</span>` : '')}
+    ${searchBox(state.search || state.typeFilter ? `<span class="sub">${readyShown.length} van ${ready.length} klaar voor planning</span>` : '')}
     <div class="plan-list">
       ${readyShown.map(({p, pos})=>`
         <div class="plan-row" data-open="${p.id}">
@@ -848,7 +883,7 @@ function viewPlanning(){
             <div class="meta">${p.type} · besteld ${fmt(p.dealClosedAt)} · oorspronkelijke prioriteit #${String(p.priority).padStart(3,'0')}</div>
           </div>
           <div class="days">${dd(daysInPhase(p),' dagen')}<br>klaar voor planning</div>
-        </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">${state.search ? 'Geen projecten klaar voor planning die overeenkomen met de zoekterm.' : 'Geen projecten klaar voor planning.'}</div>`}
+        </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">${state.search || state.typeFilter ? 'Geen projecten klaar voor planning die overeenkomen met de filters.' : 'Geen projecten klaar voor planning.'}</div>`}
       ${skipped.length ? `
         <div class="plan-skip">
           <div style="font-weight:600; margin-bottom:4px;">Overgeslagen wegens blokkade</div>
@@ -1099,7 +1134,7 @@ function viewKanban(){
       <h1>Kanban</h1>
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde ("Geleverd, wachten op OK" enkel voor projecten die die fase hebben). Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging).</div>
     </div>
-    ${searchBox(`${state.search ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(matchesSearch))}`)}
+    ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(matchesSearch))}`)}
     ${kanbanModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     <div class="kanban">
@@ -2031,7 +2066,9 @@ function render(){
     search.addEventListener('input', ()=>{ state.search = search.value; render(); search2Focus(); });
   }
   const clearSearch = main.querySelector('[data-clearsearch]');
-  if(clearSearch) clearSearch.addEventListener('click', ()=>{ state.search = ''; render(); });
+  if(clearSearch) clearSearch.addEventListener('click', ()=>{ state.search = ''; state.typeFilter = ''; render(); });
+  const typeFilter = main.querySelector('#typeFilter');
+  if(typeFilter) typeFilter.addEventListener('change', ()=>{ state.typeFilter = typeFilter.value; render(); });
   if(state.view==='quotes') bindQuotes(main);
   const goCall = main.querySelector('[data-gocall]');
   if(goCall) goCall.addEventListener('click', e=>{ e.preventDefault(); quotes.filter='call'; goTo('quotes'); });
