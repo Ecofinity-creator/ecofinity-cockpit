@@ -1,7 +1,10 @@
 const { deriveCurrentProjectPhase, resolvePhaseCode } = require('../phases/phaseModel');
 
-/** Facturatieschijf i.p.v. fase? Herkenbaar aan een percentage in de naam. */
-const isBillingGroup = (title) => /\d+\s*%/.test(String(title || ''));
+/**
+ * Groep die geen fase is en genegeerd wordt: facturatieschijven (percentage in de naam) en de
+ * "Werkbon-uren"-groepen van een vroegere test met een urenregistratie-app.
+ */
+const isBillingGroup = (title) => /\d+\s*%|^\s*werkbon-?\s*uren/i.test(String(title || ''));
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

@@ -75,5 +75,7 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
   assert2.equal(isBillingGroup('10% na oplevering'), true);
   assert2.equal(isBillingGroup('Nazorgcontrole'), false);
   assert2.equal(isBillingGroup('Fase 1'), false);
+  assert2.equal(isBillingGroup('Werkbon-uren (Uurivo)'), true);
+  assert2.equal(isBillingGroup('Werkbon-uren'), true);
   console.log('BILLING GROUP FILTER OK');
 }
