@@ -48,3 +48,17 @@ assert.equal(y.months[0].booked, 1000); assert.equal(y.months.reduce((t, m) => t
   assert.equal(calls.find((c) => c[1].filter && c[1].filter.project_id)[1].filter.project_id, 'L1', 'oude-module-ID');
   console.log('FINANCE TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// standen op dit moment
+{
+  const B = require('../src/billing/financeService').balances;
+  const P = (id, code, sell, cost, extra = {}) => ({ projectId: id, currentPhaseCode: code, financials: { totalExcl: sell, purchasePrice: cost }, ...extra });
+  const b = B([
+    P('a', '02', 10000, 6000), P('b', '03', 5000, 3000), P('c', '04', 8000, 5000), P('d', '03b', 2000, 1000),
+    P('e', '06', 9000, 5000), P('f', '07', 4000, 2000), P('g', '05', 1000, null), P('x', '02', 1, 1, { closed: true }),
+  ], { a: { invoicedExcl: 3000, draftsExcl: 0 }, e: { invoicedExcl: 2700, draftsExcl: 0 }, f: { invoicedExcl: 1200, draftsExcl: 2800 } });
+  assert.equal(b.notDelivered, 3000); assert.equal(b.pending, 1, 'b nog niet opgehaald');
+  assert.equal(b.inStockCost, 6000); assert.equal(b.inStockSell, 11000);
+  assert.equal(b.executedOpen, 6300, '9000-2700 + 4000-4000');
+  console.log('FINANCE BALANCES OK');
+}
