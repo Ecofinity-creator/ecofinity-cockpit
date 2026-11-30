@@ -191,5 +191,5 @@ Boeken en versturen doet de boekhouding in Teamleader.
 - Schema: een custom field op de deal met waarde `30/30/30/10`; anders 30/70.
 - Bedrag en btw: aanvaarde offerte van de deal (per btw-tarief een lijn, zelfde btw-tarief als op de offerte).
 - Elke schijf maximaal één keer per project (`cockpit_invoices`).
-- Betaaltermijn: `INVOICE_PAYMENT_DAYS` (standaard 14 dagen na factuurdatum).
+- Betaaltermijn: zoals ingesteld bij de klant in Teamleader (anders de Teamleader-standaard).
 - Scopes nodig: `invoices`, `products` (naast deals, projects, quotations, users).

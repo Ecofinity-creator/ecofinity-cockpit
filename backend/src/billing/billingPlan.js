@@ -105,11 +105,15 @@ function buildInvoiceLines({ quotation, installment, taxRates, products = {} }) 
 }
 
 /** Body voor invoices.draft. */
-function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentDays, invoiceDate }) {
+/**
+ * paymentTerm: de betaaltermijn uit de klantgegevens (contacts.info / companies.info -> payment_term).
+ * Geen termijn bij de klant -> veld weglaten, dan past Teamleader zijn standaard toe.
+ */
+function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentTerm, invoiceDate }) {
   return {
     invoicee: { customer: { type: customer.type, id: customer.id } },
     department_id: departmentId,
-    payment_term: { type: 'after_invoice_date', days: paymentDays },
+    ...(paymentTerm && paymentTerm.type ? { payment_term: paymentTerm.days != null ? { type: paymentTerm.type, days: paymentTerm.days } : { type: paymentTerm.type } } : {}),
     invoice_date: invoiceDate,
     project_id: projectId,
     grouped_lines: [{

@@ -41,7 +41,10 @@ assert.deepEqual(r.lines.map((l) => [l.description, l.amount, l.productId || nul
   [['Saldo 10% na afwerking', 1100.26, null, 't6v'], ['Documentatie', 0, 'pd', 't6v'], ['Onderhoud', 0, 'po', 't6v']]);
 r = plan.buildInvoiceLines({ quotation: quote([[0.06, 1000]]), installment: plan.installmentFor('06', '30/70'), taxRates: TAX, products: {} });
 assert.equal(r.warnings.length, 2, 'ontbrekende artikels gemeld');
-const body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentDays: 14, invoiceDate: '2026-11-29' });
+let body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentTerm: { type: 'after_invoice_date', days: 30 }, invoiceDate: '2026-11-29' });
+assert.deepEqual(body.payment_term, { type: 'after_invoice_date', days: 30 }, 'termijn van de klant');
+body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentTerm: null, invoiceDate: '2026-11-29' });
+assert.equal('payment_term' in body, false, 'geen termijn bij klant -> Teamleader-standaard');
 assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_items[0].unit_price.tax, 'excluding');
 
 // service: concept + blokkering dubbele schijf + vrijgeven bij fout
@@ -66,6 +69,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
       calls.push([ep, b]);
       if (ep === 'deals.info') return { data: { id: 'd1', title: 'Lucht-water warmtepomp', lead: { customer: { type: 'contact', id: 'c1' } }, department: { id: 'dep' }, quotations: [{ id: 'q1' }], custom_fields: [] } };
       if (ep === 'quotations.info') return { data: quote([[0.06, 11002.59]]) };
+      if (ep === 'contacts.info') return { data: { id: 'c1', payment_term: { type: 'end_of_month', days: 30 } } };
       if (ep === 'invoices.list') return { data: [{ invoice_number: '2026/0412', status: 'booked', total: { tax_exclusive: { amount: 3300.78 } } }] };
       if (ep === 'products.list') return { data: [{ id: 'p-' + b.filter.term, name: b.filter.term }, { id: 'x', name: b.filter.term + ' ventilatie' }] };
       if (ep === 'invoices.draft') { if (failDraft) throw new Error('boom'); return { data: { type: 'invoice', id: 'inv1' } }; }
@@ -88,6 +92,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   const draft = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1];
   assert.equal(draft.project_id, 'L1', 'gekoppeld aan het (oude) project');
   assert.deepEqual(draft.invoicee, { customer: { type: 'contact', id: 'c1' } });
+  assert.deepEqual(draft.payment_term, { type: 'end_of_month', days: 30 }, 'betaaltermijn uit de klantgegevens');
   c = await svc.createDraft('p1', '01', 'Steven');
   assert.equal(c.created, false); assert.match(c.reason, /al gefactureerd/, 'geen dubbele schijf');
 

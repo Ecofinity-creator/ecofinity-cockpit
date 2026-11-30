@@ -9,11 +9,10 @@ const FIN_MAX_AGE_MS = 6 * 60 * 60 * 1000;
  * Dubbele schijven worden geblokkeerd via cockpit_invoices (UNIQUE project + schijf).
  */
 class BillingService {
-  constructor({ client, projectsRepo, pool, paymentDays = 14 }) {
+  constructor({ client, projectsRepo, pool }) {
     this.client = client;
     this.projectsRepo = projectsRepo;
     this.pool = pool;
-    this.paymentDays = paymentDays;
     this._cache = {};
   }
 
@@ -133,6 +132,12 @@ class BillingService {
     const customer = deal.lead && deal.lead.customer;
     if (!customer) return { created: false, reason: 'Deal heeft geen klant.', installment: pv.installment };
     const taxRates = await this._taxRates();
+    // betaaltermijn zoals ingesteld bij de klant in Teamleader
+    let paymentTerm = null;
+    try {
+      const cust = (await this.client.call(customer.type === 'company' ? 'companies.info' : 'contacts.info', { id: customer.id })).data;
+      paymentTerm = cust && cust.payment_term ? cust.payment_term : null;
+    } catch (err) { /* geen termijn -> Teamleader-standaard */ }
     const departmentId = (deal.department && deal.department.id) || (taxRates[0] && taxRates[0].department && taxRates[0].department.id);
     // eerst reserveren (UNIQUE): zo kan een dubbelklik nooit twee facturen maken
     const ins = await this.pool.query(
@@ -143,7 +148,7 @@ class BillingService {
     try {
       const body = plan.toDraftBody({
         customer, departmentId, projectId: row.legacy_project_id, sectionTitle: deal.title || 'Project',
-        lines: pv.lines, paymentDays: this.paymentDays,
+        lines: pv.lines, paymentTerm,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
       const res = await this.client.call('invoices.draft', body);
