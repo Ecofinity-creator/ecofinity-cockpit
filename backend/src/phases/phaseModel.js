@@ -54,7 +54,10 @@ function isBillingGroup(title) {
   const t = String(title || '');
   return /\d+\s*%/.test(t)
     || /^\s*werkbon-?\s*uren/i.test(t)
-    || /^\s*(bij levering|na plaatsing) van de materialen\s*$/i.test(t);
+    || /^\s*(bij levering|na plaatsing) van de materialen\s*$/i.test(t)
+    // oud sjabloon: "Materialen geleverd" wordt in de praktijk niet afgevinkt; als fase 03 lezen zette
+    // reeds geleverde projecten terug op "Wacht op levering". Negeren = gedrag van vóór 30/11.
+    || /^\s*materialen geleverd\s*$/i.test(t);
 }
 
 function resolvePhaseCode(rawLabel, configuredAliases = []) {

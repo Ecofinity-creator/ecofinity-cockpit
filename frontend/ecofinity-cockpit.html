@@ -597,7 +597,7 @@ function mapLiveProject(item){
     currentPhaseCode: item.currentPhaseCode,
     closed: !!item.closed,
     dataIssue: item.dataIssue || null,
-    unknownPhase: item.unknownPhaseLabel && !/\d+\s*%|^\s*werkbon-?\s*uren|^\s*(bij levering|na plaatsing) van de materialen\s*$/i.test(item.unknownPhaseLabel) ? item.unknownPhaseLabel : null, // facturatieschijven zijn geen fasen
+    unknownPhase: item.unknownPhaseLabel && !/\d+\s*%|^\s*werkbon-?\s*uren|^\s*(bij levering|na plaatsing) van de materialen\s*$|^\s*materialen geleverd\s*$/i.test(item.unknownPhaseLabel) ? item.unknownPhaseLabel : null, // facturatieschijven zijn geen fasen
   };
 }
 
@@ -2025,7 +2025,7 @@ function bindMailSettings(main){
 
 function viewSettings(){
   // één rij per onbekende fasenaam (niet per project); facturatieschijven ("70% na …") zijn geen fasen
-  const unmapped = [...PROJECTS.filter(p=>p.unknownPhase && !/\d+\s*%|^\s*werkbon-?\s*uren|^\s*(bij levering|na plaatsing) van de materialen\s*$/i.test(p.unknownPhase))
+  const unmapped = [...PROJECTS.filter(p=>p.unknownPhase && !/\d+\s*%|^\s*werkbon-?\s*uren|^\s*(bij levering|na plaatsing) van de materialen\s*$|^\s*materialen geleverd\s*$/i.test(p.unknownPhase))
     .reduce((m,p)=>{ const k=p.unknownPhase.trim(); const e=m.get(k)||{unknownPhase:k, count:0, customers:[]}; e.count++; e.customers.push(p.customer); m.set(k,e); return m; }, new Map()).values()];
   return `
     <div class="pagehead">
