@@ -258,3 +258,15 @@ CREATE TABLE IF NOT EXISTS project_invoice_totals (
   invoices      JSONB,
   fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Financiële standen per dag (voorschotten zonder geleverd materiaal, materiaal bij ons, nog te
+-- factureren). Per maand toont de cockpit de laatste stand van die maand.
+CREATE TABLE IF NOT EXISTS finance_snapshots (
+  snap_date     DATE PRIMARY KEY,
+  not_delivered NUMERIC NOT NULL,
+  in_stock_cost NUMERIC NOT NULL,
+  in_stock_sell NUMERIC NOT NULL,
+  executed_open NUMERIC NOT NULL,
+  pending       INTEGER NOT NULL DEFAULT 0,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

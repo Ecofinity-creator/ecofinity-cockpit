@@ -330,7 +330,9 @@ async function main() {
         .then(() => billing.refreshFinancialsBatch())
         .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message))
         .then(() => financeService.refreshProjectsBatch(40))
-        .catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message));
+        .catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message))
+        .then(() => financeService.snapshotIfDue(dataProvider))
+        .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).

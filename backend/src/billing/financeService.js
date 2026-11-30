@@ -186,4 +186,73 @@ class FinanceService {
   }
 }
 
+/** Fasegroepen voor de standen (gelijk aan het Financieel-scherm in de cockpit). */
+FinanceService.GROUPS = {
+  notDelivered: ['01', '02', '03'],
+  inStock: ['03b', '04', '05'],
+  executed: ['06', '07'],
+};
+
+/**
+ * Standen op dit moment, uit de projecten (cockpit-data) en de factuurtotalen per project:
+ *  - notDelivered: gefactureerd (incl. concepten) op projecten waarvan het materiaal nog niet geleverd is;
+ *  - inStockCost/inStockSell: kost/verkoop van projecten met materiaal bij ons, nog niet bij de klant;
+ *  - executedOpen: verkoop min gefactureerd (incl. concepten) op uitgevoerde projecten.
+ */
+FinanceService.balances = (projects, invTotals) => {
+  const G = FinanceService.GROUPS;
+  const out = { notDelivered: 0, inStockCost: 0, inStockSell: 0, executedOpen: 0, pending: 0 };
+  for (const p of projects || []) {
+    if (!p || p.closed || p.missingProject || !p.projectId) continue;
+    const code = p.currentPhaseCode;
+    const f = p.financials || {};
+    const i = invTotals[p.projectId];
+    const invoiced = i ? Number(i.invoicedExcl || 0) + Number(i.draftsExcl || 0) : null;
+    if (G.notDelivered.includes(code)) {
+      if (i) out.notDelivered += invoiced; else out.pending += 1;
+    } else if (G.inStock.includes(code)) {
+      out.inStockCost += Number(f.purchasePrice || 0);
+      out.inStockSell += Number(f.totalExcl || 0);
+    } else if (G.executed.includes(code)) {
+      if (!i) out.pending += 1;
+      else if (f.totalExcl != null) out.executedOpen += Math.max(0, Number(f.totalExcl) - invoiced);
+    }
+  }
+  for (const k of ['notDelivered', 'inStockCost', 'inStockSell', 'executedOpen']) out[k] = round2(out[k]);
+  return out;
+};
+
+/** Hoogstens één keer per uur de stand van vandaag bewaren (laatste stand van de dag telt). */
+FinanceService.prototype.snapshotIfDue = async function snapshotIfDue(dataProvider) {
+  if (this._lastSnap && Date.now() - this._lastSnap < 60 * 60 * 1000) return null;
+  const projects = await dataProvider.listProjects();
+  const { projects: inv } = await this.projectTotals();
+  const b = FinanceService.balances(projects, inv);
+  // onvolledige stand (facturen van veel projecten nog niet opgehaald) niet bewaren
+  if (b.pending > 5) return { skipped: true, pending: b.pending };
+  await this.pool.query(
+    `INSERT INTO finance_snapshots (snap_date, not_delivered, in_stock_cost, in_stock_sell, executed_open, pending, updated_at)
+     VALUES ((now() AT TIME ZONE 'Europe/Brussels')::date, $1,$2,$3,$4,$5, now())
+     ON CONFLICT (snap_date) DO UPDATE SET not_delivered = EXCLUDED.not_delivered, in_stock_cost = EXCLUDED.in_stock_cost,
+       in_stock_sell = EXCLUDED.in_stock_sell, executed_open = EXCLUDED.executed_open, pending = EXCLUDED.pending, updated_at = now()`,
+    [b.notDelivered, b.inStockCost, b.inStockSell, b.executedOpen, b.pending]);
+  this._lastSnap = Date.now();
+  return b;
+};
+
+/** Per maand van het jaar: de laatste bewaarde stand van die maand. */
+FinanceService.prototype.monthEndBalances = async function monthEndBalances(year) {
+  const rows = (await this.pool.query(
+    `SELECT DISTINCT ON (date_trunc('month', snap_date)) snap_date, not_delivered, in_stock_cost, in_stock_sell, executed_open
+       FROM finance_snapshots WHERE snap_date >= $1::date AND snap_date <= $2::date
+      ORDER BY date_trunc('month', snap_date), snap_date DESC`, [`${year}-01-01`, `${year}-12-31`])).rows;
+  return rows.map((r) => {
+    const d = r.snap_date instanceof Date ? r.snap_date.toISOString().slice(0, 10) : String(r.snap_date).slice(0, 10);
+    return {
+      month: Number(d.slice(5, 7)), date: d, notDelivered: Number(r.not_delivered), inStockCost: Number(r.in_stock_cost),
+      inStockSell: Number(r.in_stock_sell), executedOpen: Number(r.executed_open),
+    };
+  });
+};
+
 module.exports = FinanceService;
