@@ -39,6 +39,13 @@ r = plan.buildInvoiceLines({ quotation: quote([[0.06, 11002.59]]), installment: 
   products: { Documentatie: { id: 'pd' }, Onderhoud: { id: 'po' } } });
 assert.deepEqual(r.lines.map((l) => [l.description, l.amount, l.productId || null, l.taxRateId]),
   [['Saldo 10% na afwerking', 1100.26, null, 't6v'], ['Documentatie', 0, 'pd', 't6v'], ['Onderhoud', 0, 'po', 't6v']]);
+// extra omschrijving van het artikel gaat mee op de factuurregel
+r = plan.buildInvoiceLines({ quotation: quote([[0.06, 1000]]), installment: plan.installmentFor('06', '30/70'), taxRates: TAX,
+  products: { Documentatie: { id: 'pd', description: 'Handleidingen en attesten' }, Onderhoud: { id: 'po' } } });
+const items = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, invoiceDate: '2026-11-29' }).grouped_lines[0].line_items;
+assert.equal(items[1].extended_description, 'Handleidingen en attesten');
+assert.equal(items[1].product_id, 'pd');
+assert.equal('extended_description' in items[2], false, 'geen omschrijving -> veld weglaten');
 r = plan.buildInvoiceLines({ quotation: quote([[0.06, 1000]]), installment: plan.installmentFor('06', '30/70'), taxRates: TAX, products: {} });
 assert.equal(r.warnings.length, 2, 'ontbrekende artikels gemeld');
 let body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentTerm: { type: 'after_invoice_date', days: 30 }, invoiceDate: '2026-11-29' });

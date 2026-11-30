@@ -35,7 +35,16 @@ class BillingService {
         // eslint-disable-next-line no-await-in-loop
         const res = await this.client.call('products.list', { filter: { term: name }, page: { size: 20, number: 1 } });
         const exact = (res.data || []).find((p) => String(p.name || '').trim().toLowerCase() === name.toLowerCase());
-        if (exact) out[name] = { id: exact.id, name: exact.name };
+        if (exact) {
+          // De extra omschrijving staat enkel volledig in products.info.
+          let description = exact.description || null;
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            const info = (await this.client.call('products.info', { id: exact.id })).data || {};
+            description = info.description || description;
+          } catch (e) { /* zonder omschrijving verder */ }
+          out[name] = { id: exact.id, name: exact.name, description: description ? String(description) : null };
+        }
       }
       return out;
     });
