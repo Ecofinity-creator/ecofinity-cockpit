@@ -83,6 +83,13 @@ async function main() {
     app.use('/api', financeFilter);
     app.use('/api/links', require('./api/linksRoutes')({ pool }));
 
+    // Documenten in SharePoint (Microsoft 365) — zelfde Entra-app als de klantmails.
+    const { GraphClient } = require('./m365/graphClient');
+    const { DocumentService } = require('./documents/documentService');
+    const graph = new GraphClient({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret });
+    const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
+    app.use('/api/documents', require('./api/documentRoutes')({ documents }));
+
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de
     // bulk-wachtrij als "has_linked_project=true" staan zonder bijhorende projects-rij (de
     // vergrendeling in syncEngine.js voorkomt dit voortaan). Idempotent. Draait automatisch bij
@@ -382,7 +389,9 @@ async function main() {
         .then(() => financeService.refreshProjectsBatch(40))
         .catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message))
         .then(() => financeService.snapshotIfDue(dataProvider))
-        .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message));
+        .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message))
+        .then(() => documents.ensureFoldersBatch(10))
+        .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
