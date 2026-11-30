@@ -42,7 +42,7 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
   assert.equal(s('p1').closed, false); assert.equal(s('p1').dataIssue, null);
   assert.equal(s('p2').closed, true, 'Administratie afgewerkt klaar = project afgewerkt');
   assert.equal(s('p3').currentPhaseCode, '02', 'extra groep blokkeert de fase niet');
-  assert.equal(s('p3').unknownPhaseLabel, '10% na oplevering', 'extra groep wel zichtbaar');
+  assert.equal(s('p3').unknownPhaseLabel, null, 'facturatieschijf is geen onbekende fase');
   assert.equal(s('p4').closed, false); assert.ok(s('p4').dataIssue, 'terugval gemeld');
   console.log('LEGACY PHASE TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -66,3 +66,14 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
   assert.equal(engine.recentWebhooks[0].type, 'milestone.updated');
   console.log('WEBHOOK MILESTONE TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// Facturatieschijven in een project zijn geen fasen (niet melden als onbekende fase)
+{
+  const { isBillingGroup } = require('../src/sync/syncEngine');
+  const assert2 = require('assert');
+  assert2.equal(isBillingGroup('70% na plaatsing en opstart'), true);
+  assert2.equal(isBillingGroup('10% na oplevering'), true);
+  assert2.equal(isBillingGroup('Nazorgcontrole'), false);
+  assert2.equal(isBillingGroup('Fase 1'), false);
+  console.log('BILLING GROUP FILTER OK');
+}
