@@ -588,7 +588,7 @@ function mapLiveProject(item){
     currentPhaseCode: item.currentPhaseCode,
     closed: !!item.closed,
     dataIssue: item.dataIssue || null,
-    unknownPhase: item.unknownPhaseLabel || null,
+    unknownPhase: item.unknownPhaseLabel && !/\d+\s*%/.test(item.unknownPhaseLabel) ? item.unknownPhaseLabel : null, // facturatieschijven zijn geen fasen
   };
 }
 
@@ -1847,7 +1847,9 @@ function bindMailSettings(main){
 }
 
 function viewSettings(){
-  const unmapped = PROJECTS.filter(p=>p.unknownPhase);
+  // één rij per onbekende fasenaam (niet per project); facturatieschijven ("70% na …") zijn geen fasen
+  const unmapped = [...PROJECTS.filter(p=>p.unknownPhase && !/\d+\s*%/.test(p.unknownPhase))
+    .reduce((m,p)=>{ const k=p.unknownPhase.trim(); const e=m.get(k)||{unknownPhase:k, count:0, customers:[]}; e.count++; e.customers.push(p.customer); m.set(k,e); return m; }, new Map()).values()];
   return `
     <div class="pagehead">
       <h1>Fase-instellingen</h1>
@@ -1887,7 +1889,7 @@ function viewSettings(){
         ${PHASES.map(ph=>`<tr><td class="mono">${ph.code} — ${ph.label}</td><td class="arrow">→</td><td>${ph.label}</td><td></td></tr>`).join('')}
         ${unmapped.map(p=>`
           <tr class="unmapped-row">
-            <td class="mono">⚠ ${p.unknownPhase}</td>
+            <td class="mono">⚠ ${esc(p.unknownPhase)} <span class="sub" title="${esc(p.customers.slice(0,10).join(', '))}">(${p.count} project${p.count===1?'':'en'})</span></td>
             <td class="arrow">→</td>
             <td style="color:var(--ink-soft);">nog niet gekoppeld</td>
             <td>${state.connected

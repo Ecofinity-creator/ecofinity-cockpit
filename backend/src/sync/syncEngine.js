@@ -1,5 +1,8 @@
 const { deriveCurrentProjectPhase, resolvePhaseCode } = require('../phases/phaseModel');
 
+/** Facturatieschijf i.p.v. fase? Herkenbaar aan een percentage in de naam. */
+const isBillingGroup = (title) => /\d+\s*%/.test(String(title || ''));
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -262,6 +265,9 @@ class SyncEngine {
     for (const phase of project.phases) {
       const code = resolvePhaseCode(phase.title, aliases);
       if (!code) {
+        // Facturatieschijven in het project (bv. "70% na plaatsing en opstart", "10% na oplevering")
+        // zijn geen fasen: niet als onbekende fase melden.
+        if (isBillingGroup(phase.title)) continue;
         unknownPhase = { label: phase.title };
         continue;
       }
@@ -376,3 +382,4 @@ class SyncEngine {
 }
 
 module.exports = SyncEngine;
+module.exports.isBillingGroup = isBillingGroup;
