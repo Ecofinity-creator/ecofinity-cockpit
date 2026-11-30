@@ -194,6 +194,12 @@ CREATE TABLE IF NOT EXISTS loans (
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Uitleningen: wie leende uit / wie nam terug aan (medewerker uit Teamleader; naam bewaard voor de historiek).
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS loaned_by_id TEXT;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS loaned_by_name TEXT;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS received_by_id TEXT;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS received_by_name TEXT;
+
 -- Dagelijkse stand van het scorebord (laatste stand van die dag), voor de grafiek.
 CREATE TABLE IF NOT EXISTS quote_stats_daily (
   day             DATE PRIMARY KEY,

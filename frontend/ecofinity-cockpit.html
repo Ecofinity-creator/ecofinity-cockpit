@@ -627,7 +627,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = state.kAdvance || state.fuEdit || work.form || document.querySelector('.kcard.dragging');
+    const busy = state.kAdvance || state.fuEdit || work.form || work.returnDlg || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
 }
@@ -694,6 +694,37 @@ function demoWork(kind){
     {id:1, customer_type:'contact', customer_name:'Familie Claeys', customer_phone:'0499 88 77 66', customer_address:'Molenstraat 3, 9660 Brakel', item:'Bouwdroger Trotec TTK 170', loaned_on:add(-20), expected_back:add(-4), returned_on:null, note:'Badkamer droogt na lek', created_by:'Isabel', created_at:add(-20)},
     {id:2, customer_type:'contact', customer_name:'Familie Janssens', customer_phone:null, customer_address:'Dorp 1, 9667 Horebeke', item:'Elektrische verwarming 2 kW', loaned_on:add(-2), expected_back:add(12), returned_on:null, note:null, created_by:'Steven', created_at:add(-2)},
   ];
+}
+
+/** Medewerkers uit Teamleader (keuzelijsten "uitgeleend door" / "aangenomen door"). */
+async function loadUsers(){
+  if(work.users || work.usersLoading) return;
+  work.usersLoading = true;
+  try{
+    if(!state.connected) work.users = [{id:'u1',name:'Isabel'},{id:'u2',name:'Jonas'},{id:'u3',name:'Steven De Guchteneire'}];
+    else{
+      const res = await fetch(state.apiBase + '/api/werk/users');
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+      work.users = data;
+    }
+  }catch(err){ work.users = []; work.usersError = err.message; }
+  work.usersLoading = false;
+  render();
+}
+function userSelect(id, selected){
+  if(!work.users){ setTimeout(loadUsers, 0); return '<div class="sub">Medewerkers laden…</div>'; }
+  return `<select id="${id}" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+    <option value="">— kies —</option>
+    ${work.users.map(u=>`<option value="${esc(u.id)}" ${selected===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}
+  </select>${work.usersError?`<div class="sub">⚠ ${esc(work.usersError)}</div>`:''}`;
+}
+/** Standaard: de medewerker wiens naam overeenkomt met "Jouw naam". */
+function defaultUserId(){
+  const me = ((typeof quoteAuthor==='function' ? quoteAuthor() : '')||'').trim().toLowerCase();
+  if(!me || !work.users) return '';
+  const u = work.users.find(x=>x.name.toLowerCase()===me) || work.users.find(x=>x.name.toLowerCase().startsWith(me) || me.startsWith(x.name.toLowerCase().split(' ')[0]));
+  return u ? u.id : '';
 }
 
 async function loadWork(kind){
@@ -797,9 +828,13 @@ function workForm(kind){
       ${lbl('WAT WERD UITGELEEND?')}${inp('wItem','text',v.item,'maxlength="300" placeholder="bv. bouwdroger, elektrische verwarming, ladder…"')}
       <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
         <div>${lbl('UITGELEEND OP')}${inp('wLoaned','date',v.loaned_on||todayIso())}</div>
+        <div>${lbl('UITGELEEND DOOR')}${userSelect('wLoanedBy', f.id ? v.loaned_by_id : (v.loaned_by_id || defaultUserId()))}</div>
         <div>${lbl('VERWACHT TERUG')}${inp('wExpected','date',v.expected_back)}</div>
-        ${f.id ? `<div>${lbl('TERUGGEBRACHT OP')}${inp('wReturned','date',v.returned_on)}</div>` : '<div></div>'}
-      </div>`}
+      </div>
+      ${f.id ? `<div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
+        <div>${lbl('TERUGGEBRACHT OP')}${inp('wReturned','date',v.returned_on)}</div>
+        <div>${lbl('AANGENOMEN DOOR')}${userSelect('wReceivedBy', v.received_by_id)}</div><div></div>
+      </div>` : ''}`}
     ${lbl('OPMERKING')}${inp('wNote','text',v.note,'maxlength="500"')}
     ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
     <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
@@ -825,9 +860,12 @@ async function saveWork(){
   const customer = {type:f.customer.type||null, id:f.customer.id||null, name:f.customer.name, phone:f.customer.phone||null, address:f.customer.address||null};
   const body = f.kind==='interventions'
     ? {customer, description:val('wDesc'), urgency:val('wUrg'), plannedDate:val('wPlanned')||null, note:val('wNote')||null, author, ...(f.id ? {status:val('wStatus')} : {})}
-    : {customer, item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author, ...(f.id ? {returnedOn:val('wReturned')||null} : {})};
+    : {customer, item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
+       ...(val('wLoanedBy')!==undefined ? {loanedById: val('wLoanedBy')||null} : {}),
+       ...(f.id ? {returnedOn:val('wReturned')||null, ...(val('wReceivedBy')!==undefined ? {receivedById: val('wReceivedBy')||null} : {})} : {})};
   if(f.kind==='interventions' && body.plannedDate && body.status==='open') body.status = 'ingepland';
-  f.values = {...f.values, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status};
+  if(f.kind==='loans' && f.id && body.returnedOn && !body.receivedById){ f.error = 'Kies wie het teruggebrachte materiaal aangenomen heeft.'; render(); return; }
+  f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status};
   f.busy = true; f.error = null; render();
   try{
     await workWrite(f.kind, f.id, body);
@@ -841,7 +879,9 @@ async function workWrite(kind, id, body){
     const row = id ? list.find(x=>x.id===id) : null;
     const mapped = {customer_name: body.customer ? body.customer.name : undefined, customer_phone: body.customer ? body.customer.phone : undefined, customer_address: body.customer ? body.customer.address : undefined, customer_type: body.customer ? body.customer.type : undefined,
       description: body.description, urgency: body.urgency, status: body.status, planned_date: body.plannedDate, note: body.note,
-      item: body.item, loaned_on: body.loanedOn, expected_back: body.expectedBack, returned_on: body.returnedOn};
+      item: body.item, loaned_on: body.loanedOn, expected_back: body.expectedBack, returned_on: body.returnedOn,
+      loaned_by_id: body.loanedById, loaned_by_name: body.loanedById!==undefined ? ((work.users||[]).find(u=>u.id===body.loanedById)||{}).name||null : undefined,
+      received_by_id: body.receivedById, received_by_name: body.receivedById!==undefined ? ((work.users||[]).find(u=>u.id===body.receivedById)||{}).name||null : undefined};
     Object.keys(mapped).forEach(k=>mapped[k]===undefined && delete mapped[k]);
     if(row) Object.assign(row, mapped);
     else list.push({id: Date.now(), created_at: new Date().toISOString(), created_by: body.author, status: body.plannedDate ? 'ingepland' : 'open', loaned_on: todayIso(), ...mapped});
@@ -890,10 +930,10 @@ function viewWork(kind){
       return `<tr style="${late?'background:#FCEFE9;':''}">
         <td style="min-width:220px;">${custView(l)}</td>
         <td style="max-width:300px; white-space:normal;"><b>${esc(l.item)}</b>${l.note?`<div class="sub">${esc(l.note)}</div>`:''}</td>
-        <td>${fmt(isoDay(l.loaned_on))}<div class="sub">${daysSince(l.loaned_on)} d.${l.created_by?' · '+esc(l.created_by):''}</div></td>
+        <td>${fmt(isoDay(l.loaned_on))}<div class="sub">${daysSince(l.loaned_on)} d.${l.loaned_by_name?' · door '+esc(l.loaned_by_name):''}</div></td>
         <td>${l.expected_back ? `<span style="${late?'color:#c0562e; font-weight:700;':st==='soon'?'color:var(--amber); font-weight:600;':''}">${fmt(isoDay(l.expected_back))}</span>` : '<span class="sub">—</span>'}
           ${late ? `<div style="color:#c0562e; font-size:11.5px; font-weight:600;">${daysSince(l.expected_back)} d. te laat</div>` : st==='soon' ? '<div class="sub">binnenkort</div>' : ''}</td>
-        <td>${l.returned_on ? `✓ terug<div class="sub">${fmt(isoDay(l.returned_on))}</div>` : 'uitgeleend'}</td>
+        <td>${l.returned_on ? `✓ terug<div class="sub">${fmt(isoDay(l.returned_on))}${l.received_by_name?' · aangenomen door '+esc(l.received_by_name):''}</div>` : 'uitgeleend'}</td>
         <td style="white-space:nowrap;">
           ${!l.returned_on ? `<button class="q-btn" data-wreturn="${l.id}">Teruggebracht</button>` : ''}
           <button class="backlink" data-wedit="${l.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">bewerken</button>
@@ -908,7 +948,28 @@ function viewWork(kind){
       ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
     </div>
     ${workForm(kind)}
+    ${kind==='loans' ? returnDialog() : ''}
     ${table}`;
+}
+
+function returnDialog(){
+  const d = work.returnDlg; if(!d) return '';
+  const l = (work.loans||[]).find(x=>String(x.id)===String(d.id));
+  return `<div class="modal-back" data-wretcancel>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <h3>Teruggebracht</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(l?l.item:'')}</b> — ${esc(l?l.customer_name:'')}</div>
+      <div class="k" style="margin:8px 0 3px;">TERUGGEBRACHT OP</div>
+      <input type="date" id="wRetDate" value="${esc(d.date)}" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+      <div class="k" style="margin:10px 0 3px;">AANGENOMEN DOOR</div>
+      ${userSelect('wRetBy', d.receivedById || defaultUserId())}
+      ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-wretcancel ${d.busy?'disabled':''}>Annuleren</button>
+        <button class="q-btn" data-wretsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Opslaan'}</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function bindCustResults(){
@@ -920,7 +981,16 @@ function bindWork(main){
   main.querySelectorAll('[data-wnew]').forEach(b=>b.addEventListener('click', ()=>openWorkForm(kind, null)));
   main.querySelectorAll('[data-wedit]').forEach(b=>b.addEventListener('click', ()=>openWorkForm(kind, (work[kind]||[]).find(x=>String(x.id)===b.dataset.wedit))));
   main.querySelectorAll('[data-wdone]').forEach(b=>b.addEventListener('click', ()=>quickWork(kind, +b.dataset.wdone, {status:'afgewerkt'})));
-  main.querySelectorAll('[data-wreturn]').forEach(b=>b.addEventListener('click', ()=>quickWork(kind, +b.dataset.wreturn, {returnedOn: todayIso()})));
+  main.querySelectorAll('[data-wreturn]').forEach(b=>b.addEventListener('click', ()=>{ work.returnDlg = {id: b.dataset.wreturn, date: todayIso(), receivedById: defaultUserId()}; loadUsers(); render(); }));
+  main.querySelectorAll('[data-wretcancel]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; work.returnDlg = null; render(); }));
+  main.querySelectorAll('[data-wretsave]').forEach(b=>b.addEventListener('click', async ()=>{
+    const d = work.returnDlg; if(!d) return;
+    const date = (document.getElementById('wRetDate')||{}).value, who = (document.getElementById('wRetBy')||{}).value;
+    if(!date || !who){ d.error = 'Vul de datum in en kies wie het aangenomen heeft.'; render(); return; }
+    d.busy = true; render();
+    try{ await workWrite('loans', isNaN(+d.id) ? d.id : +d.id, {returnedOn: date, receivedById: who, author:(typeof quoteAuthor==='function' ? quoteAuthor() : null) || null}); work.returnDlg = null; await loadWork('loans'); }
+    catch(err){ d.busy = false; d.error = err.message; render(); }
+  }));
   main.querySelectorAll('[data-wall]').forEach(b=>b.addEventListener('change', ()=>{ work.showAll[kind] = b.checked; loadWork(kind); }));
   main.querySelectorAll('[data-wcancel]').forEach(b=>b.addEventListener('click', ()=>{ work.form = null; render(); }));
   main.querySelectorAll('[data-wsave]').forEach(b=>b.addEventListener('click', saveWork));

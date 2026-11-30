@@ -49,6 +49,26 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     };
   };
 
+  /** Medewerkers uit Teamleader (users.list, enkel actieve), 1 uur gecachet. */
+  let usersCache = null;
+  const getUsers = async () => {
+    if (usersCache && Date.now() - usersCache.at < 60 * 60 * 1000) return usersCache.list;
+    const all = await client.listAll('users', { filter: { status: ['active'] } });
+    const list = all.filter((u) => !u.status || u.status === 'active')
+      .map((u) => ({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email || u.id }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+    usersCache = { list, at: Date.now() };
+    return list;
+  };
+  router.get('/users', wrap(() => getUsers()));
+  /** { id } -> { id, name } (enkel gekende medewerkers); null/'' = leeg. */
+  const userRef = async (v, label) => {
+    if (v == null || v === '') return { id: null, name: null };
+    const u = (await getUsers()).find((x) => x.id === String(v));
+    if (!u) throw fail(400, `Onbekende medewerker (${label}).`);
+    return u;
+  };
+
   /** Klant zoeken in Teamleader (contacten + bedrijven). */
   router.get('/customers', wrap(async (req) => {
     const q = text(req.query.q, 80);
@@ -126,11 +146,12 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     const c = customerFields(b.customer);
     const item = text(b.item, 300);
     if (!item) throw fail(400, 'Wat werd uitgeleend?');
+    const by = await userRef(b.loanedById, 'uitgeleend door');
     const r = await pool.query(
-      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10) RETURNING *`,
+      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by, loaned_by_id, loaned_by_name)
+       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10,$11,$12) RETURNING *`,
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, item,
-        date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b)]);
+        date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b), by.id, by.name]);
     return r.rows[0];
   }));
   router.post('/loans/:id', wrap(async (req) => {
@@ -144,6 +165,8 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     if ('loanedOn' in b) { const d = date(b.loanedOn, 'uitgeleend op'); if (!d) throw fail(400, 'Uitgeleend op ontbreekt.'); set('loaned_on', d); }
     if ('expectedBack' in b) set('expected_back', date(b.expectedBack, 'verwacht terug'));
     if ('returnedOn' in b) set('returned_on', date(b.returnedOn, 'teruggebracht op'));
+    if ('loanedById' in b) { const u = await userRef(b.loanedById, 'uitgeleend door'); set('loaned_by_id', u.id); set('loaned_by_name', u.name); }
+    if ('receivedById' in b) { const u = await userRef(b.receivedById, 'aangenomen door'); set('received_by_id', u.id); set('received_by_name', u.name); }
     if ('note' in b) set('note', text(b.note));
     if (!sets.length) throw fail(400, 'Niets te wijzigen.');
     set('updated_by', author(b)); sets.push('updated_at = now()');
