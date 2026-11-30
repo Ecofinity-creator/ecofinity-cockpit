@@ -63,6 +63,18 @@ h1,h2,h3,h4{
 .rail .peildatum{padding:0 22px; margin-bottom:10px; font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft);}
 .conn-badge{margin:0 22px 16px; padding:6px 10px; font-family:'IBM Plex Mono'; font-size:10px; letter-spacing:0.3px; border:1px solid var(--line); border-radius:999px; text-align:center;}
 .conn-badge.demo{color:var(--amber-dark); border-color:var(--amber); background:#FFF4E6;}
+.user-box{margin:-8px 22px 14px; font-size:11.5px; color:var(--slate); display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap;}
+.user-box button{font-family:'Open Sans'; font-size:11px; background:none; border:none; color:var(--steel-dark); text-decoration:underline; cursor:pointer; padding:0;}
+.login-wrap{max-width:420px; margin:60px auto;}
+.login-wrap .panel input{width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:14px; padding:9px 10px; border:1px solid var(--line-strong); margin:4px 0 12px; background:var(--paper-raised);}
+.login-wrap .panel label{font-size:11px; letter-spacing:.6px; color:var(--slate); font-weight:600;}
+.links-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px;}
+.link-card{border:1px solid var(--line); background:var(--paper-raised); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:4px;}
+.link-card a.t{font-weight:700; font-size:14px; color:var(--ink); text-decoration:none;}
+.link-card a.t:hover{text-decoration:underline;}
+.link-card .u{font-size:11px; color:var(--slate); word-break:break-all;}
+.link-card .acts{margin-top:6px; display:flex; gap:10px; font-size:11px;}
+.link-card .acts button{background:none; border:none; padding:0; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:11px;}
 .conn-badge.live{color:var(--steel-dark); border-color:var(--steel); background:var(--green-tint);}
 .conn-badge.error{color:var(--brick); border-color:var(--brick); background:#FBEAE7;}
 .rail nav{display:flex; flex-direction:column; gap:2px; flex:1; padding:0 10px;}
@@ -356,6 +368,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
     </div>
     <div class="peildatum">PEILDATUM · 27/09/2026</div>
     <div id="connectionBadge" class="conn-badge"></div>
+    <div id="userBox" class="user-box"></div>
     <nav id="nav"></nav>
     <div class="footnote">Fasen &amp; data komen rechtstreeks<br>uit Teamleader.</div>
   </div>
@@ -603,13 +616,109 @@ function mapLiveProject(item){
 
 const LOCAL_STORAGE_KEY = 'ecofinity_cockpit_api_base';
 
+/* ============================================================
+   AANMELDEN — token (geen wachtwoord) in deze browser; elke aanvraag naar de backend krijgt
+   "Authorization: Bearer …". Een 401 toont het aanmeldscherm.
+   ============================================================ */
+const AUTH_TOKEN_KEY = 'ecofinity_cockpit_token';
+const auth = {token:null, user:null, need:false, status:null, url:null, error:null, busy:false, users:null, usersError:null, msg:{}, last:{}};
+try{ auth.token = localStorage.getItem(AUTH_TOKEN_KEY); }catch(e){}
+const _origFetch = window.fetch.bind(window);
+window.fetch = function(input, init){
+  const u = typeof input === 'string' ? input : (input && input.url) || '';
+  const base = (typeof state !== 'undefined' && state.apiBase) || auth.url;
+  const ours = !!(base && u.startsWith(base));
+  if(ours && auth.token){
+    init = Object.assign({}, init || {});
+    const h = new Headers(init.headers || {});
+    if(!h.has('Authorization')) h.set('Authorization', 'Bearer ' + auth.token);
+    init.headers = h;
+  }
+  return _origFetch(input, init).then(res => {
+    if(ours && res.status === 401 && !u.includes('/api/auth/')) needLogin(base);
+    return res;
+  });
+};
+function setToken(t){ auth.token = t || null; try{ t ? localStorage.setItem(AUTH_TOKEN_KEY, t) : localStorage.removeItem(AUTH_TOKEN_KEY); }catch(e){} }
+async function loadAuthStatus(base){
+  try{ const r = await _origFetch(base + '/api/auth/status'); auth.status = r.ok ? await r.json() : null; }catch(e){ auth.status = null; }
+}
+async function loadMe(base){
+  if(!auth.token){ auth.user = null; return; }
+  try{
+    const r = await fetch(base + '/api/auth/me');
+    if(r.ok){ auth.user = (await r.json()).user; } else { auth.user = null; if(r.status===401) setToken(null); }
+  }catch(e){ /* netwerk: later opnieuw */ }
+}
+function needLogin(base){
+  if(auth.need) return;
+  auth.need = true; auth.url = base; auth.user = null; auth.error = null;
+  loadAuthStatus(base).then(()=>render());
+  render();
+}
+async function doLogout(){
+  const base = state.apiBase || auth.url;
+  try{ if(base) await fetch(base + '/api/auth/logout', {method:'POST'}); }catch(e){}
+  setToken(null);
+  PROJECTS = FALLBACK_PROJECTS; state.connected = false;
+  if(base) needLogin(base);
+}
+function viewLogin(){
+  const st = auth.status || {};
+  const setup = st.setupRequired;
+  return `<div class="login-wrap">
+    <div class="pagehead"><h1>${setup ? 'Eerste beheerder aanmaken' : 'Aanmelden'}</h1>
+      <div class="desc">${setup ? 'Er bestaat nog geen gebruiker. Vul de installatiecode in die bij de server (Render → Environment → SETUP_CODE) ingesteld is.' : 'Meld je aan om de Ecofinity-cockpit te gebruiken.'}</div></div>
+    <form class="panel" id="loginForm" autocomplete="on">
+      ${setup ? `${st.setupEnabled ? '' : '<div class="warnbox" style="margin-bottom:12px;">Er is nog geen SETUP_CODE ingesteld op de server.</div>'}
+        <label>INSTALLATIECODE</label><input name="code" type="password" autocomplete="off" required>
+        <label>JOUW NAAM</label><input name="name" value="${esc(auth.last.name||'')}" required>` : ''}
+      <label>E-MAILADRES</label><input name="email" type="email" autocomplete="username" value="${esc(auth.last.email||'')}" required>
+      <label>WACHTWOORD${setup ? ' (minstens 10 tekens)' : ''}</label><input name="password" type="password" autocomplete="${setup?'new-password':'current-password'}" required>
+      ${setup ? '<label>WACHTWOORD HERHALEN</label><input name="password2" type="password" autocomplete="new-password" required>' : ''}
+      ${auth.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(auth.error)}</div>` : ''}
+      <button class="q-btn" type="submit" ${auth.busy?'disabled':''} style="width:100%;">${auth.busy ? 'Even geduld…' : (setup ? 'Beheerder aanmaken' : 'Aanmelden')}</button>
+    </form></div>`;
+}
+function bindLogin(main){
+  const f = main.querySelector('#loginForm'); if(!f) return;
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries());
+    auth.last = {email:d.email, name:d.name}; // na een fout niet opnieuw laten typen (wachtwoorden niet bewaren)
+    const setup = auth.status && auth.status.setupRequired;
+    if(setup && d.password !== d.password2){ auth.error = 'De twee wachtwoorden zijn niet gelijk.'; render(); return; }
+    auth.busy = true; auth.error = null; render();
+    try{
+      const r = await _origFetch(auth.url + '/api/auth/' + (setup ? 'setup' : 'login'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d)});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      setToken(j.token); auth.user = j.user; auth.need = false; auth.busy = false;
+      state.connecting = true; render();
+      await connectToBackend(auth.url);
+      return;
+    }catch(err){ auth.error = err.message; }
+    auth.busy = false; render();
+  });
+}
+function renderUserBox(){
+  const el = document.getElementById('userBox'); if(!el) return;
+  if(auth.user && !auth.need){
+    el.innerHTML = `<span>👤 ${esc(auth.user.name)}</span><button id="logoutBtn">Afmelden</button>`;
+    el.querySelector('#logoutBtn').addEventListener('click', doLogout);
+  }else el.innerHTML = '';
+}
+
 async function connectToBackend(rawUrl){
   const url = rawUrl.replace(/\/+$/,'');
   state.connectionError = null;
   try{
+    auth.url = url;
     const res = await fetch(url + '/api/cockpit-data');
+    if(res.status === 401){ state.connecting = false; needLogin(url); return; }
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
+    await Promise.all([loadMe(url), loadAuthStatus(url)]);
 
     PROJECTS = (data.projects || []).map(mapLiveProject);
     DURATION_STATS = data.durationStats || FALLBACK_DURATION_STATS;
@@ -675,6 +784,7 @@ const NAV = [
   {key:'interventions', n:'☎', label:'In te plannen interventies'},
   {key:'loans', n:'⇄', label:'Uitleningen'},
   {key:'finance', n:'€', label:'Financieel'},
+  {key:'links', n:'↗', label:'Nuttige links'},
   {key:'settings', n:'⚙', label:'Fase-instellingen'},
 ];
 
@@ -1727,6 +1837,199 @@ function viewDuration(){
    VIEW: SETTINGS / FASE-MAPPING
    ============================================================ */
 /* ============================================================
+   INSTELLINGEN: GEBRUIKERS & AANMELDEN
+   ============================================================ */
+async function authPost(path, body){
+  const r = await fetch(state.apiBase + '/api/auth/' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+async function loadUsers2(){
+  if(!auth.user || auth.user.role!=='admin') return;
+  try{ const r = await fetch(state.apiBase + '/api/auth/users'); const j = await r.json(); if(!r.ok) throw new Error(j.error); auth.users = j.users; auth.usersError = null; }
+  catch(err){ auth.usersError = err.message; }
+  if(state.view==='settings') render();
+}
+function usersSection(){
+  if(!state.connected) return '';
+  const st = auth.status || {};
+  if(st.setupRequired){
+    return `<div class="section-title">AANMELDEN</div><div class="panel" style="margin-bottom:24px;">
+      <div class="warnbox">Aanmelden staat nog <b>niet</b> aan: iedereen met de link kan de cockpit gebruiken.</div>
+      <ol style="font-size:13px; line-height:1.6; margin:10px 0 0 18px;">
+        <li>Render → service <i>ecofinity-cockpit-backend</i> → <b>Environment</b> → voeg <span class="mono">SETUP_CODE</span> toe (een zelfgekozen code van minstens 8 tekens) en bewaar.</li>
+        <li>Wacht tot de server herstart is (± 2 min) en klik dan op <button class="pill-btn" data-startsetup>Eerste beheerder aanmaken</button></li>
+      </ol>
+      ${st.setupEnabled ? '<div class="sub" style="margin-top:8px;">✓ De installatiecode is ingesteld op de server.</div>' : ''}
+    </div>`;
+  }
+  if(!auth.user) return '';
+  const me = auth.user;
+  const admin = me.role === 'admin';
+  if(admin && auth.users===null && !auth.usersError) setTimeout(loadUsers2, 0);
+  return `<div class="section-title">GEBRUIKERS</div>
+    <div class="panel mailbox" style="margin-bottom:14px;">
+      <h3>Mijn wachtwoord wijzigen</h3>
+      <form id="pwForm" style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto; gap:8px; align-items:end;">
+        <div><div class="lbl">HUIDIG</div><input type="password" name="current" autocomplete="current-password" required></div>
+        <div><div class="lbl">NIEUW (min. 10 tekens)</div><input type="password" name="password" autocomplete="new-password" required></div>
+        <div><div class="lbl">NIEUW HERHALEN</div><input type="password" name="password2" autocomplete="new-password" required></div>
+        <button class="pill-btn" type="submit">Wijzigen</button>
+      </form>
+      <div class="sub" style="margin-top:6px;">${esc(auth.msg.pw||'')}</div>
+    </div>
+    ${admin ? `<div class="panel mailbox" style="margin-bottom:24px;">
+      <h3>Gebruikers beheren</h3>
+      ${auth.usersError ? `<div class="warnbox crit">${esc(auth.usersError)}</div>` : ''}
+      ${auth.users ? `<table class="ledger" style="margin-bottom:12px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Rol</th><th>Laatst aangemeld</th><th></th></tr></thead><tbody>
+        ${auth.users.map(u=>`<tr style="${u.active?'':'opacity:.5;'}"><td>${esc(u.name)}${u.id===me.id?' <span class="sub">(jij)</span>':''}</td><td class="mono">${esc(u.email)}</td>
+          <td>${u.role==='admin'?'Beheerder':'Gebruiker'}</td><td class="sub">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'}) : '—'}</td>
+          <td style="white-space:nowrap;">
+            <button class="pill-btn" data-uact="pw" data-uid="${u.id}">Nieuw wachtwoord</button>
+            ${u.id!==me.id ? `<button class="pill-btn" data-uact="role" data-uid="${u.id}">${u.role==='admin'?'Maak gebruiker':'Maak beheerder'}</button>
+            <button class="pill-btn" data-uact="active" data-uid="${u.id}">${u.active?'Uitschakelen':'Inschakelen'}</button>` : ''}
+          </td></tr>`).join('')}
+      </tbody></table>` : '<div class="sub">Laden…</div>'}
+      <h3 style="margin-top:8px;">Gebruiker toevoegen</h3>
+      <form id="userAddForm" style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto; gap:8px; align-items:end;">
+        <div><div class="lbl">NAAM</div><input name="name" required></div>
+        <div><div class="lbl">E-MAIL</div><input name="email" type="email" required></div>
+        <div><div class="lbl">TIJDELIJK WACHTWOORD</div><input name="password" type="text" autocomplete="off" required minlength="10"></div>
+        <div><div class="lbl">ROL</div><select name="role" style="width:100%; padding:6px; font-family:'Open Sans'; border:1px solid var(--line-strong);"><option value="user">Gebruiker</option><option value="admin">Beheerder</option></select></div>
+        <button class="pill-btn" type="submit">Toevoegen</button>
+      </form>
+      <div class="sub" style="margin-top:6px;">${esc(auth.msg.users||'Geef het tijdelijke wachtwoord persoonlijk door; de gebruiker wijzigt het daarna zelf hier.')}</div>
+    </div>` : ''}`;
+}
+function bindUsers(main){
+  if(state.view!=='settings') return;
+  const ss = main.querySelector('[data-startsetup]');
+  if(ss) ss.addEventListener('click', async ()=>{ await loadAuthStatus(state.apiBase); auth.need = true; auth.url = state.apiBase; render(); });
+  const pf = main.querySelector('#pwForm');
+  if(pf) pf.addEventListener('submit', async e=>{
+    e.preventDefault(); const d = Object.fromEntries(new FormData(pf).entries());
+    if(d.password !== d.password2){ auth.msg.pw = '⚠ De nieuwe wachtwoorden zijn niet gelijk.'; render(); return; }
+    try{ await authPost('password', {current:d.current, password:d.password}); auth.msg.pw = '✓ Wachtwoord gewijzigd.'; }
+    catch(err){ auth.msg.pw = '⚠ ' + err.message; }
+    render();
+  });
+  const af = main.querySelector('#userAddForm');
+  if(af) af.addEventListener('submit', async e=>{
+    e.preventDefault(); const d = Object.fromEntries(new FormData(af).entries());
+    try{ await authPost('users', d); auth.msg.users = `✓ ${d.name} toegevoegd.`; auth.users = null; }
+    catch(err){ auth.msg.users = '⚠ ' + err.message; }
+    render();
+  });
+  main.querySelectorAll('[data-uact]').forEach(b=>b.addEventListener('click', async ()=>{
+    const id = Number(b.getAttribute('data-uid')); const u = (auth.users||[]).find(x=>x.id===id); if(!u) return;
+    const act = b.getAttribute('data-uact'); let body = null;
+    if(act==='pw'){ const pw = prompt(`Nieuw wachtwoord voor ${u.name} (minstens 10 tekens):`); if(!pw) return; body = {password:pw}; }
+    if(act==='role') body = {role: u.role==='admin' ? 'user' : 'admin'};
+    if(act==='active'){ if(u.active && !confirm(`${u.name} uitschakelen? Die kan zich dan niet meer aanmelden.`)) return; body = {active: !u.active}; }
+    try{ await authPost('users/' + id, body); auth.msg.users = '✓ Bijgewerkt.'; auth.users = null; }
+    catch(err){ auth.msg.users = '⚠ ' + err.message; }
+    render();
+  }));
+}
+
+/* ============================================================
+   VIEW: NUTTIGE LINKS (leveranciersportalen e.d.)
+   ============================================================ */
+const links = {items:null, error:null, loading:false, form:null, q:''};
+const DEMO_LINKS = [
+  {id:1, category:'Leveranciers', title:'Voorbeeld groothandel', url:'https://www.example.com', note:'Bestellingen en leverstatus', username:'info@ecofinity.eu'},
+  {id:2, category:'Overheid', title:'Fluvius – aanmelden installatie', url:'https://www.fluvius.be', note:null, username:null},
+];
+async function loadLinks(){
+  if(links.loading) return;
+  if(!state.connected){ links.items = DEMO_LINKS.slice(); if(state.view==='links') render(); return; }
+  links.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/links'); const j = await r.json(); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); links.items = j.links; links.error = null; }
+  catch(err){ links.error = err.message; }
+  links.loading = false;
+  if(state.view==='links') render();
+}
+function viewLinks(){
+  if(links.items===null && !links.error) setTimeout(loadLinks, 0);
+  const f = links.form;
+  const cats = [...new Set((links.items||[]).map(l=>l.category))];
+  const q = links.q.trim().toLowerCase();
+  const shown = (links.items||[]).filter(l=>!q || [l.title,l.url,l.category,l.note,l.username].join(' ').toLowerCase().includes(q));
+  const groups = [...new Set(shown.map(l=>l.category))].sort((a,b)=>a.localeCompare(b,'nl'));
+  return `<div class="pagehead"><h1>Nuttige links</h1>
+      <div class="desc">Leveranciersportalen en andere vaak gebruikte sites, voor iedereen in de cockpit. Bewaar hier <b>geen wachtwoorden</b> — enkel eventueel de gebruikersnaam.</div></div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:16px; flex-wrap:wrap;">
+      <input id="linkSearch" value="${esc(links.q)}" placeholder="Zoeken…" style="font-family:'Open Sans'; font-size:13px; padding:7px 10px; border:1px solid var(--line-strong); min-width:240px;">
+      <button class="q-btn" data-linknew>+ Link toevoegen</button>
+      ${!state.connected ? '<span class="sub">demo — wordt niet bewaard</span>' : ''}
+    </div>
+    ${f ? `<form class="panel mailbox" id="linkForm" style="margin-bottom:18px;">
+      <h3 style="margin-top:0;">${f.id ? 'Link bewerken' : 'Nieuwe link'}</h3>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div><div class="lbl">NAAM</div><input type="text" name="title" value="${esc(f.title||'')}" required placeholder="bv. Vaillant partnerportaal"></div>
+        <div><div class="lbl">CATEGORIE</div><input type="text" name="category" value="${esc(f.category||'Leveranciers')}" list="linkCats"><datalist id="linkCats">${[...new Set(['Leveranciers','Overheid & premies','Planning','Intern',...cats])].map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div>
+        <div style="grid-column:1/-1;"><div class="lbl">LINK</div><input type="text" name="url" value="${esc(f.url||'')}" required placeholder="https://…"></div>
+        <div><div class="lbl">GEBRUIKERSNAAM <span class="sub">(optioneel, geen wachtwoord)</span></div><input type="text" name="username" value="${esc(f.username||'')}"></div>
+        <div><div class="lbl">NOTITIE <span class="sub">(optioneel)</span></div><input type="text" name="note" value="${esc(f.note||'')}"></div>
+      </div>
+      ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
+      <div style="display:flex; gap:10px; margin-top:12px;">
+        <button class="q-btn" type="submit" ${f.busy?'disabled':''}>${f.busy?'Bewaren…':'Bewaren'}</button>
+        <button class="pill-btn" type="button" data-linkcancel>Annuleren</button>
+        ${f.id ? '<button class="pill-btn" type="button" data-linkdel style="margin-left:auto;">Verwijderen</button>' : ''}
+      </div></form>` : ''}
+    ${links.error ? `<div class="warnbox crit">Kon de links niet laden: ${esc(links.error)}</div>` : ''}
+    ${links.items===null && !links.error ? '<div class="sub">Laden…</div>' : ''}
+    ${links.items && !links.items.length ? '<div class="panel"><div class="sub">Nog geen links. Klik op "+ Link toevoegen" om je eerste leveranciersportaal toe te voegen.</div></div>' : ''}
+    ${groups.map(g=>`<div class="section-title" style="margin-top:18px;">${esc(g.toUpperCase())}</div>
+      <div class="links-grid">${shown.filter(l=>l.category===g).map(l=>`<div class="link-card">
+        <a class="t" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a>
+        <div class="u">${esc(l.url.replace(/^https?:\/\//,'').replace(/\/$/,''))}</div>
+        ${l.username ? `<div style="font-size:12px;">👤 <span class="mono">${esc(l.username)}</span> <button class="pill-btn" data-linkcopy="${esc(l.username)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
+        ${l.note ? `<div class="sub">${esc(l.note)}</div>` : ''}
+        <div class="acts"><button data-linkedit="${l.id}">Bewerken</button></div>
+      </div>`).join('')}</div>`).join('')}`;
+}
+function bindLinks(main){
+  if(state.view!=='links') return;
+  const se = main.querySelector('#linkSearch');
+  if(se) se.addEventListener('input', ()=>{ links.q = se.value; render(); const n = document.getElementById('linkSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
+  main.querySelectorAll('[data-linknew]').forEach(b=>b.addEventListener('click', ()=>{ links.form = {category:'Leveranciers'}; render(); }));
+  main.querySelectorAll('[data-linkcancel]').forEach(b=>b.addEventListener('click', ()=>{ links.form = null; render(); }));
+  main.querySelectorAll('[data-linkedit]').forEach(b=>b.addEventListener('click', ()=>{ const l = links.items.find(x=>x.id===Number(b.getAttribute('data-linkedit'))); links.form = {...l}; render(); window.scrollTo(0,0); }));
+  main.querySelectorAll('[data-linkcopy]').forEach(b=>b.addEventListener('click', ()=>{ try{ navigator.clipboard.writeText(b.getAttribute('data-linkcopy')); b.textContent='✓'; }catch(e){} }));
+  const save = async body => {
+    const f = links.form; f.busy = true; f.error = null; render();
+    try{
+      if(!state.connected){
+        if(body.delete) links.items = links.items.filter(x=>x.id!==f.id);
+        else if(f.id) Object.assign(links.items.find(x=>x.id===f.id), body);
+        else links.items.push({...body, id: Date.now()});
+      }else{
+        const r = await fetch(state.apiBase + '/api/links' + (f.id ? '/' + f.id : ''), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+        const j = await r.json().catch(()=>({}));
+        if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+        await loadLinks();
+      }
+      links.form = null;
+    }catch(err){ f.error = err.message; f.busy = false; }
+    render();
+  };
+  const form = main.querySelector('#linkForm');
+  if(form){
+    form.addEventListener('input', ()=>{ Object.assign(links.form, Object.fromEntries(new FormData(form).entries())); });
+    form.addEventListener('submit', e=>{
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(form).entries());
+      if(d.url && !/^https?:\/\//i.test(d.url)) d.url = 'https://' + d.url.trim();
+      save(d);
+    });
+  }
+  main.querySelectorAll('[data-linkdel]').forEach(b=>b.addEventListener('click', ()=>{ if(confirm('Deze link verwijderen?')) save({delete:true}); }));
+}
+
+/* ============================================================
    VIEW: FINANCIEEL
    ============================================================ */
 const fin = {loading:false, loaded:false, error:null, data:null, year:new Date().getFullYear(), open:{}};
@@ -2076,6 +2379,8 @@ function viewSettings(){
       </tbody>
     </table>
 
+    ${usersSection()}
+
     ${mailSettingsSection()}
 
     <div class="section-title">DEADLINE-ALERTS — GRENSWAARDEN</div>
@@ -2301,7 +2606,7 @@ function nextWorkday(){
   do{ d.setDate(d.getDate()+1); }while(d.getDay()===0 || d.getDay()===6);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
-function quoteAuthor(){ try{ return localStorage.getItem(QUOTE_AUTHOR_KEY)||''; }catch(e){ return ''; } }
+function quoteAuthor(){ let v=''; try{ v = localStorage.getItem(QUOTE_AUTHOR_KEY)||''; }catch(e){} return v || (auth.user ? auth.user.name : ''); }
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function money(v){
@@ -2857,7 +3162,15 @@ function bindQuotes(main){
 function render(){
   renderNav();
   renderConnectionBadge();
+  renderUserBox();
   const main = document.getElementById('main');
+  if(auth.need){
+    document.getElementById('nav').innerHTML = '';
+    main.innerHTML = viewLogin();
+    bindLogin(main);
+    const first = [...main.querySelectorAll('#loginForm input')].find(i=>!i.value); if(first && !auth.busy) first.focus();
+    return;
+  }
   let html = '';
   try{
     if(state.connecting && !state.connected){
@@ -2875,6 +3188,7 @@ function render(){
       case 'interventions': html = viewWork('interventions'); break;
       case 'loans': html = viewWork('loans'); break;
       case 'finance': html = viewFinance(); break;
+      case 'links': html = viewLinks(); break;
       default: html = viewDashboard();
     }
 
@@ -2908,6 +3222,8 @@ function render(){
   bindWork(main);
   bindMailSettings(main);
   bindFinance(main);
+  bindLinks(main);
+  bindUsers(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));

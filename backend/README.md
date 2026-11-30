@@ -217,3 +217,23 @@ Een mislukte mail draait de faseovergang niet terug.
 
 Mails vertrekken via Microsoft Graph vanaf info@ecofinity.eu en komen in "Verzonden items".
 Vul in de instellingen eventueel je Teamleader-trackingadres in als bcc, zodat de mail ook bij de klant in Teamleader verschijnt.
+
+## Aanmelden (login)
+
+De cockpit vraagt een aanmelding met e-mail + wachtwoord zodra er minstens één gebruiker bestaat.
+
+1. Render → *ecofinity-cockpit-backend* → **Environment** → voeg `SETUP_CODE` toe (zelfgekozen, min. 8 tekens).
+2. Na de herstart: cockpit → **Fase-instellingen → Aanmelden → Eerste beheerder aanmaken**: installatiecode,
+   naam, e-mail en wachtwoord (min. 10 tekens). Vanaf dan is aanmelden verplicht.
+3. Collega's toevoegen: **Fase-instellingen → Gebruikers** (enkel beheerders). Geef het tijdelijke wachtwoord
+   persoonlijk door; ieder wijzigt het daarna zelf.
+
+Technisch: wachtwoorden als scrypt-hash, sessietoken van 30 dagen (enkel de SHA-256-hash in de database),
+max. 10 mislukte pogingen per 15 min. Open zonder aanmelding blijven: `/api/auth/*`, de Teamleader-webhooks
+en OAuth, `POST /admin/sync-now` (cron) en de doorverwijzing `GET /api/deals/:id/teamleader`.
+Alle andere `/api`- en `/admin`-routes vragen `Authorization: Bearer <token>`.
+
+## Nuttige links
+
+Menu **Nuttige links**: leveranciersportalen e.d. per categorie, door alle gebruikers te beheren
+(tabel `useful_links`). Bewaar er geen wachtwoorden, enkel eventueel de gebruikersnaam.
