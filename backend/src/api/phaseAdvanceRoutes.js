@@ -96,6 +96,39 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
    * Schrijft NIETS naar Teamleader: het project blijft daar op "Uitvoering in te plannen".
    * body: { action: 'set' | 'clear', confirm: true, author }
    */
+  /**
+   * Opvolgvelden (enkel in de cockpit, niets naar Teamleader):
+   * body: { deliveryDate:'YYYY-MM-DD'|null, deliveryNote, waitingFor:'aannemer'|'klant'|'andere'|null, waitingNote, author }
+   */
+  const WAITING = ['aannemer', 'klant', 'andere'];
+  router.options('/:projectId/followup', writeCors);
+  router.post('/:projectId/followup', writeCors, express.json(), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Enkel vanuit de cockpit.');
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const b = req.body || {};
+      const text = (v) => (v == null ? null : String(v).trim().slice(0, 300) || null);
+      const fields = {};
+      if ('deliveryDate' in b) {
+        if (b.deliveryDate != null && b.deliveryDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(b.deliveryDate))) throw fail(400, 'Ongeldige datum.');
+        fields.deliveryDate = b.deliveryDate || null;
+      }
+      if ('deliveryNote' in b) fields.deliveryNote = text(b.deliveryNote);
+      if ('waitingFor' in b) {
+        if (b.waitingFor != null && b.waitingFor !== '' && !WAITING.includes(b.waitingFor)) throw fail(400, 'Ongeldige keuze.');
+        fields.waitingFor = b.waitingFor || null;
+      }
+      if ('waitingNote' in b) fields.waitingNote = text(b.waitingNote);
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row) throw fail(404, 'Project niet gevonden.');
+      const author = typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null;
+      await projectsRepo.setFollowup(projectId, fields, author);
+      res.json({ ok: true });
+    } catch (err) { sendErr(res, err); }
+  });
+
   router.options('/:projectId/cockpit-phase', writeCors);
   router.post('/:projectId/cockpit-phase', writeCors, express.json(), async (req, res) => {
     res.set('Cache-Control', 'no-store');

@@ -177,7 +177,11 @@ class LiveDataProvider {
       type: project.project_title || deal.title,
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
-      financials: (this._finByDeal && this._finByDeal.get(deal.deal_id)) || null,
+      financials: this._financialsFor(deal),
+      delivery: project.delivery_date || project.delivery_note
+        ? { date: toDateStr(project.delivery_date), note: project.delivery_note || null, by: project.followup_by || null, at: project.followup_at || null } : null,
+      waiting: project.waiting_for || project.waiting_note
+        ? { reason: project.waiting_for || null, note: project.waiting_note || null, by: project.followup_by || null, at: project.followup_at || null } : null,
       phaseEnteredDate,
       history,
       deadlines,
@@ -193,6 +197,18 @@ class LiveDataProvider {
       dataIssue: project.data_issue,
       unknownPhaseLabel: project.unknown_phase_label,
     };
+  }
+
+  /**
+   * Verkoop: aanvaarde offerte, anders de dealwaarde. Kost: aanvaarde offerte (aankoopprijzen).
+   * costPending = offerte nog niet opgehaald.
+   */
+  _financialsFor(deal) {
+    const f = this._finByDeal && this._finByDeal.get(deal.deal_id);
+    const dealValue = deal.estimated_value != null ? Number(deal.estimated_value) : null;
+    if (f && !f.noQuote) return { totalExcl: f.totalExcl != null ? f.totalExcl : dealValue, purchasePrice: f.purchasePrice };
+    if (dealValue == null) return f && f.noQuote ? { noQuote: true } : null;
+    return { totalExcl: dealValue, purchasePrice: null, costPending: !f, noQuote: !!(f && f.noQuote) };
   }
 
   /** Sectie 14: gemiddelde/mediaan doorlooptijd per fase, berekend over de historiek. */

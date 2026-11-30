@@ -3,17 +3,18 @@ class DealsRepo {
     this.pool = pool;
   }
 
-  async upsertDeal({ dealId, customer, title, dealClosedAt, webUrl = null }) {
+  async upsertDeal({ dealId, customer, title, dealClosedAt, webUrl = null, estimatedValue = null }) {
     await this.pool.query(
-      `INSERT INTO deals (deal_id, customer, title, deal_closed_at, web_url, updated_at)
-       VALUES ($1, $2, $3, $4, $5, now())
+      `INSERT INTO deals (deal_id, customer, title, deal_closed_at, web_url, estimated_value, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT (deal_id) DO UPDATE SET
          customer = EXCLUDED.customer,
          title = EXCLUDED.title,
          deal_closed_at = EXCLUDED.deal_closed_at,
          web_url = COALESCE(EXCLUDED.web_url, deals.web_url),
+         estimated_value = COALESCE(EXCLUDED.estimated_value, deals.estimated_value),
          updated_at = now()`,
-      [dealId, customer, title, dealClosedAt, webUrl]
+      [dealId, customer, title, dealClosedAt, webUrl, estimatedValue]
     );
   }
 

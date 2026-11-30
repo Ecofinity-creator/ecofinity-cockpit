@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS deals (
 );
 -- Link naar de deal in Teamleader (deals.info → web_url); oudere rijen worden bij de eerste klik aangevuld.
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS web_url TEXT;
+-- Dealwaarde (verkoopprijs excl. btw) uit Teamleader, voor de Kanban-totalen.
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS estimated_value NUMERIC;
 
 CREATE TABLE IF NOT EXISTS projects (
   project_id          TEXT PRIMARY KEY,
@@ -38,6 +40,15 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS legacy_project_id TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_code TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_since TIMESTAMPTZ;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_by TEXT;
+-- Opvolgvelden enkel in de cockpit (de sync raakt ze niet aan):
+--  * bevestigde leverdatum (fase "Materialen in afwachting van levering")
+--  * waarop wachten we (fase "Geleverd, wachten op OK")
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_date DATE;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_note TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS waiting_for TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS waiting_note TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS followup_by TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS followup_at TIMESTAMPTZ;
 
 -- Eén rij per fase per project: historiek + opleverdata + geregistreerde/geschatte tijd
 -- (dit voedt zowel de "Werkoverzicht"-tabel als de doorlooptijd-KPI's in sectie 14).
@@ -143,6 +154,44 @@ CREATE TABLE IF NOT EXISTS deal_financials (
   taxes          JSONB,
   scheme         TEXT,
   fetched_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- In te plannen interventies (telefoontjes van klanten die nog ingepland moeten worden).
+CREATE TABLE IF NOT EXISTS interventions (
+  id               BIGSERIAL PRIMARY KEY,
+  customer_type    TEXT,              -- contact | company | NULL (vrije naam)
+  customer_id      TEXT,
+  customer_name    TEXT NOT NULL,
+  customer_phone   TEXT,
+  customer_address TEXT,
+  description      TEXT NOT NULL,
+  urgency          TEXT NOT NULL DEFAULT 'normaal',   -- normaal | dringend
+  status           TEXT NOT NULL DEFAULT 'open',      -- open | ingepland | afgewerkt | geannuleerd
+  planned_date     DATE,
+  note             TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by       TEXT,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Uitleningen aan klanten.
+CREATE TABLE IF NOT EXISTS loans (
+  id               BIGSERIAL PRIMARY KEY,
+  customer_type    TEXT,
+  customer_id      TEXT,
+  customer_name    TEXT NOT NULL,
+  customer_phone   TEXT,
+  customer_address TEXT,
+  item             TEXT NOT NULL,
+  loaned_on        DATE NOT NULL DEFAULT CURRENT_DATE,
+  expected_back    DATE,
+  returned_on      DATE,
+  note             TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by       TEXT,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Dagelijkse stand van het scorebord (laatste stand van die dag), voor de grafiek.

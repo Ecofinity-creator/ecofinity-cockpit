@@ -15,7 +15,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -131,6 +131,7 @@ async function main() {
 
     app.use('/oauth', buildOAuthRouter(tokenStore));
     app.use('/webhooks', buildWebhookRouter(syncEngine));
+    app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins }));
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
     const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool });
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
@@ -302,7 +303,10 @@ async function main() {
       liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
       quoteService.snapshotIfDue().catch((err) => console.warn('[admin] scorebord-snapshot mislukt:', err.message));
       // offertebedragen (verkoop/kost) van lopende projecten aanvullen, per ronde een beperkt aantal
-      billing.refreshFinancialsBatch().catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message));
+      billing.fillDealValues()
+        .catch((err) => console.warn('[admin] dealwaarden ophalen mislukt:', err.message))
+        .then(() => billing.refreshFinancialsBatch())
+        .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
