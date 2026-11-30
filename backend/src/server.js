@@ -257,6 +257,36 @@ async function main() {
       }
     });
 
+    // Diagnose (enkel lezen): wat schreef de cockpit naar Teamleader? (Kanban-verschuivingen)
+    app.get('/admin/phase-writes', async (req, res) => {
+      try {
+        const days = Math.min(Math.max(Number(req.query.days) || 3, 1), 60);
+        const rows = (await pool.query(
+          `SELECT w.id, w.project_id, w.legacy_milestone_id, w.phase_code, w.author, w.created_at,
+                  p.project_title, p.current_phase_code, p.legacy_project_id, d.title AS deal_title
+             FROM phase_writes w LEFT JOIN projects p ON p.project_id = w.project_id
+             LEFT JOIN deals d ON d.deal_id = p.deal_id
+            WHERE w.created_at > now() - make_interval(days => $1::int)
+            ORDER BY w.created_at DESC LIMIT 200`, [days])).rows;
+        const refCache = new Map();
+        const out = [];
+        for (const r of rows.slice(0, 80)) {
+          let milestone = null; let reference = null;
+          try {
+            const m = (await client.call('milestones.info', { id: r.legacy_milestone_id })).data || {};
+            milestone = { name: m.name, status: m.status };
+            const pid = m.project && m.project.id;
+            if (pid) {
+              if (!refCache.has(pid)) refCache.set(pid, ((await client.call('projects.info', { id: pid })).data || {}).reference || null);
+              reference = refCache.get(pid);
+            }
+          } catch (e) { milestone = { error: e.message }; }
+          out.push({ ...r, milestone, reference });
+        }
+        res.json({ count: rows.length, writes: out });
+      } catch (err) { res.status(500).json({ error: err.message }); }
+    });
+
     app.get('/admin/debug-billing', async (req, res) => {
       // Diagnose facturatie (alleen lezen): werken de scopes invoices/products, en wat hebben we
       // nodig om een conceptfactuur te maken (afdeling, btw-tarieven, artikels).
