@@ -40,6 +40,15 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS legacy_project_id TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_code TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_since TIMESTAMPTZ;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_by TEXT;
+-- Opvolgvelden enkel in de cockpit (de sync raakt ze niet aan):
+--  * bevestigde leverdatum (fase "Materialen in afwachting van levering")
+--  * waarop wachten we (fase "Geleverd, wachten op OK")
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_date DATE;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_note TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS waiting_for TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS waiting_note TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS followup_by TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS followup_at TIMESTAMPTZ;
 
 -- Eén rij per fase per project: historiek + opleverdata + geregistreerde/geschatte tijd
 -- (dit voedt zowel de "Werkoverzicht"-tabel als de doorlooptijd-KPI's in sectie 14).

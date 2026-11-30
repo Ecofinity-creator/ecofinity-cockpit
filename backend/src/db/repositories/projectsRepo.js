@@ -128,6 +128,19 @@ class ProjectsRepo {
     return res.rows[0] || null;
   }
 
+  /** Opvolgvelden (enkel cockpit). Enkel meegegeven velden worden aangepast. */
+  async setFollowup(projectId, fields, author) {
+    const map = { deliveryDate: 'delivery_date', deliveryNote: 'delivery_note', waitingFor: 'waiting_for', waitingNote: 'waiting_note' };
+    const sets = []; const vals = [projectId];
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in fields)) continue;
+      vals.push(fields[k]); sets.push(`${col} = $${vals.length}`);
+    }
+    if (!sets.length) return;
+    vals.push(author); sets.push(`followup_by = $${vals.length}`, 'followup_at = now()');
+    await this.pool.query(`UPDATE projects SET ${sets.join(', ')} WHERE project_id = $1`, vals);
+  }
+
   async setCockpitPhase(projectId, code, author) {
     await this.pool.query(
       `UPDATE projects SET cockpit_phase_code = $2, cockpit_phase_since = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,

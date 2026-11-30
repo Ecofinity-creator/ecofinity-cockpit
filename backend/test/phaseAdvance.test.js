@@ -8,7 +8,7 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
 
 (async () => {
   let closedCount = 2;
-  const closed = []; const writes = []; const moves = []; const cockpit = []; let dealPhase = 'dp1';
+  const closed = []; const writes = []; const moves = []; const cockpit = []; const followups = []; let dealPhase = 'dp1';
   const app = express();
   app.use('/api/phase-advance', build({
     allowedOrigins: ['https://cockpit.test'],
@@ -16,6 +16,7 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
       getLegacyProjectId: async (id) => (id === 'p1' ? 'L1' : null), findDealIdByProjectId: async () => 'd1',
       getProjectRow: async (id) => ({ p4: { current_phase_code: '04', closed: false }, p5: { current_phase_code: '05', closed: false } }[id] || null),
       setCockpitPhase: async (id, code, author) => cockpit.push([id, code, author]),
+      setFollowup: async (id, f, a) => followups.push([id, f, a]),
     },
     dealsApi: { getDeal: async () => ({ id: 'd1', pipeline: { id: 'pl' }, current_phase: { id: dealPhase } }) },
     client: {
@@ -68,6 +69,16 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     r = await post('p4/cockpit-phase', { action: 'set' });
     assert.equal(r.status, 400, 'zonder bevestiging');
     assert.equal(closed.length, nClosed, 'cockpit-fase schrijft niets naar Teamleader');
+    r = await post('p4/followup', { deliveryDate: '2026-12-12', deliveryNote: 'bevestigd door leverancier', author: 'Isabel' });
+    assert.equal(r.status, 200); assert.deepEqual(followups.at(-1), ['p4', { deliveryDate: '2026-12-12', deliveryNote: 'bevestigd door leverancier' }, 'Isabel']);
+    r = await post('p4/followup', { waitingFor: 'klant', waitingNote: 'keuken nog niet klaar' });
+    assert.deepEqual(followups.at(-1)[1], { waitingFor: 'klant', waitingNote: 'keuken nog niet klaar' }, 'enkel meegegeven velden');
+    r = await post('p4/followup', { deliveryDate: '12/12/2026' });
+    assert.equal(r.status, 400);
+    r = await post('p4/followup', { waitingFor: 'hacker' });
+    assert.equal(r.status, 400);
+    r = await post('p4/followup', { deliveryDate: null });
+    assert.deepEqual(followups.at(-1)[1], { deliveryDate: null }, 'leegmaken');
     console.log('PHASE ADVANCE TESTS OK');
   } finally { srv.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

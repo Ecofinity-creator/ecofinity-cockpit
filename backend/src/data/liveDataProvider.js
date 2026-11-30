@@ -178,6 +178,10 @@ class LiveDataProvider {
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
       financials: this._financialsFor(deal),
+      delivery: project.delivery_date || project.delivery_note
+        ? { date: toDateStr(project.delivery_date), note: project.delivery_note || null, by: project.followup_by || null, at: project.followup_at || null } : null,
+      waiting: project.waiting_for || project.waiting_note
+        ? { reason: project.waiting_for || null, note: project.waiting_note || null, by: project.followup_by || null, at: project.followup_at || null } : null,
       phaseEnteredDate,
       history,
       deadlines,

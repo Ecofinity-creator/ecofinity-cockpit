@@ -149,6 +149,10 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 /* kolommen even hoog (en minstens schermhoogte) zodat je overal in een kolom kan neerzetten */
 .kcol{background:#EAF1E3; border:1px solid var(--line); min-height:calc(100vh - 230px); display:flex; flex-direction:column;}
 .kcol .khead{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; line-height:1.3; padding:9px 8px; border-bottom:3px solid var(--steel); background:#DDEACF;}
+.fu-chip{display:block; width:100%; text-align:left; font-family:'Open Sans'; font-size:10.5px; line-height:1.35; margin:0 0 6px; padding:4px 6px; border:1px dashed var(--line-strong); background:#F6F9F2; color:var(--ink); cursor:pointer; border-radius:4px;}
+.fu-chip.empty{color:var(--ink-soft);}
+.fu-chip.late{border-color:#c0562e; background:#FCEFE9;}
+.fu-chip:hover{border-style:solid;}
 .kcol .ktot{display:flex; flex-direction:column; gap:1px; margin-top:5px; font-family:'Open Sans'; font-size:10.5px; font-weight:400; color:var(--ink-soft); line-height:1.35;}
 .kcol .ktot b{color:var(--ink); font-weight:600;}
 .kcol .ktot-note{font-size:9.5px;}
@@ -558,6 +562,8 @@ function mapLiveProject(item){
     projectWebUrl: item.projectWebUrl || null,
     cockpitPhase: item.cockpitPhase || null,
     financials: item.financials || null,
+    delivery: item.delivery || null,
+    waiting: item.waiting || null,
     priority: item.priority,
     customer: item.customer,
     type: item.type,
@@ -617,7 +623,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = state.kAdvance || document.querySelector('.kcard.dragging');
+    const busy = state.kAdvance || state.fuEdit || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
 }
@@ -1129,6 +1135,102 @@ function kanbanGrandTotal(items){
   return `<span class="sub" style="margin-left:auto;" title="Excl. btw, uit de aanvaarde offertes van de getoonde projecten">Totaal lopend: verkoop <b>${full(sell)}</b> · kost <b>${full(cost)}</b> · marge <b>${full(sell-cost)}</b>${sell?` (${Math.round((sell-cost)/sell*100)}%)`:''}</span>`;
 }
 
+/* ---------- Opvolgvelden (enkel cockpit): bevestigde leverdatum / waarop wachten we ---------- */
+const WAITING_LABELS = {aannemer:'Andere aannemer', klant:'OK klant (klaar om te plaatsen)', andere:'Andere'};
+const todayIso = () => new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date());
+function followupChip(p, code){
+  if(!p.projectId) return '';
+  if(code==='03'){
+    const d = p.delivery && p.delivery.date;
+    const late = d && d < todayIso();
+    return `<button class="fu-chip ${d?'':'empty'} ${late?'late':''}" data-fu="delivery" data-fu-id="${esc(p.projectId)}" title="Door de leverancier bevestigde leverdatum${p.delivery&&p.delivery.note?': '+esc(p.delivery.note):''}">
+      📦 ${d ? `levering <b>${fmt(d)}</b>${late?' — verstreken':''}` : 'leverdatum invullen'}${p.delivery&&p.delivery.note?`<br><span class="sub">${esc(p.delivery.note)}</span>`:''}</button>`;
+  }
+  if(code==='03b'){
+    const w = p.waiting;
+    return `<button class="fu-chip ${w&&w.reason?'':'empty'}" data-fu="waiting" data-fu-id="${esc(p.projectId)}" title="Waarop wachten we?">
+      ⏳ ${w&&w.reason ? `wacht op: <b>${esc(WAITING_LABELS[w.reason]||w.reason)}</b>` : 'waarop wachten we?'}${w&&w.note?`<br><span class="sub">${esc(w.note)}</span>`:''}</button>`;
+  }
+  return '';
+}
+function followupModal(){
+  const e = state.fuEdit; if(!e) return '';
+  const p = PROJECTS.find(x=>x.projectId===e.projectId);
+  const title = e.kind==='delivery' ? 'Bevestigde leverdatum' : 'Waarop wachten we?';
+  const meta = p && (e.kind==='delivery' ? p.delivery : p.waiting);
+  return `<div class="modal-back" data-fucancel>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <h3>${title}</h3>
+      <div style="font-size:13px; margin-bottom:10px;"><b>${esc(p?p.customer:'')}</b> · ${esc(p?(p.projectTitle||p.type||''):'')}</div>
+      ${e.kind==='delivery' ? `
+        <label class="sub">Datum bevestigd door de leverancier</label>
+        <input type="date" id="fuDate" value="${esc(e.date||'')}" style="display:block; margin:4px 0 10px; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+      ` : `
+        <label class="sub">Wachten op</label>
+        <select id="fuReason" style="display:block; margin:4px 0 10px; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+          <option value="">— kies —</option>
+          ${Object.entries(WAITING_LABELS).map(([k,v])=>`<option value="${k}" ${e.reason===k?'selected':''}>${v}</option>`).join('')}
+        </select>`}
+      <label class="sub">${e.kind==='delivery' ? 'Opmerking (leverancier, bestelnummer, …)' : 'Toelichting (welke aannemer, wat moet klaar zijn, …)'}</label>
+      <input type="text" id="fuNote" maxlength="300" value="${esc(e.note||'')}" style="display:block; width:100%; box-sizing:border-box; margin:4px 0 4px; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+      ${meta && meta.by ? `<div class="sub">Laatst aangepast door ${esc(meta.by)}${meta.at?' op '+fmtDateTime(meta.at):''}</div>` : ''}
+      <div class="sub" style="margin-top:4px;">Enkel in de cockpit; Teamleader wordt niet aangepast.</div>
+      ${e.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(e.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-fuclear ${e.busy?'disabled':''}>Leegmaken</button>
+        <span style="flex:1"></span>
+        <button class="q-btn ghost" data-fucancel ${e.busy?'disabled':''}>Annuleren</button>
+        <button class="q-btn" data-fusave ${e.busy?'disabled':''}>${e.busy?'Bezig…':'Opslaan'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+async function saveFollowup(clear){
+  const e = state.fuEdit; if(!e || e.busy) return;
+  const main = document.getElementById('main') || document;
+  const note = clear ? null : ((main.querySelector('#fuNote')||{}).value || null);
+  const body = e.kind==='delivery'
+    ? {deliveryDate: clear ? null : ((main.querySelector('#fuDate')||{}).value || null), deliveryNote: note}
+    : {waitingFor: clear ? null : ((main.querySelector('#fuReason')||{}).value || null), waitingNote: note};
+  const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
+  e.busy = true; e.error = null; render();
+  try{
+    if(state.connected){
+      const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(e.projectId) + '/followup', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author}),
+      });
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    }
+    const p = PROJECTS.find(x=>x.projectId===e.projectId);
+    if(p){
+      const meta = {by:author, at:new Date().toISOString()};
+      if(e.kind==='delivery') p.delivery = (body.deliveryDate||body.deliveryNote) ? {date:body.deliveryDate, note:body.deliveryNote, ...meta} : null;
+      else p.waiting = (body.waitingFor||body.waitingNote) ? {reason:body.waitingFor, note:body.waitingNote, ...meta} : null;
+    }
+    state.fuEdit = null; render();
+  }catch(err){ e.busy = false; e.error = err.message; render(); }
+}
+function bindFollowup(main){
+  main.querySelectorAll('[data-fu]').forEach(btn=>{
+    btn.addEventListener('mousedown', ev=>ev.stopPropagation());
+    btn.addEventListener('click', ev=>{
+      ev.stopPropagation(); ev.preventDefault();
+      const p = PROJECTS.find(x=>x.projectId===btn.getAttribute('data-fu-id'));
+      const kind = btn.getAttribute('data-fu');
+      state.fuEdit = {projectId: btn.getAttribute('data-fu-id'), kind,
+        date: kind==='delivery' && p && p.delivery ? p.delivery.date : '',
+        reason: kind==='waiting' && p && p.waiting ? p.waiting.reason : '',
+        note: p ? ((kind==='delivery' ? p.delivery : p.waiting)||{}).note || '' : ''};
+      render();
+      setTimeout(()=>{ const f=(document.querySelector('#fuDate')||document.querySelector('#fuReason')); if(f) f.focus(); }, 0);
+    });
+  });
+  main.querySelectorAll('[data-fucancel]').forEach(el=>el.addEventListener('click', e=>{ if(e.target!==el || (state.fuEdit&&state.fuEdit.busy)) return; state.fuEdit=null; render(); }));
+  main.querySelectorAll('[data-fusave]').forEach(el=>el.addEventListener('click', ()=>saveFollowup(false)));
+  main.querySelectorAll('[data-fuclear]').forEach(el=>el.addEventListener('click', ()=>saveFollowup(true)));
+}
+
 function viewKanban(){
   const live = activeProjects();
   return `
@@ -1138,6 +1240,7 @@ function viewKanban(){
     </div>
     ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(matchesSearch))}`)}
     ${kanbanModal()}
+    ${followupModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
@@ -1149,7 +1252,7 @@ function viewKanban(){
             ${items.map(p=>`
               <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.cockpitPhase ? '<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op \'Uitvoering in te plannen\'">◆ enkel in cockpit</div>' : ''}
                 <div class="kc-name">${p.customer}</div>
-                <div class="kc-type">${p.type}</div>
+                <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
@@ -1278,6 +1381,16 @@ async function loadFinancials(projectId){
   }catch(err){ state.fin[projectId] = {error: err.message}; }
   if(state.view==='detail') render();
 }
+/** Opvolgvelden op de projectpagina (altijd zichtbaar en bewerkbaar). */
+function followupBlock(p){
+  if(!p.projectId) return '';
+  return `<div class="section-title">OPVOLGING (ENKEL IN DE COCKPIT)</div>
+    <div class="detail-grid" style="margin-bottom:22px;">
+      <div><div class="k">BEVESTIGDE LEVERDATUM</div>${followupChip(p,'03')}</div>
+      <div><div class="k">WAAROP WACHTEN WE?</div>${followupChip(p,'03b')}</div>
+    </div>`;
+}
+
 function financialBlock(p){
   if(!p.projectId || !state.connected) return '';
   state.fin = state.fin || {};
@@ -1333,7 +1446,9 @@ function viewDetail(){
           <div><div class="k">TEAM</div><div class="v" style="font-size:13px;">${p.installation.team}</div></div>
         </div>
       </div>` : ''}
+    ${followupBlock(p)}
     ${financialBlock(p)}
+    ${followupModal()}
     <div class="section-title">WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)</div>
     ${renderWorkOverview(p)}
 
@@ -2054,6 +2169,7 @@ function render(){
     });
   });
   if(state.view==='kanban') bindKanban(main);
+  bindFollowup(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));
