@@ -310,3 +310,11 @@ CREATE TABLE IF NOT EXISTS useful_links (
 -- Gebruikersniveaus: beheerder, supervisor (alles behalve gebruikersbeheer), gebruiker (geen financiële gegevens).
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','supervisor','user'));
+
+-- Documenten (SharePoint): welke map hoort bij welk project. De bestanden zelf staan enkel in SharePoint.
+CREATE TABLE IF NOT EXISTS document_folders (
+  project_id TEXT PRIMARY KEY,
+  folder_id  TEXT NOT NULL,
+  web_url    TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -241,3 +241,29 @@ Alle andere `/api`- en `/admin`-routes vragen `Authorization: Bearer <token>`.
 
 Menu **Nuttige links**: leveranciersportalen e.d. per categorie, door alle gebruikers te beheren
 (tabel `useful_links`). Bewaar er geen wachtwoorden, enkel eventueel de gebruikersnaam.
+
+## Documenten in SharePoint
+
+Menu **Documenten**: per klant een map, per project een submap met vaste submappen (instelbaar in
+Fase-instellingen → Documenten). Mappen worden automatisch aangemaakt voor lopende projecten (10 per sync),
+of meteen bij het openen van een project. Upload (slepen), downloaden, hernoemen, verwijderen (→ prullenbak
+van SharePoint). De map "05 Facturen" (instelbaar) is onzichtbaar voor het niveau Gebruiker.
+De bestanden staan enkel in SharePoint; de cockpit bewaart enkel welke map bij welk project hoort.
+
+### Eenmalig instellen (Microsoft 365-beheerder) — één app voor klantmails én documenten
+1. **SharePoint-site**: https://www.office.com → SharePoint → *Site maken* → Teamsite "Ecofinity Dossiers".
+   Noteer het adres, bv. `https://ecofinity.sharepoint.com/sites/Dossiers`.
+2. **App registreren**: https://entra.microsoft.com → *Identiteit → Toepassingen → App-registraties → Nieuwe registratie*,
+   naam "Ecofinity Cockpit", enkel deze organisatie. Noteer **Application (client) ID** en **Directory (tenant) ID**.
+3. **API-machtigingen** → *Machtiging toevoegen → Microsoft Graph → Toepassingsmachtigingen*:
+   `Mail.Send` en `Sites.Selected` → **Beheerderstoestemming verlenen**.
+4. **Certificaten & geheimen → Nieuw clientgeheim** (24 maanden) → kopieer meteen de *Waarde*.
+5. **De app toegang geven tot enkel de site "Dossiers"** (Sites.Selected geeft standaard toegang tot geen enkele site):
+   via https://developer.microsoft.com/graph/graph-explorer, aangemeld als beheerder:
+   - `GET https://graph.microsoft.com/v1.0/sites/ecofinity.sharepoint.com:/sites/Dossiers` → kopieer `id`
+     (bij de eerste keer: *Modify permissions* → `Sites.FullControl.All` toestemming geven).
+   - `POST https://graph.microsoft.com/v1.0/sites/<id>/permissions` met body
+     `{"roles":["write"],"grantedToIdentities":[{"application":{"id":"<client-id>","displayName":"Ecofinity Cockpit"}}]}`
+6. **Render → Environment**: `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `SHAREPOINT_SITE_URL`
+   (en optioneel `MAIL_FROM`, standaard info@ecofinity.eu). Na de herstart: Fase-instellingen → Documenten →
+   *Verbinding testen*.

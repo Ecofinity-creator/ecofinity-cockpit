@@ -68,6 +68,16 @@ h1,h2,h3,h4{
 .login-wrap{max-width:420px; margin:60px auto;}
 .login-wrap .panel input{width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:14px; padding:9px 10px; border:1px solid var(--line-strong); margin:4px 0 12px; background:var(--paper-raised);}
 .login-wrap .panel label{font-size:11px; letter-spacing:.6px; color:var(--slate); font-weight:600;}
+.docs-layout{display:grid; grid-template-columns:280px minmax(0,1fr); gap:18px; align-items:start;}
+@media (max-width:900px){ .docs-layout{grid-template-columns:1fr;} }
+.docs-side .proj{display:block; width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--line); padding:7px 4px; cursor:pointer; font-family:'Open Sans'; font-size:12.5px; color:var(--ink);}
+.docs-side .proj:hover, .docs-side .proj.active{background:var(--green-tint);}
+.docs-crumbs{font-size:13px; margin-bottom:10px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;}
+.docs-crumbs button{background:none; border:none; padding:0; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:13px;}
+.docs-drop{border:2px dashed transparent; border-radius:10px; transition:border-color .15s;}
+.docs-drop a, .docs-side + div a[data-docopen]{color:var(--ink);}
+.docs-drop.over{border-color:var(--steel); background:var(--green-tint);}
+.docs-row-acts button{background:none; border:none; padding:0 4px; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:11.5px;}
 .links-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px;}
 .link-card{border:1px solid var(--line); background:var(--paper-raised); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:4px;}
 .link-card a.t{font-weight:700; font-size:14px; color:var(--ink); text-decoration:none;}
@@ -787,6 +797,7 @@ const NAV = [
   {key:'interventions', n:'☎', label:'In te plannen interventies'},
   {key:'loans', n:'⇄', label:'Uitleningen'},
   {key:'finance', n:'€', label:'Financieel'},
+  {key:'documents', n:'▤', label:'Documenten'},
   {key:'links', n:'↗', label:'Nuttige links'},
   {key:'settings', n:'⚙', label:'Fase-instellingen'},
 ];
@@ -1952,6 +1963,239 @@ function bindUsers(main){
 }
 
 /* ============================================================
+   VIEW: DOCUMENTEN (SharePoint via de backend)
+   ============================================================ */
+const docs = {cfg:null, cfgError:null, listing:null, loading:false, error:null, q:'', fq:'', found:null, busy:null, uploads:[], projectId:null, check:null, draft:null, msg:''};
+// demo: kleine boom in het geheugen
+const DOCS_DEMO = (()=>{
+  const t = {}; let n = 0;
+  const add = (name, parent, isFolder=true, size=0) => { const id = 'd'+(++n); t[id] = {id, name, isFolder, parent, size, modifiedAt:new Date().toISOString(), modifiedBy:'Demo', webUrl:'#'}; return id; };
+  const root = add('Klanten', null);
+  return {t, root, add};
+})();
+function demoProjectFolder(p){
+  const D = DOCS_DEMO; const kids = id => Object.values(D.t).filter(x=>x.parent===id);
+  let c = kids(D.root).find(x=>x.name===p.customer); const cid = c ? c.id : D.add(p.customer, D.root);
+  const pname = `${p.dealClosedAt||''} ${p.projectTitle||p.type||'Project'}`.trim();
+  let f = kids(cid).find(x=>x.name===pname);
+  if(!f){ const fid = D.add(pname, cid); ["01 Offerte & bestelling","02 Technisch & plannen","03 Foto's","04 Keuring & AREI","05 Facturen","06 Documentatie & handleidingen"].forEach(x=>D.add(x, fid)); D.add('offerte.pdf', D.t[fid] ? kids(fid)[0].id : fid, false, 182344); return fid; }
+  return f.id;
+}
+function demoListing(id){
+  const D = DOCS_DEMO; const it = D.t[id];
+  const crumbs = []; let cur = it; while(cur){ crumbs.unshift({id:cur.id, name:cur.name}); cur = cur.parent ? D.t[cur.parent] : null; }
+  const items = Object.values(D.t).filter(x=>x.parent===id).sort((a,b)=>(b.isFolder-a.isFolder)||a.name.localeCompare(b.name,'nl',{numeric:true}));
+  return {folder:it, items, crumbs, demo:true};
+}
+async function docsApi(path, opts){
+  const r = await fetch(state.apiBase + '/api/documents' + path, opts);
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+async function loadDocsCfg(){
+  if(!state.connected){ docs.cfg = {configured:false, demo:true}; return; }
+  try{ docs.cfg = await docsApi('/config'); docs.cfgError = null; }catch(err){ docs.cfgError = err.message; }
+}
+async function openDocsItem(id){
+  docs.loading = true; docs.error = null; render();
+  try{
+    if(!state.connected) docs.listing = demoListing(id);
+    else docs.listing = await docsApi('/items/' + encodeURIComponent(id));
+  }catch(err){ docs.error = err.message; }
+  docs.loading = false; render();
+}
+async function openProjectDocs(projectId){
+  state.view = 'documents'; docs.projectId = projectId; docs.loading = true; docs.error = null; docs.found = null; render();
+  try{
+    if(!docs.cfg) await loadDocsCfg();
+    if(!state.connected){ const p = PROJECTS.find(x=>x.projectId===projectId); docs.listing = demoListing(demoProjectFolder(p)); }
+    else if(docs.cfg && docs.cfg.configured){
+      const r = await docsApi('/project/' + encodeURIComponent(projectId) + '/folder', {method:'POST'});
+      docs.listing = await docsApi('/items/' + encodeURIComponent(r.folder.id));
+    }
+  }catch(err){ docs.error = err.message; }
+  docs.loading = false; render();
+}
+const fmtSize = b => !b ? '' : b < 1024 ? b+' B' : b < 1048576 ? Math.round(b/1024)+' kB' : (b/1048576).toLocaleString('nl-BE',{maximumFractionDigits:1})+' MB';
+function fileIcon(it){
+  if(it.isFolder) return '📁';
+  const n = it.name.toLowerCase();
+  return /\.(jpe?g|png|heic|gif|webp)$/.test(n) ? '🖼' : /\.pdf$/.test(n) ? '📕' : /\.(docx?|odt)$/.test(n) ? '📘' : /\.(xlsx?|csv)$/.test(n) ? '📗' : '📄';
+}
+function viewDocs(){
+  if(!docs.cfg && !docs.cfgError) setTimeout(async ()=>{ await loadDocsCfg(); render(); }, 0);
+  const cfg = docs.cfg;
+  const head = `<div class="pagehead"><h1>Documenten</h1>
+    <div class="desc">Klant- en projectdossiers in SharePoint (Microsoft 365). Per gewonnen project wordt automatisch een map met vaste submappen aangemaakt.</div></div>`;
+  if(docs.cfgError) return head + `<div class="warnbox crit">Kon de documentinstellingen niet laden: ${esc(docs.cfgError)}</div>`;
+  if(!cfg) return head + '<div class="sub">Laden…</div>';
+  if(state.connected && !cfg.configured) return head + `<div class="panel"><div class="warnbox">De koppeling met SharePoint is nog niet ingesteld.</div>
+    <div class="sub" style="margin-top:8px;">Zie <b>Fase-instellingen → Documenten (SharePoint)</b> voor de stappen.</div></div>`;
+  const q = docs.q.trim().toLowerCase();
+  const projs = PROJECTS.filter(p=>p.projectId && (!q || `${p.customer} ${p.projectTitle||''} ${p.dealTitle||''}`.toLowerCase().includes(q)))
+    .sort((a,b)=>a.customer.localeCompare(b.customer,'nl')).slice(0, 60);
+  const L = docs.listing;
+  const crumbs = L ? (L.crumbs || []) : [];
+  return head + `${!state.connected ? '<div class="sub" style="margin-bottom:10px;">Demo-modus: niets wordt echt opgeslagen.</div>' : ''}
+  <div class="docs-layout">
+    <div class="docs-side panel" style="padding:12px;">
+      <input id="docsProjSearch" value="${esc(docs.q)}" placeholder="Zoek klant of project…" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); margin-bottom:8px;">
+      <div style="max-height:62vh; overflow:auto;">
+        ${projs.map(p=>`<button class="proj ${docs.projectId===p.projectId?'active':''}" data-docproj="${esc(p.projectId)}"><b>${esc(p.customer)}</b><div class="sub">${esc(p.projectTitle||p.type||'')}</div></button>`).join('') || '<div class="sub">Geen projecten gevonden.</div>'}
+      </div>
+      ${state.connected ? `<div style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
+        <input id="docsFileSearch" value="${esc(docs.fq)}" placeholder="Zoek een bestand… (Enter)" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong);">
+        <button class="pill-btn" data-docsroot style="margin-top:8px;">Alle klantmappen</button></div>` : ''}
+    </div>
+    <div>
+      ${docs.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(docs.error)}</div>` : ''}
+      ${docs.found ? `<div class="panel" style="margin-bottom:14px;"><h3 style="margin-top:0;">Zoekresultaten <button class="pill-btn" data-docsclosefind style="float:right;">Sluiten</button></h3>
+        ${docs.found.length ? docs.found.map(it=>`<div style="padding:5px 0; border-bottom:1px solid var(--line); font-size:13px;">${fileIcon(it)} <a href="#" data-docopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}">${esc(it.name)}</a> <span class="sub">${esc(it.path||'')}</span></div>`).join('') : '<div class="sub">Niets gevonden.</div>'}</div>` : ''}
+      ${docs.loading ? '<div class="sub">Laden…</div>' : !L ? `<div class="panel"><div class="sub">Kies links een klant of project om het dossier te openen.</div></div>` : `
+      <div class="docs-crumbs">${crumbs.map((c,i)=>i<crumbs.length-1 ? `<button data-docopen="${esc(c.id)}" data-isfolder="1">${esc(c.name)}</button><span class="sub">/</span>` : `<b>${esc(c.name)}</b>`).join('')}</div>
+      <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+        <label class="q-btn" style="cursor:pointer;">⬆ Uploaden<input type="file" id="docsUpload" multiple style="display:none;"></label>
+        <button class="pill-btn" data-docsnewfolder>+ Nieuwe map</button>
+        ${L.folder && L.folder.webUrl && L.folder.webUrl!=='#' ? `<a class="pill-btn" href="${esc(L.folder.webUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">Openen in SharePoint ↗</a>` : ''}
+        ${docs.busy ? `<span class="sub" style="align-self:center;">${esc(docs.busy)}</span>` : ''}
+      </div>
+      ${docs.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${docs.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
+      <div class="docs-drop" id="docsDrop">
+        <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th class="r" style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
+          ${L.items.length ? L.items.map(it=>`<tr>
+            <td>${fileIcon(it)} <a href="#" data-docopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}" data-weburl="${esc(it.webUrl||'')}">${esc(it.name)}</a></td>
+            <td class="sub">${it.modifiedAt ? new Date(it.modifiedAt).toLocaleDateString('nl-BE') : ''}${it.modifiedBy ? ' · '+esc(it.modifiedBy) : ''}</td>
+            <td class="sub" style="text-align:right;">${it.isFolder ? '' : fmtSize(it.size)}</td>
+            <td class="docs-row-acts" style="text-align:right; white-space:nowrap;">${it.isFolder ? '' : `<button data-docdl="${esc(it.id)}">Downloaden</button>`}${crumbs.length>=3 ? `<button data-docren="${esc(it.id)}" data-name="${esc(it.name)}">Hernoemen</button><button data-docdel="${esc(it.id)}" data-name="${esc(it.name)}">Verwijderen</button>` : ''}</td>
+          </tr>`).join('') : `<tr><td colspan="4" class="sub" style="padding:18px;">Deze map is leeg. Sleep bestanden hierheen of klik op Uploaden.</td></tr>`}
+        </tbody></table>
+        <div class="sub" style="margin-top:6px;">Tip: sleep bestanden (bv. foto's) rechtstreeks in deze lijst. Max. 100 MB per bestand. Verwijderde bestanden staan 93 dagen in de prullenbak van SharePoint.</div>
+      </div>`}
+    </div>
+  </div>`;
+}
+async function docsUploadFiles(files){
+  const L = docs.listing; if(!L || !files || !files.length) return;
+  const parentId = L.folder.id;
+  docs.uploads = [...files].map(f=>({name:f.name, done:false, error:null}));
+  render();
+  for(let i=0;i<files.length;i++){
+    const f = files[i], u = docs.uploads[i];
+    try{
+      if(f.size > 100*1024*1024) throw new Error('te groot (max. 100 MB)');
+      if(!state.connected){ DOCS_DEMO.add(f.name, parentId, false, f.size); }
+      else await docsApi('/items/' + encodeURIComponent(parentId) + '/upload?name=' + encodeURIComponent(f.name), {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:f});
+      u.done = true;
+    }catch(err){ u.error = err.message; }
+    render();
+  }
+  await openDocsItem(parentId);
+  setTimeout(()=>{ if(docs.uploads.every(u=>u.done)){ docs.uploads = []; render(); } }, 4000);
+}
+function bindDocs(main){
+  if(state.view!=='documents' && state.view!=='detail') return;
+  main.querySelectorAll('[data-opendocs]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-opendocs'))));
+  if(state.view!=='documents') return;
+  const ps = main.querySelector('#docsProjSearch');
+  if(ps) ps.addEventListener('input', ()=>{ docs.q = ps.value; render(); const n = document.getElementById('docsProjSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
+  const fs = main.querySelector('#docsFileSearch');
+  if(fs) fs.addEventListener('keydown', async e=>{
+    if(e.key!=='Enter') return;
+    docs.fq = fs.value; docs.busy = 'Zoeken…'; render();
+    try{ docs.found = (await docsApi('/search?q=' + encodeURIComponent(docs.fq))).items; }catch(err){ docs.error = err.message; }
+    docs.busy = null; render();
+  });
+  main.querySelectorAll('[data-docsclosefind]').forEach(b=>b.addEventListener('click', ()=>{ docs.found = null; render(); }));
+  main.querySelectorAll('[data-docsroot]').forEach(b=>b.addEventListener('click', async ()=>{
+    docs.loading = true; docs.projectId = null; render();
+    try{ const r = await docsApi('/root'); docs.listing = await docsApi('/items/' + encodeURIComponent(r.folder.id)); }catch(err){ docs.error = err.message; }
+    docs.loading = false; render();
+  }));
+  main.querySelectorAll('[data-docproj]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-docproj'))));
+  main.querySelectorAll('[data-docopen]').forEach(a=>a.addEventListener('click', e=>{
+    e.preventDefault();
+    if(a.getAttribute('data-isfolder')==='1'){ docs.found = null; openDocsItem(a.getAttribute('data-docopen')); }
+    else{ const w = a.getAttribute('data-weburl'); if(w && w!=='#') window.open(w, '_blank', 'noopener'); else if(!w) openDocsItem(a.getAttribute('data-docopen')); }
+  }));
+  main.querySelectorAll('[data-docdl]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!state.connected) return;
+    try{ const r = await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docdl')) + '/download'); window.location.href = r.url; }
+    catch(err){ docs.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-docren]').forEach(b=>b.addEventListener('click', async ()=>{
+    const name = prompt('Nieuwe naam:', b.getAttribute('data-name')); if(!name || name===b.getAttribute('data-name')) return;
+    try{
+      if(!state.connected) DOCS_DEMO.t[b.getAttribute('data-docren')].name = name;
+      else await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docren')) + '/rename', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
+      openDocsItem(docs.listing.folder.id);
+    }catch(err){ docs.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-docdel]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!confirm(`"${b.getAttribute('data-name')}" verwijderen? Het gaat naar de prullenbak van SharePoint (93 dagen terug te halen).`)) return;
+    try{
+      if(!state.connected) delete DOCS_DEMO.t[b.getAttribute('data-docdel')];
+      else await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docdel')) + '/delete', {method:'POST'});
+      openDocsItem(docs.listing.folder.id);
+    }catch(err){ docs.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-docsnewfolder]').forEach(b=>b.addEventListener('click', async ()=>{
+    const name = prompt('Naam van de nieuwe map:'); if(!name) return;
+    try{
+      if(!state.connected) DOCS_DEMO.add(name, docs.listing.folder.id);
+      else await docsApi('/items/' + encodeURIComponent(docs.listing.folder.id) + '/folder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
+      openDocsItem(docs.listing.folder.id);
+    }catch(err){ docs.error = err.message; render(); }
+  }));
+  const up = main.querySelector('#docsUpload');
+  if(up) up.addEventListener('change', ()=>docsUploadFiles(up.files));
+  const drop = main.querySelector('#docsDrop');
+  if(drop){
+    drop.addEventListener('dragover', e=>{ if(e.dataTransfer && [...e.dataTransfer.types].includes('Files')){ e.preventDefault(); drop.classList.add('over'); } });
+    drop.addEventListener('dragleave', ()=>drop.classList.remove('over'));
+    drop.addEventListener('drop', e=>{ e.preventDefault(); drop.classList.remove('over'); docsUploadFiles(e.dataTransfer.files); });
+  }
+}
+function docsSettingsSection(){
+  if(!state.connected || !auth.user || auth.user.role==='user') return '';
+  if(!docs.cfg && !docs.cfgError){ setTimeout(async ()=>{ await loadDocsCfg(); if(state.view==='settings') render(); }, 0); return ''; }
+  if(!docs.cfg) return '';
+  const st = docs.cfg.settings || {subfolders:[], restricted:[]};
+  const d = docs.draft || {subfolders: st.subfolders.join('\n'), restricted: st.restricted.join('\n')};
+  const c = docs.check;
+  return `<div class="section-title">DOCUMENTEN (SHAREPOINT)</div>
+    <div class="panel mailbox" style="margin-bottom:24px;">
+      ${docs.cfg.configured ? `<div style="font-size:13px;">Site: <span class="mono">${esc(docs.cfg.siteUrl||'')}</span> <button class="pill-btn" data-docscheck>Verbinding testen</button></div>
+        ${c ? (c.ok ? `<div class="sub" style="margin-top:6px;">✓ Verbonden met "${esc(c.siteName||'')}". Hoofdmap: <a href="${esc(c.rootUrl||'#')}" target="_blank" rel="noopener">openen ↗</a></div>` : `<div class="warnbox crit" style="margin-top:6px;">${esc(c.error||'Mislukt')}</div>`) : ''}`
+        : `<div class="warnbox">Nog niet gekoppeld. Stappen (eenmalig, als Microsoft 365-beheerder) staan in de README onder "Documenten in SharePoint"; daarna vul je in Render <span class="mono">SHAREPOINT_SITE_URL</span> in.</div>`}
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
+        <div><div class="lbl">VASTE SUBMAPPEN PER PROJECT <span class="sub">(één per lijn)</span></div><textarea data-docsset="subfolders" style="min-height:140px;">${esc(d.subfolders)}</textarea></div>
+        <div><div class="lbl">MAPPEN VERBORGEN VOOR "GEBRUIKER" <span class="sub">(financieel)</span></div><textarea data-docsset="restricted" style="min-height:140px;">${esc(d.restricted)}</textarea></div>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:8px;"><button class="pill-btn" data-docssave>Opslaan</button><span class="sub">${esc(docs.msg||'Nieuwe submappen gelden voor mappen die vanaf nu aangemaakt worden.')}</span></div>
+    </div>`;
+}
+(function(){
+  // instellingen-knoppen (aparte binding, want de sectie staat in viewSettings)
+  document.addEventListener('input', e=>{
+    const k = e.target && e.target.getAttribute && e.target.getAttribute('data-docsset'); if(!k) return;
+    const st = (docs.cfg && docs.cfg.settings) || {subfolders:[], restricted:[]};
+    docs.draft = docs.draft || {subfolders: st.subfolders.join('\n'), restricted: st.restricted.join('\n')};
+    docs.draft[k] = e.target.value;
+  });
+  document.addEventListener('click', async e=>{
+    const t = e.target;
+    if(t && t.matches && t.matches('[data-docscheck]')){ docs.check = await docsApi('/check').catch(err=>({ok:false, error:err.message})); render(); }
+    if(t && t.matches && t.matches('[data-docssave]')){
+      try{ const st = (docs.cfg && docs.cfg.settings) || {}; const d = docs.draft || {subfolders:(st.subfolders||[]).join('\n'), restricted:(st.restricted||[]).join('\n')};
+        const r = await docsApi('/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(d)}); docs.cfg.settings = r.settings; docs.draft = null; docs.msg = '✓ Opgeslagen'; }
+      catch(err){ docs.msg = '⚠ ' + err.message; }
+      render();
+    }
+  });
+})();
+
+/* ============================================================
    VIEW: NUTTIGE LINKS (leveranciersportalen e.d.)
    ============================================================ */
 const links = {items:null, error:null, loading:false, form:null, q:''};
@@ -2399,6 +2643,8 @@ function viewSettings(){
 
     ${usersSection()}
 
+    ${docsSettingsSection()}
+
     ${mailSettingsSection()}
 
     <div class="section-title">DEADLINE-ALERTS — GRENSWAARDEN</div>
@@ -2480,7 +2726,7 @@ function viewDetail(){
       <div class="type">${p.type}</div>
       <div class="detail-grid">
         <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${dealTlUrl(p) ? `<a href="${esc(dealTlUrl(p))}" target="teamleader" class="tl-name" data-qtl title="Open deal in Teamleader">${esc(p.dealTitle || p.type || 'deal')} ↗</a>` : esc(p.dealTitle || p.type || 'deal')}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
-        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${!p.projectId ? '⚠ geen koppeling' : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
+        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
@@ -3208,6 +3454,7 @@ function render(){
       case 'loans': html = viewWork('loans'); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
+      case 'documents': html = viewDocs(); break;
       default: html = viewDashboard();
     }
 
@@ -3242,6 +3489,7 @@ function render(){
   bindMailSettings(main);
   bindFinance(main);
   bindLinks(main);
+  bindDocs(main);
   bindUsers(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{

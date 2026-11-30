@@ -1,0 +1,112 @@
+const assert = require('assert');
+const { DocumentService, safeName, parseSiteUrl } = require('../src/documents/documentService');
+
+assert.equal(safeName('Familie "De Smet": W/P?'), 'Familie -De Smet-- W-P-');
+assert.equal(safeName('  naam.  '), 'naam');
+assert.deepEqual(parseSiteUrl('https://ecofinity.sharepoint.com/sites/Dossiers'), { hostname: 'ecofinity.sharepoint.com', path: '/sites/Dossiers' });
+assert.equal(parseSiteUrl('http://evil.com/sites/x'), null);
+
+// nep-SharePoint: mappen in een boom
+function fakeGraph() {
+  const items = new Map(); let n = 0;
+  const DRIVE = 'drv1';
+  const mk = (name, parent, folder = true) => {
+    const id = `item${++n}xx`; const parentPath = parent ? (parent.id === 'rootid' ? `/drives/${DRIVE}/root:` : `${parent.parentReference.path}/${parent.name}`) : null;
+    const it = { id, name, folder: folder ? { childCount: 0 } : undefined, file: folder ? undefined : { mimeType: 'application/pdf' }, parentReference: parentPath ? { path: parentPath, id: parent.id } : undefined, webUrl: `https://sp/${name}` };
+    items.set(id, it); return it;
+  };
+  items.set('rootid', { id: 'rootid', name: 'root', folder: {} });
+  const children = (pid) => [...items.values()].filter((i) => i.parentReference && i.parentReference.id === pid);
+  const calls = [];
+  const g = { configured: true, calls, items,
+    fetch: async () => ({ ok: true, status: 201, json: async () => ({ id: 'big', name: 'groot.pdf', file: {} }) }),
+    request: async (method, path, body) => {
+      calls.push([method, path]);
+      if (path.startsWith('/sites/ecofinity.sharepoint.com:')) return { id: 'site1', displayName: 'Dossiers' };
+      if (path.startsWith('/sites/site1/drive')) return { id: DRIVE, webUrl: 'https://sp/lib' };
+      if (path.startsWith(`/drives/${DRIVE}/root?`)) return { id: 'rootid' };
+      let m = /^\/drives\/drv1\/items\/([^/?:]+)\/children$/.exec(path);
+      if (m && method === 'POST') {
+        const parent = items.get(m[1]);
+        const exist = children(m[1]).find((c) => c.name === body.name);
+        if (exist && body['@microsoft.graph.conflictBehavior'] === 'fail') throw Object.assign(new Error('bestaat'), { status: 409 });
+        return mk(exist ? `${body.name} 1` : body.name, parent);
+      }
+      m = /^\/drives\/drv1\/items\/([^/?:]+):\/([^?]+)\?/.exec(path);
+      if (m && method === 'GET') { const c = children(m[1]).find((x) => x.name === decodeURIComponent(m[2])); if (!c) throw Object.assign(new Error('nf'), { status: 404 }); return c; }
+      m = /^\/drives\/drv1\/items\/([^/?:]+)\/children\?/.exec(path);
+      if (m) return { value: children(m[1]) };
+      m = /^\/drives\/drv1\/items\/([^/?:]+):\/([^:]+):\/content/.exec(path);
+      if (m) return mk(decodeURIComponent(m[2]), items.get(m[1]), false);
+      m = /^\/drives\/drv1\/items\/([^/?:]+)\?/.exec(path);
+      if (m && method === 'GET') { const it = items.get(m[1]); if (!it) throw Object.assign(new Error('nf'), { status: 404 }); return { ...it, '@microsoft.graph.downloadUrl': 'https://dl/' + it.id }; }
+      m = /^\/drives\/drv1\/items\/([^/?:]+)$/.exec(path);
+      if (m && method === 'DELETE') { items.delete(m[1]); return null; }
+      if (m && method === 'PATCH') { const it = items.get(m[1]); it.name = body.name; return it; }
+      m = /^\/drives\/drv1\/root:\/(.+)\?/.exec(path);
+      if (m) {
+        const segs = m[1].split('/').map(decodeURIComponent); let cur = items.get('rootid');
+        for (const s of segs) cur = children(cur.id).find((c) => c.name === s);
+        return cur;
+      }
+      throw new Error('onbekend ' + method + ' ' + path);
+    } };
+  return g;
+}
+
+(async () => {
+  const graph = fakeGraph();
+  const db = { settings: null, folders: [] };
+  const pool = { query: async (sql, p) => {
+    if (/FROM settings/.test(sql)) return { rows: db.settings ? [{ value: db.settings }] : [] };
+    if (/INSERT INTO settings/.test(sql)) { db.settings = JSON.parse(p[1]); return { rows: [] }; }
+    if (/SELECT \* FROM document_folders/.test(sql)) return { rows: db.folders.filter((f) => f.project_id === p[0]) };
+    if (/INSERT INTO document_folders/.test(sql)) { db.folders = db.folders.filter((f) => f.project_id !== p[0]); db.folders.push({ project_id: p[0], folder_id: p[1] }); return { rows: [] }; }
+    if (/FROM projects p JOIN deals d/.test(sql)) return { rows: [{ project_id: p[0], project_title: 'Lucht-water warmtepomp', customer: 'Familie De Smet', deal_closed_at: '2026-11-28' }] };
+    if (/LEFT JOIN document_folders/.test(sql)) return { rows: [{ project_id: 'P1' }] };
+    return { rows: [] };
+  } };
+  const docs = new DocumentService({ graph, pool, siteUrl: 'https://ecofinity.sharepoint.com/sites/Dossiers' });
+  assert.equal(docs.configured, true);
+  const folder = await docs.ensureProjectFolder('P1');
+  assert.equal(folder.name, '2026-11-28 Lucht-water warmtepomp');
+  const admin = { role: 'admin' }; const user = { role: 'user' };
+  let l = await docs.list(folder.id, admin);
+  assert.equal(l.items.length, 6); assert.deepEqual(l.path, ['Familie De Smet', '2026-11-28 Lucht-water warmtepomp']);
+  l = await docs.list(folder.id, user);
+  assert.equal(l.items.length, 5, 'facturenmap verborgen'); assert.ok(!l.items.some((i) => i.name === '05 Facturen'));
+  const fact = [...graph.items.values()].find((i) => i.name === '05 Facturen');
+  await assert.rejects(docs.list(fact.id, user), /Geen toegang/);
+  assert.equal((await docs.list(fact.id, admin)).items.length, 0);
+  // tweede keer: zelfde map, geen nieuwe
+  const again = await docs.ensureProjectFolder('P1'); assert.equal(again.id, folder.id);
+  // upload, hernoemen, verwijderen
+  const foto = [...graph.items.values()].find((i) => i.name === "03 Foto's");
+  const up = await docs.upload(foto.id, 'dak:voorkant.jpg', Buffer.from('x'), user);
+  assert.equal(up.name, 'dak-voorkant.jpg');
+  const ren = await docs.rename(up.id, 'dak.jpg', user); assert.equal(ren.name, 'dak.jpg');
+  await assert.rejects(docs.rename(folder.id, 'x', admin), /SharePoint zelf/);
+  await assert.rejects(docs.remove(folder.id, admin), /niet vanuit de cockpit/);
+  assert.equal((await docs.downloadUrl(up.id, user)).url, 'https://dl/' + up.id);
+  await docs.remove(up.id, user);
+  // groot bestand -> uploadsessie
+  graph.request = ((orig) => async (m, p, b, o) => (p.includes('createUploadSession') ? { uploadUrl: 'https://upload/x' } : orig(m, p, b, o)))(graph.request);
+  const big = await docs.upload(foto.id, 'groot.pdf', Buffer.alloc(5 * 1024 * 1024), admin);
+  assert.equal(big.name, 'groot.pdf');
+  // buiten de hoofdmap -> geweigerd
+  const outside = [...graph.items.values()].find((i) => i.name === 'Klanten');
+  const other = { id: 'zzzzz9', name: 'Geheim', folder: {}, parentReference: { path: '/drives/drv1/root:', id: 'rootid' } };
+  graph.items.set(other.id, other);
+  await assert.rejects(docs.list(other.id, admin), /buiten de documentenmap/);
+  assert.ok(outside);
+  // breadcrumb
+  const crumbs = await docs.breadcrumb(foto.id, admin);
+  assert.deepEqual(crumbs.map((c) => c.name), ['Klanten', 'Familie De Smet', '2026-11-28 Lucht-water warmtepomp', "03 Foto's"]);
+  // instellingen
+  const st = await docs.saveSettings({ subfolders: 'Offerte\nFoto\'s\n', restricted: ['Facturen'] });
+  assert.deepEqual(st.subfolders, ['Offerte', "Foto's"]);
+  // niet ingesteld
+  const off = new DocumentService({ graph: { configured: false }, pool, siteUrl: '' });
+  assert.equal((await off.check()).ok, false);
+  console.log('DOCUMENTS TESTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });
