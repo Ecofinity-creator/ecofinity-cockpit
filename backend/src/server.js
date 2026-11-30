@@ -264,7 +264,20 @@ async function main() {
       const departments = await tryCall('departments.list', {});
       const taxRates = await tryCall('taxRates.list', { page: { size: 50, number: 1 } });
       const invoices = await tryCall('invoices.list', { page: { size: 2, number: 1 }, sort: [{ field: 'invoice_date', order: 'desc' }] });
+      // Optioneel: de regels van één factuur bekijken (zijn artikels echt gekoppeld?).
+      let invoiceLines;
+      const invoiceId = typeof req.query.invoiceId === 'string' && /^[0-9a-f-]{36}$/i.test(req.query.invoiceId) ? req.query.invoiceId : null;
+      if (invoiceId) {
+        const inv = await tryCall('invoices.info', { id: invoiceId });
+        invoiceLines = inv && inv.grouped_lines
+          ? inv.grouped_lines.flatMap((g) => (g.line_items || []).map((l) => ({
+            description: l.description, product: l.product || null, product_id: l.product_id || null,
+            product_category: l.product_category || null, unit_price: l.unit_price, tax: l.tax || null, keys: Object.keys(l),
+          })))
+          : inv;
+      }
       res.json({
+        ...(invoiceLines !== undefined ? { invoiceLines } : {}),
         products,
         departments: Array.isArray(departments) ? departments.map((d) => ({ id: d.id, name: d.name, status: d.status })) : departments,
         taxRates: Array.isArray(taxRates) ? taxRates.map((t) => ({ id: t.id, rate: t.rate, description: t.description, department: t.department })) : taxRates,
