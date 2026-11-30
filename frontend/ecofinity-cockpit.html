@@ -1105,24 +1105,26 @@ function projectFin(p){
   return {totalExcl: v, purchasePrice: Math.round(v * 0.58)};
 }
 function kanbanTotals(items){
-  let sell = 0, cost = 0, missing = 0, noQuote = 0, noCost = 0;
+  let sell = 0, cost = 0, missing = 0, noQuote = 0, noCost = 0, costPending = 0;
   for(const p of items){
     const f = projectFin(p);
     if(!f){ missing++; continue; }
-    if(f.noQuote){ noQuote++; continue; }
+    if(f.totalExcl == null){ noQuote++; continue; }
     sell += f.totalExcl || 0;
-    if(f.purchasePrice) cost += f.purchasePrice; else noCost++;
+    if(f.purchasePrice) cost += f.purchasePrice;
+    else if(f.costPending) costPending++;
+    else noCost++;
   }
   const k = v => v>=1000 ? '€ '+(v/1000).toLocaleString('nl-BE',{maximumFractionDigits:1})+'k' : '€ '+Math.round(v);
   const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
-  const notes = [missing?`${missing} nog te laden`:'', noQuote?`${noQuote} zonder aanvaarde offerte`:'', noCost?`${noCost} zonder kostprijs`:''].filter(Boolean).join(', ');
-  return `<div class="ktot" title="Excl. btw, uit de aanvaarde offertes. Verkoop ${full(sell)} · kost ${full(cost)} · marge ${full(sell-cost)}${notes?' — '+notes:''}">
+  const notes = [missing?`${missing} zonder bedrag`:'', noQuote?`${noQuote} zonder bedrag`:'', costPending?`kostprijs van ${costPending} wordt nog geladen`:'', noCost?`${noCost} zonder kostprijs (geen aankoopprijzen of aanvaarde offerte)`:''].filter(Boolean).join(', ');
+  return `<div class="ktot" title="Excl. btw. Verkoop = aanvaarde offerte of dealwaarde; kost = aankoopprijzen van de aanvaarde offerte. Verkoop ${full(sell)} · kost ${full(cost)} · marge ${full(sell-cost)}${notes?' — '+notes:''}">
     <span>${items.length} · verkoop <b>${k(sell)}</b></span><span>kost ${k(cost)}</span>${notes?'<span class="ktot-note">ⓘ onvolledig</span>':''}</div>`;
 }
 
 function kanbanGrandTotal(items){
   let sell=0, cost=0;
-  for(const p of items){ const f=projectFin(p); if(f && !f.noQuote){ sell+=f.totalExcl||0; cost+=f.purchasePrice||0; } }
+  for(const p of items){ const f=projectFin(p); if(f && f.totalExcl!=null){ sell+=f.totalExcl||0; cost+=f.purchasePrice||0; } }
   const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
   return `<span class="sub" style="margin-left:auto;" title="Excl. btw, uit de aanvaarde offertes van de getoonde projecten">Totaal lopend: verkoop <b>${full(sell)}</b> · kost <b>${full(cost)}</b> · marge <b>${full(sell-cost)}</b>${sell?` (${Math.round((sell-cost)/sell*100)}%)`:''}</span>`;
 }

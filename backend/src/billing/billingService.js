@@ -80,7 +80,31 @@ class BillingService {
    * `max` deals, zodat de Teamleader-calls verspreid worden over de 5-min-rondes.
    * Aanvaarde offerte: 7 dagen geldig; nog geen aanvaarde offerte: na 12 uur opnieuw kijken.
    */
-  async refreshFinancialsBatch(max = 25) {
+  /**
+   * Dealwaarde (verkoopprijs) van alle lopende projecten in bulk: deals.list met ids, 100 per call.
+   * Teamleader negeert onbekende filters stil, dus enkel de gevraagde ids worden bijgewerkt.
+   */
+  async fillDealValues() {
+    const ids = (await this.pool.query(`
+      SELECT d.deal_id FROM deals d JOIN projects p ON p.deal_id = d.deal_id
+       WHERE NOT p.closed AND d.estimated_value IS NULL`)).rows.map((r) => r.deal_id);
+    let updated = 0;
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const wanted = new Set(chunk);
+      // eslint-disable-next-line no-await-in-loop
+      const res = await this.client.call('deals.list', { filter: { ids: chunk }, page: { size: 100, number: 1 } });
+      for (const d of res.data || []) {
+        if (!wanted.has(d.id) || !d.estimated_value) continue;
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query('UPDATE deals SET estimated_value = $2 WHERE deal_id = $1', [d.id, d.estimated_value.amount]);
+        updated += 1;
+      }
+    }
+    return { requested: ids.length, updated };
+  }
+
+  async refreshFinancialsBatch(max = 50) {
     if (this._finRunning) return { skipped: true };
     this._finRunning = true;
     let done = 0;

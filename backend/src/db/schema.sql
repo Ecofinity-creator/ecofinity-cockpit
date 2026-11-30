@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS deals (
 );
 -- Link naar de deal in Teamleader (deals.info → web_url); oudere rijen worden bij de eerste klik aangevuld.
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS web_url TEXT;
+-- Dealwaarde (verkoopprijs excl. btw) uit Teamleader, voor de Kanban-totalen.
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS estimated_value NUMERIC;
 
 CREATE TABLE IF NOT EXISTS projects (
   project_id          TEXT PRIMARY KEY,

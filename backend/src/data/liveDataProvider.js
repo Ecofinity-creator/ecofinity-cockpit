@@ -177,7 +177,7 @@ class LiveDataProvider {
       type: project.project_title || deal.title,
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
-      financials: (this._finByDeal && this._finByDeal.get(deal.deal_id)) || null,
+      financials: this._financialsFor(deal),
       phaseEnteredDate,
       history,
       deadlines,
@@ -193,6 +193,18 @@ class LiveDataProvider {
       dataIssue: project.data_issue,
       unknownPhaseLabel: project.unknown_phase_label,
     };
+  }
+
+  /**
+   * Verkoop: aanvaarde offerte, anders de dealwaarde. Kost: aanvaarde offerte (aankoopprijzen).
+   * costPending = offerte nog niet opgehaald.
+   */
+  _financialsFor(deal) {
+    const f = this._finByDeal && this._finByDeal.get(deal.deal_id);
+    const dealValue = deal.estimated_value != null ? Number(deal.estimated_value) : null;
+    if (f && !f.noQuote) return { totalExcl: f.totalExcl != null ? f.totalExcl : dealValue, purchasePrice: f.purchasePrice };
+    if (dealValue == null) return f && f.noQuote ? { noQuote: true } : null;
+    return { totalExcl: dealValue, purchasePrice: null, costPending: !f, noQuote: !!(f && f.noQuote) };
   }
 
   /** Sectie 14: gemiddelde/mediaan doorlooptijd per fase, berekend over de historiek. */

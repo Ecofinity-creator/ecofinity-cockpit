@@ -302,7 +302,10 @@ async function main() {
       liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
       quoteService.snapshotIfDue().catch((err) => console.warn('[admin] scorebord-snapshot mislukt:', err.message));
       // offertebedragen (verkoop/kost) van lopende projecten aanvullen, per ronde een beperkt aantal
-      billing.refreshFinancialsBatch().catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message));
+      billing.fillDealValues()
+        .catch((err) => console.warn('[admin] dealwaarden ophalen mislukt:', err.message))
+        .then(() => billing.refreshFinancialsBatch())
+        .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
