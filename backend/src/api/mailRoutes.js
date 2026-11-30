@@ -1,0 +1,71 @@
+const express = require('express');
+const cors = require('cors');
+const T = require('../mail/mailTemplates');
+
+/**
+ * /api/mail — klantmails: instellingen, teksten, voorstel voor de popup en historiek.
+ * Alles enkel vanuit de cockpit-origins (zelfde regel als de andere schrijfacties).
+ * Versturen zelf gebeurt samen met de faseovergang (phaseAdvanceRoutes).
+ */
+function buildMailRouter({ mailService, allowedOrigins }) {
+  const router = express.Router();
+  const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
+  router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
+  router.use(express.json());
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isAllowed(req.get('origin'))) return res.status(403).json({ error: 'Enkel vanuit de cockpit.' });
+    next();
+  });
+  const idOk = (id) => /^[A-Za-z0-9-]{1,64}$/.test(id);
+  const wrap = (fn) => async (req, res) => {
+    try { await fn(req, res); } catch (err) {
+      const status = err.status && err.status < 500 ? err.status : 502;
+      res.status(status).json({ error: err.message });
+    }
+  };
+  const author = (b) => (typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null);
+
+  router.get('/config', wrap(async (req, res) => {
+    const [settings, templates] = await Promise.all([mailService.getSettings(), mailService.listTemplates()]);
+    res.json({
+      configured: mailService.configured,
+      from: mailService.mailer ? mailService.mailer.from : null,
+      settings, templates,
+      phases: T.MAIL_PHASES, typeKeys: T.TYPE_KEYS, placeholders: T.PLACEHOLDERS, defaults: T.DEFAULT_TEMPLATES,
+    });
+  }));
+
+  router.post('/settings', wrap(async (req, res) => {
+    res.json({ ok: true, settings: await mailService.saveSettings(req.body || {}) });
+  }));
+
+  router.post('/templates', wrap(async (req, res) => {
+    const b = req.body || {};
+    await mailService.saveTemplate({ phaseCode: String(b.phaseCode || ''), typeKey: String(b.typeKey || ''), enabled: b.enabled !== false, subject: b.subject, body: b.body, author: author(b) });
+    res.json({ ok: true });
+  }));
+
+  router.post('/templates/delete', wrap(async (req, res) => {
+    const b = req.body || {};
+    await mailService.deleteTemplate(String(b.phaseCode || ''), String(b.typeKey || ''));
+    res.json({ ok: true });
+  }));
+
+  router.get('/preview/:projectId', wrap(async (req, res) => {
+    const { projectId } = req.params;
+    if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
+    const typeKeys = String(req.query.types || '').split(',').filter((k) => T.TYPE_KEYS.includes(k));
+    res.json(await mailService.preview(projectId, String(req.query.phase || ''), typeKeys));
+  }));
+
+  router.get('/log/:projectId', wrap(async (req, res) => {
+    const { projectId } = req.params;
+    if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
+    res.json({ mails: await mailService.listForProject(projectId) });
+  }));
+
+  return router;
+}
+
+module.exports = buildMailRouter;

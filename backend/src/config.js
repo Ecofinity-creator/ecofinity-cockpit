@@ -26,6 +26,14 @@ const config = {
   allowedOrigins: (process.env.ALLOWED_ORIGINS || 'https://ecofinity-creator.github.io,http://localhost:4000,http://localhost:5500')
     .split(',').map((s) => s.trim()).filter(Boolean),
 
+  // Klantmails via Microsoft 365 (Graph, app-only met Mail.Send). Leeg = mailen uitgeschakeld.
+  mail: {
+    tenantId: process.env.MS_TENANT_ID || '',
+    clientId: process.env.MS_CLIENT_ID || '',
+    clientSecret: process.env.MS_CLIENT_SECRET || '',
+    from: process.env.MAIL_FROM || 'info@ecofinity.eu',
+  },
+
   db: {
     connectionString: process.env.DATABASE_URL || 'postgres://localhost:5432/ecofinity_cockpit',
   },

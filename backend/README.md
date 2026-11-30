@@ -193,3 +193,27 @@ Boeken en versturen doet de boekhouding in Teamleader.
 - Elke schijf maximaal één keer per project (`cockpit_invoices`).
 - Betaaltermijn: zoals ingesteld bij de klant in Teamleader (anders de Teamleader-standaard).
 - Scopes nodig: `invoices`, `products` (naast deals, projects, quotations, users).
+
+## Klantmails bij een faseovergang
+
+Bij het verslepen op de Kanban kan de cockpit de klant mailen (vinkje standaard aan) bij:
+"Materialen in afwachting van levering", "Geleverd, wachten op OK", "Uitvoering ingepland",
+"Uitvoering afgewerkt" en "Administratie afgewerkt" (met vraag naar een Google-review).
+De teksten staan in **Fase-instellingen → Klantmails**: één basismail per fase, optioneel een eigen
+versie per projecttype. In de popup kan je de mail nog aanpassen; ontbreekt een invulveld
+(`[… invullen]`), dan vertrekt de mail pas na aanvullen. Elke mail wordt bewaard in `customer_mails`.
+Een mislukte mail draait de faseovergang niet terug.
+
+### Microsoft 365 koppelen (eenmalig, door een Microsoft 365-beheerder)
+1. https://entra.microsoft.com → **App-registraties → Nieuwe registratie**, naam "Ecofinity Cockpit Mail",
+   enkel deze organisatie. Geen redirect-URI nodig.
+2. **API-machtigingen → Machtiging toevoegen → Microsoft Graph → Toepassingsmachtigingen → `Mail.Send`**,
+   daarna **Beheerderstoestemming verlenen**.
+3. **Certificaten & geheimen → Nieuw clientgeheim** (noteer de waarde meteen).
+4. Aanbevolen: beperk de app tot de mailbox info@ecofinity.eu met een *application access policy*
+   (Exchange Online PowerShell: `New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId info@ecofinity.eu -AccessRight RestrictAccess`).
+5. Render → omgevingsvariabelen: `MS_TENANT_ID` (Directory/tenant-ID), `MS_CLIENT_ID` (Application/client-ID),
+   `MS_CLIENT_SECRET` (geheim), optioneel `MAIL_FROM` (standaard `info@ecofinity.eu`).
+
+Mails vertrekken via Microsoft Graph vanaf info@ecofinity.eu en komen in "Verzonden items".
+Vul in de instellingen eventueel je Teamleader-trackingadres in als bcc, zodat de mail ook bij de klant in Teamleader verschijnt.

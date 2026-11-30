@@ -219,3 +219,30 @@ CREATE TABLE IF NOT EXISTS quote_auto_followup (
   follow_date DATE,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Klantmails bij faseovergangen: teksten (aanpasbaar in Instellingen) en verzonden mails.
+-- type_key '' = basismail voor de fase; anders een eigen versie per projecttype (typefilter-sleutel).
+CREATE TABLE IF NOT EXISTS mail_templates (
+  phase_code TEXT NOT NULL,
+  type_key   TEXT NOT NULL DEFAULT '',
+  enabled    BOOLEAN NOT NULL DEFAULT TRUE,
+  subject    TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (phase_code, type_key)
+);
+CREATE TABLE IF NOT EXISTS customer_mails (
+  id         SERIAL PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  deal_id    TEXT,
+  phase_code TEXT NOT NULL,
+  to_email   TEXT NOT NULL,
+  subject    TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  status     TEXT NOT NULL,          -- 'sent' | 'failed'
+  error      TEXT,
+  author     TEXT,
+  sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_customer_mails_project ON customer_mails(project_id, phase_code);

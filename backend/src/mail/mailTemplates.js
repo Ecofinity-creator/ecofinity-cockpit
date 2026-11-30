@@ -1,0 +1,129 @@
+/**
+ * Klantmails bij een faseovergang: standaardteksten, invulvelden en de keuze welke tekst geldt.
+ *
+ * Per fase is er één basismail. Optioneel kan per projecttype (dezelfde sleutels als de
+ * typefilters in de cockpit: pv, bat, laad, wp, wplw, ...) een eigen versie bestaan.
+ * Bestaat er voor het type geen eigen versie, dan geldt de basismail.
+ */
+
+/** Fasen waarbij de klant (standaard) een mail krijgt. Sleutel = de fase waarin het project TERECHTKOMT. */
+const MAIL_PHASES = [
+  { code: '03', label: 'Materialen in afwachting van levering' },
+  { code: '03b', label: 'Geleverd, wachten op OK' },
+  { code: '05', label: 'Uitvoering ingepland' },
+  { code: '06', label: 'Uitvoering afgewerkt' },
+  { code: '07', label: 'Administratie afgewerkt' },
+];
+
+/** Typesleutels: specifieke eerst, zodat "lucht-water" voorgaat op "warmtepomp (alle)". */
+const TYPE_KEYS = ['wplw', 'wpll', 'pv', 'bat', 'laad', 'wp', 'boiler', 'verw', 'vent', 'sanitair', 'elek', 'net', 'overig'];
+
+const PLACEHOLDERS = [
+  { key: 'aanspreking', help: 'Beste Steven (voornaam), of Beste klant als de voornaam niet gekend is' },
+  { key: 'klant', help: 'volledige klantnaam' },
+  { key: 'voornaam', help: 'voornaam van de klant (indien gekend)' },
+  { key: 'projecttype', help: 'titel van het project, bv. "Lucht-water warmtepomp"' },
+  { key: 'fase', help: 'naam van de nieuwe fase' },
+  { key: 'leverdatum', help: 'bevestigde leverdatum (ingevuld op de Kanban)' },
+  { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend)' },
+  { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
+  { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
+];
+
+/** Marker voor een invulveld zonder waarde: de cockpit laat de mail niet vertrekken zolang die erin staat. */
+const MISSING = (label) => `[${label} invullen]`;
+
+const SIGNATURE = '\n\nMet vriendelijke groeten,\nHet Ecofinity-team\nEcofinity BV · Energy & Building Solutions\ninfo@ecofinity.eu · 055 49 58 65';
+
+const DEFAULT_TEMPLATES = {
+  '03': {
+    subject: 'Uw materiaal is besteld – {projecttype}',
+    body: '{aanspreking},\n\nGoed nieuws: het materiaal voor uw project "{projecttype}" is besteld bij onze leverancier. '
+      + 'We wachten nu op de levering.\n\n'
+      + 'Zodra we een bevestigde leverdatum hebben en alles bij ons binnen is, nemen we contact met u op om de uitvoering in te plannen.' + SIGNATURE,
+  },
+  '03b': {
+    subject: 'Uw materiaal is geleverd – {projecttype}',
+    body: '{aanspreking},\n\nHet materiaal voor uw project "{projecttype}" is intussen bij ons geleverd.\n\n'
+      + 'Voor we de uitvoering kunnen inplannen, wachten we nog op: {wachtenop}.\n\n'
+      + 'Laat u ons weten wanneer alles klaar is? Dan zoeken we samen een geschikte datum.' + SIGNATURE,
+  },
+  '05': {
+    subject: 'Uw uitvoering is ingepland – {projecttype}',
+    body: '{aanspreking},\n\nDe uitvoering van uw project "{projecttype}" is ingepland op {uitvoeringsdatum}.\n\n'
+      + 'Past deze datum toch niet? Laat het ons zo snel mogelijk weten, dan zoeken we een andere oplossing.' + SIGNATURE,
+  },
+  '06': {
+    subject: 'Uw installatie is afgewerkt – {projecttype}',
+    body: '{aanspreking},\n\nDe werken voor uw project "{projecttype}" zijn uitgevoerd. Bedankt voor uw vertrouwen!\n\n'
+      + 'We werken nu nog de administratie af (documenten, eventuele keuring en aanmelding). '
+      + 'Heeft u in tussentijd vragen over uw installatie, aarzel dan niet om ons te contacteren.' + SIGNATURE,
+  },
+  '07': {
+    subject: 'Uw dossier is volledig afgewerkt – {projecttype}',
+    body: '{aanspreking},\n\nUw project "{projecttype}" is nu ook administratief volledig afgewerkt. '
+      + 'U ontvangt van ons binnenkort de slotfactuur.\n\n'
+      + 'Bent u tevreden over onze service? Dan zouden we het enorm waarderen als u een korte Google-review achterlaat. '
+      + 'Het duurt maar een minuutje:\n{reviewlink}\n\n'
+      + 'Hartelijk dank, en veel plezier met uw installatie!' + SIGNATURE,
+  },
+};
+
+/** Welke tekst geldt? templates: [{ phase_code, type_key ('' = basis), enabled, subject, body }] */
+function resolveTemplate(templates, phaseCode, typeKeys = []) {
+  const rows = (templates || []).filter((t) => t.phase_code === phaseCode);
+  const base = rows.find((t) => !t.type_key) || null;
+  const keys = TYPE_KEYS.filter((k) => typeKeys.includes(k));
+  const override = keys.map((k) => rows.find((t) => t.type_key === k)).find(Boolean) || null;
+  const def = DEFAULT_TEMPLATES[phaseCode] || null;
+  if (!def && !base && !override) return null;
+  // "aan/uit" hangt aan de basismail: staat die uit, dan gaat er voor die fase geen mail.
+  const enabled = base ? base.enabled !== false : true;
+  const src = override || base || def;
+  return { enabled, subject: src.subject, body: src.body, source: override ? `type:${override.type_key}` : (base ? 'basis' : 'standaard') };
+}
+
+/** Vul {invulvelden} in. Onbekend of leeg -> "[... invullen]". */
+function render(text, vars) {
+  return String(text || '').replace(/\{([a-z]+)\}/gi, (m, key) => {
+    const k = key.toLowerCase();
+    if (!PLACEHOLDERS.some((p) => p.key === k)) return m;
+    const v = vars[k];
+    return v == null || v === '' ? MISSING(k) : String(v);
+  });
+}
+
+/** Staat er nog een niet-ingevuld veld in de tekst? */
+function missingFields(text) {
+  return [...String(text || '').matchAll(/\[([a-z]+) invullen\]/g)].map((m) => m[1]);
+}
+
+const fmtDate = (d) => {
+  if (!d) return null;
+  const s = d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return null;
+  const months = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+  return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}`;
+};
+
+/** Aanspreking uit de Teamleader-klant (contacts.info / companies.info). */
+function salutationFor(customer) {
+  if (!customer) return { aanspreking: 'Beste klant', klant: null, voornaam: null };
+  if (customer.first_name || customer.last_name) {
+    const voornaam = customer.first_name ? String(customer.first_name).trim() : null;
+    const klant = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim();
+    return { aanspreking: voornaam ? `Beste ${voornaam}` : `Beste ${klant}`, klant, voornaam };
+  }
+  const klant = customer.name ? String(customer.name).trim() : null;
+  return { aanspreking: 'Beste klant', klant, voornaam: null };
+}
+
+/** Platte tekst -> eenvoudige HTML (links klikbaar, regels behouden). */
+function toHtml(text) {
+  const esc = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const linked = esc.replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${linked.replace(/\n/g, '<br>')}</div>`;
+}
+
+module.exports = { MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml };
