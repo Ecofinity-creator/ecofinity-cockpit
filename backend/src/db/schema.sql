@@ -246,3 +246,15 @@ CREATE TABLE IF NOT EXISTS customer_mails (
   sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_customer_mails_project ON customer_mails(project_id, phase_code);
+
+-- Financiële opvolging: totaal gefactureerd per lopend project (alle facturen in Teamleader die aan
+-- het project hangen, ook manuele). Cache, in porties ververst tijdens de sync.
+CREATE TABLE IF NOT EXISTS project_invoice_totals (
+  project_id    TEXT PRIMARY KEY,
+  invoiced_excl NUMERIC NOT NULL DEFAULT 0,   -- geboekt (niet-concept)
+  drafts_excl   NUMERIC NOT NULL DEFAULT 0,   -- concepten
+  paid_excl     NUMERIC NOT NULL DEFAULT 0,
+  invoice_count INTEGER NOT NULL DEFAULT 0,
+  invoices      JSONB,
+  fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

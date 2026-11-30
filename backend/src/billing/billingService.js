@@ -9,8 +9,9 @@ const FIN_MAX_AGE_MS = 6 * 60 * 60 * 1000;
  * Dubbele schijven worden geblokkeerd via cockpit_invoices (UNIQUE project + schijf).
  */
 class BillingService {
-  constructor({ client, projectsRepo, pool }) {
+  constructor({ client, projectsRepo, pool, financeService = null }) {
     this.client = client;
+    this.financeService = financeService;
     this.projectsRepo = projectsRepo;
     this.pool = pool;
     this._cache = {};
@@ -242,6 +243,11 @@ class BillingService {
       const res = await this.client.call('invoices.draft', body);
       const invoiceId = res.data && res.data.id;
       await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [ins.rows[0].id, invoiceId]);
+      // financieel overzicht: facturen van dit project opnieuw ophalen
+      if (this.financeService) {
+        this.financeService.refreshProject(projectId, row.legacy_project_id)
+          .catch(() => this.financeService.invalidateProject(projectId).catch(() => {}));
+      }
       return { created: true, invoiceId, installment: pv.installment, totalExcl: pv.totalExcl, warnings: pv.warnings };
     } catch (err) {
       await this.pool.query('DELETE FROM cockpit_invoices WHERE id = $1', [ins.rows[0].id]); // reservering vrijgeven
