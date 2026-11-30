@@ -73,6 +73,13 @@ function fakePool() {
   assert.equal((await run({ method: 'POST', originalUrl: '/admin/sync-now' })).next, true, 'cron blijft werken');
   assert.equal((await run({ originalUrl: '/api/deals/abc-1/teamleader' })).next, true);
   assert.equal((await run({ originalUrl: '/admin/phase-writes' })).code, 401, 'diagnose beschermd');
+  const sup = await auth.createUser({ name: 'Sup', email: 'sup@ecofinity.eu', password: 'supervisor-pw-1', role: 'supervisor' });
+  const ls = await auth.login({ email: 'sup@ecofinity.eu', password: 'supervisor-pw-1' }, 'ip5');
+  assert.equal(sup.role, 'supervisor');
+  assert.equal((await run({ originalUrl: '/admin/phase-writes', auth: `Bearer ${ls.token}` })).code, 403, 'diagnose enkel beheerder');
+  assert.equal((await run({ originalUrl: '/api/cockpit-data', auth: `Bearer ${ls.token}` })).next, true);
+  assert.equal((await run({ originalUrl: '/admin/phase-writes', auth: `Bearer ${s.token}` })).next, true, 'beheerder mag');
+  await assert.rejects(auth.createUser({ name: 'X', email: 'x2@e.be', password: 'x'.repeat(12), role: 'baas' }), /Ongeldige rol/);
   // geen gebruikers -> nog open (overgang)
   const open = buildRequireLogin(new AuthService({ pool: fakePool() }), []);
   assert.equal(await new Promise((res) => open({ method: 'GET', originalUrl: '/api/x', get: () => undefined }, {}, () => res(true))), true);

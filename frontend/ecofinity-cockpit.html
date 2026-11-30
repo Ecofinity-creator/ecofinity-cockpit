@@ -639,6 +639,9 @@ window.fetch = function(input, init){
     return res;
   });
 };
+/** Gebruikersniveau: gewone gebruikers zien geen bedragen (de server stuurt ze ook niet mee). */
+function canFin(){ return !auth.user || auth.user.role !== 'user'; }
+const ROLE_LABELS = {admin:'Beheerder', supervisor:'Supervisor', user:'Gebruiker'};
 function setToken(t){ auth.token = t || null; try{ t ? localStorage.setItem(AUTH_TOKEN_KEY, t) : localStorage.removeItem(AUTH_TOKEN_KEY); }catch(e){} }
 async function loadAuthStatus(base){
   try{ const r = await _origFetch(base + '/api/auth/status'); auth.status = r.ok ? await r.json() : null; }catch(e){ auth.status = null; }
@@ -704,7 +707,7 @@ function bindLogin(main){
 function renderUserBox(){
   const el = document.getElementById('userBox'); if(!el) return;
   if(auth.user && !auth.need){
-    el.innerHTML = `<span>👤 ${esc(auth.user.name)}</span><button id="logoutBtn">Afmelden</button>`;
+    el.innerHTML = `<span title="${esc(ROLE_LABELS[auth.user.role]||auth.user.role)}">👤 ${esc(auth.user.name)}</span><button id="logoutBtn">Afmelden</button>`;
     el.querySelector('#logoutBtn').addEventListener('click', doLogout);
   }else el.innerHTML = '';
 }
@@ -792,7 +795,7 @@ function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
   if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); }, 0); }
   const nav = document.getElementById('nav');
-  nav.innerHTML = NAV.map(item=>`
+  nav.innerHTML = NAV.filter(item=>item.key!=='finance' || canFin()).map(item=>`
     <button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}">
       <span class="n">${item.n}</span> ${item.label}${workBadge(item.key)}${item.key==='quotes' && quotes.loaded ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${quotes.items.filter(isToCall).length?'var(--amber)':'transparent'}; color:#fff; padding:0 6px;">${quotes.items.filter(isToCall).length||''}</span>` : ''}
     </button>`).join('');
@@ -1390,6 +1393,13 @@ async function loadInvoicePreview(a){
 }
 
 function invoicePreviewBlock(a){
+  if(!canFin()){
+    const pv = a.preview;
+    if(a.previewLoading || !pv || !pv.installment || pv.blocked || pv.error) return pv && pv.installment && pv.blocked ? `<div class="sub" style="margin-top:10px;">🧾 ${esc(pv.reason||'Geen factuur voor deze stap.')}</div>` : '';
+    return `<label style="display:flex; gap:8px; align-items:flex-start; margin-top:10px; font-size:12.5px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; cursor:pointer;">
+      <input type="checkbox" data-kinvoice ${a.invoiceOn?'checked':''} ${a.busy?'disabled':''} style="margin-top:2px;">
+      <span><b>Conceptfactuur aanmaken in Teamleader</b> — ${esc(pv.installment.label)}<div class="sub">De boekhouding kijkt het concept na en verstuurt het.</div></span></label>`;
+  }
   if(a.mode!=='advance' && a.mode!=='advance+overlay') return '';
   if(a.previewLoading) return '<div class="sub" style="margin-top:10px;">Facturatie controleren…</div>';
   const pv = a.preview;
@@ -1548,7 +1558,7 @@ async function confirmKanbanAdvance(){
       a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
-      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}, ${eur2(data.invoice.totalExcl)}).`
+      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}${canFin() ? ', '+eur2(data.invoice.totalExcl) : ''}).`
         : ` ⚠ Geen factuur: ${data.invoice.error || data.invoice.reason || 'onbekende reden'}.`;
       if(state.fin) delete state.fin[a.projectId];
       a.mailInfo = mailInfo(data.mail);
@@ -1646,6 +1656,7 @@ function projectFin(p){
   return {totalExcl: v, purchasePrice: Math.round(v * 0.58)};
 }
 function kanbanTotals(items){
+  if(!canFin()) return '';
   let sell = 0, cost = 0, missing = 0, noQuote = 0, noCost = 0, costPending = 0;
   for(const p of items){
     const f = projectFin(p);
@@ -1664,6 +1675,7 @@ function kanbanTotals(items){
 }
 
 function kanbanGrandTotal(items){
+  if(!canFin()) return '';
   let sell=0, cost=0;
   for(const p of items){ const f=projectFin(p); if(f && f.totalExcl!=null){ sell+=f.totalExcl||0; cost+=f.purchasePrice||0; } }
   const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
@@ -1884,11 +1896,10 @@ function usersSection(){
       ${auth.usersError ? `<div class="warnbox crit">${esc(auth.usersError)}</div>` : ''}
       ${auth.users ? `<table class="ledger" style="margin-bottom:12px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Rol</th><th>Laatst aangemeld</th><th></th></tr></thead><tbody>
         ${auth.users.map(u=>`<tr style="${u.active?'':'opacity:.5;'}"><td>${esc(u.name)}${u.id===me.id?' <span class="sub">(jij)</span>':''}</td><td class="mono">${esc(u.email)}</td>
-          <td>${u.role==='admin'?'Beheerder':'Gebruiker'}</td><td class="sub">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'}) : '—'}</td>
+          <td><select data-urole="${u.id}" ${u.id===me.id?'disabled title="Je eigen rol kan je niet wijzigen"':''} style="font-family:'Open Sans'; font-size:12px; padding:3px; border:1px solid var(--line-strong);">${['user','supervisor','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${ROLE_LABELS[r]}</option>`).join('')}</select></td><td class="sub">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'}) : '—'}</td>
           <td style="white-space:nowrap;">
             <button class="pill-btn" data-uact="pw" data-uid="${u.id}">Nieuw wachtwoord</button>
-            ${u.id!==me.id ? `<button class="pill-btn" data-uact="role" data-uid="${u.id}">${u.role==='admin'?'Maak gebruiker':'Maak beheerder'}</button>
-            <button class="pill-btn" data-uact="active" data-uid="${u.id}">${u.active?'Uitschakelen':'Inschakelen'}</button>` : ''}
+            ${u.id!==me.id ? `<button class="pill-btn" data-uact="active" data-uid="${u.id}">${u.active?'Uitschakelen':'Inschakelen'}</button>` : ''}
           </td></tr>`).join('')}
       </tbody></table>` : '<div class="sub">Laden…</div>'}
       <h3 style="margin-top:8px;">Gebruiker toevoegen</h3>
@@ -1896,10 +1907,11 @@ function usersSection(){
         <div><div class="lbl">NAAM</div><input name="name" required></div>
         <div><div class="lbl">E-MAIL</div><input name="email" type="email" required></div>
         <div><div class="lbl">TIJDELIJK WACHTWOORD</div><input name="password" type="text" autocomplete="off" required minlength="10"></div>
-        <div><div class="lbl">ROL</div><select name="role" style="width:100%; padding:6px; font-family:'Open Sans'; border:1px solid var(--line-strong);"><option value="user">Gebruiker</option><option value="admin">Beheerder</option></select></div>
+        <div><div class="lbl">ROL</div><select name="role" style="width:100%; padding:6px; font-family:'Open Sans'; border:1px solid var(--line-strong);"><option value="user">Gebruiker</option><option value="supervisor">Supervisor</option><option value="admin">Beheerder</option></select></div>
         <button class="pill-btn" type="submit">Toevoegen</button>
       </form>
       <div class="sub" style="margin-top:6px;">${esc(auth.msg.users||'Geef het tijdelijke wachtwoord persoonlijk door; de gebruiker wijzigt het daarna zelf hier.')}</div>
+      <div class="sub" style="margin-top:8px; line-height:1.5;"><b>Gebruiker</b>: alles behalve financiële gegevens (geen bedragen, kostprijs, marge, facturen of het menu Financieel; facturen kunnen wel aangemaakt worden bij het verschuiven). <b>Supervisor</b>: alles, behalve gebruikers beheren. <b>Beheerder</b>: alles.</div>
     </div>` : ''}`;
 }
 function bindUsers(main){
@@ -1921,6 +1933,12 @@ function bindUsers(main){
     catch(err){ auth.msg.users = '⚠ ' + err.message; }
     render();
   });
+  main.querySelectorAll('[data-urole]').forEach(sel=>sel.addEventListener('change', async ()=>{
+    const id = Number(sel.getAttribute('data-urole'));
+    try{ await authPost('users/' + id, {role: sel.value}); auth.msg.users = '✓ Rol gewijzigd.'; auth.users = null; }
+    catch(err){ auth.msg.users = '⚠ ' + err.message; auth.users = null; }
+    render();
+  }));
   main.querySelectorAll('[data-uact]').forEach(b=>b.addEventListener('click', async ()=>{
     const id = Number(b.getAttribute('data-uid')); const u = (auth.users||[]).find(x=>x.id===id); if(!u) return;
     const act = b.getAttribute('data-uact'); let body = null;
@@ -2423,6 +2441,7 @@ function followupBlock(p){
 }
 
 function financialBlock(p){
+  if(!canFin()) return '';
   if(!p.projectId || !state.connected) return '';
   state.fin = state.fin || {};
   const f = state.fin[p.projectId];
@@ -2874,13 +2893,13 @@ function viewQuotes(){
     ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
     ${quotes.syncError && !quotes.error ? `<div class="warnbox">Laatste ophaling uit Teamleader mislukte (${esc(quotes.syncError)}) — je ziet de vorige stand.</div>` : ''}
     <table class="ledger">
-      <thead><tr>${quotes.filter==='close'?`<th style="width:28px;"><input type="checkbox" data-qpickall ${list.length && list.every(q=>quotes.picked.has(q.dealId))?'checked':''} title="Alles selecteren"></th>`:''}${QUOTE_COLUMNS.map(quoteHeader).join('')}</tr></thead>
+      <thead><tr>${quotes.filter==='close'?`<th style="width:28px;"><input type="checkbox" data-qpickall ${list.length && list.every(q=>quotes.picked.has(q.dealId))?'checked':''} title="Alles selecteren"></th>`:''}${QUOTE_COLUMNS.filter(c=>c.key!=='value' || canFin()).map(quoteHeader).join('')}</tr></thead>
       <tbody>
         ${!quotes.loaded ? `<tr><td colspan="8" style="color:var(--ink-soft); padding:20px;">${quotes.loading?'Open deals worden uit Teamleader opgehaald… (kan even duren bij veel deals)':'—'}</td></tr>`
           : list.map(rowQuote).join('') || `<tr><td colspan="8" style="color:var(--ink-soft); padding:20px;">Geen open offertes in deze selectie.</td></tr>`}
       </tbody>
     </table>
-    ${quotes.loaded?`<div class="sub" style="margin-top:8px;">${list.length} deals · totaal geschat ${money({amount:totalValue,currency:'EUR'})} · ${quotes.sortKey?'gesorteerd op '+QUOTE_COLUMNS.find(c=>c.key===quotes.sortKey).label.toLowerCase():'standaard: dringendste opvolging eerst'} — klik op een kolomtitel om te sorteren</div>`:''}
+    ${quotes.loaded?`<div class="sub" style="margin-top:8px;">${list.length} deals${canFin() ? ` · totaal geschat ${money({amount:totalValue,currency:'EUR'})}` : ''} · ${quotes.sortKey?'gesorteerd op '+QUOTE_COLUMNS.find(c=>c.key===quotes.sortKey).label.toLowerCase():'standaard: dringendste opvolging eerst'} — klik op een kolomtitel om te sorteren</div>`:''}
     ${quotes.selectedId ? quoteDrawer() : ''}
   `;
 }
@@ -2895,7 +2914,7 @@ function rowQuote(q){
         ${q.webUrl?`<a href="${esc(q.webUrl)}" target="teamleader" class="q-tl" data-qtl title="Open deal in Teamleader">↗ TL</a>`:''}
       </div></td>
       <td>${q.createdAt?fmt(q.createdAt.slice(0,10)):'—'}<div class="sub">${q.daysOpen!=null?q.daysOpen+' dagen':''}</div></td>
-      <td class="mono">${money(q.estimatedValue)}</td>
+      ${canFin() ? `<td class="mono">${money(q.estimatedValue)}</td>` : ''}
       <td>${esc(q.phaseName||'—')}</td>
       <td>${esc(q.responsible||'—')}</td>
       <td><span class="badge ${FOLLOW_BADGE[q.followUp.code]}">${esc(q.followUp.text)}</span>${q.estimatedClosingDate?`<div class="sub">${fmt(q.estimatedClosingDate)}</div>`:''}</td>
@@ -2914,7 +2933,7 @@ function quoteScoreboard(){
       <div class="lbl">offertes opgevolgd · ${st.followed} van ${st.due}</div>
     </div>
     <div class="kpi" style="cursor:default;" title="Deals die na een opvolging via de cockpit gewonnen werden. Waarde = geschatte dealwaarde in Teamleader.">
-      <div class="num">${money({amount:st.wonValue, currency:st.currency})}</div>
+      <div class="num">${canFin() ? money({amount:st.wonValue, currency:st.currency}) : st.wonCount}</div>
       <div class="lbl">besteld na opvolging · ${st.wonCount} deal${st.wonCount===1?'':'s'}${st.pendingOutcomes?` · ${st.pendingOutcomes} nog na te kijken`:''}</div>
     </div>
   </div>`;
@@ -2952,7 +2971,7 @@ function quoteHistoryCharts(){
   const note = h.length<2 ? `<div class="sub" style="margin:-6px 0 14px;">Het verloop wordt vanaf ${esc(h[0].day.slice(8,10)+'/'+h[0].day.slice(5,7))} elke dag bijgehouden; de lijn verschijnt vanaf de tweede dag.</div>` : '';
   return `<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:10px; margin-bottom:${h.length<2?'14':'16'}px;">
     ${miniLineChart(pct, {title:'% offertes opgevolgd', yMax:100, fmtY:v=>Math.round(v)+'%', fmtTip:x=>`${x.v}% (${x.p.followed} van ${x.p.due})`})}
-    ${miniLineChart(won, {title:'€ besteld na opvolging (totaal)', yMax:0, fmtY:v=>v>=1000?Math.round(v/1000)+'k':String(Math.round(v)), fmtTip:x=>`${eur(x.v)} · ${x.p.wonCount} deal${x.p.wonCount===1?'':'s'}`})}
+    ${!canFin() ? '' : miniLineChart(won, {title:'€ besteld na opvolging (totaal)', yMax:0, fmtY:v=>v>=1000?Math.round(v/1000)+'k':String(Math.round(v)), fmtTip:x=>`${eur(x.v)} · ${x.p.wonCount} deal${x.p.wonCount===1?'':'s'}`})}
   </div>${note}`;
 }
 
@@ -3044,7 +3063,7 @@ function quoteDrawer(){
     <button class="close" data-qclose>✕ sluiten</button>
     <h2>${esc(q.customer)}</h2>
     <div class="sub" style="font-size:13px;">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div>
-    <div class="sub" style="margin-top:4px;">${money(q.estimatedValue)} · ${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}
+    <div class="sub" style="margin-top:4px;">${canFin() ? money(q.estimatedValue)+' · ' : ''}${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}
       ${q.webUrl?` · <a href="${esc(q.webUrl)}" target="teamleader" class="backlink" style="margin:0;">↗ Open in Teamleader</a>`:''}</div>
     ${quoteContactBlock(d)}
     ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
@@ -3187,7 +3206,7 @@ function render(){
       case 'quotes': html = viewQuotes(); break;
       case 'interventions': html = viewWork('interventions'); break;
       case 'loans': html = viewWork('loans'); break;
-      case 'finance': html = viewFinance(); break;
+      case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
       default: html = viewDashboard();
     }

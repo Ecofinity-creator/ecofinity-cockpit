@@ -122,7 +122,7 @@ class AuthService {
     const nm = String(name || '').trim().slice(0, 80);
     if (!EMAIL_RE.test(mail)) throw err(400, 'Ongeldig e-mailadres.');
     if (!nm) throw err(400, 'Naam is verplicht.');
-    if (!['admin', 'user'].includes(role)) throw err(400, 'Ongeldige rol.');
+    if (!['admin', 'supervisor', 'user'].includes(role)) throw err(400, 'Ongeldige rol.');
     checkPassword(password);
     try {
       const r = await this.pool.query(
@@ -148,7 +148,7 @@ class AuthService {
       role: role != null ? role : u.role,
       active: active != null ? !!active : u.active,
     };
-    if (!['admin', 'user'].includes(next.role)) throw err(400, 'Ongeldige rol.');
+    if (!['admin', 'supervisor', 'user'].includes(next.role)) throw err(400, 'Ongeldige rol.');
     if (u.role === 'admin' && u.active && (next.role !== 'admin' || !next.active)) {
       const admins = Number((await this.pool.query("SELECT count(*) AS n FROM users WHERE role = 'admin' AND active")).rows[0].n);
       if (admins <= 1) throw err(400, 'Er moet minstens één actieve beheerder blijven.');
