@@ -2794,11 +2794,15 @@ function render(){
       const trimmed = code.trim();
       if(!PHASES.some(p=>p.code===trimmed)){ alert('Ongeldige fasecode.'); return; }
       try{
-        await fetch(state.apiBase + '/api/settings/phase-mapping', {
+        const res = await fetch(state.apiBase + '/api/settings/phase-mapping', {
           method:'POST', headers:{'Content-Type':'application/json'},
           body: JSON.stringify({ alias, code: trimmed })
         });
-        await connectToBackend(state.apiBase); // haalt de nu opgeloste fase opnieuw op
+        if(!res.ok){ const d = await res.json().catch(()=>({})); throw new Error(d.error || ('HTTP '+res.status)); }
+        // de koppeling geldt meteen; de projecten zelf worden bij de volgende sync (± 5 min) herberekend
+        PROJECTS.filter(p=>p.unknownPhase===alias).forEach(p=>{ p.unknownPhase = null; });
+        alert(`"${alias}" is gekoppeld aan ${trimmed} – ${phaseByCode(trimmed).label}. De betrokken projecten worden bij de volgende synchronisatie (binnen enkele minuten) herberekend.`);
+        render();
       }catch(err){
         alert('Kon de koppeling niet opslaan: ' + err.message);
       }
