@@ -263,7 +263,7 @@ async function main() {
         const days = Math.min(Math.max(Number(req.query.days) || 3, 1), 60);
         const rows = (await pool.query(
           `SELECT w.id, w.project_id, w.legacy_milestone_id, w.phase_code, w.author, w.created_at,
-                  p.project_title, p.current_phase_code, p.legacy_project_id, d.title AS deal_title
+                  p.project_title, p.current_phase_code, p.legacy_project_id, d.title AS deal_title, d.customer
              FROM phase_writes w LEFT JOIN projects p ON p.project_id = w.project_id
              LEFT JOIN deals d ON d.deal_id = p.deal_id
             WHERE w.created_at > now() - make_interval(days => $1::int)
