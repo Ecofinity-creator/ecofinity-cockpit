@@ -27,7 +27,7 @@ function buildFinanceRouter({ financeService, allowedOrigins }) {
     const { projects, pending } = await financeService.projectTotals();
     let monthBalances = [];
     try { monthBalances = await financeService.monthEndBalances(year); } catch (err) { console.warn('[financieel] maandstanden:', err.message); }
-    return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, monthBalances, generatedAt: new Date().toISOString() };
+    return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, monthBalances, lastBatch: financeService.lastBatch || null, lastProjectError: financeService.lastProjectError || null, generatedAt: new Date().toISOString() };
   };
 
   router.get('/overview', async (req, res) => {

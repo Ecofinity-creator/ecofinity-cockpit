@@ -67,17 +67,22 @@ class FinanceService {
         SELECT p.project_id, p.legacy_project_id FROM projects p
           LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
          WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL
-           AND (t.project_id IS NULL OR t.fetched_at < now() - ($2 || ' hours')::interval)
+           AND (t.project_id IS NULL OR t.fetched_at < now() - make_interval(hours => $2::int))
          ORDER BY t.fetched_at ASC NULLS FIRST
-         LIMIT $1`, [max, String(PROJECT_MAX_AGE_HOURS)])).rows;
+         LIMIT $1`, [max, PROJECT_MAX_AGE_HOURS])).rows;
       for (const r of todo) {
         try {
           // eslint-disable-next-line no-await-in-loop
           await this.refreshProject(r.project_id, r.legacy_project_id);
           done += 1;
-        } catch (err) { console.warn(`[financieel] facturen project ${r.project_id}: ${err.message}`); }
+        } catch (err) { this.lastProjectError = err.message; console.warn(`[financieel] facturen project ${r.project_id}: ${err.message}`); }
       }
+      this.lastBatch = { at: new Date().toISOString(), done, requested: todo.length, error: null };
       return { done, requested: todo.length };
+    } catch (err) {
+      // zichtbaar maken in het overzicht i.p.v. enkel in de serverlog
+      this.lastBatch = { at: new Date().toISOString(), done, error: err.message };
+      throw err;
     } finally {
       this._running = false;
     }

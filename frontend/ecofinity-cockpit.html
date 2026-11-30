@@ -1811,7 +1811,7 @@ function viewFinance(){
         ${[yearNow, yearNow-1, yearNow-2].map(y=>`<option value="${y}" ${fin.year===y?'selected':''}>${y}</option>`).join('')}
       </select>
       <button class="pill-btn" data-finrefresh ${fin.loading?'disabled':''}>${fin.loading?'Bezig…':'Nu bijwerken'}</button>
-      ${d ? `<span class="sub">bijgewerkt ${new Date(d.generatedAt).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}${d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald` : ''}${d.demo?' · demo-cijfers':''}</span>` : ''}
+      ${d ? `<span class="sub">bijgewerkt ${new Date(d.generatedAt).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}${d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald` : ''}${d.demo?' · demo-cijfers':''}${d.lastBatch && d.lastBatch.error ? ` · <span style="color:#b5502b;">⚠ facturen ophalen mislukt: ${esc(d.lastBatch.error)}</span>` : ''}</span>` : ''}
     </div>`;
   if(fin.error && !d) return head + `<div class="warnbox crit">Kon het financieel overzicht niet laden: ${esc(fin.error)}</div>`;
   if(!d) return head + '<div class="sub">Laden…</div>';
