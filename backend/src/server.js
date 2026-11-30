@@ -76,6 +76,11 @@ async function main() {
     const authService = new AuthService({ pool, setupCode: process.env.SETUP_CODE || '' });
     app.use('/api/auth', buildAuthRouter({ authService }));
     app.use(['/api', '/admin'], buildRequireLogin(authService, config.allowedOrigins));
+    // Gebruikersniveaus: gewone gebruikers krijgen nergens bedragen te zien (zie auth/roles.js).
+    const { financeFilter, requireFinance } = require('./auth/roles');
+    app.use('/api/finance', requireFinance);
+    app.use('/api/phase-advance', (req, res, next) => (/\/financials\/?$/.test(req.path) ? requireFinance(req, res, next) : next()));
+    app.use('/api', financeFilter);
     app.use('/api/links', require('./api/linksRoutes')({ pool }));
 
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de

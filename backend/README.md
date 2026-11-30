@@ -228,6 +228,10 @@ De cockpit vraagt een aanmelding met e-mail + wachtwoord zodra er minstens één
 3. Collega's toevoegen: **Fase-instellingen → Gebruikers** (enkel beheerders). Geef het tijdelijke wachtwoord
    persoonlijk door; ieder wijzigt het daarna zelf.
 
+Gebruikersniveaus: **Beheerder** (alles), **Supervisor** (alles behalve gebruikers beheren), **Gebruiker** (geen financiële
+gegevens: de server haalt bedragen uit elk antwoord en weigert /api/finance; menu Financieel verborgen). De
+technische /admin-diagnose is enkel voor beheerders.
+
 Technisch: wachtwoorden als scrypt-hash, sessietoken van 30 dagen (enkel de SHA-256-hash in de database),
 max. 10 mislukte pogingen per 15 min. Open zonder aanmelding blijven: `/api/auth/*`, de Teamleader-webhooks
 en OAuth, `POST /admin/sync-now` (cron) en de doorverwijzing `GET /api/deals/:id/teamleader`.

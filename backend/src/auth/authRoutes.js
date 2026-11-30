@@ -36,6 +36,8 @@ function buildRequireLogin(authService, allowedOrigins) {
         return res.status(401).json({ error: 'Niet aangemeld.', login: true });
       }
       req.user = user;
+      // technische diagnose (/admin) enkel voor beheerders (cron sync-now is hierboven al vrijgesteld)
+      if (req.originalUrl.startsWith('/admin') && user.role !== 'admin') return res.status(403).json({ error: 'Enkel voor beheerders.' });
       next();
     } catch (e) { next(e); }
   };

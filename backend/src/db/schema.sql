@@ -306,3 +306,7 @@ CREATE TABLE IF NOT EXISTS useful_links (
   updated_by TEXT,
   updated_at TIMESTAMPTZ
 );
+
+-- Gebruikersniveaus: beheerder, supervisor (alles behalve gebruikersbeheer), gebruiker (geen financiële gegevens).
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','supervisor','user'));
