@@ -75,6 +75,38 @@ class BillingService {
     return this._finOut({ ...row, taxes: JSON.parse(row.taxes), fetched_at: new Date() });
   }
 
+  /**
+   * Vult deal_financials aan voor lopende projecten (Kanban-totalen per fase). Per aanroep max.
+   * `max` deals, zodat de Teamleader-calls verspreid worden over de 5-min-rondes.
+   * Aanvaarde offerte: 7 dagen geldig; nog geen aanvaarde offerte: na 12 uur opnieuw kijken.
+   */
+  async refreshFinancialsBatch(max = 25) {
+    if (this._finRunning) return { skipped: true };
+    this._finRunning = true;
+    let done = 0;
+    try {
+      const todo = (await this.pool.query(`
+        SELECT p.deal_id FROM projects p
+          LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
+         WHERE NOT p.closed
+           AND (f.deal_id IS NULL
+                OR (f.quotation_id IS NOT NULL AND f.fetched_at < now() - interval '7 days')
+                OR (f.quotation_id IS NULL AND f.fetched_at < now() - interval '12 hours'))
+         ORDER BY f.fetched_at ASC NULLS FIRST
+         LIMIT $1`, [max])).rows;
+      for (const { deal_id: dealId } of todo) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await this.getFinancials(dealId, { refresh: true });
+          done += 1;
+        } catch (err) { console.warn(`[financieel] deal ${dealId}: ${err.message}`); }
+      }
+      return { done, remaining: Math.max(0, todo.length - done) };
+    } finally {
+      this._finRunning = false;
+    }
+  }
+
   _finOut(r) {
     const total = r.total_excl != null ? Number(r.total_excl) : null;
     const cost = r.purchase_price != null ? Number(r.purchase_price) : null;

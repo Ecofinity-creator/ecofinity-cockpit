@@ -149,6 +149,9 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 /* kolommen even hoog (en minstens schermhoogte) zodat je overal in een kolom kan neerzetten */
 .kcol{background:#EAF1E3; border:1px solid var(--line); min-height:calc(100vh - 230px); display:flex; flex-direction:column;}
 .kcol .khead{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; line-height:1.3; padding:9px 8px; border-bottom:3px solid var(--steel); background:#DDEACF;}
+.kcol .ktot{display:flex; flex-direction:column; gap:1px; margin-top:5px; font-family:'Open Sans'; font-size:10.5px; font-weight:400; color:var(--ink-soft); line-height:1.35;}
+.kcol .ktot b{color:var(--ink); font-weight:600;}
+.kcol .ktot-note{font-size:9.5px;}
 .kcol .kbody{padding:7px; display:flex; flex-direction:column; gap:7px; flex:1;}
 .kcard{background:var(--paper-raised); border:1px solid var(--line); border-left:3px solid var(--steel); padding:8px 9px; font-size:11.5px; cursor:pointer;}
 .kcard[draggable="true"]{cursor:grab;}
@@ -554,6 +557,7 @@ function mapLiveProject(item){
     projectTitle: item.projectTitle || null,
     projectWebUrl: item.projectWebUrl || null,
     cockpitPhase: item.cockpitPhase || null,
+    financials: item.financials || null,
     priority: item.priority,
     customer: item.customer,
     type: item.type,
@@ -1057,6 +1061,37 @@ function bindKanban(main){
   main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
 }
 
+/** Kolomtotalen: verkoopprijs en kostprijs (aanvaarde offerte) van de kaarten in de kolom. */
+function projectFin(p){
+  if(p.financials) return p.financials;
+  if(state.connected) return null;
+  // demo: voorspelbare voorbeeldbedragen
+  const v = 4000 + (p.priority * 1379) % 14000;
+  return {totalExcl: v, purchasePrice: Math.round(v * 0.58)};
+}
+function kanbanTotals(items){
+  let sell = 0, cost = 0, missing = 0, noQuote = 0, noCost = 0;
+  for(const p of items){
+    const f = projectFin(p);
+    if(!f){ missing++; continue; }
+    if(f.noQuote){ noQuote++; continue; }
+    sell += f.totalExcl || 0;
+    if(f.purchasePrice) cost += f.purchasePrice; else noCost++;
+  }
+  const k = v => v>=1000 ? '€ '+(v/1000).toLocaleString('nl-BE',{maximumFractionDigits:1})+'k' : '€ '+Math.round(v);
+  const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
+  const notes = [missing?`${missing} nog te laden`:'', noQuote?`${noQuote} zonder aanvaarde offerte`:'', noCost?`${noCost} zonder kostprijs`:''].filter(Boolean).join(', ');
+  return `<div class="ktot" title="Excl. btw, uit de aanvaarde offertes. Verkoop ${full(sell)} · kost ${full(cost)} · marge ${full(sell-cost)}${notes?' — '+notes:''}">
+    <span>${items.length} · verkoop <b>${k(sell)}</b></span><span>kost ${k(cost)}</span>${notes?'<span class="ktot-note">ⓘ onvolledig</span>':''}</div>`;
+}
+
+function kanbanGrandTotal(items){
+  let sell=0, cost=0;
+  for(const p of items){ const f=projectFin(p); if(f && !f.noQuote){ sell+=f.totalExcl||0; cost+=f.purchasePrice||0; } }
+  const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
+  return `<span class="sub" style="margin-left:auto;" title="Excl. btw, uit de aanvaarde offertes van de getoonde projecten">Totaal lopend: verkoop <b>${full(sell)}</b> · kost <b>${full(cost)}</b> · marge <b>${full(sell-cost)}</b>${sell?` (${Math.round((sell-cost)/sell*100)}%)`:''}</span>`;
+}
+
 function viewKanban(){
   const live = activeProjects();
   return `
@@ -1064,7 +1099,7 @@ function viewKanban(){
       <h1>Kanban</h1>
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde ("Geleverd, wachten op OK" enkel voor projecten die die fase hebben). Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging).</div>
     </div>
-    ${searchBox(state.search ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : '')}
+    ${searchBox(`${state.search ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(matchesSearch))}`)}
     ${kanbanModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     <div class="kanban">
@@ -1072,7 +1107,7 @@ function viewKanban(){
         const items = live.filter(p=>p.currentPhaseCode===ph.code && matchesSearch(p)).sort((a,b)=>a.priority-b.priority);
         return `
         <div class="kcol" data-drop="${ph.code}">
-          <div class="khead">${KANBAN_LABELS[i]}</div>
+          <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
           <div class="kbody">
             ${items.map(p=>`
               <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.cockpitPhase ? '<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op \'Uitvoering in te plannen\'">◆ enkel in cockpit</div>' : ''}

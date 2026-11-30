@@ -132,9 +132,10 @@ async function main() {
     app.use('/oauth', buildOAuthRouter(tokenStore));
     app.use('/webhooks', buildWebhookRouter(syncEngine));
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
+    const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool });
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
-      billing: new (require('./billing/billingService'))({ client, projectsRepo, pool }),
+      billing,
     }));
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
@@ -300,6 +301,8 @@ async function main() {
       res.status(202).json({ started: true, message: 'Ronde live projectsync gestart. Volg via /admin/sync-status.' });
       liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
       quoteService.snapshotIfDue().catch((err) => console.warn('[admin] scorebord-snapshot mislukt:', err.message));
+      // offertebedragen (verkoop/kost) van lopende projecten aanvullen, per ronde een beperkt aantal
+      billing.refreshFinancialsBatch().catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
