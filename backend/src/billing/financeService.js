@@ -1,0 +1,189 @@
+/**
+ * Financiële opvolging: wat werd er al gefactureerd, per project en per jaar.
+ *
+ *  - Per lopend project: alle facturen die in Teamleader aan het project hangen (invoices.list
+ *    met project_id = ID uit de oude projectmodule), ook manueel gemaakte facturen. In de DB
+ *    gecachet (project_invoice_totals) en in kleine porties ververst tijdens de sync.
+ *  - Per jaar: alle facturen van het jaar, concepten inbegrepen, en de creditnota's.
+ *
+ * Bedragen zijn altijd excl. btw.
+ */
+const PROJECT_MAX_AGE_HOURS = 3;
+const YEAR_CACHE_MS = 10 * 60 * 1000;
+
+const amountOf = (doc) => {
+  const t = doc && doc.total;
+  const v = t && (t.tax_exclusive ? t.tax_exclusive.amount : null);
+  return v == null ? 0 : Number(v) || 0;
+};
+const round2 = (n) => Math.round(n * 100) / 100;
+
+class FinanceService {
+  constructor({ client, pool }) {
+    this.client = client;
+    this.pool = pool;
+    this._year = new Map();
+  }
+
+  /** Facturen van één project (oude-module-ID) samenvatten. */
+  static summarizeProjectInvoices(invoices) {
+    let invoiced = 0; let drafts = 0; let paid = 0;
+    const list = [];
+    for (const i of invoices || []) {
+      const amt = amountOf(i);
+      if (i.status === 'draft') drafts += amt; else invoiced += amt;
+      if (i.status === 'matched' || i.paid === true) paid += amt;
+      list.push({ id: i.id, number: i.invoice_number || null, date: i.invoice_date || null, status: i.status || null, totalExcl: round2(amt) });
+    }
+    return { invoicedExcl: round2(invoiced), draftsExcl: round2(drafts), paidExcl: round2(paid), count: list.length, invoices: list };
+  }
+
+  async refreshProject(projectId, legacyProjectId) {
+    const all = [];
+    for (let page = 1; page <= 5; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await this.client.call('invoices.list', { filter: { project_id: legacyProjectId }, page: { size: 100, number: page } });
+      const data = res.data || [];
+      all.push(...data);
+      if (data.length < 100) break;
+    }
+    const s = FinanceService.summarizeProjectInvoices(all);
+    await this.pool.query(
+      `INSERT INTO project_invoice_totals (project_id, invoiced_excl, drafts_excl, paid_excl, invoice_count, invoices, fetched_at)
+       VALUES ($1,$2,$3,$4,$5,$6, now())
+       ON CONFLICT (project_id) DO UPDATE SET invoiced_excl = EXCLUDED.invoiced_excl, drafts_excl = EXCLUDED.drafts_excl,
+         paid_excl = EXCLUDED.paid_excl, invoice_count = EXCLUDED.invoice_count, invoices = EXCLUDED.invoices, fetched_at = now()`,
+      [projectId, s.invoicedExcl, s.draftsExcl, s.paidExcl, s.count, JSON.stringify(s.invoices)]);
+    return s;
+  }
+
+  /** In porties: lopende projecten zonder (recente) factuurtotalen. */
+  async refreshProjectsBatch(max = 40) {
+    if (this._running) return { skipped: true };
+    this._running = true;
+    let done = 0;
+    try {
+      const todo = (await this.pool.query(`
+        SELECT p.project_id, p.legacy_project_id FROM projects p
+          LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
+         WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL
+           AND (t.project_id IS NULL OR t.fetched_at < now() - ($2 || ' hours')::interval)
+         ORDER BY t.fetched_at ASC NULLS FIRST
+         LIMIT $1`, [max, String(PROJECT_MAX_AGE_HOURS)])).rows;
+      for (const r of todo) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await this.refreshProject(r.project_id, r.legacy_project_id);
+          done += 1;
+        } catch (err) { console.warn(`[financieel] facturen project ${r.project_id}: ${err.message}`); }
+      }
+      return { done, requested: todo.length };
+    } finally {
+      this._running = false;
+    }
+  }
+
+  /** Factuur net gemaakt via de cockpit: dit project bij de volgende ronde opnieuw ophalen. */
+  async invalidateProject(projectId) {
+    await this.pool.query('DELETE FROM project_invoice_totals WHERE project_id = $1', [projectId]);
+  }
+
+  async projectTotals() {
+    const rows = (await this.pool.query(`
+      SELECT t.project_id, t.invoiced_excl, t.drafts_excl, t.paid_excl, t.invoice_count, t.invoices, t.fetched_at
+        FROM project_invoice_totals t JOIN projects p ON p.project_id = t.project_id WHERE NOT p.closed`)).rows;
+    const pending = Number((await this.pool.query(`
+      SELECT count(*) AS n FROM projects p LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
+       WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL AND t.project_id IS NULL`)).rows[0].n);
+    const out = {};
+    for (const r of rows) {
+      out[r.project_id] = {
+        invoicedExcl: Number(r.invoiced_excl), draftsExcl: Number(r.drafts_excl), paidExcl: Number(r.paid_excl),
+        count: r.invoice_count, invoices: r.invoices || [], fetchedAt: r.fetched_at,
+      };
+    }
+    return { projects: out, pending };
+  }
+
+  /**
+   * Documenten van een jaar ophalen, nieuwste eerst; stoppen zodra we vóór 1 januari zitten.
+   * Werkt ook als Teamleader een filter niet kent (die worden stil genegeerd): we filteren zelf
+   * nog eens op datum.
+   */
+  async _listYear(endpoint, dateField, year, extraBody = {}) {
+    const start = `${year}-01-01`; const end = `${year}-12-31`;
+    const out = [];
+    for (let page = 1; page <= 60; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await this.client.call(endpoint, { ...extraBody, sort: [{ field: dateField, order: 'desc' }], page: { size: 100, number: page } });
+      const data = res.data || [];
+      out.push(...data);
+      const last = data.length ? data[data.length - 1][dateField] : null;
+      if (data.length < 100 || (last && String(last).slice(0, 10) < start)) break;
+    }
+    return out.filter((d) => {
+      const dt = d[dateField] ? String(d[dateField]).slice(0, 10) : null;
+      return dt && dt >= start && dt <= end;
+    });
+  }
+
+  static summarizeYear(year, invoices, drafts, creditNotes) {
+    const byId = new Map();
+    for (const i of [...invoices, ...drafts]) byId.set(i.id, i);
+    const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, booked: 0, drafts: 0 }));
+    let booked = 0; let draftTotal = 0; let paid = 0; let outstanding = 0; let nBooked = 0; let nDrafts = 0;
+    for (const i of byId.values()) {
+      const dt = i.invoice_date ? String(i.invoice_date).slice(0, 10) : null;
+      if (i.status !== 'draft' && (!dt || !dt.startsWith(String(year)))) continue;
+      if (i.status === 'draft' && dt && !dt.startsWith(String(year))) continue;
+      const amt = amountOf(i);
+      const m = dt && dt.startsWith(String(year)) ? Number(dt.slice(5, 7)) - 1 : new Date().getMonth();
+      if (i.status === 'draft') { draftTotal += amt; nDrafts += 1; months[m].drafts += amt; } else {
+        booked += amt; nBooked += 1; months[m].booked += amt;
+        if (i.status === 'matched' || i.paid === true) paid += amt; else outstanding += amt;
+      }
+    }
+    let credit = null;
+    if (Array.isArray(creditNotes)) {
+      credit = { totalExcl: round2(creditNotes.reduce((s, c) => s + amountOf(c), 0)), count: creditNotes.length };
+    }
+    const total = booked + draftTotal;
+    return {
+      year,
+      totalExcl: round2(total),
+      bookedExcl: round2(booked), bookedCount: nBooked,
+      draftsExcl: round2(draftTotal), draftsCount: nDrafts,
+      paidExcl: round2(paid), outstandingExcl: round2(outstanding),
+      creditNotes: credit,
+      netExcl: round2(total - (credit ? credit.totalExcl : 0)),
+      months: months.map((x) => ({ month: x.month, booked: round2(x.booked), drafts: round2(x.drafts) })),
+    };
+  }
+
+  async yearSummary(year, { refresh = false } = {}) {
+    const hit = this._year.get(year);
+    if (hit && !refresh && Date.now() - hit.at < YEAR_CACHE_MS) return hit.value;
+    const invoices = await this._listYear('invoices.list', 'invoice_date', year);
+    // concepten apart: die kunnen een lege of oudere datum hebben
+    let drafts = [];
+    try {
+      for (let page = 1; page <= 10; page += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await this.client.call('invoices.list', { filter: { status: ['draft'] }, page: { size: 100, number: page } });
+        const data = res.data || [];
+        drafts.push(...data);
+        if (data.length < 100) break;
+      }
+      drafts = drafts.filter((i) => i.status === 'draft');
+    } catch (err) { console.warn('[financieel] concepten:', err.message); }
+    let creditNotes = null; let creditError = null;
+    try {
+      creditNotes = await this._listYear('creditNotes.list', 'credit_note_date', year);
+    } catch (err) { creditError = err.message; }
+    const value = { ...FinanceService.summarizeYear(year, invoices, drafts, creditNotes), creditNotesError: creditError, fetchedAt: new Date().toISOString() };
+    this._year.set(year, { at: Date.now(), value });
+    return value;
+  }
+}
+
+module.exports = FinanceService;

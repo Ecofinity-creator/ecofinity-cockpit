@@ -15,7 +15,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/mail') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -133,7 +133,9 @@ async function main() {
     app.use('/webhooks', buildWebhookRouter(syncEngine));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins }));
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
-    const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool });
+    const financeService = new (require('./billing/financeService'))({ client, pool });
+    const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool, financeService });
+    app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');
     const mailService = new CustomerMailService({
@@ -326,7 +328,9 @@ async function main() {
       billing.fillDealValues()
         .catch((err) => console.warn('[admin] dealwaarden ophalen mislukt:', err.message))
         .then(() => billing.refreshFinancialsBatch())
-        .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message));
+        .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message))
+        .then(() => financeService.refreshProjectsBatch(40))
+        .catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).

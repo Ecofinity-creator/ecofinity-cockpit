@@ -1,0 +1,46 @@
+const express = require('express');
+const cors = require('cors');
+
+/**
+ * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
+ * omdat het om bedrijfscijfers gaat.
+ */
+function buildFinanceRouter({ financeService, allowedOrigins }) {
+  const router = express.Router();
+  const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
+  router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isAllowed(req.get('origin'))) return res.status(403).json({ error: 'Enkel vanuit de cockpit.' });
+    next();
+  });
+  const yearOf = (q) => {
+    const y = Number(q);
+    const now = new Date().getFullYear();
+    return Number.isInteger(y) && y >= 2015 && y <= now + 1 ? y : now;
+  };
+
+  const overview = async (req, refresh) => {
+    const year = yearOf(req.query.year);
+    let yearData = null; let yearError = null;
+    try { yearData = await financeService.yearSummary(year, { refresh }); } catch (err) { yearError = err.message; }
+    const { projects, pending } = await financeService.projectTotals();
+    return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, generatedAt: new Date().toISOString() };
+  };
+
+  router.get('/overview', async (req, res) => {
+    try { res.json(await overview(req, false)); } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
+  // "Nu bijwerken": een portie projecten + het jaartotaal opnieuw ophalen
+  router.post('/refresh', async (req, res) => {
+    try {
+      const batch = await financeService.refreshProjectsBatch(40);
+      res.json({ ...(await overview(req, true)), batch });
+    } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
+  return router;
+}
+
+module.exports = buildFinanceRouter;
