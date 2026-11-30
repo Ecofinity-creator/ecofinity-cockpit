@@ -1,0 +1,166 @@
+const T = require('./mailTemplates');
+const { extractContactInfo } = require('../quotes/quoteHelpers');
+
+const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+const SETTINGS_KEY = 'customer_mail';
+
+/**
+ * Klantmails bij faseovergangen. Teksten staan in mail_templates (aanpasbaar in Instellingen),
+ * elke verstuurde mail wordt bewaard in customer_mails.
+ */
+class CustomerMailService {
+  constructor({ pool, client, projectsRepo, mailer }) {
+    this.pool = pool;
+    this.client = client;
+    this.projectsRepo = projectsRepo;
+    this.mailer = mailer;
+  }
+
+  get configured() { return !!(this.mailer && this.mailer.configured); }
+
+  async getSettings() {
+    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [SETTINGS_KEY]);
+    const v = (r.rows[0] && r.rows[0].value) || {};
+    return { reviewUrl: v.reviewUrl || '', bcc: v.bcc || '' };
+  }
+
+  async saveSettings({ reviewUrl, bcc }) {
+    const clean = {
+      reviewUrl: reviewUrl ? String(reviewUrl).trim().slice(0, 500) : '',
+      bcc: bcc ? String(bcc).trim().slice(0, 200) : '',
+    };
+    if (clean.reviewUrl && !/^https:\/\/\S+$/.test(clean.reviewUrl)) throw Object.assign(new Error('De reviewlink moet met https:// beginnen.'), { status: 400 });
+    if (clean.bcc && !EMAIL_RE.test(clean.bcc)) throw Object.assign(new Error('Ongeldig bcc-adres.'), { status: 400 });
+    await this.pool.query(
+      `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [SETTINGS_KEY, JSON.stringify(clean)]);
+    return clean;
+  }
+
+  async listTemplates() {
+    return (await this.pool.query('SELECT phase_code, type_key, enabled, subject, body, updated_by, updated_at FROM mail_templates ORDER BY phase_code, type_key')).rows;
+  }
+
+  async saveTemplate({ phaseCode, typeKey = '', enabled = true, subject, body, author }) {
+    if (!T.MAIL_PHASES.some((p) => p.code === phaseCode)) throw Object.assign(new Error('Ongeldige fase.'), { status: 400 });
+    if (typeKey && !T.TYPE_KEYS.includes(typeKey)) throw Object.assign(new Error('Ongeldig projecttype.'), { status: 400 });
+    const s = String(subject || '').trim().slice(0, 200);
+    const b = String(body || '').trim().slice(0, 8000);
+    if (!s || !b) throw Object.assign(new Error('Onderwerp en tekst zijn verplicht.'), { status: 400 });
+    await this.pool.query(
+      `INSERT INTO mail_templates (phase_code, type_key, enabled, subject, body, updated_by, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6, now())
+       ON CONFLICT (phase_code, type_key) DO UPDATE SET enabled = EXCLUDED.enabled, subject = EXCLUDED.subject,
+         body = EXCLUDED.body, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [phaseCode, typeKey || '', enabled !== false, s, b, author || null]);
+  }
+
+  async deleteTemplate(phaseCode, typeKey = '') {
+    await this.pool.query('DELETE FROM mail_templates WHERE phase_code = $1 AND type_key = $2', [phaseCode, typeKey || '']);
+  }
+
+  /** Klant + e-mailadressen uit Teamleader (contactpersoon van de deal gaat voor bij een bedrijf). */
+  async _recipient(dealId) {
+    const deal = (await this.client.call('deals.info', { id: dealId })).data || {};
+    const lead = deal.lead || {};
+    let customer = null; let emails = [];
+    if (lead.customer && lead.customer.id) {
+      const ep = lead.customer.type === 'company' ? 'companies.info' : 'contacts.info';
+      customer = (await this.client.call(ep, { id: lead.customer.id })).data || null;
+      emails = (extractContactInfo(customer) || { emails: [] }).emails;
+    }
+    let person = null;
+    if (lead.contact_person && lead.contact_person.id) {
+      try {
+        person = (await this.client.call('contacts.info', { id: lead.contact_person.id })).data || null;
+        const pe = (extractContactInfo(person) || { emails: [] }).emails;
+        if (pe.length) emails = pe;
+      } catch (e) { /* contactpersoon onbereikbaar: klantadres blijft */ }
+    }
+    const sal = T.salutationFor(person || customer);
+    if (!sal.klant && customer) sal.klant = customer.name || null;
+    return { deal, emails: [...new Set(emails)], ...sal };
+  }
+
+  async _vars(projectId, phaseCode) {
+    const row = await this.projectsRepo.getProjectRow(projectId);
+    if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
+    const [rcpt, settings, inst] = await Promise.all([
+      this._recipient(row.deal_id),
+      this.getSettings(),
+      this.pool.query('SELECT install_date FROM project_installations WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] })),
+    ]);
+    const WAIT = { aannemer: 'de aannemer', klant: 'uw bevestiging dat alles klaar is', andere: null };
+    const wachtenop = row.waiting_note ? row.waiting_note : (row.waiting_for ? WAIT[row.waiting_for] : null);
+    const phase = T.MAIL_PHASES.find((p) => p.code === phaseCode);
+    return {
+      row,
+      emails: rcpt.emails,
+      vars: {
+        aanspreking: rcpt.aanspreking,
+        klant: rcpt.klant,
+        voornaam: rcpt.voornaam,
+        projecttype: row.project_title || rcpt.deal.title || null,
+        fase: phase ? phase.label : null,
+        leverdatum: T.fmtDate(row.delivery_date),
+        uitvoeringsdatum: T.fmtDate(inst.rows[0] && inst.rows[0].install_date),
+        wachtenop,
+        reviewlink: settings.reviewUrl || null,
+      },
+    };
+  }
+
+  /** Voorstel voor de popup: aan wie, welke tekst (ingevuld), wat ontbreekt nog. Verstuurt niets. */
+  async preview(projectId, phaseCode, typeKeys = []) {
+    if (!T.MAIL_PHASES.some((p) => p.code === phaseCode)) return { phaseCode, applicable: false };
+    const tpl = T.resolveTemplate(await this.listTemplates(), phaseCode, typeKeys);
+    if (!tpl) return { phaseCode, applicable: false };
+    const { emails, vars } = await this._vars(projectId, phaseCode);
+    const subject = T.render(tpl.subject, vars);
+    const body = T.render(tpl.body, vars);
+    const sent = (await this.pool.query(
+      'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',
+      [projectId, phaseCode, 'sent'])).rows[0] || null;
+    return {
+      phaseCode, applicable: true, enabled: tpl.enabled, configured: this.configured, source: tpl.source,
+      to: emails, subject, body, missing: [...new Set([...T.missingFields(subject), ...T.missingFields(body)])],
+      alreadySent: sent ? { at: sent.sent_at, to: sent.to_email } : null,
+    };
+  }
+
+  /** Versturen (tekst zoals in de popup goedgekeurd). Fout -> gelogd + doorgegeven. */
+  async send(projectId, { phaseCode, to, subject, body, author }) {
+    if (!T.MAIL_PHASES.some((p) => p.code === phaseCode)) throw Object.assign(new Error('Voor deze fase is er geen klantmail.'), { status: 400 });
+    const recipients = (Array.isArray(to) ? to : String(to || '').split(/[;,]/)).map((s) => String(s).trim()).filter(Boolean);
+    if (!recipients.length) throw Object.assign(new Error('Geen e-mailadres voor de klant.'), { status: 400 });
+    if (recipients.length > 5 || recipients.some((a) => !EMAIL_RE.test(a))) throw Object.assign(new Error('Ongeldig e-mailadres.'), { status: 400 });
+    const s = String(subject || '').trim().slice(0, 200);
+    const b = String(body || '').trim().slice(0, 8000);
+    if (!s || !b) throw Object.assign(new Error('Onderwerp en tekst zijn verplicht.'), { status: 400 });
+    const missing = [...T.missingFields(s), ...T.missingFields(b)];
+    if (missing.length) throw Object.assign(new Error(`Vul eerst in: ${[...new Set(missing)].join(', ')}.`), { status: 400 });
+    const row = await this.projectsRepo.getProjectRow(projectId);
+    if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
+    const { bcc } = await this.getSettings();
+    const log = async (status, error) => this.pool.query(
+      `INSERT INTO customer_mails (project_id, deal_id, phase_code, to_email, subject, body, status, error, author)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [projectId, row.deal_id, phaseCode, recipients.join(', '), s, b, status, error, author || null]);
+    try {
+      await this.mailer.send({ to: recipients, bcc: bcc ? [bcc] : [], subject: s, html: T.toHtml(b) });
+    } catch (err) {
+      await log('failed', String(err.message).slice(0, 500));
+      throw err;
+    }
+    await log('sent', null);
+    return { sent: true, to: recipients };
+  }
+
+  async listForProject(projectId) {
+    return (await this.pool.query(
+      'SELECT phase_code, to_email, subject, status, error, author, sent_at FROM customer_mails WHERE project_id = $1 ORDER BY sent_at DESC LIMIT 50',
+      [projectId])).rows;
+  }
+}
+
+module.exports = CustomerMailService;

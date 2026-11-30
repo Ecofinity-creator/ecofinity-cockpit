@@ -15,7 +15,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/mail') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -134,9 +134,16 @@ async function main() {
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins }));
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
     const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool });
+    const GraphMailer = require('./mail/graphMailer');
+    const CustomerMailService = require('./mail/customerMailService');
+    const mailService = new CustomerMailService({
+      pool, client, projectsRepo,
+      mailer: new GraphMailer({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret, from: config.mail.from }),
+    });
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
-      billing,
+      billing, mailService,
     }));
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {

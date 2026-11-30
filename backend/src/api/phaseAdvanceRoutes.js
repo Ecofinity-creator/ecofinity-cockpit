@@ -45,13 +45,30 @@ async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
   const fail = (status, message) => Object.assign(new Error(message), { status });
 
   const idOk = (id) => /^[A-Za-z0-9-]{1,64}$/.test(id);
+  /**
+   * Klantmail na een geslaagde faseovergang (enkel als het vinkje aan stond: body.mail.send === true).
+   * Een fout hier draait de fasewijziging NIET terug; ze wordt teruggemeld in de popup.
+   */
+  const sendCustomerMail = async (projectId, mail, author) => {
+    if (!mail || mail.send !== true) return null;
+    if (!mailService) return { sent: false, error: 'Mailen is niet beschikbaar.' };
+    try {
+      const r = await mailService.send(projectId, { phaseCode: String(mail.phaseCode || ''), to: mail.to, subject: mail.subject, body: mail.body, author });
+      console.log(`[mail] ${projectId}: klantmail fase ${mail.phaseCode} verstuurd`);
+      return r;
+    } catch (err) {
+      console.error('[mail] versturen mislukt:', err.message);
+      return { sent: false, error: err.message };
+    }
+  };
+
   const sendErr = (res, err) => {
     const status = err.status && err.status < 500 ? err.status : 502;
     res.status(status).json({ error: status === 502 ? `Teamleader-fout: ${err.message}` : err.message });
@@ -150,7 +167,8 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
         [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', '03b', author]);
       console.log(`[fase] ${projectId}: cockpit-fase 03b ${body.action === 'set' ? 'gezet' : 'gewist'} (${author || 'onbekend'})`);
-      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? '03b' : row.current_phase_code });
+      const mail = body.action === 'set' ? await sendCustomerMail(projectId, body.mail, author) : null;
+      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? '03b' : row.current_phase_code, mail });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);
@@ -215,8 +233,10 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         }
       }
 
+      const mail = await sendCustomerMail(projectId, body.mail, author);
+
       const derived = await syncEngine.syncByLegacyProjectId(legacyId);
-      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal, invoice });
+      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal, invoice, mail });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);
