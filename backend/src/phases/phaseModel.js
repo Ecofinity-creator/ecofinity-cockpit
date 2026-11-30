@@ -44,7 +44,22 @@ function normalizeLabel(label) {
  * @param {Array<{alias:string, code:string}>} configuredAliases - uit phaseMappingStore
  * @returns {string|null} interne fasecode ('01'..'07'), of null als onbekend
  */
+/**
+ * Groepen/milestones in een Teamleader-project die GEEN fase zijn en genegeerd worden:
+ *  - facturatieschijven: een percentage in de naam ("70% na plaatsing en opstart") of de schijven
+ *    van het 30/30/30/10-schema ("Bij levering van de materialen", "Na plaatsing van de materialen");
+ *  - "Werkbon-uren" (vroegere test met een urenregistratie-app).
+ */
+function isBillingGroup(title) {
+  const t = String(title || '');
+  return /\d+\s*%/.test(t)
+    || /^\s*werkbon-?\s*uren/i.test(t)
+    || /^\s*(bij levering|na plaatsing) van de materialen\s*$/i.test(t);
+}
+
 function resolvePhaseCode(rawLabel, configuredAliases = []) {
+  // facturatieschijven nooit als fase gebruiken, ook niet als ze ooit gekoppeld werden
+  if (isBillingGroup(rawLabel)) return null;
   const normalized = normalizeLabel(rawLabel);
 
   const exact = PHASES.find((p) => normalizeLabel(p.label) === normalized);
@@ -128,4 +143,4 @@ function deriveCurrentProjectPhase(input) {
   return { currentPhaseCode: seqCode, closed: false, inconsistent: false, dataIssue: null, unknown: false };
 }
 
-module.exports = { PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase };
+module.exports = { PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase, isBillingGroup };

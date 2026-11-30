@@ -1,10 +1,5 @@
-const { deriveCurrentProjectPhase, resolvePhaseCode } = require('../phases/phaseModel');
+const { deriveCurrentProjectPhase, resolvePhaseCode, isBillingGroup } = require('../phases/phaseModel');
 
-/**
- * Groep die geen fase is en genegeerd wordt: facturatieschijven (percentage in de naam) en de
- * "Werkbon-uren"-groepen van een vroegere test met een urenregistratie-app.
- */
-const isBillingGroup = (title) => /\d+\s*%|^\s*werkbon-?\s*uren/i.test(String(title || ''));
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -274,6 +269,8 @@ class SyncEngine {
         unknownPhase = { label: phase.title };
         continue;
       }
+      // twee groepen op dezelfde fase (bv. door een koppeling): de eerste telt, niet overschrijven
+      if (phaseHistory[code]) continue;
       phaseHistory[code] = {
         done: phase.closed,
         // Oude module: geen afsluitdatum beschikbaar -> geen (geplande) datum als 'afgewerkt op' tonen.

@@ -77,5 +77,11 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
   assert2.equal(isBillingGroup('Fase 1'), false);
   assert2.equal(isBillingGroup('Werkbon-uren (Uurivo)'), true);
   assert2.equal(isBillingGroup('Werkbon-uren'), true);
+  assert2.equal(isBillingGroup('Bij levering van de materialen'), true);
+  assert2.equal(isBillingGroup('Na plaatsing van de materialen'), true);
+  assert2.equal(isBillingGroup('Bij bestelling'), false, 'echte fase blijft');
+  const { resolvePhaseCode } = require('../src/phases/phaseModel');
+  assert2.equal(resolvePhaseCode('Na plaatsing van de materialen', [{ alias: 'Na plaatsing van de materialen', code: '06' }]), null, 'schijf nooit als fase, ook niet met koppeling');
+  assert2.equal(resolvePhaseCode('Materialen geleverd', [{ alias: 'Materialen geleverd', code: '03' }]), '03');
   console.log('BILLING GROUP FILTER OK');
 }
