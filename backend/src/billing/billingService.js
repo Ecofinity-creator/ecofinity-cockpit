@@ -1,0 +1,197 @@
+const plan = require('./billingPlan');
+
+const CACHE_MS = 60 * 60 * 1000;
+const FIN_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Conceptfacturen vanuit de cockpit + financiële gegevens per deal (aanvaarde offerte).
+ * Maakt ENKEL concepten (invoices.draft); boeken/versturen gebeurt door de boekhouding in Teamleader.
+ * Dubbele schijven worden geblokkeerd via cockpit_invoices (UNIQUE project + schijf).
+ */
+class BillingService {
+  constructor({ client, projectsRepo, pool }) {
+    this.client = client;
+    this.projectsRepo = projectsRepo;
+    this.pool = pool;
+    this._cache = {};
+  }
+
+  async _cached(key, fn) {
+    const c = this._cache[key];
+    if (c && Date.now() - c.at < CACHE_MS) return c.value;
+    const value = await fn();
+    this._cache[key] = { value, at: Date.now() };
+    return value;
+  }
+
+  _taxRates() {
+    return this._cached('taxRates', async () => (await this.client.listAll('taxRates')).map((t) => ({ id: t.id, rate: Number(t.rate), department: t.department })));
+  }
+
+  _products() {
+    return this._cached('products', async () => {
+      const out = {};
+      for (const name of plan.FINAL_PRODUCTS) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await this.client.call('products.list', { filter: { term: name }, page: { size: 20, number: 1 } });
+        const exact = (res.data || []).find((p) => String(p.name || '').trim().toLowerCase() === name.toLowerCase());
+        if (exact) out[name] = { id: exact.id, name: exact.name };
+      }
+      return out;
+    });
+  }
+
+  async _dealWithAcceptedQuotation(dealId) {
+    const deal = (await this.client.call('deals.info', { id: dealId })).data;
+    const quotations = [];
+    for (const ref of deal.quotations || []) {
+      // eslint-disable-next-line no-await-in-loop
+      quotations.push((await this.client.call('quotations.info', { id: ref.id })).data);
+    }
+    return { deal, quotation: plan.pickAcceptedQuotation(quotations) };
+  }
+
+  /** Totaal / kostprijs / marge uit de aanvaarde offerte (in de DB gecachet, max. 6 uur oud). */
+  async getFinancials(dealId, { refresh = false } = {}) {
+    const cached = (await this.pool.query('SELECT * FROM deal_financials WHERE deal_id = $1', [dealId])).rows[0];
+    if (cached && !refresh && Date.now() - new Date(cached.fetched_at).getTime() < FIN_MAX_AGE_MS) return this._finOut(cached);
+    const { deal, quotation } = await this._dealWithAcceptedQuotation(dealId);
+    const row = {
+      deal_id: dealId,
+      quotation_id: quotation ? quotation.id : null,
+      quotation_name: quotation ? quotation.name || null : null,
+      total_excl: quotation && quotation.total ? Number(quotation.total.tax_exclusive.amount) : null,
+      purchase_price: quotation && quotation.total && quotation.total.purchase_price ? Number(quotation.total.purchase_price.amount) : null,
+      taxes: quotation && quotation.total ? JSON.stringify((quotation.total.taxes || []).map((t) => ({ rate: Number(t.rate), taxable: Number(t.taxable.amount) }))) : '[]',
+      scheme: plan.detectScheme(deal),
+    };
+    await this.pool.query(
+      `INSERT INTO deal_financials (deal_id, quotation_id, quotation_name, total_excl, purchase_price, taxes, scheme, fetched_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+       ON CONFLICT (deal_id) DO UPDATE SET quotation_id = EXCLUDED.quotation_id, quotation_name = EXCLUDED.quotation_name,
+         total_excl = EXCLUDED.total_excl, purchase_price = EXCLUDED.purchase_price, taxes = EXCLUDED.taxes,
+         scheme = EXCLUDED.scheme, fetched_at = now()`,
+      [row.deal_id, row.quotation_id, row.quotation_name, row.total_excl, row.purchase_price, row.taxes, row.scheme]);
+    return this._finOut({ ...row, taxes: JSON.parse(row.taxes), fetched_at: new Date() });
+  }
+
+  /**
+   * Vult deal_financials aan voor lopende projecten (Kanban-totalen per fase). Per aanroep max.
+   * `max` deals, zodat de Teamleader-calls verspreid worden over de 5-min-rondes.
+   * Aanvaarde offerte: 7 dagen geldig; nog geen aanvaarde offerte: na 12 uur opnieuw kijken.
+   */
+  async refreshFinancialsBatch(max = 25) {
+    if (this._finRunning) return { skipped: true };
+    this._finRunning = true;
+    let done = 0;
+    try {
+      const todo = (await this.pool.query(`
+        SELECT p.deal_id FROM projects p
+          LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
+         WHERE NOT p.closed
+           AND (f.deal_id IS NULL
+                OR (f.quotation_id IS NOT NULL AND f.fetched_at < now() - interval '7 days')
+                OR (f.quotation_id IS NULL AND f.fetched_at < now() - interval '12 hours'))
+         ORDER BY f.fetched_at ASC NULLS FIRST
+         LIMIT $1`, [max])).rows;
+      for (const { deal_id: dealId } of todo) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await this.getFinancials(dealId, { refresh: true });
+          done += 1;
+        } catch (err) { console.warn(`[financieel] deal ${dealId}: ${err.message}`); }
+      }
+      return { done, remaining: Math.max(0, todo.length - done) };
+    } finally {
+      this._finRunning = false;
+    }
+  }
+
+  _finOut(r) {
+    const total = r.total_excl != null ? Number(r.total_excl) : null;
+    const cost = r.purchase_price != null ? Number(r.purchase_price) : null;
+    const margin = total != null && cost != null ? plan.round2(total - cost) : null;
+    return {
+      quotationName: r.quotation_name, totalExcl: total, purchasePrice: cost, margin,
+      marginPct: margin != null && total ? Math.round((margin / total) * 1000) / 10 : null,
+      taxes: typeof r.taxes === 'string' ? JSON.parse(r.taxes) : r.taxes || [], scheme: r.scheme || plan.DEFAULT_SCHEME,
+      hasAcceptedQuotation: !!r.quotation_id, fetchedAt: r.fetched_at,
+    };
+  }
+
+  async listCockpitInvoices(projectId) {
+    return (await this.pool.query(
+      `SELECT installment, label, amount_excl, invoice_id, author, created_at FROM cockpit_invoices WHERE project_id = $1 ORDER BY created_at`, [projectId])).rows;
+  }
+
+  /**
+   * Wat zou er gefactureerd worden als `closedPhaseCode` op klaar gaat? Schrijft niets.
+   * @returns {null | {installment, lines, totalExcl, warnings, blocked, existingInvoices, scheme}}
+   */
+  async preview(projectId, closedPhaseCode) {
+    const row = await this.projectsRepo.getProjectRow(projectId);
+    if (!row) return null;
+    const { deal, quotation } = await this._dealWithAcceptedQuotation(row.deal_id);
+    const scheme = plan.detectScheme(deal);
+    const installment = plan.installmentFor(closedPhaseCode, scheme);
+    if (!installment) return null;
+    const base = { scheme, installment: { key: installment.key, label: installment.label, pct: installment.pct, final: !!installment.final } };
+    const done = (await this.pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installment.key])).rows.length > 0;
+    if (done) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Deze schijf werd al gefactureerd via de cockpit.' };
+    if (!quotation) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Geen aanvaarde offerte gevonden bij de deal.' };
+    if (!row.legacy_project_id) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Project niet gevonden in de projectmodule van Teamleader.' };
+    const [taxRates, products] = await Promise.all([this._taxRates(), installment.final ? this._products() : Promise.resolve({})]);
+    const built = plan.buildInvoiceLines({ quotation, installment, taxRates, products });
+    let existingInvoices = [];
+    try {
+      const inv = await this.client.call('invoices.list', { filter: { project_id: row.legacy_project_id }, page: { size: 20, number: 1 } });
+      existingInvoices = (inv.data || []).map((i) => ({
+        number: i.invoice_number || null, status: i.status,
+        totalExcl: i.total && i.total.tax_exclusive ? Number(i.total.tax_exclusive.amount) : null,
+        date: i.invoice_date || null,
+      }));
+    } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
+    const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
+    return { ...base, ...built, quotationName: quotation.name || null, existingInvoices, blocked, _ctx: { deal, quotation, row } };
+  }
+
+  /** Conceptfactuur aanmaken voor de schijf van `closedPhaseCode`. */
+  async createDraft(projectId, closedPhaseCode, author) {
+    const pv = await this.preview(projectId, closedPhaseCode);
+    if (!pv) return null; // geen schijf bij deze fase
+    if (pv.blocked) return { created: false, reason: pv.blocked, installment: pv.installment };
+    const { deal, row } = pv._ctx;
+    const customer = deal.lead && deal.lead.customer;
+    if (!customer) return { created: false, reason: 'Deal heeft geen klant.', installment: pv.installment };
+    const taxRates = await this._taxRates();
+    // betaaltermijn zoals ingesteld bij de klant in Teamleader
+    let paymentTerm = null;
+    try {
+      const cust = (await this.client.call(customer.type === 'company' ? 'companies.info' : 'contacts.info', { id: customer.id })).data;
+      paymentTerm = cust && cust.payment_term ? cust.payment_term : null;
+    } catch (err) { /* geen termijn -> Teamleader-standaard */ }
+    const departmentId = (deal.department && deal.department.id) || (taxRates[0] && taxRates[0].department && taxRates[0].department.id);
+    // eerst reserveren (UNIQUE): zo kan een dubbelklik nooit twee facturen maken
+    const ins = await this.pool.query(
+      `INSERT INTO cockpit_invoices (project_id, deal_id, installment, label, pct, amount_excl, author)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id, installment) DO NOTHING RETURNING id`,
+      [projectId, row.deal_id, pv.installment.key, pv.installment.label, pv.installment.pct, pv.totalExcl, author]);
+    if (!ins.rows.length) return { created: false, reason: 'Deze schijf werd al gefactureerd via de cockpit.', installment: pv.installment };
+    try {
+      const body = plan.toDraftBody({
+        customer, departmentId, projectId: row.legacy_project_id, sectionTitle: deal.title || 'Project',
+        lines: pv.lines, paymentTerm,
+        invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
+      });
+      const res = await this.client.call('invoices.draft', body);
+      const invoiceId = res.data && res.data.id;
+      await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [ins.rows[0].id, invoiceId]);
+      return { created: true, invoiceId, installment: pv.installment, totalExcl: pv.totalExcl, warnings: pv.warnings };
+    } catch (err) {
+      await this.pool.query('DELETE FROM cockpit_invoices WHERE id = $1', [ins.rows[0].id]); // reservering vrijgeven
+      throw err;
+    }
+  }
+}
+
+module.exports = BillingService;

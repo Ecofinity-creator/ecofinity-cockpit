@@ -1,0 +1,107 @@
+const assert = require('assert');
+const plan = require('../src/billing/billingPlan');
+const BillingService = require('../src/billing/billingService');
+
+const TAX = [
+  { id: 't6v', rate: 0.06, department: { id: 'dep' } }, { id: 't6', rate: 0.06, department: { id: 'dep' } },
+  { id: 't21', rate: 0.21, department: { id: 'dep' } },
+];
+// vorm zoals Teamleader quotations.info (gezien bij Emily Motte / Thibault Vo)
+const quote = (taxes, lineTax = 't6v') => ({
+  id: 'q1', name: 'Offerte WP', status: 'accepted', created_at: '2026-09-03',
+  total: { tax_exclusive: { amount: taxes.reduce((s, t) => s + t[1], 0) }, purchase_price: { amount: 5863.81 },
+    taxes: taxes.map(([rate, taxable]) => ({ rate, taxable: { amount: taxable }, tax: { amount: rate * taxable } })) },
+  grouped_lines: [{ line_items: [{ tax: { id: lineTax } }, { tax: { id: lineTax } }, { tax: { id: 't21' } }] }],
+});
+
+// schema's
+assert.equal(plan.detectScheme({ custom_fields: [{ value: 'Lucht-lucht' }] }), '30/70', 'standaard');
+assert.equal(plan.detectScheme({ custom_fields: [{ value: '30 / 30 / 30 / 10' }] }), '30/30/30/10');
+assert.equal(plan.installmentFor('01', '30/70').pct, 0.3);
+assert.equal(plan.installmentFor('04', '30/70'), null, 'geen schijf bij levering in 30/70');
+assert.equal(plan.installmentFor('04', '30/30/30/10').key, 'levering');
+assert.equal(plan.installmentFor('05', '30/30/30/10').key, 'plaatsing');
+assert.equal(plan.installmentFor('06', '30/70').pct, 0.7);
+assert.equal(plan.installmentFor('06', '30/30/30/10').pct, 0.1);
+assert.equal(plan.installmentFor('07', '30/70'), null);
+assert.equal(plan.pickAcceptedQuotation([{ status: 'expired' }, { status: 'accepted', id: 'a', created_at: '2026-01-01' }, { status: 'accepted', id: 'b', created_at: '2026-02-01' }]).id, 'b');
+
+// lijnen: 30% van 11002.59 aan 6%, met het btw-ID van de offerte ("6% verbouwing")
+let r = plan.buildInvoiceLines({ quotation: quote([[0.06, 11002.59]]), installment: plan.installmentFor('01', '30/70'), taxRates: TAX });
+assert.equal(r.lines.length, 1); assert.equal(r.lines[0].amount, 3300.78); assert.equal(r.lines[0].taxRateId, 't6v');
+assert.equal(r.totalExcl, 3300.78);
+// gemengde btw: een lijn per tarief
+r = plan.buildInvoiceLines({ quotation: quote([[0.06, 8000], [0.21, 2000]]), installment: plan.installmentFor('01', '30/70'), taxRates: TAX });
+assert.deepEqual(r.lines.map((l) => [l.amount, l.taxRateId]), [[2400, 't6v'], [600, 't21']]);
+assert.match(r.lines[0].description, /btw 6%/);
+// laatste schijf: + Documentatie + Onderhoud aan 0, met het hoofd-btw-tarief
+r = plan.buildInvoiceLines({ quotation: quote([[0.06, 11002.59]]), installment: plan.installmentFor('06', '30/30/30/10'), taxRates: TAX,
+  products: { Documentatie: { id: 'pd' }, Onderhoud: { id: 'po' } } });
+assert.deepEqual(r.lines.map((l) => [l.description, l.amount, l.productId || null, l.taxRateId]),
+  [['Saldo 10% na afwerking', 1100.26, null, 't6v'], ['Documentatie', 0, 'pd', 't6v'], ['Onderhoud', 0, 'po', 't6v']]);
+r = plan.buildInvoiceLines({ quotation: quote([[0.06, 1000]]), installment: plan.installmentFor('06', '30/70'), taxRates: TAX, products: {} });
+assert.equal(r.warnings.length, 2, 'ontbrekende artikels gemeld');
+let body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentTerm: { type: 'after_invoice_date', days: 30 }, invoiceDate: '2026-11-29' });
+assert.deepEqual(body.payment_term, { type: 'after_invoice_date', days: 30 }, 'termijn van de klant');
+body = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', projectId: 'L1', sectionTitle: 'WP', lines: r.lines, paymentTerm: null, invoiceDate: '2026-11-29' });
+assert.equal('payment_term' in body, false, 'geen termijn bij klant -> Teamleader-standaard');
+assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_items[0].unit_price.tax, 'excluding');
+
+// service: concept + blokkering dubbele schijf + vrijgeven bij fout
+(async () => {
+  const db = { inv: [], fin: new Map() };
+  const pool = { query: async (sql, p = []) => {
+    if (/SELECT 1 FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
+    if (/INSERT INTO cockpit_invoices/.test(sql)) {
+      if (db.inv.some((i) => i.project_id === p[0] && i.installment === p[2])) return { rows: [] };
+      const row = { id: db.inv.length + 1, project_id: p[0], installment: p[2] }; db.inv.push(row); return { rows: [{ id: row.id }] };
+    }
+    if (/DELETE FROM cockpit_invoices/.test(sql)) { db.inv = db.inv.filter((i) => i.id !== p[0]); return { rows: [] }; }
+    if (/UPDATE cockpit_invoices/.test(sql)) { const i = db.inv.find((x) => x.id === p[0]); i.invoice_id = p[1]; return { rows: [] }; }
+    if (/SELECT \* FROM deal_financials/.test(sql)) return { rows: db.fin.has(p[0]) ? [db.fin.get(p[0])] : [] };
+    if (/INSERT INTO deal_financials/.test(sql)) { db.fin.set(p[0], { deal_id: p[0], quotation_id: p[1], quotation_name: p[2], total_excl: p[3], purchase_price: p[4], taxes: p[5], scheme: p[6], fetched_at: new Date() }); return { rows: [] }; }
+    return { rows: [] };
+  } };
+  const calls = []; let failDraft = false;
+  const client = {
+    listAll: async () => TAX,
+    call: async (ep, b) => {
+      calls.push([ep, b]);
+      if (ep === 'deals.info') return { data: { id: 'd1', title: 'Lucht-water warmtepomp', lead: { customer: { type: 'contact', id: 'c1' } }, department: { id: 'dep' }, quotations: [{ id: 'q1' }], custom_fields: [] } };
+      if (ep === 'quotations.info') return { data: quote([[0.06, 11002.59]]) };
+      if (ep === 'contacts.info') return { data: { id: 'c1', payment_term: { type: 'end_of_month', days: 30 } } };
+      if (ep === 'invoices.list') return { data: [{ invoice_number: '2026/0412', status: 'booked', total: { tax_exclusive: { amount: 3300.78 } } }] };
+      if (ep === 'products.list') return { data: [{ id: 'p-' + b.filter.term, name: b.filter.term }, { id: 'x', name: b.filter.term + ' ventilatie' }] };
+      if (ep === 'invoices.draft') { if (failDraft) throw new Error('boom'); return { data: { type: 'invoice', id: 'inv1' } }; }
+      return { data: null };
+    },
+  };
+  const projectsRepo = { getProjectRow: async () => ({ project_id: 'p1', deal_id: 'd1', legacy_project_id: 'L1' }) };
+  const svc = new BillingService({ client, projectsRepo, pool });
+
+  const pv = await svc.preview('p1', '01');
+  assert.equal(pv.totalExcl, 3300.78); assert.equal(pv.blocked, null); assert.equal(pv.existingInvoices[0].number, '2026/0412');
+  assert.equal(await svc.preview('p1', '03'), null, 'geen schijf bij deze fase');
+
+  failDraft = true;
+  await assert.rejects(svc.createDraft('p1', '01', 'Steven'));
+  assert.equal(db.inv.length, 0, 'reservering vrijgegeven na fout');
+  failDraft = false;
+  let c = await svc.createDraft('p1', '01', 'Steven');
+  assert.equal(c.created, true); assert.equal(c.invoiceId, 'inv1');
+  const draft = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1];
+  assert.equal(draft.project_id, 'L1', 'gekoppeld aan het (oude) project');
+  assert.deepEqual(draft.invoicee, { customer: { type: 'contact', id: 'c1' } });
+  assert.deepEqual(draft.payment_term, { type: 'end_of_month', days: 30 }, 'betaaltermijn uit de klantgegevens');
+  c = await svc.createDraft('p1', '01', 'Steven');
+  assert.equal(c.created, false); assert.match(c.reason, /al gefactureerd/, 'geen dubbele schijf');
+
+  const last = await svc.createDraft('p1', '06', 'Steven');
+  const lastDraft = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1];
+  assert.equal(last.created, true);
+  assert.deepEqual(lastDraft.grouped_lines[0].line_items.map((l) => l.product_id || null), [null, 'p-Documentatie', 'p-Onderhoud'], 'exacte artikelnaam, niet "Onderhoud ventilatie"');
+
+  const fin = await svc.getFinancials('d1');
+  assert.deepEqual([fin.totalExcl, fin.purchasePrice, fin.margin, fin.marginPct], [11002.59, 5863.81, 5138.78, 46.7]);
+  console.log('BILLING TESTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });

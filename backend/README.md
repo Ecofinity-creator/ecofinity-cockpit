@@ -174,3 +174,22 @@ mag blijven pingen); `GET /admin/sync-status` toont onder `liveSync` de laatste 
 Instellingen (env): `PROJECT_SYNC_MINUTES` (5), `MISSING_PROJECT_WINDOW_DAYS` (60 — oudere
 gewonnen deals zonder project worden niet meer als actiepunt getoond),
 `TEAMLEADER_MIN_INTERVAL_MS` (400 — bij HTTP 429 wacht de client automatisch).
+
+## Conceptfacturen vanuit de Kanban
+
+Zet je in de Kanban een fase op klaar waar een facturatieschijf bij hoort, dan maakt de cockpit
+(vinkje staat standaard aan) een **conceptfactuur** in Teamleader, gekoppeld aan het project.
+Boeken en versturen doet de boekhouding in Teamleader.
+
+| Fase op klaar | 30/70 (standaard) | 30/30/30/10 |
+|---|---|---|
+| Bij bestelling | 30% | 30% |
+| Uitvoering in te plannen (kaart → ingepland) | – | 30% |
+| Uitvoering ingepland (kaart → uitvoering afgewerkt) | – | 30% |
+| Uitvoering afgewerkt (kaart → administratie afgewerkt) | 70% + Documentatie + Onderhoud | 10% + Documentatie + Onderhoud |
+
+- Schema: een custom field op de deal met waarde `30/30/30/10`; anders 30/70.
+- Bedrag en btw: aanvaarde offerte van de deal (per btw-tarief een lijn, zelfde btw-tarief als op de offerte).
+- Elke schijf maximaal één keer per project (`cockpit_invoices`).
+- Betaaltermijn: zoals ingesteld bij de klant in Teamleader (anders de Teamleader-standaard).
+- Scopes nodig: `invoices`, `products` (naast deals, projects, quotations, users).

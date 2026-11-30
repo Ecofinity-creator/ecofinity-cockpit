@@ -45,11 +45,51 @@ async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
   const fail = (status, message) => Object.assign(new Error(message), { status });
+
+  const idOk = (id) => /^[A-Za-z0-9-]{1,64}$/.test(id);
+  const sendErr = (res, err) => {
+    const status = err.status && err.status < 500 ? err.status : 502;
+    res.status(status).json({ error: status === 502 ? `Teamleader-fout: ${err.message}` : err.message });
+  };
+
+  /** Welke conceptfactuur hoort bij het op klaar zetten van deze fase? (schrijft niets) */
+  router.get('/:projectId/invoice-preview', writeCors, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Enkel vanuit de cockpit.');
+      if (!billing) return res.json({ installment: null });
+      const { projectId } = req.params;
+      const from = String(req.query.fromPhaseCode || '');
+      if (!idOk(projectId) || !PHASES.some((p) => p.code === from)) throw fail(400, 'Ongeldige aanvraag.');
+      const pv = await billing.preview(projectId, from);
+      if (!pv) return res.json({ installment: null });
+      const { _ctx, ...out } = pv;
+      res.json(out);
+    } catch (err) { sendErr(res, err); }
+  });
+
+  /** Totaal / kostprijs / marge (aanvaarde offerte) + facturen die de cockpit al maakte. */
+  router.get('/:projectId/financials', writeCors, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Enkel vanuit de cockpit.');
+      if (!billing) return res.json({ financials: null, invoices: [] });
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row) throw fail(404, 'Project niet gevonden.');
+      const [financials, invoices] = await Promise.all([
+        billing.getFinancials(row.deal_id, { refresh: req.query.refresh === '1' }),
+        billing.listCockpitInvoices(projectId),
+      ]);
+      res.json({ financials, invoices });
+    } catch (err) { sendErr(res, err); }
+  });
 
   /**
    * Cockpit-fase "Geleverd, wachten op OK" voor lopende projecten zonder die fase in Teamleader.
@@ -130,8 +170,20 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         console.error('[fase] deal verzetten mislukt:', err.message);
       }
 
+      // Conceptfactuur (enkel als het vinkje aan stond). Een fout hier draait de fasewijziging niet terug.
+      let invoice = null;
+      if (body.invoice === true && billing) {
+        try {
+          invoice = await billing.createDraft(projectId, current.code, author);
+          if (invoice && invoice.created) console.log(`[factuur] ${projectId}: concept ${invoice.invoiceId} (${invoice.installment.label}, € ${invoice.totalExcl})`);
+        } catch (err) {
+          invoice = { created: false, error: err.message };
+          console.error('[factuur] aanmaken mislukt:', err.message);
+        }
+      }
+
       const derived = await syncEngine.syncByLegacyProjectId(legacyId);
-      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal });
+      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal, invoice });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);

@@ -118,6 +118,33 @@ CREATE TABLE IF NOT EXISTS phase_writes (
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Conceptfacturen die de cockpit in Teamleader aanmaakte (één per project per schijf).
+CREATE TABLE IF NOT EXISTS cockpit_invoices (
+  id          BIGSERIAL PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  deal_id     TEXT,
+  installment TEXT NOT NULL,              -- bestelling | levering | plaatsing | afwerking
+  label       TEXT,
+  pct         NUMERIC,
+  amount_excl NUMERIC,
+  invoice_id  TEXT,
+  author      TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (project_id, installment)
+);
+
+-- Financiële gegevens uit de aanvaarde offerte (cache).
+CREATE TABLE IF NOT EXISTS deal_financials (
+  deal_id        TEXT PRIMARY KEY,
+  quotation_id   TEXT,
+  quotation_name TEXT,
+  total_excl     NUMERIC,
+  purchase_price NUMERIC,
+  taxes          JSONB,
+  scheme         TEXT,
+  fetched_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Dagelijkse stand van het scorebord (laatste stand van die dag), voor de grafiek.
 CREATE TABLE IF NOT EXISTS quote_stats_daily (
   day             DATE PRIMARY KEY,

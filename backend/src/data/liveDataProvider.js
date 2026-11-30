@@ -16,12 +16,17 @@ class LiveDataProvider {
     // duizenden sequentiële databasecalls en minutenlange responstijden. In plaats daarvan
     // halen we alle betrokken tabellen in vier grote queries op en bouwen we de resultaten
     // in het geheugen samen.
-    const [dealsRes, projectsRes, phaseRes, installRes] = await Promise.all([
+    const [dealsRes, projectsRes, phaseRes, installRes, finRes] = await Promise.all([
       this.pool.query(`SELECT * FROM deals ORDER BY priority_rank ASC NULLS LAST`),
       this.pool.query(`SELECT * FROM projects`),
       this.pool.query(`SELECT * FROM project_phase_history`),
       this.pool.query(`SELECT * FROM project_installations`),
+      this.pool.query(`SELECT deal_id, quotation_id, total_excl, purchase_price FROM deal_financials`).catch(() => ({ rows: [] })),
     ]);
+    // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
+    this._finByDeal = new Map(finRes.rows.map((f) => [f.deal_id, f.quotation_id
+      ? { totalExcl: f.total_excl != null ? Number(f.total_excl) : null, purchasePrice: f.purchase_price != null ? Number(f.purchase_price) : null }
+      : { noQuote: true }]));
 
     const projectByDeal = new Map(projectsRes.rows.map((p) => [p.deal_id, p]));
     const phasesByProject = new Map();
@@ -172,6 +177,7 @@ class LiveDataProvider {
       type: project.project_title || deal.title,
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
+      financials: (this._finByDeal && this._finByDeal.get(deal.deal_id)) || null,
       phaseEnteredDate,
       history,
       deadlines,
