@@ -6,7 +6,7 @@ const express = require('express');
  */
 const MAX_UPLOAD = 100 * 1024 * 1024;
 
-function buildDocumentRouter({ documents }) {
+function buildDocumentRouter({ documents, projects = true, allowedOrigins = [], qrcode = null }) {
   const router = express.Router();
   const wrap = (fn) => async (req, res) => {
     try { await fn(req, res); } catch (e) {
@@ -30,7 +30,18 @@ function buildDocumentRouter({ documents }) {
 
   router.get('/root', wrap(async (req, res) => res.json(await documents.rootListing(req.user))));
   router.get('/search', wrap(async (req, res) => res.json(await documents.search(req.query.q, req.user))));
-  router.post('/project/:projectId/folder', wrap(async (req, res) => {
+  // QR-code (SVG) die naar dit item in de cockpit leidt: <cockpit-URL>#handleiding=<id>. Aanmelden blijft nodig.
+  if (qrcode) router.get('/items/:id/qr', wrap(async (req, res) => {
+    let base;
+    try { base = new URL(String(req.query.base || '')); } catch (e) { return res.status(400).json({ error: 'Ongeldige cockpit-URL.' }); }
+    if (!allowedOrigins.includes(base.origin)) return res.status(400).json({ error: 'Deze URL hoort niet bij de cockpit.' });
+    const { item } = await documents._checkedItem(req.params.id, req.user);
+    const link = `${base.origin}${base.pathname}#handleiding=${encodeURIComponent(item.id)}`;
+    const svg = await qrcode.toString(link, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 });
+    res.json({ svg, link, name: item.name });
+  }));
+
+  if (projects) router.post('/project/:projectId/folder', wrap(async (req, res) => {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(req.params.projectId)) return res.status(400).json({ error: 'Ongeldig project.' });
     const folder = await documents.ensureProjectFolder(req.params.projectId);
     res.json(await documents.list(folder.id, req.user));

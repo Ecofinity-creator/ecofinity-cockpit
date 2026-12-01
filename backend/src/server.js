@@ -89,6 +89,10 @@ async function main() {
     const graph = new GraphClient({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret });
     const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
     app.use('/api/documents', require('./api/documentRoutes')({ documents }));
+    // Handleidingen (toestellen) — zelfde SharePoint-site, eigen hoofdmap, QR-codes naar de cockpit.
+    const { MANUAL_DEFAULTS } = require('./documents/documentService');
+    const manuals = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '', settingsKey: 'manuals', defaults: MANUAL_DEFAULTS, minEditDepth: 1, label: 'map Handleidingen' });
+    app.use('/api/manuals', require('./api/documentRoutes')({ documents: manuals, projects: false, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
 
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de
     // bulk-wachtrij als "has_linked_project=true" staan zonder bijhorende projects-rij (de

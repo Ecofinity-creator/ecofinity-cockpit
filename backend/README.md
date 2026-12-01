@@ -267,3 +267,10 @@ De bestanden staan enkel in SharePoint; de cockpit bewaart enkel welke map bij w
 6. **Render → Environment**: `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `SHAREPOINT_SITE_URL`
    (en optioneel `MAIL_FROM`, standaard info@ecofinity.eu). Na de herstart: Fase-instellingen → Documenten →
    *Verbinding testen*.
+
+## Handleidingen (toestellen)
+
+Menu **Handleidingen**: zelfde SharePoint-site als de documenten (`SHAREPOINT_SITE_URL`), maar in de
+hoofdmap `Handleidingen / <categorie> / <merk> / <toestel>`. De map wordt automatisch aangemaakt.
+Per toestel maakt de cockpit een QR-code (knop "QR-code / sticker afdrukken") die naar
+`<cockpit-URL>#handleiding=<id>` leidt; na aanmelden opent de cockpit meteen dat toestel.
