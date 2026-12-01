@@ -329,3 +329,5 @@ ALTER TABLE deals ADD COLUMN IF NOT EXISTS customer_tl_type TEXT;
 -- Fout bij het ophalen van de facturen van een project (blokkeert de rest niet meer).
 ALTER TABLE project_invoice_totals ADD COLUMN IF NOT EXISTS error TEXT;
 ALTER TABLE project_invoice_totals ALTER COLUMN invoices DROP NOT NULL;
+-- Fout bij het ophalen van de offertebedragen (blokkeert de volgende deals niet meer).
+ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS error TEXT;

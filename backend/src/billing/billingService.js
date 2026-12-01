@@ -64,7 +64,7 @@ class BillingService {
   /** Totaal / kostprijs / marge uit de aanvaarde offerte (in de DB gecachet, max. 6 uur oud). */
   async getFinancials(dealId, { refresh = false } = {}) {
     const cached = (await this.pool.query('SELECT * FROM deal_financials WHERE deal_id = $1', [dealId])).rows[0];
-    if (cached && !refresh && Date.now() - new Date(cached.fetched_at).getTime() < FIN_MAX_AGE_MS) return this._finOut(cached);
+    if (cached && !cached.error && !refresh && Date.now() - new Date(cached.fetched_at).getTime() < FIN_MAX_AGE_MS) return this._finOut(cached);
     const { deal, quotation } = await this._dealWithAcceptedQuotation(dealId);
     const row = {
       deal_id: dealId,
@@ -79,7 +79,7 @@ class BillingService {
       `INSERT INTO deal_financials (deal_id, quotation_id, quotation_name, total_excl, purchase_price, taxes, scheme, fetched_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7, now())
        ON CONFLICT (deal_id) DO UPDATE SET quotation_id = EXCLUDED.quotation_id, quotation_name = EXCLUDED.quotation_name,
-         total_excl = EXCLUDED.total_excl, purchase_price = EXCLUDED.purchase_price, taxes = EXCLUDED.taxes,
+         total_excl = EXCLUDED.total_excl, purchase_price = EXCLUDED.purchase_price, taxes = EXCLUDED.taxes, error = NULL,
          scheme = EXCLUDED.scheme, fetched_at = now()`,
       [row.deal_id, row.quotation_id, row.quotation_name, row.total_excl, row.purchase_price, row.taxes, row.scheme]);
     return this._finOut({ ...row, taxes: JSON.parse(row.taxes), fetched_at: new Date() });
@@ -115,8 +115,8 @@ class BillingService {
   }
 
   async refreshFinancialsBatch(max = 50) {
-    if (this._finRunning) return { skipped: true };
-    this._finRunning = true;
+    if (this._finRunning && Date.now() - this._finRunningSince < 15 * 60 * 1000) return { skipped: true };
+    this._finRunning = true; this._finRunningSince = Date.now();
     let done = 0;
     try {
       const todo = (await this.pool.query(`
@@ -125,7 +125,8 @@ class BillingService {
          WHERE NOT p.closed
            AND (f.deal_id IS NULL
                 OR (f.quotation_id IS NOT NULL AND f.fetched_at < now() - interval '7 days')
-                OR (f.quotation_id IS NULL AND f.fetched_at < now() - interval '12 hours'))
+                OR (f.error IS NULL AND f.quotation_id IS NULL AND f.fetched_at < now() - interval '12 hours')
+                OR (f.error IS NOT NULL AND f.fetched_at < now() - interval '20 minutes'))
          ORDER BY f.fetched_at ASC NULLS FIRST
          LIMIT $1`, [max])).rows;
       for (const { deal_id: dealId } of todo) {
@@ -133,7 +134,15 @@ class BillingService {
           // eslint-disable-next-line no-await-in-loop
           await this.getFinancials(dealId, { refresh: true });
           done += 1;
-        } catch (err) { console.warn(`[financieel] deal ${dealId}: ${err.message}`); }
+        } catch (err) {
+          console.warn(`[financieel] deal ${dealId}: ${err.message}`);
+          // fout bewaren en achteraan zetten: anders probeert elke ronde opnieuw dezelfde deals
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(
+            `INSERT INTO deal_financials (deal_id, error, fetched_at) VALUES ($1, $2, now())
+             ON CONFLICT (deal_id) DO UPDATE SET error = EXCLUDED.error, fetched_at = now()`,
+            [dealId, String(err.message).slice(0, 300)]).catch(() => {});
+        }
       }
       return { done, remaining: Math.max(0, todo.length - done) };
     } finally {

@@ -1689,6 +1689,7 @@ function bindKanban(main){
     if(e.target!==el) return; if(state.kAdvance && state.kAdvance.busy) return; state.kAdvance=null; render();
   }));
   main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
+  main.querySelectorAll('[data-fintodo]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); fin.open.todo = true; state.view='finance'; render(); setTimeout(()=>{ const t=document.getElementById('finTodo'); if(t) t.scrollIntoView({behavior:'smooth'}); }, 300); }));
   main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
   main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
   main.querySelectorAll('[data-kmailf]').forEach(el=>el.addEventListener('input', ()=>{
@@ -1721,9 +1722,13 @@ function kanbanTotals(items){
   }
   const k = v => v>=1000 ? '€ '+(v/1000).toLocaleString('nl-BE',{maximumFractionDigits:1})+'k' : '€ '+Math.round(v);
   const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
-  const notes = [missing?`${missing} zonder bedrag`:'', noQuote?`${noQuote} zonder bedrag`:'', costPending?`kostprijs van ${costPending} wordt nog geladen`:'', noCost?`${noCost} zonder kostprijs (geen aankoopprijzen of aanvaarde offerte)`:''].filter(Boolean).join(', ');
-  return `<div class="ktot" title="Excl. btw. Verkoop = aanvaarde offerte of dealwaarde; kost = aankoopprijzen van de aanvaarde offerte. Verkoop ${full(sell)} · kost ${full(cost)} · marge ${full(sell-cost)}${notes?' — '+notes:''}">
-    <span>${items.length} · verkoop <b>${k(sell)}</b></span><span>kost ${k(cost)}</span>${notes?'<span class="ktot-note">ⓘ onvolledig</span>':''}</div>`;
+  // onderscheid: nog bezig met laden (verdwijnt vanzelf) vs. gegevens die in Teamleader ontbreken (blijft)
+  const loading = missing + costPending;
+  const lacking = noQuote + noCost;
+  const tip = [loading?`${loading} nog aan het laden (verdwijnt vanzelf)`:'', noQuote?`${noQuote} zonder bedrag (geen aanvaarde offerte en geen dealwaarde)`:'', noCost?`${noCost} zonder kostprijs (geen aankoopprijzen in de offerte of geen aanvaarde offerte)`:''].filter(Boolean).join(', ');
+  return `<div class="ktot" title="Excl. btw. Verkoop = aanvaarde offerte of dealwaarde; kost = aankoopprijzen van de aanvaarde offerte. Verkoop ${full(sell)} · kost ${full(cost)} · marge ${full(sell-cost)}${tip?' — '+tip:''}">
+    <span>${items.length} · verkoop <b>${k(sell)}</b></span><span>kost ${k(cost)}</span>
+    ${loading?`<span class="ktot-note">⏳ ${loading} laden…</span>`:''}${lacking?`<span class="ktot-note" style="color:#b5502b;">⚠ ${lacking} ${noCost&&!noQuote?'zonder kostprijs':noQuote&&!noCost?'zonder bedrag':'onvolledig'} <a href="#" data-fintodo style="color:inherit;">bekijk</a></span>`:''}</div>`;
 }
 
 function kanbanGrandTotal(items){
@@ -1837,7 +1842,7 @@ function viewKanban(){
       <h1>Kanban</h1>
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "Keuring in te plannen" en "Keuring ingepland" bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
     </div>
-    ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(matchesSearch))}`)}
+    ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(p=>matchesSearch(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
     ${kanbanModal()}
     ${followupModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
@@ -2408,6 +2413,22 @@ function finDetail(key, title, rows, note){
       <tr class="tot"><td></td><td>Totaal</td><td></td><td class="r">${eur0(sumOf(rows,'sell'))}</td><td class="r">${eur0(sumOf(rows,'cost'))}</td><td class="r">${eur0(sumOf(rows,'invoiced'))}</td><td class="r">${eur0(sumOf(rows,'drafts'))}</td><td class="r">${eur0(sumOf(rows,'open'))}</td></tr>
       </tbody></table>` : ''}`;
 }
+/** Projecten waarvan in Teamleader gegevens ontbreken (blijvend, tot ze aangevuld worden). */
+function finTodoSection(all){
+  const settled = r => { const f = r.p.financials; return !state.connected || (f && !f.costPending); };
+  const todo = all.filter(r=>settled(r) && (r.noSell || r.noCost || r.fromDeal));
+  const loading = !state.connected ? 0 : all.filter(r=>{ const f = r.p.financials; return !f || f.costPending; }).length;
+  const reason = r => r.noSell ? 'Geen bedrag: geen aanvaarde offerte en geen dealwaarde' : r.fromDeal && !r.noCost ? 'Geen aanvaarde offerte: verkoop = dealwaarde' : r.fromDeal ? 'Geen aanvaarde offerte: verkoop = dealwaarde, geen kostprijs' : 'Aanvaarde offerte zonder aankoopprijzen';
+  const isOpen = !!fin.open.todo;
+  return `<div class="fin-sec" id="finTodo"><h2>Aan te vullen in Teamleader</h2><span class="sub">${todo.length} project${todo.length===1?'':'en'} met ontbrekende gegevens${loading?` · ${loading} nog aan het laden (niet in deze lijst)`:''}</span>
+      <button class="pill-btn" data-fintoggle="todo" style="margin-left:auto;">${isOpen?'Verbergen':'Toon projecten'}</button></div>
+    ${isOpen ? `<div class="sub" style="margin-bottom:6px;">Vul in Teamleader de aankoopprijzen in de offerte aan, of zet de juiste offerte op "aanvaard". De cockpit haalt de nieuwe bedragen binnen 12 uur op (aanvaarde offertes: binnen 7 dagen, of meteen via de projectpagina).</div>
+      <table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th></th></tr></thead><tbody>
+      ${todo.map(r=>`<tr><td class="mono">${String(r.p.priority).padStart(3,'0')}</td><td>${esc(r.p.customer)}<div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
+        <td>${esc(phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '')}</td><td>${esc(reason(r))}</td><td class="r">${eur0(r.sell)}</td>
+        <td>${r.p.dealWebUrl ? `<a href="${esc(r.p.dealWebUrl)}" target="teamleader" data-qtl>Deal ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Niets aan te vullen.</td></tr>'}
+      </tbody></table>` : ''}`;
+}
 function viewFinance(){
   if(!fin.loaded && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false),0);
   const d = fin.data;
@@ -2466,6 +2487,7 @@ function viewFinance(){
     ${finDetail('nd', 'Voorschotten zonder geleverd materiaal', nd, 'gefactureerd terwijl het materiaal nog niet bij ons is')}
     ${finDetail('st', 'Materiaal bij ons, nog niet bij de klant', st, 'voorraadwaarde aan kostprijs')}
     ${finDetail('ex', 'Uitgevoerd, nog te factureren', ex, 'onderhanden werk')}
+    ${finTodoSection(all)}
 
     ${ys ? (()=>{
       // standen: lopende maand = live (zelfde als de kaarten), vorige maanden = laatste bewaarde stand van die maand
