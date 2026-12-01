@@ -41,6 +41,11 @@ function buildDocumentRouter({ documents, projects = true, allowedOrigins = [], 
     res.json({ svg, link, name: item.name });
   }));
 
+  if (projects) router.post('/customer/folder', express.json(), wrap(async (req, res) => {
+    const ids = Array.isArray((req.body || {}).projectIds) ? req.body.projectIds : [];
+    const listing = await documents.ensureCustomerFolder(ids, req.user);
+    res.json({ ...listing, crumbs: await documents.breadcrumb(listing.folder.id, req.user) });
+  }));
   if (projects) router.post('/project/:projectId/folder', wrap(async (req, res) => {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(req.params.projectId)) return res.status(400).json({ error: 'Ongeldig project.' });
     const folder = await documents.ensureProjectFolder(req.params.projectId);
