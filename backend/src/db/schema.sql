@@ -318,3 +318,11 @@ CREATE TABLE IF NOT EXISTS document_folders (
   web_url    TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Uitvoeringsafspraken uit de Teamleader-agenda (sync/installationSync.js).
+ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS event_id TEXT;
+ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS event_title TEXT;
+ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ;
+-- Teamleader-klant van de deal (contact of bedrijf), om agenda-afspraken op klant te koppelen ('' = geen klant).
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS customer_tl_id TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS customer_tl_type TEXT;
