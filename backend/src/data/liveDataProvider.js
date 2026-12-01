@@ -190,7 +190,7 @@ class LiveDataProvider {
       deadlines,
       workOverview,
       installation: install
-        ? { date: toDateStr(install.install_date), start: install.start_time, end: install.end_time, team: install.team_label }
+        ? { date: toDateStr(install.install_date), start: install.start_time ? String(install.start_time).slice(0, 5) : null, end: install.end_time ? String(install.end_time).slice(0, 5) : null, team: install.team_label, title: install.event_title || null }
         : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,

@@ -1,0 +1,128 @@
+/**
+ * Uitvoeringsafspraken uit de Teamleader-agenda (events.list) koppelen aan projecten.
+ *
+ * Een afspraak hoort bij een project als ze in Teamleader gekoppeld is aan:
+ *   1. de deal van het project, of
+ *   2. de klant (contact/bedrijf) van de deal.
+ * Enkel afspraken die starten na de besteldatum tellen. Per project nemen we de eerstvolgende
+ * afspraak (vanaf vandaag), anders de meest recente uit het verleden.
+ *
+ * Resultaat in project_installations (datum, start, einde, deelnemers); de rest van de cockpit
+ * (waarschuwing "geen planningsafspraak", Kanban, klantmail {uitvoeringsdatum}) leest daaruit.
+ */
+const RELEVANT_PHASES = ['04', '05', '06', '06a', '06b'];
+const TZ = 'Europe/Brussels';
+
+const dateIn = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
+const timeIn = (iso) => new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+
+/** Welke afspraak hoort bij dit project? (pure functie, getest) */
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+
+function pickEvent(events, { dealId, customerId, customerName, closedAt, today }) {
+  const after = (e) => e.starts_at && (!closedAt || dateIn(e.starts_at) >= closedAt);
+  let linked = events.filter((e) => {
+    const links = e.links || [];
+    const hit = links.some((l) => (l.type === 'deal' && l.id === dealId) || (customerId && (l.type === 'contact' || l.type === 'company') && l.id === customerId));
+    return hit && after(e);
+  });
+  // laatste redmiddel: afspraak zonder koppeling, met de volledige klantnaam in de titel
+  const name = norm(customerName);
+  if (!linked.length && name.length >= 5) {
+    linked = events.filter((e) => !(e.links || []).length && after(e) && norm(e.title).includes(name));
+  }
+  if (!linked.length) return null;
+  // voorkeur: rechtstreeks aan de deal gekoppeld
+  const byDeal = linked.filter((e) => (e.links || []).some((l) => l.type === 'deal' && l.id === dealId));
+  const pool = byDeal.length ? byDeal : linked;
+  const upcoming = pool.filter((e) => dateIn(e.ends_at || e.starts_at) >= today).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  if (upcoming.length) return upcoming[0];
+  return pool.sort((a, b) => b.starts_at.localeCompare(a.starts_at))[0];
+}
+
+class InstallationSync {
+  constructor({ client, pool }) {
+    this.client = client;
+    this.pool = pool;
+    this._users = null;
+  }
+
+  async _userNames() {
+    if (this._users && Date.now() - this._users.at < 3600000) return this._users.map;
+    const map = new Map();
+    try {
+      const users = await this.client.listAll('users', { maxPages: 5 });
+      for (const u of users) map.set(u.id, [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email || u.id);
+    } catch (e) { /* namen zijn een extraatje */ }
+    this._users = { at: Date.now(), map };
+    return map;
+  }
+
+  /** Klant-ID van deals die we nog niet kennen (in porties). */
+  async _fillCustomerIds(dealIds, max = 30) {
+    const missing = (await this.pool.query(
+      'SELECT deal_id FROM deals WHERE deal_id = ANY($1) AND customer_tl_id IS NULL LIMIT $2', [dealIds, max])).rows;
+    for (const r of missing) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const d = (await this.client.call('deals.info', { id: r.deal_id })).data || {};
+        const c = d.lead && d.lead.customer;
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query('UPDATE deals SET customer_tl_id = $2, customer_tl_type = $3 WHERE deal_id = $1',
+          [r.deal_id, c && c.id ? c.id : '', c && c.type ? c.type : null]);
+      } catch (e) { console.warn(`[agenda] klant van deal ${r.deal_id}: ${e.message}`); }
+    }
+  }
+
+  async run() {
+    if (this._running) return { skipped: true };
+    this._running = true;
+    try {
+      const projects = (await this.pool.query(`
+        SELECT p.project_id, p.deal_id, d.customer_tl_id, d.customer, d.deal_closed_at
+          FROM projects p JOIN deals d ON d.deal_id = p.deal_id
+         WHERE NOT p.closed AND (p.current_phase_code = ANY($1) OR p.cockpit_phase_code = ANY($1))`, [RELEVANT_PHASES])).rows;
+      if (!projects.length) return { projects: 0 };
+      await this._fillCustomerIds([...new Set(projects.map((p) => p.deal_id))]);
+      const custById = new Map((await this.pool.query(
+        'SELECT deal_id, customer_tl_id FROM deals WHERE deal_id = ANY($1)', [[...new Set(projects.map((p) => p.deal_id))]])).rows
+        .map((r) => [r.deal_id, r.customer_tl_id || null]));
+
+      const now = Date.now();
+      const events = await this.client.listAll('events', {
+        filter: { ends_after: new Date(now - 60 * 86400000).toISOString(), starts_before: new Date(now + 365 * 86400000).toISOString() },
+        pageSize: 100, maxPages: 30,
+      });
+      const users = await this._userNames();
+      const today = dateIn(new Date().toISOString());
+      let found = 0;
+      for (const p of projects) {
+        const closedAt = p.deal_closed_at ? (p.deal_closed_at instanceof Date ? p.deal_closed_at.toISOString() : String(p.deal_closed_at)).slice(0, 10) : null;
+        const ev = pickEvent(events, { dealId: p.deal_id, customerId: custById.get(p.deal_id), customerName: p.customer, closedAt, today });
+        if (ev) {
+          found += 1;
+          const team = (ev.attendees || []).filter((a) => a.type === 'user').map((a) => users.get(a.id)).filter(Boolean).join(', ') || null;
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(
+            `INSERT INTO project_installations (project_id, install_date, start_time, end_time, team_label, event_id, event_title, synced_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+             ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
+               end_time = EXCLUDED.end_time, team_label = EXCLUDED.team_label, event_id = EXCLUDED.event_id,
+               event_title = EXCLUDED.event_title, synced_at = now()`,
+            [p.project_id, dateIn(ev.starts_at), timeIn(ev.starts_at), ev.ends_at ? timeIn(ev.ends_at) : null, team, ev.id, (ev.title || '').slice(0, 200)]);
+        } else {
+          // afspraak verwijderd/verplaatst weg: enkel rijen wissen die uit de agenda kwamen
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query('DELETE FROM project_installations WHERE project_id = $1 AND event_id IS NOT NULL', [p.project_id]);
+        }
+      }
+      this.lastRun = { at: new Date().toISOString(), projects: projects.length, events: events.length, found };
+      return this.lastRun;
+    } catch (e) {
+      this.lastRun = { at: new Date().toISOString(), error: e.message };
+      throw e;
+    } finally { this._running = false; }
+  }
+}
+
+module.exports = { InstallationSync, pickEvent, RELEVANT_PHASES };

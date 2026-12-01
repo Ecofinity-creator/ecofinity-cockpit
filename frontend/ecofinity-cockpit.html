@@ -1278,7 +1278,7 @@ function tlLink(p){
 
 function rowQueue(p){
   const st = deadlineStatus(p);
-  const install = p.installation ? `${fmt(p.installation.date)} ${p.installation.start}–${p.installation.end}` : (p.currentPhaseCode==='05' ? '⚠ ontbreekt' : '—');
+  const install = p.installation ? `${fmt(p.installation.date)}${p.installation.start ? ' '+p.installation.start+(p.installation.end?'–'+p.installation.end:'') : ''}` : (p.currentPhaseCode==='05' ? '⚠ ontbreekt' : '—');
   return `
     <tr class="clickrow" data-open="${p.id}">
       <td class="prio">#${String(p.priority).padStart(3,'0')}</td>
@@ -1853,6 +1853,7 @@ function viewKanban(){
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
+                ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
               </div>`).join('')}
           </div>
@@ -2755,7 +2756,7 @@ function viewDetail(){
   if(p.unknownPhase) warnings.push({crit:false, text:`Onbekende projectfase in Teamleader: "${p.unknownPhase}". Fase wordt getoond zoals ze in Teamleader staat, niet genegeerd.`});
   if(p.dataIssue) warnings.push({crit:true, text:'Projectfasen lijken inconsistent: '+p.dataIssue});
   if(p.hold) warnings.push({crit:false, text:`On hold — ${p.hold.reason}: ${p.hold.note}`});
-  if(p.currentPhaseCode==='05' && !p.installation) warnings.push({crit:true, text:'Uitvoering staat als ingepland, maar er werd geen planningsafspraak gevonden.'});
+  if(p.currentPhaseCode==='05' && !p.installation) warnings.push({crit:true, text:'Uitvoering staat als ingepland, maar er werd geen afspraak in de Teamleader-agenda gevonden. Koppel de afspraak in Teamleader aan de klant of de deal (of zet de klantnaam in de titel); de cockpit kijkt elke 5 minuten opnieuw.'});
 
   return `
     <button class="backlink" data-back>← Terug naar wachtrij</button>
@@ -2775,9 +2776,10 @@ function viewDetail(){
         <h3>Uitvoeringsafspraak</h3>
         <div class="detail-grid" style="grid-template-columns:repeat(4,1fr); border:none; margin:0; padding:0;">
           <div><div class="k">INSTALLATIEDATUM</div><div class="v">${fmt(p.installation.date)}</div></div>
-          <div><div class="k">START</div><div class="v">${p.installation.start}</div></div>
-          <div><div class="k">EINDE</div><div class="v">${p.installation.end}</div></div>
-          <div><div class="k">TEAM</div><div class="v" style="font-size:13px;">${p.installation.team}</div></div>
+          <div><div class="k">START</div><div class="v">${esc(p.installation.start||'—')}</div></div>
+          <div><div class="k">EINDE</div><div class="v">${esc(p.installation.end||'—')}</div></div>
+          <div><div class="k">TEAM</div><div class="v" style="font-size:13px;">${esc(p.installation.team||'—')}</div></div>${p.installation.title ? `
+          <div style="grid-column:1/-1;"><div class="k">AFSPRAAK IN TEAMLEADER</div><div class="v" style="font-size:13px;">${esc(p.installation.title)}</div></div>` : ''}
         </div>
       </div>` : ''}
     ${followupBlock(p)}

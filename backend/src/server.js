@@ -90,6 +90,9 @@ async function main() {
     const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
     app.use('/api/documents', require('./api/documentRoutes')({ documents }));
 
+    // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde).
+    const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
+
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de
     // bulk-wachtrij als "has_linked_project=true" staan zonder bijhorende projects-rij (de
     // vergrendeling in syncEngine.js voorkomt dit voortaan). Idempotent. Draait automatisch bij
@@ -391,7 +394,9 @@ async function main() {
         .then(() => financeService.snapshotIfDue(dataProvider))
         .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message))
         .then(() => documents.ensureFoldersBatch(10))
-        .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message));
+        .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message))
+        .then(() => installations.run())
+        .catch((err) => console.warn('[admin] agenda-afspraken ophalen mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
