@@ -52,6 +52,12 @@ function buildMailRouter({ mailService, allowedOrigins }) {
     res.json({ ok: true });
   }));
 
+  router.post('/test', wrap(async (req, res) => {
+    if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
+    const b = req.body || {};
+    res.json(await mailService.sendTest(b.to, (req.user && req.user.name) || author(b)));
+  }));
+
   router.get('/preview/:projectId', wrap(async (req, res) => {
     const { projectId } = req.params;
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
