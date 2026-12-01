@@ -62,3 +62,23 @@ assert.equal(y.months[0].booked, 1000); assert.equal(y.months.reduce((t, m) => t
   assert.equal(b.executedOpen, 6300, '9000-2700 + 4000-4000');
   console.log('FINANCE BALANCES OK');
 }
+
+// fout bij één project: bewaard als fout, blokkeert niet
+(async () => {
+  const FS = require('../src/billing/financeService');
+  const writes = [];
+  const pool = { query: async (sql, p) => {
+    if (/SELECT p.project_id, p.legacy_project_id/.test(sql)) return { rows: [{ project_id: 'A', legacy_project_id: 'LA' }, { project_id: 'B', legacy_project_id: 'LB' }] };
+    if (/INSERT INTO project_invoice_totals/.test(sql)) { writes.push([/error/.test(sql.split('VALUES')[0]) ? 'error' : 'ok', p[0]]); return { rows: [] }; }
+    return { rows: [] };
+  } };
+  const client = { call: async (ep, b) => { if (b.filter.project_id === 'LA') throw new Error('stuk'); return { data: [] }; } };
+  const fs = new FS({ client, pool });
+  const r = await fs.refreshProjectsBatch(10);
+  assert.equal(r.done, 1);
+  assert.deepEqual(writes, [['error', 'A'], ['ok', 'B']]);
+  // vastgelopen ronde wordt na 15 min vrijgegeven
+  fs._running = true; fs._runningSince = Date.now() - 16 * 60 * 1000;
+  assert.notEqual((await fs.refreshProjectsBatch(1)).skipped, true);
+  console.log('FINANCE ERROR HANDLING OK');
+})().catch((e) => { console.error(e); process.exit(1); });

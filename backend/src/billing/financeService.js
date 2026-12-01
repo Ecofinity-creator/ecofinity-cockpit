@@ -52,22 +52,24 @@ class FinanceService {
       `INSERT INTO project_invoice_totals (project_id, invoiced_excl, drafts_excl, paid_excl, invoice_count, invoices, fetched_at)
        VALUES ($1,$2,$3,$4,$5,$6, now())
        ON CONFLICT (project_id) DO UPDATE SET invoiced_excl = EXCLUDED.invoiced_excl, drafts_excl = EXCLUDED.drafts_excl,
-         paid_excl = EXCLUDED.paid_excl, invoice_count = EXCLUDED.invoice_count, invoices = EXCLUDED.invoices, fetched_at = now()`,
+         paid_excl = EXCLUDED.paid_excl, invoice_count = EXCLUDED.invoice_count, invoices = EXCLUDED.invoices, fetched_at = now(), error = NULL`,
       [projectId, s.invoicedExcl, s.draftsExcl, s.paidExcl, s.count, JSON.stringify(s.invoices)]);
     return s;
   }
 
   /** In porties: lopende projecten zonder (recente) factuurtotalen. */
   async refreshProjectsBatch(max = 40) {
-    if (this._running) return { skipped: true };
-    this._running = true;
+    // vastgelopen ronde (bv. een aanroep die nooit antwoordde) na 15 min vrijgeven
+    if (this._running && Date.now() - this._runningSince < 15 * 60 * 1000) return { skipped: true };
+    this._running = true; this._runningSince = Date.now();
     let done = 0;
     try {
       const todo = (await this.pool.query(`
         SELECT p.project_id, p.legacy_project_id FROM projects p
           LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
          WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL
-           AND (t.project_id IS NULL OR t.fetched_at < now() - make_interval(hours => $2::int))
+           AND (t.project_id IS NULL OR t.fetched_at < now() - make_interval(hours => $2::int)
+                OR (t.error IS NOT NULL AND t.fetched_at < now() - interval '20 minutes'))
          ORDER BY t.fetched_at ASC NULLS FIRST
          LIMIT $1`, [max, PROJECT_MAX_AGE_HOURS])).rows;
       for (const r of todo) {
@@ -75,7 +77,16 @@ class FinanceService {
           // eslint-disable-next-line no-await-in-loop
           await this.refreshProject(r.project_id, r.legacy_project_id);
           done += 1;
-        } catch (err) { this.lastProjectError = err.message; console.warn(`[financieel] facturen project ${r.project_id}: ${err.message}`); }
+        } catch (err) {
+          this.lastProjectError = err.message;
+          console.warn(`[financieel] facturen project ${r.project_id}: ${err.message}`);
+          // fout bewaren (achteraan de rij zetten) zodat één probleemproject de rest niet blokkeert
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(
+            `INSERT INTO project_invoice_totals (project_id, error, fetched_at) VALUES ($1,$2, now())
+             ON CONFLICT (project_id) DO UPDATE SET error = EXCLUDED.error, fetched_at = now()`,
+            [r.project_id, String(err.message).slice(0, 300)]).catch(() => {});
+        }
       }
       this.lastBatch = { at: new Date().toISOString(), done, requested: todo.length, error: null };
       return { done, requested: todo.length };
@@ -96,10 +107,16 @@ class FinanceService {
   async projectTotals() {
     const rows = (await this.pool.query(`
       SELECT t.project_id, t.invoiced_excl, t.drafts_excl, t.paid_excl, t.invoice_count, t.invoices, t.fetched_at
-        FROM project_invoice_totals t JOIN projects p ON p.project_id = t.project_id WHERE NOT p.closed`)).rows;
-    const pending = Number((await this.pool.query(`
-      SELECT count(*) AS n FROM projects p LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
-       WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL AND t.project_id IS NULL`)).rows[0].n);
+        FROM project_invoice_totals t JOIN projects p ON p.project_id = t.project_id
+       WHERE NOT p.closed AND t.invoices IS NOT NULL`)).rows;
+    const cnt = (await this.pool.query(`
+      SELECT count(*) FILTER (WHERE t.project_id IS NULL OR t.invoices IS NULL) AS pending,
+             count(*) FILTER (WHERE t.error IS NOT NULL AND t.invoices IS NULL) AS failed,
+             max(t.error) FILTER (WHERE t.error IS NOT NULL) AS sample_error
+        FROM projects p LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
+       WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL`)).rows[0];
+    const pending = Number(cnt.pending);
+    this.lastFailed = { count: Number(cnt.failed), sample: cnt.sample_error || null };
     const out = {};
     for (const r of rows) {
       out[r.project_id] = {
