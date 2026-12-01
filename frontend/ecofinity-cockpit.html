@@ -2109,7 +2109,7 @@ function viewDocs(){
   <div class="docs-layout">
     <div class="docs-side panel" style="padding:12px;">
       <input id="docsProjSearch" value="${esc(docs.q)}" placeholder="Zoek klant…" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); margin-bottom:8px;">
-      <div style="max-height:62vh; overflow:auto;">
+      <div id="docsCustList" style="max-height:62vh; overflow:auto;">
         ${custs.map(([c, ps])=>`<button class="proj ${docs.customer===c?'active':''}" data-doccust="${esc(c)}"><b>${esc(c)}</b><div class="sub">${ps.length>1 ? ps.length+' projecten: ' : ''}${esc([...new Set(ps.map(p=>p.projectTitle||p.type||'Project'))].join(' · '))}</div></button>`).join('') || '<div class="sub">Geen klanten gevonden.</div>'}
       </div>
       ${state.connected ? `<div style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
@@ -3840,7 +3840,10 @@ function render(){
   const drawerScroll = oldDrawer ? oldDrawer.scrollTop : null;
   const focusedId = document.activeElement && document.activeElement.id;
   const winScroll = window.scrollY;
+  // scrollpositie van lijsten behouden bij het hertekenen (bv. klantenlijst bij Documenten)
+  const keepScroll = ['docsCustList'].map(id=>{ const el = document.getElementById(id); return el ? [id, el.scrollTop] : null; }).filter(Boolean);
   main.innerHTML = html;
+  keepScroll.forEach(([id, top])=>{ const el = document.getElementById(id); if(el) el.scrollTop = top; });
   const newDrawer = main.querySelector('.q-drawer');
   if(newDrawer && drawerScroll!=null) newDrawer.scrollTop = drawerScroll;
   if(focusedId && focusedId!=='qSearch'){ const f=document.getElementById(focusedId); if(f && f.tagName!=='BUTTON') f.focus({preventScroll:true}); }
