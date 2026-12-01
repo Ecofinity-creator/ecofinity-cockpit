@@ -326,3 +326,6 @@ ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ
 -- Teamleader-klant van de deal (contact of bedrijf), om agenda-afspraken op klant te koppelen ('' = geen klant).
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS customer_tl_id TEXT;
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS customer_tl_type TEXT;
+-- Fout bij het ophalen van de facturen van een project (blokkeert de rest niet meer).
+ALTER TABLE project_invoice_totals ADD COLUMN IF NOT EXISTS error TEXT;
+ALTER TABLE project_invoice_totals ALTER COLUMN invoices DROP NOT NULL;

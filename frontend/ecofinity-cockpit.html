@@ -2382,7 +2382,8 @@ function finRows(codes){
     const sell = f.totalExcl!=null ? f.totalExcl : null, cost = f.purchasePrice || null;
     const invoiced = i ? i.invoicedExcl + i.draftsExcl : null;
     return {p, sell, cost, invoiced, booked: i ? i.invoicedExcl : null, drafts: i ? i.draftsExcl : null,
-      open: sell!=null && invoiced!=null ? Math.max(0, sell - invoiced) : null, known: !!i};
+      open: sell!=null && invoiced!=null ? Math.max(0, sell - invoiced) : null, known: !!i,
+      fromDeal: f.source==='deal', noSell: sell==null, noCost: sell!=null && !cost};
   }).sort((a,b)=>a.p.priority-b.p.priority);
 }
 const sumOf = (rows, k) => rows.reduce((t,r)=>t+(r[k]||0),0);
@@ -2431,9 +2432,12 @@ function viewFinance(){
 
   const phaseRows = PHASES.filter(ph=>ph.code!=='07' || true).map(ph=>{
     const rows = finRows([ph.code]);
-    return {ph, n:rows.length, sell:sumOf(rows,'sell'), cost:sumOf(rows,'cost'), inv:sumOf(rows,'invoiced'), open:sumOf(rows,'open')};
+    return {ph, n:rows.length, sell:sumOf(rows,'sell'), cost:sumOf(rows,'cost'), inv:sumOf(rows,'invoiced'), open:sumOf(rows,'open'), pend:rows.filter(r=>!r.known).length};
   }).filter(x=>x.n || !x.ph.optional);
-  const T = {n:all.length, sell:sumOf(all,'sell'), cost:sumOf(all,'cost'), inv:sumOf(all,'invoiced'), open:sumOf(all,'open')};
+  const T = {n:all.length, sell:sumOf(all,'sell'), cost:sumOf(all,'cost'), inv:sumOf(all,'invoiced'), open:sumOf(all,'open'), pend:all.filter(r=>!r.known).length};
+  const Q = {fromDeal: all.filter(r=>r.fromDeal).length, noSell: all.filter(r=>r.noSell).length, noCost: all.filter(r=>r.noCost).length};
+  // gefactureerd / nog te factureren zijn onvolledig zolang niet alle projectfacturen opgehaald zijn
+  const part = (v, pend) => pend ? `${eur0(v)} <span title="Facturen van ${pend} project${pend===1?'':'en'} nog niet opgehaald: dit bedrag is nog onvolledig" style="color:#b5502b; cursor:help;">*</span>` : eur0(v);
   const mPct = (s,c) => s ? ` <span class="sub">(${Math.round((s-c)/s*100)}%)</span>` : '';
   const MONTHS = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
 
@@ -2449,9 +2453,14 @@ function viewFinance(){
 
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
-      ${phaseRows.map(x=>`<tr><td>${esc(x.ph.label)}</td><td class="r">${x.n}</td><td class="r">${eur0(x.sell)}</td><td class="r">${eur0(x.cost)}</td><td class="r">${eur0(x.sell-x.cost)}${mPct(x.sell,x.cost)}</td><td class="r">${eur0(x.inv)}</td><td class="r">${eur0(x.open)}</td></tr>`).join('')}
-      <tr class="tot"><td>Totaal lopend</td><td class="r">${T.n}</td><td class="r">${eur0(T.sell)}</td><td class="r">${eur0(T.cost)}</td><td class="r">${eur0(T.sell-T.cost)}${mPct(T.sell,T.cost)}</td><td class="r">${eur0(T.inv)}</td><td class="r">${eur0(T.open)}</td></tr>
+      ${phaseRows.map(x=>`<tr><td>${esc(x.ph.label)}</td><td class="r">${x.n}</td><td class="r">${eur0(x.sell)}</td><td class="r">${eur0(x.cost)}</td><td class="r">${eur0(x.sell-x.cost)}${mPct(x.sell,x.cost)}</td><td class="r">${part(x.inv,x.pend)}</td><td class="r">${part(x.open,x.pend)}</td></tr>`).join('')}
+      <tr class="tot"><td>Totaal lopend</td><td class="r">${T.n}</td><td class="r">${eur0(T.sell)}</td><td class="r">${eur0(T.cost)}</td><td class="r">${eur0(T.sell-T.cost)}${mPct(T.sell,T.cost)}</td><td class="r">${part(T.inv,T.pend)}</td><td class="r">${part(T.open,T.pend)}</td></tr>
     </tbody></table>
+    <div class="sub" style="margin-top:6px; line-height:1.6;">
+      ${T.pend ? `<span style="color:#b5502b;">*</span> Van ${T.pend} project${T.pend===1?'':'en'} zijn de facturen nog niet opgehaald: "Gefactureerd" en "Nog te factureren" zijn daar nog onvolledig (die projecten tellen nog niet mee in "Nog te factureren").<br>` : ''}
+      ${Q.fromDeal ? `${Q.fromDeal} project${Q.fromDeal===1?'':'en'} zonder aanvaarde offerte: verkoop = dealwaarde uit Teamleader. ` : ''}${Q.noCost ? `${Q.noCost} zonder kostprijs (geen aankoopprijzen in de offerte): marge daar te hoog. ` : ''}${Q.noSell ? `${Q.noSell} zonder bedrag.` : ''}
+      ${d.failedProjects && d.failedProjects.count ? `<br><span style="color:#b5502b;">⚠ Bij ${d.failedProjects.count} project${d.failedProjects.count===1?'':'en'} lukte het ophalen van de facturen niet${d.failedProjects.sample ? ': '+esc(d.failedProjects.sample) : ''} (wordt automatisch opnieuw geprobeerd).</span>` : ''}
+    </div>
 
     <div class="section-title" style="margin-top:30px;">VOOR DE BOEKHOUDING</div>
     ${finDetail('nd', 'Voorschotten zonder geleverd materiaal', nd, 'gefactureerd terwijl het materiaal nog niet bij ons is')}

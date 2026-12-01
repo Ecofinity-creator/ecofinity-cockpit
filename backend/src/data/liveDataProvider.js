@@ -209,9 +209,10 @@ class LiveDataProvider {
   _financialsFor(deal) {
     const f = this._finByDeal && this._finByDeal.get(deal.deal_id);
     const dealValue = deal.estimated_value != null ? Number(deal.estimated_value) : null;
-    if (f && !f.noQuote) return { totalExcl: f.totalExcl != null ? f.totalExcl : dealValue, purchasePrice: f.purchasePrice };
+    // source: 'quote' = aanvaarde offerte (total.tax_exclusive), 'deal' = dealwaarde uit Teamleader
+    if (f && !f.noQuote) return { totalExcl: f.totalExcl != null ? f.totalExcl : dealValue, purchasePrice: f.purchasePrice, source: f.totalExcl != null ? 'quote' : 'deal' };
     if (dealValue == null) return f && f.noQuote ? { noQuote: true } : null;
-    return { totalExcl: dealValue, purchasePrice: null, costPending: !f, noQuote: !!(f && f.noQuote) };
+    return { totalExcl: dealValue, purchasePrice: null, costPending: !f, noQuote: !!(f && f.noQuote), source: 'deal' };
   }
 
   /**
