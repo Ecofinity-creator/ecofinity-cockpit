@@ -34,9 +34,10 @@ class ProjectsRepo {
            deal_id = EXCLUDED.deal_id,
            project_title = EXCLUDED.project_title,
            current_phase_code = EXCLUDED.current_phase_code,
-           cockpit_phase_code = CASE WHEN EXCLUDED.current_phase_code = '04' AND NOT EXCLUDED.closed THEN projects.cockpit_phase_code END,
-           cockpit_phase_since = CASE WHEN EXCLUDED.current_phase_code = '04' AND NOT EXCLUDED.closed THEN projects.cockpit_phase_since END,
-           cockpit_phase_by = CASE WHEN EXCLUDED.current_phase_code = '04' AND NOT EXCLUDED.closed THEN projects.cockpit_phase_by END,
+           -- cockpitfase blijft enkel zolang Teamleader op de basisfase staat (zie COCKPIT_PHASES)
+           cockpit_phase_code = CASE WHEN (NOT EXCLUDED.closed AND ((projects.cockpit_phase_code = '03b' AND EXCLUDED.current_phase_code = '04') OR (projects.cockpit_phase_code IN ('06a','06b') AND EXCLUDED.current_phase_code = '06'))) THEN projects.cockpit_phase_code END,
+           cockpit_phase_since = CASE WHEN (NOT EXCLUDED.closed AND ((projects.cockpit_phase_code = '03b' AND EXCLUDED.current_phase_code = '04') OR (projects.cockpit_phase_code IN ('06a','06b') AND EXCLUDED.current_phase_code = '06'))) THEN projects.cockpit_phase_since END,
+           cockpit_phase_by = CASE WHEN (NOT EXCLUDED.closed AND ((projects.cockpit_phase_code = '03b' AND EXCLUDED.current_phase_code = '04') OR (projects.cockpit_phase_code IN ('06a','06b') AND EXCLUDED.current_phase_code = '06'))) THEN projects.cockpit_phase_by END,
            closed = EXCLUDED.closed,
            data_issue = EXCLUDED.data_issue,
            unknown_phase_label = EXCLUDED.unknown_phase_label,

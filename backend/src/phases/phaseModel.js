@@ -19,6 +19,18 @@ const PHASES = [
   { code: '07', label: 'Administratie afgewerkt' },
 ];
 
+/**
+ * Fasen die ENKEL in de cockpit bestaan (Teamleader blijft op de basisfase staan).
+ * Ze worden in projects.cockpit_phase_code bewaard en vervallen zodra Teamleader de basisfase verlaat.
+ *  - 03b: Teamleader staat op 04 "Uitvoering in te plannen"
+ *  - 06a/06b: Teamleader staat op 06 "Uitvoering afgewerkt" (keuring)
+ */
+const COCKPIT_PHASES = {
+  '03b': { base: '04', label: 'Geleverd, wachten op OK' },
+  '06a': { base: '06', label: 'Keuring in te plannen' },
+  '06b': { base: '06', label: 'Keuring ingepland' },
+};
+
 function phaseByCode(code) {
   return PHASES.find((p) => p.code === code) || null;
 }
@@ -146,4 +158,4 @@ function deriveCurrentProjectPhase(input) {
   return { currentPhaseCode: seqCode, closed: false, inconsistent: false, dataIssue: null, unknown: false };
 }
 
-module.exports = { PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase, isBillingGroup };
+module.exports = { PHASES, COCKPIT_PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase, isBillingGroup };

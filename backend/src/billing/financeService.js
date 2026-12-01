@@ -195,7 +195,7 @@ class FinanceService {
 FinanceService.GROUPS = {
   notDelivered: ['01', '02', '03'],
   inStock: ['03b', '04', '05'],
-  executed: ['06', '07'],
+  executed: ['06', '06a', '06b', '07'],
 };
 
 /**

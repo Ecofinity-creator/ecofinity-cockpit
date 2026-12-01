@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const { PHASES, resolvePhaseCode } = require('../phases/phaseModel');
+const { PHASES, COCKPIT_PHASES, phaseByCode, resolvePhaseCode } = require('../phases/phaseModel');
 
 /**
  * Projectfase op klaar -> deal mee verzetten naar deze dealfase (naam zoals in Teamleader).
@@ -159,16 +159,21 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       const author = typeof body.author === 'string' ? body.author.trim().slice(0, 80) || null : null;
       const row = await projectsRepo.getProjectRow(projectId);
       if (!row) throw fail(404, 'Project niet gevonden.');
-      if (body.action === 'set' && (row.current_phase_code !== '04' || row.closed)) {
-        throw fail(409, 'Dit kan enkel voor projecten die in Teamleader op "Uitvoering in te plannen" staan.');
+      // welke cockpitfase? (oudere cockpit stuurt geen code -> 03b)
+      const code = body.action === 'set' ? String(body.code || '03b') : (row.cockpit_phase_code || '03b');
+      const cp = COCKPIT_PHASES[code];
+      if (!cp) throw fail(400, 'Onbekende cockpitfase.');
+      if (body.action === 'set' && (row.current_phase_code !== cp.base || row.closed)) {
+        const baseLabel = (phaseByCode(cp.base) || {}).label || cp.base;
+        throw fail(409, `Dit kan enkel voor projecten die in Teamleader op "${baseLabel}" staan.`);
       }
-      await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? '03b' : null, author);
+      await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? code : null, author);
       await pool.query(
         `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
-        [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', '03b', author]);
-      console.log(`[fase] ${projectId}: cockpit-fase 03b ${body.action === 'set' ? 'gezet' : 'gewist'} (${author || 'onbekend'})`);
+        [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', code, author]);
+      console.log(`[fase] ${projectId}: cockpitfase ${code} ${body.action === 'set' ? 'gezet' : 'gewist'} (${author || 'onbekend'})`);
       const mail = body.action === 'set' ? await sendCustomerMail(projectId, body.mail, author) : null;
-      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? '03b' : row.current_phase_code, mail });
+      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? code : row.current_phase_code, mail });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);

@@ -14,7 +14,7 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     allowedOrigins: ['https://cockpit.test'],
     projectsRepo: {
       getLegacyProjectId: async (id) => (id === 'p1' ? 'L1' : null), findDealIdByProjectId: async () => 'd1',
-      getProjectRow: async (id) => ({ p4: { current_phase_code: '04', closed: false }, p5: { current_phase_code: '05', closed: false } }[id] || null),
+      getProjectRow: async (id) => ({ p4: { current_phase_code: '04', closed: false }, p5: { current_phase_code: '05', closed: false }, p6: { current_phase_code: '06', closed: false, cockpit_phase_code: '06a' } }[id] || null),
       setCockpitPhase: async (id, code, author) => cockpit.push([id, code, author]),
       setFollowup: async (id, f, a) => followups.push([id, f, a]),
     },
@@ -68,6 +68,15 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     assert.equal(r.status, 200); assert.deepEqual(cockpit.at(-1), ['p4', null, null]);
     r = await post('p4/cockpit-phase', { action: 'set' });
     assert.equal(r.status, 400, 'zonder bevestiging');
+    // keuring (06a/06b): enkel bij Teamleader-fase 06
+    r = await post('p6/cockpit-phase', { action: 'set', code: '06b', confirm: true, author: 'Steven' });
+    assert.equal(r.status, 200); assert.equal(r.body.currentPhaseCode, '06b'); assert.deepEqual(cockpit.at(-1), ['p6', '06b', 'Steven']);
+    r = await post('p4/cockpit-phase', { action: 'set', code: '06a', confirm: true });
+    assert.equal(r.status, 409, 'keuring niet vanuit 04'); assert.match(r.body.error, /Uitvoering afgewerkt/);
+    r = await post('p6/cockpit-phase', { action: 'set', code: 'xx', confirm: true });
+    assert.equal(r.status, 400, 'onbekende cockpitfase');
+    r = await post('p6/cockpit-phase', { action: 'clear', confirm: true });
+    assert.equal(r.status, 200); assert.equal(r.body.currentPhaseCode, '06');
     assert.equal(closed.length, nClosed, 'cockpit-fase schrijft niets naar Teamleader');
     r = await post('p4/followup', { deliveryDate: '2026-12-12', deliveryNote: 'bevestigd door leverancier', author: 'Isabel' });
     assert.equal(r.status, 200); assert.deepEqual(followups.at(-1), ['p4', { deliveryDate: '2026-12-12', deliveryNote: 'bevestigd door leverancier' }, 'Isabel']);
