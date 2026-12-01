@@ -96,6 +96,10 @@ h1,h2,h3,h4{
 .rail button.navbtn:hover{background:var(--green-tint); color:var(--ink);}
 .rail button.navbtn.active{background:var(--steel); color:#fff; font-weight:600; box-shadow:0 2px 6px rgba(90,154,35,0.25);}
 .rail button.navbtn.active .n{color:#E4F3D4;}
+.rail button.navbtn.sub{padding:7px 12px 7px 36px; font-size:13px;}
+.rail button.navbtn.grp.inside{color:var(--ink); font-weight:600;}
+.rail button.navbtn .caret{margin-left:auto; font-size:10px; color:var(--slate); padding:0 2px;}
+.rail button.navbtn .caret + .mono{margin-left:6px !important;}
 .rail .footnote{padding:14px 22px 0; font-size:10.5px; color:var(--slate); border-top:1px solid var(--line); margin-top:10px;}
 
 /* ---------- main ---------- */
@@ -798,30 +802,63 @@ const state = { view:'dashboard', filter:null, selectedId:null, search:'', showC
 
 const NAV = [
   {key:'dashboard', n:'—', label:'Overzicht'},
-  {key:'queue', n:'§', label:'Bestelwachtrij'},
-  {key:'planning', n:'▶', label:'Planningswachtrij'},
-  {key:'kanban', n:'▦', label:'Kanban'},
-  {key:'duration', n:'∅', label:'Doorlooptijd'},
-  {key:'quotes', n:'✎', label:'Offerte-opvolging'},
-  {key:'interventions', n:'☎', label:'In te plannen interventies'},
-  {key:'loans', n:'⇄', label:'Uitleningen'},
+  {group:'projects', n:'▦', label:'Projecten', items:[
+    {key:'kanban', label:'Kanban'},
+    {key:'queue', label:'Bestelwachtrij'},
+    {key:'planning', label:'Planningswachtrij'},
+    {key:'duration', label:'Doorlooptijd'},
+  ]},
+  {key:'quotes', n:'✎', label:'Offertes'},
+  {group:'service', n:'☎', label:'Service', items:[
+    {key:'interventions', label:'In te plannen interventies'},
+    {key:'loans', label:'Uitleningen'},
+  ]},
   {key:'finance', n:'€', label:'Financieel'},
-  {key:'documents', n:'▤', label:'Documenten'},
-  {key:'manuals', n:'⌸', label:'Handleidingen'},
-  {key:'links', n:'↗', label:'Nuttige links'},
-  {key:'settings', n:'⚙', label:'Fase-instellingen'},
+  {group:'docs', n:'▤', label:'Documenten', items:[
+    {key:'documents', label:'Klantdossiers'},
+    {key:'manuals', label:'Handleidingen'},
+    {key:'links', label:'Nuttige links'},
+  ]},
+  {key:'settings', n:'⚙', label:'Instellingen'},
 ];
+// schermen die niet in het menu staan, maar bij een groep horen (voor de markering)
+const NAV_EXTRA = {detail:'projects'};
+const navOpen = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecofinity_nav_open')||'[]')); }catch(e){ return new Set(); } })();
+function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); }catch(e){} }
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
   if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); }, 0); }
   const nav = document.getElementById('nav');
-  nav.innerHTML = NAV.filter(item=>item.key!=='finance' || canFin()).map(item=>`
-    <button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}">
-      <span class="n">${item.n}</span> ${item.label}${workBadge(item.key)}${item.key==='quotes' && quotes.loaded ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${quotes.items.filter(isToCall).length?'var(--amber)':'transparent'}; color:#fff; padding:0 6px;">${quotes.items.filter(isToCall).length||''}</span>` : ''}
-    </button>`).join('');
+  const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
+  const badge = key => key==='quotes' ? quotesBadge() : workBadge(key);
+  const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
+  const visible = item => item.key!=='finance' || canFin();
+  nav.innerHTML = NAV.filter(visible).map(item=>{
+    if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
+    const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
+    const open = inside || navOpen.has(item.group);
+    const sum = item.items.reduce((a,x)=>a+count(x.key), 0);
+    return `<button class="navbtn grp ${inside?'inside':''}" data-navgroup="${item.group}"><span class="n">${item.n}</span> ${item.label}
+        <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono" style="margin-left:6px; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${sum}</span>` : ''}</button>
+      ${open ? item.items.filter(visible).map(x=>`<button class="navbtn sub ${state.view===x.key?'active':''}" data-nav="${x.key}">${x.label}${badge(x.key)}</button>`).join('') : ''}`;
+  }).join('');
   nav.querySelectorAll('[data-nav]').forEach(btn=>{
     btn.addEventListener('click', ()=>{ state.view=btn.dataset.nav; state.filter=null; render(); });
+  });
+  nav.querySelectorAll('[data-navgroup]').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+      const g = btn.dataset.navgroup; const grp = NAV.find(x=>x.group===g);
+      const inside = grp.items.some(x=>x.key===state.view);
+      if(e.target.closest('[data-navcaret]') || inside){
+        // pijltje (of klik op de groep waar je al zit): enkel open/dicht
+        if(navOpen.has(g)) navOpen.delete(g); else navOpen.add(g);
+        if(inside && !navOpen.has(g)){ /* actieve groep blijft zichtbaar */ }
+        saveNavOpen(); renderNav(); return;
+      }
+      navOpen.add(g); saveNavOpen();
+      state.view = grp.items[0].key; state.filter = null; render();
+    });
   });
 }
 
@@ -2093,7 +2130,7 @@ function viewDocs(){
   if(docs.cfgError) return head + `<div class="warnbox crit">Kon de documentinstellingen niet laden: ${esc(docs.cfgError)}</div>`;
   if(!cfg) return head + '<div class="sub">Laden…</div>';
   if(state.connected && !cfg.configured) return head + `<div class="panel"><div class="warnbox">De koppeling met SharePoint is nog niet ingesteld.</div>
-    <div class="sub" style="margin-top:8px;">Zie <b>Fase-instellingen → Documenten (SharePoint)</b> voor de stappen.</div></div>`;
+    <div class="sub" style="margin-top:8px;">Zie <b>Instellingen → Documenten (SharePoint)</b> voor de stappen.</div></div>`;
   const q = docs.q.trim().toLowerCase();
   const custMap = new Map();
   for(const p of PROJECTS){
@@ -2269,7 +2306,7 @@ function viewManuals(){
   const head = `<div class="eyebrow">Handleidingen</div><h1>Handleidingen van toestellen</h1>
     <div class="sub" style="margin:-6px 0 16px;">Ingedeeld per categorie → merk → toestel. Elk toestel heeft een QR-code (sticker) die na aanmelden rechtstreeks naar zijn handleidingen leidt.</div>`;
   if(man.loading && !L) return head + '<div class="sub">Laden…</div>';
-  if(!L) return head + (man.error ? `<div class="warnbox crit">${esc(man.error)}${/SHAREPOINT|Microsoft 365/i.test(man.error) ? '<br>De documenten in SharePoint zijn nog niet ingesteld (zie Fase-instellingen → Documenten).' : ''}</div>` : '<div class="sub">Laden…</div>');
+  if(!L) return head + (man.error ? `<div class="warnbox crit">${esc(man.error)}${/SHAREPOINT|Microsoft 365/i.test(man.error) ? '<br>De documenten in SharePoint zijn nog niet ingesteld (zie Instellingen → Documenten).' : ''}</div>` : '<div class="sub">Laden…</div>');
   const crumbs = L.crumbs || [];
   const depth = crumbs.length - 1;
   const level = MAN_LEVELS[depth];
@@ -2959,7 +2996,7 @@ function viewSettings(){
     .reduce((m,p)=>{ const k=p.unknownPhase.trim(); const e=m.get(k)||{unknownPhase:k, count:0, customers:[]}; e.count++; e.customers.push(p.customer); m.set(k,e); return m; }, new Map()).values()];
   return `
     <div class="pagehead">
-      <h1>Fase-instellingen</h1>
+      <h1>Instellingen</h1>
       <div class="desc">De zeven Teamleader-fasen zijn standaard 1-op-1 gekoppeld. Er wordt geen alternatieve of extra fasenstructuur geïntroduceerd. Nieuwe of hernoemde Teamleader-fasen kunnen hieronder gekoppeld worden zodra ze opduiken.</div>
     </div>
 
