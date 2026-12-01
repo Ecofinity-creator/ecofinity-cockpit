@@ -55,7 +55,11 @@ class ProjectsRepo {
            VALUES ($1,$2,$3,$4,$5,$6,$7)
            ON CONFLICT (project_id, phase_code) DO UPDATE SET
              done = EXCLUDED.done,
-             completed_at = EXCLUDED.completed_at,
+             -- einde van een fase: uit Teamleader als die het geeft, anders het moment waarop de sync
+             -- de fase voor het eerst als klaar zag (heropend -> leeg)
+             completed_at = CASE WHEN NOT EXCLUDED.done THEN NULL
+               ELSE COALESCE(EXCLUDED.completed_at, project_phase_history.completed_at,
+                             CASE WHEN NOT project_phase_history.done THEN now() END) END,
              planned_ends_on = EXCLUDED.planned_ends_on,
              time_estimated_seconds = EXCLUDED.time_estimated_seconds,
              time_registered_seconds = EXCLUDED.time_registered_seconds`,
