@@ -21,10 +21,11 @@ class LiveDataProvider {
       this.pool.query(`SELECT * FROM projects`),
       this.pool.query(`SELECT * FROM project_phase_history`),
       this.pool.query(`SELECT * FROM project_installations`),
-      this.pool.query(`SELECT deal_id, quotation_id, total_excl, purchase_price FROM deal_financials`).catch(() => ({ rows: [] })),
+      this.pool.query(`SELECT deal_id, quotation_id, total_excl, purchase_price, error FROM deal_financials`).catch(() => ({ rows: [] })),
     ]);
     // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
-    this._finByDeal = new Map(finRes.rows.map((f) => [f.deal_id, f.quotation_id
+    // rij met enkel een fout (nooit gelukt) = nog niet gekend -> niet opnemen (costPending)
+    this._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
       ? { totalExcl: f.total_excl != null ? Number(f.total_excl) : null, purchasePrice: f.purchase_price != null ? Number(f.purchase_price) : null }
       : { noQuote: true }]));
 
