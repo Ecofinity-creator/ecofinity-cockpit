@@ -34,8 +34,8 @@ class GraphMailer {
     return this._token.value;
   }
 
-  /** to/bcc: arrays van e-mailadressen. html: inhoud. */
-  async send({ to, bcc = [], subject, html }) {
+  /** to/bcc: arrays van e-mailadressen. html: inhoud. attachments: [{name, contentType, contentBytes, contentId?, isInline?}] */
+  async send({ to, bcc = [], subject, html, attachments = [] }) {
     if (!this.configured) throw new Error('Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).');
     const token = await this._getToken();
     const addr = (a) => ({ emailAddress: { address: a } });
@@ -48,6 +48,7 @@ class GraphMailer {
           body: { contentType: 'HTML', content: html },
           toRecipients: to.map(addr),
           ...(bcc.length ? { bccRecipients: bcc.map(addr) } : {}),
+          ...(attachments.length ? { attachments: attachments.map((a) => ({ '@odata.type': '#microsoft.graph.fileAttachment', ...a })) } : {}),
         },
         saveToSentItems: true,
       }),
