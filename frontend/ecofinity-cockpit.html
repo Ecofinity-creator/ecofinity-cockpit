@@ -2054,7 +2054,20 @@ async function openDocsItem(id){
   }catch(err){ docs.error = err.message; }
   docs.loading = false; render();
 }
+async function openCustomerDocs(customer){
+  const ps = PROJECTS.filter(p=>p.projectId && p.customer===customer);
+  state.view = 'documents'; docs.customer = customer; docs.projectId = null; docs.loading = true; docs.error = null; docs.found = null; render();
+  try{
+    if(!docs.cfg) await loadDocsCfg();
+    if(!state.connected){ const ids = ps.map(demoProjectFolder); docs.listing = demoListing(DOCS_DEMO.t[ids[0]].parent); }
+    else if(docs.cfg && docs.cfg.configured){
+      docs.listing = await docsApi('/customer/folder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({projectIds: ps.map(p=>p.projectId)})});
+    }
+  }catch(err){ docs.error = err.message; }
+  docs.loading = false; render();
+}
 async function openProjectDocs(projectId){
+  { const p = PROJECTS.find(x=>x.projectId===projectId); docs.customer = p ? p.customer : null; }
   state.view = 'documents'; docs.projectId = projectId; docs.loading = true; docs.error = null; docs.found = null; render();
   try{
     if(!docs.cfg) await loadDocsCfg();
@@ -2082,16 +2095,22 @@ function viewDocs(){
   if(state.connected && !cfg.configured) return head + `<div class="panel"><div class="warnbox">De koppeling met SharePoint is nog niet ingesteld.</div>
     <div class="sub" style="margin-top:8px;">Zie <b>Fase-instellingen → Documenten (SharePoint)</b> voor de stappen.</div></div>`;
   const q = docs.q.trim().toLowerCase();
-  const projs = PROJECTS.filter(p=>p.projectId && (!q || `${p.customer} ${p.projectTitle||''} ${p.dealTitle||''}`.toLowerCase().includes(q)))
-    .sort((a,b)=>a.customer.localeCompare(b.customer,'nl')).slice(0, 60);
+  const custMap = new Map();
+  for(const p of PROJECTS){
+    if(!p.projectId || !p.customer) continue;
+    if(q && !`${p.customer} ${p.projectTitle||''} ${p.dealTitle||''}`.toLowerCase().includes(q)) continue;
+    if(!custMap.has(p.customer)) custMap.set(p.customer, []);
+    if(!custMap.get(p.customer).some(x=>x.projectId===p.projectId)) custMap.get(p.customer).push(p);
+  }
+  const custs = [...custMap.entries()].sort((a,b)=>a[0].localeCompare(b[0],'nl')).slice(0, 80);
   const L = docs.listing;
   const crumbs = L ? (L.crumbs || []) : [];
   return head + `${!state.connected ? '<div class="sub" style="margin-bottom:10px;">Demo-modus: niets wordt echt opgeslagen.</div>' : ''}
   <div class="docs-layout">
     <div class="docs-side panel" style="padding:12px;">
-      <input id="docsProjSearch" value="${esc(docs.q)}" placeholder="Zoek klant of project…" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); margin-bottom:8px;">
+      <input id="docsProjSearch" value="${esc(docs.q)}" placeholder="Zoek klant…" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); margin-bottom:8px;">
       <div style="max-height:62vh; overflow:auto;">
-        ${projs.map(p=>`<button class="proj ${docs.projectId===p.projectId?'active':''}" data-docproj="${esc(p.projectId)}"><b>${esc(p.customer)}</b><div class="sub">${esc(p.projectTitle||p.type||'')}</div></button>`).join('') || '<div class="sub">Geen projecten gevonden.</div>'}
+        ${custs.map(([c, ps])=>`<button class="proj ${docs.customer===c?'active':''}" data-doccust="${esc(c)}"><b>${esc(c)}</b><div class="sub">${ps.length>1 ? ps.length+' projecten: ' : ''}${esc([...new Set(ps.map(p=>p.projectTitle||p.type||'Project'))].join(' · '))}</div></button>`).join('') || '<div class="sub">Geen klanten gevonden.</div>'}
       </div>
       ${state.connected ? `<div style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
         <input id="docsFileSearch" value="${esc(docs.fq)}" placeholder="Zoek een bestand… (Enter)" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong);">
@@ -2162,6 +2181,7 @@ function bindDocs(main){
     docs.loading = false; render();
   }));
   main.querySelectorAll('[data-docproj]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-docproj'))));
+  main.querySelectorAll('[data-doccust]').forEach(b=>b.addEventListener('click', ()=>openCustomerDocs(b.getAttribute('data-doccust'))));
   main.querySelectorAll('[data-docopen]').forEach(a=>a.addEventListener('click', e=>{
     e.preventDefault();
     if(a.getAttribute('data-isfolder')==='1'){ docs.found = null; openDocsItem(a.getAttribute('data-docopen')); }

@@ -176,6 +176,20 @@ class DocumentService {
     return this.graph.request('GET', `/drives/${driveId}/items/${folder.id}?$select=${SELECT}`);
   }
 
+  /** Klantmap: alle projectmappen van deze klant aanmaken/terugvinden en de klantmap teruggeven. */
+  async ensureCustomerFolder(projectIds, user) {
+    const ids = [...new Set((projectIds || []).map(String))].filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 30);
+    if (!ids.length) throw graphError(400, 'Geen projecten voor deze klant.');
+    let parentId = null;
+    for (const id of ids) {
+      // eslint-disable-next-line no-await-in-loop
+      const f = await this.ensureProjectFolder(id);
+      parentId = parentId || (f.parentReference && f.parentReference.id) || null;
+    }
+    if (!parentId) throw graphError(502, 'Klantmap niet gevonden.');
+    return this.list(parentId, user);
+  }
+
   /** Lopende projecten zonder map: in kleine porties aanmaken (tijdens de sync). */
   async ensureFoldersBatch(max = 10) {
     if (!this.configured || this._batchRunning) return { skipped: true };
