@@ -13,6 +13,13 @@
 const RELEVANT_PHASES = ['04', '05', '06', '06a', '06b'];
 const TZ = 'Europe/Brussels';
 
+/** Teamleader wil datums als 2026-12-01T10:55:00+00:00 (geen milliseconden, geen "Z"). */
+const tlDateTime = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, '+00:00');
+const eventWindow = () => {
+  const now = Date.now();
+  return { ends_after: tlDateTime(now - 60 * 86400000), starts_before: tlDateTime(now + 365 * 86400000) };
+};
+
 const dateIn = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
 const timeIn = (iso) => new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 
@@ -90,7 +97,7 @@ class InstallationSync {
 
       const now = Date.now();
       const events = await this.client.listAll('events', {
-        filter: { ends_after: new Date(now - 60 * 86400000).toISOString(), starts_before: new Date(now + 365 * 86400000).toISOString() },
+        filter: eventWindow(),
         pageSize: 100, maxPages: 30,
       });
       const users = await this._userNames();
@@ -147,7 +154,7 @@ InstallationSync.prototype.diagnose = async function diagnose(projectId) {
   let events = []; let listError = null;
   try {
     events = await this.client.listAll('events', {
-      filter: { ends_after: new Date(now - 60 * 86400000).toISOString(), starts_before: new Date(now + 365 * 86400000).toISOString() },
+      filter: eventWindow(),
       pageSize: 100, maxPages: 30,
     });
   } catch (e) { listError = e.message; }
@@ -171,4 +178,4 @@ InstallationSync.prototype.diagnose = async function diagnose(projectId) {
   };
 };
 
-module.exports = { InstallationSync, pickEvent, RELEVANT_PHASES };
+module.exports = { InstallationSync, pickEvent, RELEVANT_PHASES, tlDateTime };
