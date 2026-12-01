@@ -88,3 +88,15 @@ assert.match(T.toHtml('a <b>\nhttps://g.page/r/x'), /&lt;b&gt;<br><a href="https
 
   console.log('CUSTOMER MAIL TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// testmail
+(async () => {
+  const CustomerMailService2 = require('../src/mail/customerMailService');
+  const sent = [];
+  const svc = new CustomerMailService2({ pool: { query: async () => ({ rows: [{ value: { bcc: '' } }] }) }, client: {}, projectsRepo: {},
+    mailer: { configured: true, from: 'info@ecofinity.eu', send: async (m) => sent.push(m) } });
+  const r = await svc.sendTest('steven@ecofinity.eu', 'Steven');
+  assert.equal(r.sent, true); assert.deepEqual(sent[0].to, ['steven@ecofinity.eu']); assert.match(sent[0].html, /testmail/i);
+  await assert.rejects(svc.sendTest('geen-adres'), /Ongeldig/);
+  console.log('TESTMAIL OK');
+})().catch((e) => { console.error(e); process.exit(1); });

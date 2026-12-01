@@ -156,6 +156,18 @@ class CustomerMailService {
     return { sent: true, to: recipients };
   }
 
+  /** Proefmail (Instellingen → Klantmails) om de Microsoft 365-koppeling te testen. */
+  async sendTest(to, author) {
+    const addr = String(to || '').trim();
+    if (!EMAIL_RE.test(addr)) throw Object.assign(new Error('Ongeldig e-mailadres.'), { status: 400 });
+    const { bcc } = await this.getSettings();
+    const body = `Dit is een testmail van de Ecofinity-cockpit${author ? `, verstuurd door ${author}` : ''}.\n\n`
+      + `Komt deze mail aan, dan werkt de koppeling met Microsoft 365 en kunnen klantmails vertrekken vanaf ${this.mailer.from}.`
+      + (bcc ? `\n\nEen kopie ging naar ${bcc} (Teamleader).` : '');
+    await this.mailer.send({ to: [addr], bcc: bcc ? [bcc] : [], subject: 'Testmail Ecofinity-cockpit', html: T.toHtml(body) });
+    return { sent: true, to: addr, from: this.mailer.from };
+  }
+
   async listForProject(projectId) {
     return (await this.pool.query(
       'SELECT phase_code, to_email, subject, status, error, author, sent_at FROM customer_mails WHERE project_id = $1 ORDER BY sent_at DESC LIMIT 50',

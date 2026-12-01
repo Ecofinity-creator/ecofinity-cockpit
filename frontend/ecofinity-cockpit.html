@@ -2600,7 +2600,11 @@ function mailSettingsSection(){
   return `<div class="section-title">KLANTMAILS</div>
     <div class="panel mailbox" style="margin-bottom:14px;">
       <h3>Verzending</h3>
-      ${d.configured ? `<div style="font-size:13px;"><span class="badge ok">Microsoft 365 gekoppeld</span> Mails vertrekken vanaf <b>${esc(d.from||'')}</b> en komen in "Verzonden items".</div>`
+      ${d.configured ? `<div style="font-size:13px;"><span class="badge ok">Microsoft 365 gekoppeld</span> Mails vertrekken vanaf <b>${esc(d.from||'')}</b> en komen in "Verzonden items".</div>
+        ${auth.user && auth.user.role!=='user' ? `<div style="display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap;">
+          <input type="text" id="mailTestTo" value="${esc(mailCfg.testTo != null ? mailCfg.testTo : (auth.user.email||''))}" placeholder="jouw e-mailadres" style="max-width:280px;">
+          <button class="pill-btn" data-mailtest ${mailCfg.busy?'disabled':''}>Testmail sturen</button>
+          <span class="sub">${esc(mailCfg.msg.test||'')}</span></div>` : ''}`
         : `<div class="warnbox">Mailen is nog <b>niet ingesteld</b>. Er moet eenmalig een koppeling met Microsoft 365 gemaakt worden (zie README: "Klantmails"). Tot dan kan je de teksten hier al voorbereiden.</div>`}
       <div class="lbl">GOOGLE-REVIEWLINK <span class="sub">(invulveld {reviewlink})</span></div>
       <input type="text" data-mailset="reviewUrl" value="${esc(mailCfg.settingsDraft ? mailCfg.settingsDraft.reviewUrl : d.settings.reviewUrl)}" placeholder="https://g.page/r/…/review">
@@ -2652,6 +2656,15 @@ function bindMailSettings(main){
     const d = mailCfg.data.settings;
     mailCfg.settingsDraft = mailCfg.settingsDraft || {reviewUrl:d.reviewUrl, bcc:d.bcc};
     mailCfg.settingsDraft[el.getAttribute('data-mailset')] = el.value;
+  }));
+  const tt = main.querySelector('#mailTestTo');
+  if(tt) tt.addEventListener('input', ()=>{ mailCfg.testTo = tt.value; });
+  main.querySelectorAll('[data-mailtest]').forEach(el=>el.addEventListener('click', async ()=>{
+    const to = (mailCfg.testTo != null ? mailCfg.testTo : (auth.user && auth.user.email) || '').trim();
+    mailCfg.busy = 'test'; mailCfg.msg.test = 'Versturen…'; render();
+    try{ const r = await mailPost('test', {to}); mailCfg.msg.test = `✓ Verstuurd naar ${r.to} vanaf ${r.from}. Kijk in je inbox (en eventueel bij ongewenste mail).`; }
+    catch(err){ mailCfg.msg.test = '⚠ ' + err.message; }
+    mailCfg.busy = null; render();
   }));
   main.querySelectorAll('[data-mailsave-settings]').forEach(el=>el.addEventListener('click', async ()=>{
     const d = mailCfg.data.settings; const body = mailCfg.settingsDraft || {reviewUrl:d.reviewUrl, bcc:d.bcc};
