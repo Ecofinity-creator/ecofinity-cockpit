@@ -100,3 +100,20 @@ assert.match(T.toHtml('a <b>\nhttps://g.page/r/x'), /&lt;b&gt;<br><a href="https
   await assert.rejects(svc.sendTest('geen-adres'), /Ongeldig/);
   console.log('TESTMAIL OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// handtekening
+(() => {
+  const Sig = require('../src/mail/mailSignature');
+  const T3 = require('../src/mail/mailTemplates');
+  const h = Sig.signatureHtml(Sig.normalizeSignature({}));
+  assert.match(h, /cid:ecofinity-logo/); assert.match(h, /Het Ecofinity-team/); assert.match(h, /mailto:info@ecofinity.eu/);
+  assert.doesNotMatch(h, /479/);
+  const empty = Sig.signatureHtml(Sig.normalizeSignature({ services: '', phone: '' }));
+  assert.doesNotMatch(empty, /Laadinfrastructuur/); assert.doesNotMatch(empty, />T</);
+  assert.ok(Sig.logoAttachment().contentBytes.length > 1000);
+  const legacy = 'Beste Jan,\n\nTekst.\n\nMet vriendelijke groeten,\nHet Ecofinity-team\nEcofinity BV · Energy & Building Solutions\ninfo@ecofinity.eu · 055 49 58 65';
+  assert.equal(T3.stripSignature(legacy), 'Beste Jan,\n\nTekst.');
+  assert.equal(T3.stripSignature('Beste Jan,\n\nMet vriendelijke groeten,\nJan'), 'Beste Jan,\n\nMet vriendelijke groeten,\nJan');
+  assert.doesNotMatch(T3.DEFAULT_TEMPLATES['07'].body, /Met vriendelijke groeten/);
+  console.log('SIGNATURE OK');
+})();

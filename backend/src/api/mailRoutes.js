@@ -1,6 +1,10 @@
 const express = require('express');
 const cors = require('cors');
 const T = require('../mail/mailTemplates');
+const Sig = require('../mail/mailSignature');
+
+/** Voorbeeld van de handtekening voor de instellingenpagina (logo als data-URI i.p.v. cid). */
+const signaturePreview = (settings) => Sig.signatureHtml(settings.signature, `data:image/png;base64,${Sig.logoAttachment().contentBytes}`);
 
 /**
  * /api/mail — klantmails: instellingen, teksten, voorstel voor de popup en historiek.
@@ -31,13 +35,14 @@ function buildMailRouter({ mailService, allowedOrigins }) {
     res.json({
       configured: mailService.configured,
       from: mailService.mailer ? mailService.mailer.from : null,
-      settings, templates,
+      settings, templates, signaturePreview: signaturePreview(settings), signatureDefault: Sig.DEFAULT_SIGNATURE,
       phases: T.MAIL_PHASES, typeKeys: T.TYPE_KEYS, placeholders: T.PLACEHOLDERS, defaults: T.DEFAULT_TEMPLATES,
     });
   }));
 
   router.post('/settings', wrap(async (req, res) => {
-    res.json({ ok: true, settings: await mailService.saveSettings(req.body || {}) });
+    const settings = await mailService.saveSettings(req.body || {});
+    res.json({ ok: true, settings, signaturePreview: signaturePreview(settings) });
   }));
 
   router.post('/templates', wrap(async (req, res) => {

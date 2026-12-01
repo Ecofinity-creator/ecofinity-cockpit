@@ -1455,7 +1455,7 @@ async function loadMailPreview(a){
     if(!state.connected){
       const demo = {'03':'Uw materiaal is besteld','03b':'Uw materiaal is geleverd','05':'Uw uitvoering is ingepland','06':'Uw installatie is afgewerkt','07':'Uw dossier is volledig afgewerkt'};
       a.mail = demo[code] ? {applicable:true, enabled:true, configured:false, demo:true, to:['klant@voorbeeld.be'],
-        subject: demo[code]+' – '+(p ? (p.projectTitle||p.type||'') : ''), body:'Beste klant,\n\n(Demo-modus: hier komt de tekst uit Instellingen → Klantmails.)\n\nMet vriendelijke groeten,\nHet Ecofinity-team', missing:[]} : {applicable:false};
+        subject: demo[code]+' – '+(p ? (p.projectTitle||p.type||'') : ''), body:'Beste klant,\n\n(Demo-modus: hier komt de tekst uit Instellingen → Klantmails.)', missing:[]} : {applicable:false};
     }else{
       const types = p ? typeKeys(p).join(',') : '';
       const res = await fetch(state.apiBase + '/api/mail/preview/' + encodeURIComponent(a.projectId) + '?phase=' + encodeURIComponent(code) + '&types=' + encodeURIComponent(types));
@@ -1496,6 +1496,7 @@ function mailBlock(a){
       <div class="lbl">AAN</div><input type="text" data-kmailf="toText" value="${esc(m.toText||'')}" placeholder="naam@voorbeeld.be">
       <div class="lbl">ONDERWERP</div><input type="text" data-kmailf="subject" value="${esc(m.subject||'')}">
       <div class="lbl">TEKST</div><textarea data-kmailf="body">${esc(m.body||'')}</textarea>
+      <div class="sub" style="margin-top:4px;">De Ecofinity-handtekening met logo komt er automatisch onder.</div>
       <div class="sub" data-kmailmissing style="margin-top:4px;">${missing.length ? `<span class="missing">Vul nog aan in de tekst: ${missing.map(esc).join(', ')}</span> (vervang <span class="mono">[… invullen]</span>).` : 'Je kan de tekst hier nog aanpassen; dit verandert de standaardtekst niet.'}</div>
     ` : ''}
   </div>`;
@@ -2615,6 +2616,7 @@ function mailSettingsSection(){
         <span class="sub">${esc(mailCfg.msg.settings||'')}</span>
       </div>
     </div>
+    ${mailSignaturePanel(d)}
     <div class="panel" style="margin-bottom:14px; font-size:12px;">
       <b>Invulvelden</b> — worden automatisch ingevuld; ontbreekt een waarde, dan vraagt de popup om ze aan te vullen:<br>
       ${d.placeholders.map(ph=>`<span class="mono">{${esc(ph.key)}}</span> <span class="sub">${esc(ph.help)}</span>`).join(' · ')}
@@ -2644,6 +2646,28 @@ function mailSettingsSection(){
       </div>`;
     }).join('')}`;
 }
+const SIG_FIELDS = [
+  ['greeting','Afsluiter'], ['name','Naam (vet)'], ['title','Ondertitel (groen)'], ['phone','Telefoon (T)'],
+  ['email','E-mail (E)'], ['website','Website (W)'], ['address','Adres'], ['services','Diensten (groene regel onderaan)'],
+];
+function mailSignaturePanel(d){
+  const sig = mailCfg.sigDraft || d.settings.signature || {};
+  const canEdit = auth.user && auth.user.role!=='user';
+  return `<div class="panel mailbox" style="margin-bottom:14px;">
+    <h3>Handtekening</h3>
+    <div class="sub" style="margin-bottom:8px;">Komt automatisch onder elke klantmail, met het Ecofinity-logo. Een veld leeg laten = die regel weglaten.</div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:4px 14px;">
+      ${SIG_FIELDS.map(([k,l])=>`<div><div class="lbl">${esc(l.toUpperCase())}</div><input type="text" data-mailsig="${k}" value="${esc(sig[k]||'')}" ${canEdit?'':'disabled'}></div>`).join('')}
+    </div>
+    ${canEdit ? `<div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
+      <button class="pill-btn" data-mailsave-sig ${mailCfg.busy?'disabled':''}>Handtekening opslaan</button>
+      <button class="pill-btn" data-mailsig-default ${mailCfg.busy?'disabled':''}>Standaard herstellen</button>
+      <span class="sub">${esc(mailCfg.msg.sig||'')}</span></div>` : ''}
+    <div class="lbl" style="margin-top:12px;">VOORBEELD ${mailCfg.sigDraft?'<span class="sub">(wordt bijgewerkt na opslaan)</span>':''}</div>
+    <div style="border:1px solid var(--line); border-radius:8px; padding:4px 14px 14px; background:#fff;">${d.signaturePreview||''}</div>
+  </div>`;
+}
+
 async function mailPost(path, body){
   const r = await fetch(state.apiBase + '/api/mail/' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author: quoteAuthor()||null})});
   const d = await r.json().catch(()=>({}));
@@ -2666,6 +2690,20 @@ function bindMailSettings(main){
     catch(err){ mailCfg.msg.test = '⚠ ' + err.message; }
     mailCfg.busy = null; render();
   }));
+  main.querySelectorAll('[data-mailsig]').forEach(el=>el.addEventListener('input', ()=>{
+    mailCfg.sigDraft = mailCfg.sigDraft || {...(mailCfg.data.settings.signature||{})};
+    mailCfg.sigDraft[el.getAttribute('data-mailsig')] = el.value;
+  }));
+  const saveSig = async (sig)=>{
+    const d = mailCfg.data.settings;
+    mailCfg.busy = 'sig'; render();
+    try{ const r = await mailPost('settings', {reviewUrl:d.reviewUrl, bcc:d.bcc, signature:sig});
+      mailCfg.data.settings = r.settings; mailCfg.data.signaturePreview = r.signaturePreview; mailCfg.sigDraft = null; mailCfg.msg.sig = '✓ Opgeslagen'; }
+    catch(err){ mailCfg.msg.sig = '⚠ ' + err.message; }
+    mailCfg.busy = null; render();
+  };
+  main.querySelectorAll('[data-mailsave-sig]').forEach(el=>el.addEventListener('click', ()=>saveSig(mailCfg.sigDraft || mailCfg.data.settings.signature)));
+  main.querySelectorAll('[data-mailsig-default]').forEach(el=>el.addEventListener('click', ()=>saveSig({...(mailCfg.data.signatureDefault||{})})));
   main.querySelectorAll('[data-mailsave-settings]').forEach(el=>el.addEventListener('click', async ()=>{
     const d = mailCfg.data.settings; const body = mailCfg.settingsDraft || {reviewUrl:d.reviewUrl, bcc:d.bcc};
     mailCfg.busy = 'settings'; render();

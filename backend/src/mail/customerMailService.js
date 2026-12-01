@@ -1,4 +1,5 @@
 const T = require('./mailTemplates');
+const Sig = require('./mailSignature');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
@@ -21,20 +22,29 @@ class CustomerMailService {
   async getSettings() {
     const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [SETTINGS_KEY]);
     const v = (r.rows[0] && r.rows[0].value) || {};
-    return { reviewUrl: v.reviewUrl || '', bcc: v.bcc || '' };
+    return { reviewUrl: v.reviewUrl || '', bcc: v.bcc || '', signature: Sig.normalizeSignature(v.signature) };
   }
 
-  async saveSettings({ reviewUrl, bcc }) {
+  async saveSettings({ reviewUrl, bcc, signature }) {
+    const current = await this.getSettings();
     const clean = {
       reviewUrl: reviewUrl ? String(reviewUrl).trim().slice(0, 500) : '',
       bcc: bcc ? String(bcc).trim().slice(0, 200) : '',
+      signature: Sig.normalizeSignature(signature === undefined ? current.signature : signature),
     };
+    if (clean.signature.email && !EMAIL_RE.test(clean.signature.email)) throw Object.assign(new Error('Ongeldig e-mailadres in de handtekening.'), { status: 400 });
     if (clean.reviewUrl && !/^https:\/\/\S+$/.test(clean.reviewUrl)) throw Object.assign(new Error('De reviewlink moet met https:// beginnen.'), { status: 400 });
     if (clean.bcc && !EMAIL_RE.test(clean.bcc)) throw Object.assign(new Error('Ongeldig bcc-adres.'), { status: 400 });
     await this.pool.query(
       `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [SETTINGS_KEY, JSON.stringify(clean)]);
     return clean;
+  }
+
+  /** HTML-inhoud + handtekening met logo, klaar voor de mailer. */
+  async _compose(body) {
+    const { signature } = await this.getSettings();
+    return { html: T.toHtml(T.stripSignature(body), Sig.signatureHtml(signature)), attachments: [Sig.logoAttachment()] };
   }
 
   async listTemplates() {
@@ -117,7 +127,7 @@ class CustomerMailService {
     if (!tpl) return { phaseCode, applicable: false };
     const { emails, vars } = await this._vars(projectId, phaseCode);
     const subject = T.render(tpl.subject, vars);
-    const body = T.render(tpl.body, vars);
+    const body = T.stripSignature(T.render(tpl.body, vars));
     const sent = (await this.pool.query(
       'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',
       [projectId, phaseCode, 'sent'])).rows[0] || null;
@@ -147,7 +157,7 @@ class CustomerMailService {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [projectId, row.deal_id, phaseCode, recipients.join(', '), s, b, status, error, author || null]);
     try {
-      await this.mailer.send({ to: recipients, bcc: bcc ? [bcc] : [], subject: s, html: T.toHtml(b) });
+      await this.mailer.send({ to: recipients, bcc: bcc ? [bcc] : [], subject: s, ...(await this._compose(b)) });
     } catch (err) {
       await log('failed', String(err.message).slice(0, 500));
       throw err;
@@ -164,7 +174,7 @@ class CustomerMailService {
     const body = `Dit is een testmail van de Ecofinity-cockpit${author ? `, verstuurd door ${author}` : ''}.\n\n`
       + `Komt deze mail aan, dan werkt de koppeling met Microsoft 365 en kunnen klantmails vertrekken vanaf ${this.mailer.from}.`
       + (bcc ? `\n\nEen kopie ging naar ${bcc} (Teamleader).` : '');
-    await this.mailer.send({ to: [addr], bcc: bcc ? [bcc] : [], subject: 'Testmail Ecofinity-cockpit', html: T.toHtml(body) });
+    await this.mailer.send({ to: [addr], bcc: bcc ? [bcc] : [], subject: 'Testmail Ecofinity-cockpit', ...(await this._compose(body)) });
     return { sent: true, to: addr, from: this.mailer.from };
   }
 

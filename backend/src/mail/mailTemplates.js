@@ -33,7 +33,19 @@ const PLACEHOLDERS = [
 /** Marker voor een invulveld zonder waarde: de cockpit laat de mail niet vertrekken zolang die erin staat. */
 const MISSING = (label) => `[${label} invullen]`;
 
-const SIGNATURE = '\n\nMet vriendelijke groeten,\nHet Ecofinity-team\nEcofinity BV · Energy & Building Solutions\ninfo@ecofinity.eu · 055 49 58 65';
+/** Oude tekst-handtekening (stond vroeger onderaan de standaardteksten). Wordt nu automatisch
+ *  weggehaald: de handtekening met logo komt er bij het versturen onder (mailSignature.js). */
+const LEGACY_SIGNATURE = '\n\nMet vriendelijke groeten,\nHet Ecofinity-team\nEcofinity BV · Energy & Building Solutions\ninfo@ecofinity.eu · 055 49 58 65';
+const SIGNATURE = '';
+
+/** Haal een (oude) handtekening onderaan de tekst weg, zodat ze niet dubbel staat. */
+function stripSignature(text) {
+  let t = String(text || '').replace(/\s+$/, '');
+  const legacy = LEGACY_SIGNATURE.trim();
+  if (t.endsWith(legacy)) t = t.slice(0, -legacy.length);
+  t = t.replace(/\n\s*Met vriendelijke groeten,?\s*(\n[^\n]*){0,4}$/i, (m) => (/ecofinity/i.test(m) ? '' : m));
+  return t.replace(/\s+$/, '');
+}
 
 const DEFAULT_TEMPLATES = {
   '03': {
@@ -120,10 +132,10 @@ function salutationFor(customer) {
 }
 
 /** Platte tekst -> eenvoudige HTML (links klikbaar, regels behouden). */
-function toHtml(text) {
+function toHtml(text, signature = '') {
   const esc = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const linked = esc.replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${linked.replace(/\n/g, '<br>')}</div>`;
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${linked.replace(/\n/g, '<br>')}</div>${signature || ''}`;
 }
 
-module.exports = { MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml };
+module.exports = { MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml, stripSignature };
