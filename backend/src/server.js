@@ -90,9 +90,6 @@ async function main() {
     const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
     app.use('/api/documents', require('./api/documentRoutes')({ documents }));
 
-    // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde).
-    const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
-
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de
     // bulk-wachtrij als "has_linked_project=true" staan zonder bijhorende projects-rij (de
     // vergrendeling in syncEngine.js voorkomt dit voortaan). Idempotent. Draait automatisch bij
@@ -125,6 +122,8 @@ async function main() {
 
     const tokenStore = new TokenStore(settingsRepo);
     const client = new TeamleaderClient(tokenStore);
+    // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde). Na `client` (anders crasht de start).
+    const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
     const dealsApi = new DealsApi(client);
     const projectsApi = new ProjectsApi(client);
     syncEngine = new SyncEngine({ dealsApi, projectsApi, dealsRepo, projectsRepo, settingsRepo });
