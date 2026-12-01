@@ -82,8 +82,8 @@ class InstallationSync {
   }
 
   async run() {
-    if (this._running) return { skipped: true };
-    this._running = true;
+    if (this._running && Date.now() - this._runningSince < 15 * 60 * 1000) return { skipped: true };
+    this._running = true; this._runningSince = Date.now();
     try {
       const projects = (await this.pool.query(`
         SELECT p.project_id, p.deal_id, d.customer_tl_id, d.customer, d.deal_closed_at

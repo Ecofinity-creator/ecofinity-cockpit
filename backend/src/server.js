@@ -124,6 +124,8 @@ async function main() {
     const client = new TeamleaderClient(tokenStore);
     // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde). Na `client` (anders crasht de start).
     const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
+    // eerste ronde kort na het opstarten (niet wachten op de eerstvolgende cron-aanroep)
+    setTimeout(() => installations.run().catch((err) => console.warn('[agenda] eerste ronde mislukt:', err.message)), 30000);
     // Diagnose agenda-koppeling (enkel lezen; supervisors/beheerders) + ronde nu starten.
     app.get('/api/diagnostics/agenda/:projectId', async (req, res) => {
       if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
@@ -402,9 +404,9 @@ async function main() {
         .then(() => financeService.snapshotIfDue(dataProvider))
         .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message))
         .then(() => documents.ensureFoldersBatch(10))
-        .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message))
-        .then(() => installations.run())
-        .catch((err) => console.warn('[admin] agenda-afspraken ophalen mislukt:', err.message));
+        .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message));
+      // Agenda los van de lange keten hierboven: anders kwam ze pas na 5-10 minuten aan bod.
+      installations.run().catch((err) => console.warn('[admin] agenda-afspraken ophalen mislukt:', err.message));
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
