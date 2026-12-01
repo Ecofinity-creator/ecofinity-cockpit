@@ -807,6 +807,7 @@ const NAV = [
   {key:'loans', n:'⇄', label:'Uitleningen'},
   {key:'finance', n:'€', label:'Financieel'},
   {key:'documents', n:'▤', label:'Documenten'},
+  {key:'manuals', n:'⌸', label:'Handleidingen'},
   {key:'links', n:'↗', label:'Nuttige links'},
   {key:'settings', n:'⚙', label:'Fase-instellingen'},
 ];
@@ -2202,6 +2203,192 @@ function bindDocs(main){
     drop.addEventListener('dragover', e=>{ if(e.dataTransfer && [...e.dataTransfer.types].includes('Files')){ e.preventDefault(); drop.classList.add('over'); } });
     drop.addEventListener('dragleave', ()=>drop.classList.remove('over'));
     drop.addEventListener('drop', e=>{ e.preventDefault(); drop.classList.remove('over'); docsUploadFiles(e.dataTransfer.files); });
+  }
+}
+
+/* ============================================================
+   HANDLEIDINGEN — SharePoint: Handleidingen / categorie / merk / toestel
+   ============================================================ */
+const man = {listing:null, loading:false, error:null, busy:null, uploads:[], found:null, fq:'', pendingId:null, started:false};
+const MAN_LEVELS = ['categorie', 'merk', 'toestel'];
+const MAN_DEMO = (()=>{
+  const t = {}; let n = 0;
+  const add = (name, parent, isFolder=true, size=0) => { const id = 'm'+(++n)+'xxxxx'; t[id] = {id, name, isFolder, parent, size, modifiedAt:new Date().toISOString(), modifiedBy:'Demo'}; return id; };
+  const root = add('Handleidingen', null);
+  const wp = add('Warmtepompen', root), dk = add('Daikin', wp), al = add('Altherma 3 H HT', dk);
+  add('Installatiehandleiding.pdf', al, false, 4200000); add('Gebruikershandleiding.pdf', al, false, 1800000);
+  const pv = add('Omvormers', root), hw = add('Huawei', pv), sun = add('SUN2000-6KTL-M1', hw);
+  add('Snelle installatiegids.pdf', sun, false, 900000);
+  return {t, root, add};
+})();
+function manDemoListing(id){
+  const D = MAN_DEMO; const it = D.t[id] || D.t[D.root];
+  const crumbs = []; let cur = it; while(cur){ crumbs.unshift({id:cur.id, name:cur.name}); cur = cur.parent ? D.t[cur.parent] : null; }
+  const items = Object.values(D.t).filter(x=>x.parent===it.id).sort((a,b)=>(b.isFolder-a.isFolder)||a.name.localeCompare(b.name,'nl',{numeric:true}));
+  return {folder:it, items, crumbs, demo:true};
+}
+async function manApi(path, opts){
+  const r = await fetch(state.apiBase + '/api/manuals' + path, opts);
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+async function openManItem(id){
+  man.loading = true; man.error = null; render();
+  try{
+    if(!state.connected) man.listing = manDemoListing(id || MAN_DEMO.root);
+    else if(!id){ const r = await manApi('/root'); man.listing = await manApi('/items/' + encodeURIComponent(r.folder.id)); }
+    else man.listing = await manApi('/items/' + encodeURIComponent(id));
+  }catch(err){ man.error = err.message; }
+  man.loading = false; render();
+}
+const manDepth = () => man.listing ? man.listing.crumbs.length - 1 : 0;
+function viewManuals(){
+  if(!man.started && !man.loading){ man.started = true; const id = man.pendingId; man.pendingId = null; setTimeout(()=>openManItem(id), 0); }
+  const L = man.listing;
+  const head = `<div class="eyebrow">Handleidingen</div><h1>Handleidingen van toestellen</h1>
+    <div class="sub" style="margin:-6px 0 16px;">Ingedeeld per categorie → merk → toestel. Elk toestel heeft een QR-code (sticker) die na aanmelden rechtstreeks naar zijn handleidingen leidt.</div>`;
+  if(man.loading && !L) return head + '<div class="sub">Laden…</div>';
+  if(!L) return head + (man.error ? `<div class="warnbox crit">${esc(man.error)}${/SHAREPOINT|Microsoft 365/i.test(man.error) ? '<br>De documenten in SharePoint zijn nog niet ingesteld (zie Fase-instellingen → Documenten).' : ''}</div>` : '<div class="sub">Laden…</div>');
+  const crumbs = L.crumbs || [];
+  const depth = crumbs.length - 1;
+  const level = MAN_LEVELS[depth];
+  const newLabel = level ? `+ Nieuw${level==='categorie'?'e':''} ${level}` : '+ Nieuwe map';
+  const isDevice = depth >= 3;
+  return head + `
+    <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center;">
+      <input id="manSearch" value="${esc(man.fq)}" placeholder="Zoek toestel of handleiding… (Enter)" style="flex:1; min-width:220px; max-width:420px; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong);">
+      ${man.busy ? `<span class="sub">${esc(man.busy)}</span>` : ''}
+    </div>
+    ${man.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(man.error)}</div>` : ''}
+    ${man.found ? `<div class="panel" style="margin-bottom:14px;"><h3 style="margin-top:0;">Zoekresultaten <button class="pill-btn" data-manclosefind style="float:right;">Sluiten</button></h3>
+      ${man.found.length ? man.found.map(it=>`<div style="padding:5px 0; border-bottom:1px solid var(--line); font-size:13px;">${fileIcon(it)} <a href="#" data-manopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}">${esc(it.name)}</a> <span class="sub">${esc(it.path||'')}</span></div>`).join('') : '<div class="sub">Niets gevonden.</div>'}</div>` : ''}
+    <div class="docs-crumbs">${crumbs.map((c,i)=>i<crumbs.length-1 ? `<button data-manopen="${esc(c.id)}" data-isfolder="1">${esc(c.name)}</button><span class="sub">/</span>` : `<b>${esc(c.name)}</b>`).join('')}
+      ${level ? `<span class="sub" style="margin-left:8px;">(kies of maak een ${level})</span>` : ''}</div>
+    <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+      ${depth>=1 ? `<label class="q-btn" style="cursor:pointer;">⬆ Uploaden<input type="file" id="manUpload" multiple style="display:none;"></label>` : ''}
+      <button class="pill-btn" data-mannewfolder>${esc(newLabel)}</button>
+      ${isDevice ? `<button class="pill-btn" data-manqr="${esc(L.folder.id)}">▦ QR-code / sticker afdrukken</button>` : ''}
+    </div>
+    ${depth>=1 && depth<3 ? `<div class="sub" style="margin-bottom:8px;">Tip: zet handleidingen bij voorkeur in de map van het toestel, zodat de QR-code ze toont.</div>` : ''}
+    ${man.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${man.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
+    <div class="docs-drop" id="manDrop">
+      <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
+        ${L.items.length ? L.items.map(it=>`<tr>
+          <td>${fileIcon(it)} <a href="#" data-manopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}">${esc(it.name)}</a></td>
+          <td class="sub">${it.modifiedAt ? new Date(it.modifiedAt).toLocaleDateString('nl-BE') : ''}${it.modifiedBy ? ' · '+esc(it.modifiedBy) : ''}</td>
+          <td class="sub" style="text-align:right;">${it.isFolder ? '' : fmtSize(it.size)}</td>
+          <td class="docs-row-acts" style="text-align:right; white-space:nowrap;">${it.isFolder && depth===2 ? `<button data-manqr="${esc(it.id)}">QR</button>` : ''}${it.isFolder ? '' : `<button data-mandl="${esc(it.id)}">Downloaden</button>`}${auth.user && auth.user.role!=='user' || !auth.user ? `<button data-manren="${esc(it.id)}" data-name="${esc(it.name)}">Hernoemen</button><button data-mandel="${esc(it.id)}" data-name="${esc(it.name)}" data-isfolder="${it.isFolder?1:0}">Verwijderen</button>` : ''}</td>
+        </tr>`).join('') : `<tr><td colspan="4" class="sub" style="padding:18px;">${depth===0 ? 'Nog geen categorieën. Maak er een aan, bv. "Warmtepompen", "Omvormers", "Batterijen".' : isDevice ? 'Nog geen handleidingen. Sleep pdf-bestanden hierheen of klik op Uploaden.' : `Nog leeg. Maak een ${level || 'map'} aan.`}</td></tr>`}
+      </tbody></table>
+      <div class="sub" style="margin-top:6px;">Max. 100 MB per bestand. Verwijderde items staan 93 dagen in de prullenbak van SharePoint.</div>
+    </div>`;
+}
+async function manUploadFiles(files){
+  const L = man.listing; if(!L || !files || !files.length || manDepth()<1) return;
+  const parentId = L.folder.id;
+  man.uploads = [...files].map(f=>({name:f.name, done:false, error:null})); render();
+  for(let i=0;i<files.length;i++){
+    const f = files[i], u = man.uploads[i];
+    try{
+      if(f.size > 100*1024*1024) throw new Error('te groot (max. 100 MB)');
+      if(!state.connected) MAN_DEMO.add(f.name, parentId, false, f.size);
+      else await manApi('/items/' + encodeURIComponent(parentId) + '/upload?name=' + encodeURIComponent(f.name), {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:f});
+      u.done = true;
+    }catch(err){ u.error = err.message; }
+    render();
+  }
+  await openManItem(parentId);
+  setTimeout(()=>{ if(man.uploads.every(u=>u.done)){ man.uploads = []; render(); } }, 4000);
+}
+/** Sticker: QR + toestelnaam, in een apart venster om af te drukken. */
+async function manPrintQr(id){
+  const w = window.open('', '_blank');
+  if(!w){ man.error = 'Je browser blokkeerde het venster. Sta pop-ups toe voor de cockpit.'; render(); return; }
+  w.document.write('<p style="font-family:Arial">QR-code maken…</p>');
+  try{
+    let svg, name, path = '';
+    const base = location.origin + location.pathname;
+    if(!state.connected){ svg = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#eee"/><text x="5" y="5.6" font-size="1.4" text-anchor="middle">demo</text></svg>'; name = (MAN_DEMO.t[id]||{}).name || 'Toestel'; }
+    else{ const r = await manApi('/items/' + encodeURIComponent(id) + '/qr?base=' + encodeURIComponent(base)); svg = r.svg; name = r.name; }
+    const crumbs = (man.listing && man.listing.crumbs || []).slice(1).map(c=>c.name);
+    if(man.listing && man.listing.folder.id !== id) path = crumbs.join(' › '); else path = crumbs.slice(0, -1).join(' › ');
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>QR – ${esc(name)}</title>
+      <style>body{font-family:Arial,Helvetica,sans-serif;margin:24px;color:#222}
+      .label{width:60mm;border:1px dashed #bbb;padding:4mm;text-align:center}
+      .label svg{width:44mm;height:44mm;display:block;margin:0 auto}
+      .t{font-weight:bold;font-size:12pt;margin-top:2mm}.p{font-size:8pt;color:#555}.s{font-size:7pt;color:#6BA82E;margin-top:1mm}
+      @media print{.noprint{display:none}.label{border:none}}</style></head><body>
+      <div class="noprint" style="margin-bottom:14px;"><button onclick="window.print()">Afdrukken</button> <span style="font-size:12px;color:#666;">Sticker van ca. 6 cm breed.</span></div>
+      <div class="label">${svg}<div class="t">${esc(name)}</div>${path ? `<div class="p">${esc(path)}</div>` : ''}<div class="s">Ecofinity · handleiding (login vereist)</div></div>
+      </body></html>`);
+    w.document.close();
+  }catch(err){ w.close(); man.error = err.message; render(); }
+}
+function bindManuals(main){
+  if(state.view!=='manuals') return;
+  const fs = main.querySelector('#manSearch');
+  if(fs) fs.addEventListener('keydown', async e=>{
+    if(e.key!=='Enter') return;
+    man.fq = fs.value; man.busy = 'Zoeken…'; render();
+    try{
+      if(!state.connected){ const q = man.fq.toLowerCase(); man.found = Object.values(MAN_DEMO.t).filter(x=>x.name.toLowerCase().includes(q)).map(x=>({...x, path:''})); }
+      else man.found = (await manApi('/search?q=' + encodeURIComponent(man.fq))).items;
+    }catch(err){ man.error = err.message; }
+    man.busy = null; render();
+  });
+  main.querySelectorAll('[data-manclosefind]').forEach(b=>b.addEventListener('click', ()=>{ man.found = null; render(); }));
+  main.querySelectorAll('[data-manopen]').forEach(a=>a.addEventListener('click', async e=>{
+    e.preventDefault();
+    const id = a.getAttribute('data-manopen');
+    if(a.getAttribute('data-isfolder')==='1'){ man.found = null; openManItem(id); return; }
+    if(!state.connected) return;
+    const w = window.open('', '_blank');
+    try{ const r = await manApi('/items/' + encodeURIComponent(id) + '/download'); if(w) w.location.href = r.url; else window.location.href = r.url; }
+    catch(err){ if(w) w.close(); man.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-mandl]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!state.connected) return;
+    try{ const r = await manApi('/items/' + encodeURIComponent(b.getAttribute('data-mandl')) + '/download'); window.location.href = r.url; }
+    catch(err){ man.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-manqr]').forEach(b=>b.addEventListener('click', ()=>manPrintQr(b.getAttribute('data-manqr'))));
+  main.querySelectorAll('[data-manren]').forEach(b=>b.addEventListener('click', async ()=>{
+    const id = b.getAttribute('data-manren');
+    const name = prompt('Nieuwe naam:', b.getAttribute('data-name')); if(!name || name===b.getAttribute('data-name')) return;
+    try{
+      if(!state.connected) MAN_DEMO.t[id].name = name;
+      else await manApi('/items/' + encodeURIComponent(id) + '/rename', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
+      openManItem(man.listing.folder.id);
+    }catch(err){ man.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-mandel]').forEach(b=>b.addEventListener('click', async ()=>{
+    const folder = b.getAttribute('data-isfolder')==='1';
+    if(!confirm(`"${b.getAttribute('data-name')}" verwijderen?${folder ? ' Alles in deze map gaat mee.' : ''} Het gaat naar de prullenbak van SharePoint (93 dagen terug te halen).`)) return;
+    try{
+      if(!state.connected) delete MAN_DEMO.t[b.getAttribute('data-mandel')];
+      else await manApi('/items/' + encodeURIComponent(b.getAttribute('data-mandel')) + '/delete', {method:'POST'});
+      openManItem(man.listing.folder.id);
+    }catch(err){ man.error = err.message; render(); }
+  }));
+  main.querySelectorAll('[data-mannewfolder]').forEach(b=>b.addEventListener('click', async ()=>{
+    const level = MAN_LEVELS[manDepth()];
+    const ex = {categorie:'bv. Warmtepompen', merk:'bv. Daikin', toestel:'bv. Altherma 3 H HT'}[level] || '';
+    const name = prompt(`Naam van de nieuwe ${level||'map'}${ex?` (${ex})`:''}:`); if(!name) return;
+    try{
+      if(!state.connected) MAN_DEMO.add(name, man.listing.folder.id);
+      else await manApi('/items/' + encodeURIComponent(man.listing.folder.id) + '/folder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
+      openManItem(man.listing.folder.id);
+    }catch(err){ man.error = err.message; render(); }
+  }));
+  const up = main.querySelector('#manUpload');
+  if(up) up.addEventListener('change', ()=>manUploadFiles(up.files));
+  const drop = main.querySelector('#manDrop');
+  if(drop && manDepth()>=1){
+    drop.addEventListener('dragover', e=>{ if(e.dataTransfer && [...e.dataTransfer.types].includes('Files')){ e.preventDefault(); drop.classList.add('over'); } });
+    drop.addEventListener('dragleave', ()=>drop.classList.remove('over'));
+    drop.addEventListener('drop', e=>{ e.preventDefault(); drop.classList.remove('over'); manUploadFiles(e.dataTransfer.files); });
   }
 }
 function docsSettingsSection(){
@@ -3616,6 +3803,7 @@ function render(){
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
       case 'documents': html = viewDocs(); break;
+      case 'manuals': html = viewManuals(); break;
       default: html = viewDashboard();
     }
 
@@ -3651,6 +3839,7 @@ function render(){
   bindFinance(main);
   bindLinks(main);
   bindDocs(main);
+  bindManuals(main);
   bindUsers(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-open]').forEach(el=>{
@@ -3758,6 +3947,9 @@ function search2Focus(){
    backend-adres (onthouden in de browser). Zonder dit viel de pagina bij elke herlaad terug
    op demo-mockdata tot iemand handmatig opnieuw op "Verbinden" klikte. */
 (async function init(){
+  // QR-code van een handleiding: #handleiding=<id> -> rechtstreeks naar dat toestel (na aanmelden)
+  const hm = /^#handleiding=([A-Za-z0-9!_-]{5,100})$/.exec(location.hash || '');
+  if(hm){ state.view = 'manuals'; man.pendingId = hm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
   let saved = null;
   try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); }catch(e){ /* privénavigatie o.i.d. */ }
   if(saved){

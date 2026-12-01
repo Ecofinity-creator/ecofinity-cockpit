@@ -37,7 +37,15 @@ function parseSiteUrl(url) {
 const canSeeRestricted = (user) => !user || user.role === 'admin' || user.role === 'supervisor';
 
 class DocumentService {
-  constructor({ graph, pool, siteUrl }) {
+  /**
+   * settingsKey/defaults: een tweede instantie (Handleidingen) gebruikt een eigen hoofdmap.
+   * minEditDepth: vanaf welke diepte (0 = hoofdmap) hernoemen/verwijderen mag.
+   */
+  constructor({ graph, pool, siteUrl, settingsKey = SETTINGS_KEY, defaults = DEFAULTS, minEditDepth = 3, label = 'documentenmap' }) {
+    this.settingsKey = settingsKey;
+    this.defaults = defaults;
+    this.minEditDepth = minEditDepth;
+    this.label = label;
     this.graph = graph;
     this.pool = pool;
     this.site = parseSiteUrl(siteUrl);
@@ -48,12 +56,13 @@ class DocumentService {
   get configured() { return !!(this.graph && this.graph.configured && this.site); }
 
   async getSettings() {
-    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [SETTINGS_KEY]);
+    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [this.settingsKey]);
     const v = (r.rows[0] && r.rows[0].value) || {};
+    const D = this.defaults;
     return {
-      root: v.root || DEFAULTS.root,
-      subfolders: Array.isArray(v.subfolders) ? v.subfolders : DEFAULTS.subfolders,
-      restricted: Array.isArray(v.restricted) ? v.restricted : DEFAULTS.restricted,
+      root: v.root || D.root,
+      subfolders: Array.isArray(v.subfolders) ? v.subfolders : D.subfolders,
+      restricted: Array.isArray(v.restricted) ? v.restricted : D.restricted,
     };
   }
 
@@ -64,7 +73,7 @@ class DocumentService {
     const next = { root: cur.root, subfolders: clean(subfolders), restricted: clean(restricted) };
     await this.pool.query(
       'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
-      [SETTINGS_KEY, JSON.stringify(next)]);
+      [this.settingsKey, JSON.stringify(next)]);
     return next;
   }
 
@@ -105,7 +114,7 @@ class DocumentService {
     const { driveId } = await this.drive();
     const item = await this.graph.request('GET', `/drives/${driveId}/items/${itemId}?$select=${SELECT}`);
     const rel = await this._relative(item);
-    if (!rel) throw graphError(403, 'Dit item ligt buiten de documentenmap van de cockpit.');
+    if (!rel) throw graphError(403, `Dit item ligt buiten de ${this.label} van de cockpit.`);
     if (!canSeeRestricted(user)) {
       const { restricted } = await this.getSettings();
       const blocked = restricted.map((r) => r.toLowerCase());
@@ -277,7 +286,7 @@ class DocumentService {
 
   async rename(itemId, name, user) {
     const { item, rel, driveId } = await this._checkedItem(itemId, user);
-    if (rel.length < 3) throw graphError(400, 'De hoofdmap, klant- en projectmappen hernoem je best in SharePoint zelf.');
+    if (rel.length < this.minEditDepth) throw graphError(400, this.minEditDepth >= 3 ? 'De hoofdmap, klant- en projectmappen hernoem je best in SharePoint zelf.' : 'De hoofdmap kan niet hernoemd worden.');
     const r = await this.graph.request('PATCH', `/drives/${driveId}/items/${item.id}`, { name: safeName(name) });
     return DocumentService.view(r);
   }
@@ -285,7 +294,7 @@ class DocumentService {
   /** Naar de prullenbak van SharePoint (93 dagen terug te halen). */
   async remove(itemId, user) {
     const { item, rel, driveId } = await this._checkedItem(itemId, user);
-    if (rel.length < 3) throw graphError(400, 'Klant- en projectmappen kunnen niet vanuit de cockpit verwijderd worden.');
+    if (rel.length < this.minEditDepth) throw graphError(400, this.minEditDepth >= 3 ? 'Klant- en projectmappen kunnen niet vanuit de cockpit verwijderd worden.' : 'De hoofdmap kan niet verwijderd worden.');
     await this.graph.request('DELETE', `/drives/${driveId}/items/${item.id}`);
     return { ok: true };
   }
@@ -331,4 +340,7 @@ class DocumentService {
   }
 }
 
-module.exports = { DocumentService, safeName, parseSiteUrl, DEFAULTS };
+/** Handleidingen: Handleidingen / <categorie> / <merk> / <toestel> / bestanden. */
+const MANUAL_DEFAULTS = { root: 'Handleidingen', subfolders: [], restricted: [] };
+
+module.exports = { DocumentService, safeName, parseSiteUrl, DEFAULTS, MANUAL_DEFAULTS };
