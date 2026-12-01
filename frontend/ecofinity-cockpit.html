@@ -518,6 +518,8 @@ const FALLBACK_DURATION_STATS = [
   {code:'04', avg:8.3, median:6, active:9, oldest:19},
   {code:'05', avg:12.5, median:11, active:7, oldest:22},
   {code:'06', avg:1.6, median:1, active:3, oldest:5},
+  {code:'06a', avg:6.2, median:5, active:2, oldest:9},
+  {code:'06b', avg:4.1, median:4, active:1, oldest:3},
   {code:'07', avg:null, median:null, active:2, oldest:6},
 ];
 
@@ -1209,6 +1211,7 @@ function viewDashboard(){
   `;
 }
 
+const fmtDays = v => v==null ? '—' : Number(v).toLocaleString('nl-BE',{maximumFractionDigits:1})+' dagen';
 function bottleneckHero(){
   const b = [...DURATION_STATS].filter(d=>d.avg!=null).sort((a,b)=>b.avg-a.avg)[0];
   if(!b) return `<div class="bottleneck-hero"><div class="k">HOOGSTE GEMIDDELDE DOORLOOPTIJD</div>
@@ -1220,10 +1223,10 @@ function bottleneckHero(){
     <div class="k">HOOGSTE GEMIDDELDE DOORLOOPTIJD</div>
     <h2>${ph.label}</h2>
     <div class="stats">
-      <div>Gemiddeld<b>${b.avg} dagen</b></div>
-      <div>Mediaan<b>${b.median} dagen</b></div>
-      <div>Actieve projecten<b>${b.active}</b></div>
-      <div>Oudste<b>${b.oldest} dagen</b></div>
+      <div>Gemiddeld<b>${fmtDays(b.avg)}</b></div>
+      <div>Mediaan<b>${fmtDays(b.median)}</b></div>
+      <div>Nu in deze fase<b>${b.active}</b></div>
+      <div>Oudste<b>${fmtDays(b.oldest)}</b></div>
     </div>
   </div>`;
 }
@@ -1872,22 +1875,22 @@ function viewDuration(){
   return `
     <div class="pagehead">
       <h1>Doorlooptijd per fase</h1>
-      <div class="desc">Gemiddelde tijd die projecten in elke fase doorbrengen, op basis van fase-historiek. Helpt bottlenecks herkennen.</div>
+      <div class="desc">Gemiddelde tijd die projecten in elke fase doorbrengen. Telt enkel afgewerkte verblijven waarvan begin en einde gekend zijn (de cockpit houdt dat bij sinds 1 december 2026); zolang er per fase nog geen 3 zijn, zie je de lopende verblijven ("lopend"). Helpt bottlenecks herkennen.</div>
     </div>
     ${bottleneckHero()}
     <div class="panel">
       <h3>Gemiddelde doorlooptijd per fase</h3>
       <table class="durtable">
         ${DURATION_STATS.map(d=>{
-          const ph=phaseByCode(d.code);
-          const hi = d.code===worst.code;
+          const ph=phaseByCode(d.code) || {label:d.label||d.code};
+          const hi = worst && d.code===worst.code;
           return `<tr class="${hi?'hi':''}">
             <td style="width:46%">
               <span class="mono" style="color:var(--ink-soft); margin-right:8px;">${d.code}</span>${ph.label}
               <div class="bar-outer"><div class="bar-inner ${hi?'hi':''}" style="width:${d.avg? (d.avg/maxAvg*100):0}%"></div></div>
             </td>
-            <td style="width:18%; text-align:left; color:var(--ink-soft); font-size:12px;">${d.active} actief · oudste ${d.oldest}d</td>
-            <td>${d.avg!=null ? d.avg.toFixed(1).replace('.',',')+' dagen' : '—'}</td>
+            <td style="width:24%; text-align:left; color:var(--ink-soft); font-size:12px;">${d.active} nu in fase${d.oldest!=null ? ` · oudste ${d.oldest} d.` : ''}${d.completedCount!=null ? `<br>${d.completedCount} afgewerkt gemeten` : ''}</td>
+            <td>${d.avg!=null ? fmtDays(d.avg) : '—'}${d.basis==='lopend' ? ' <span class="sub">(lopend)</span>' : ''}</td>
           </tr>`;
         }).join('')}
       </table>

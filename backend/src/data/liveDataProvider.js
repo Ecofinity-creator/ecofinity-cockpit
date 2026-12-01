@@ -214,30 +214,65 @@ class LiveDataProvider {
     return { totalExcl: dealValue, purchasePrice: null, costPending: !f, noQuote: !!(f && f.noQuote) };
   }
 
-  /** Sectie 14: gemiddelde/mediaan doorlooptijd per fase, berekend over de historiek. */
+  /**
+   * Doorlooptijd per fase.
+   *  - Gemiddelde/mediaan: enkel AFGEWERKTE verblijven (begin én einde gekend). Voor Teamleader-fasen
+   *    komt het einde uit de sync (moment waarop de cockpit de fase als klaar zag); voor de cockpitfasen
+   *    (03b, 06a, 06b) uit het logboek van de Kanban-verschuivingen (phase_writes).
+   *    Zijn er nog geen 3 afgewerkte verblijven, dan tonen we de lopende verblijven (basis 'lopend').
+   *  - Actief/oudste: projecten die NU in die fase staan (incl. cockpitfasen).
+   */
   async getDurationStats() {
-    const res = await this.pool.query(`
-      SELECT
-        phase_code,
-        AVG(EXTRACT(EPOCH FROM (COALESCE(completed_at, now()) - entered_at)) / 86400.0)
-          FILTER (WHERE entered_at IS NOT NULL) AS avg_days,
-        PERCENTILE_CONT(0.5) WITHIN GROUP (
-          ORDER BY EXTRACT(EPOCH FROM (COALESCE(completed_at, now()) - entered_at)) / 86400.0
-        ) FILTER (WHERE entered_at IS NOT NULL) AS median_days,
-        COUNT(*) FILTER (WHERE done = FALSE) AS active_count,
-        MAX(EXTRACT(EPOCH FROM (now() - entered_at)) / 86400.0) FILTER (WHERE done = FALSE) AS oldest_days
-      FROM project_phase_history
-      GROUP BY phase_code
-    `);
-
-    return PHASES.map((ph) => {
-      const row = res.rows.find((r) => r.phase_code === ph.code);
+    const [done, cockpitDone, current] = await Promise.all([
+      this.pool.query(`
+        SELECT phase_code, EXTRACT(EPOCH FROM (completed_at - entered_at)) / 86400.0 AS d
+          FROM project_phase_history
+         WHERE done AND entered_at IS NOT NULL AND completed_at IS NOT NULL AND completed_at >= entered_at`),
+      this.pool.query(`
+        SELECT phase_code, EXTRACT(EPOCH FROM (next_at - created_at)) / 86400.0 AS d FROM (
+          SELECT phase_code, legacy_milestone_id, created_at,
+                 LEAD(created_at) OVER (PARTITION BY project_id ORDER BY created_at) AS next_at
+            FROM phase_writes) w
+         WHERE legacy_milestone_id = 'cockpit:set' AND next_at IS NOT NULL`),
+      this.pool.query(`
+        SELECT p.current_phase_code, p.cockpit_phase_code, p.cockpit_phase_since, h.entered_at
+          FROM projects p
+          LEFT JOIN project_phase_history h ON h.project_id = p.project_id AND h.phase_code = p.current_phase_code
+         WHERE NOT p.closed AND p.current_phase_code IS NOT NULL`),
+    ]);
+    const now = Date.now();
+    const completed = new Map(); const active = new Map();
+    const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+    for (const r of [...done.rows, ...cockpitDone.rows]) if (r.d != null && Number(r.d) >= 0) push(completed, r.phase_code, Number(r.d));
+    for (const r of current.rows) {
+      const cp = COCKPIT_PHASES[r.cockpit_phase_code];
+      const overlay = cp && cp.base === r.current_phase_code;
+      const code = overlay ? r.cockpit_phase_code : r.current_phase_code;
+      const since = overlay ? r.cockpit_phase_since : r.entered_at;
+      push(active, code, since ? Math.max(0, (now - new Date(since).getTime()) / 86400000) : null);
+    }
+    const avg = (a) => (a.length ? a.reduce((t, x) => t + x, 0) / a.length : null);
+    const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+    const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+    // volgorde: Teamleader-fasen met de cockpitfasen op hun plaats
+    const order = [];
+    for (const ph of PHASES) {
+      order.push({ code: ph.code, label: ph.label });
+      if (ph.code === '06') for (const c of ['06a', '06b']) order.push({ code: c, label: COCKPIT_PHASES[c].label });
+    }
+    return order.map(({ code, label }) => {
+      const c = completed.get(code) || [];
+      const a = (active.get(code) || []);
+      const aKnown = a.filter((x) => x != null);
+      const useDone = c.length >= 3;
+      const basis = useDone ? c : aKnown;
       return {
-        code: ph.code,
-        avg: row && row.avg_days != null ? Number(row.avg_days) : null,
-        median: row && row.median_days != null ? Number(row.median_days) : null,
-        active: row ? Number(row.active_count) : 0,
-        oldest: row && row.oldest_days != null ? Math.round(Number(row.oldest_days)) : null,
+        code, label,
+        avg: r1(avg(basis)), median: r1(median(basis)),
+        basis: basis.length ? (useDone ? 'afgewerkt' : 'lopend') : null,
+        completedCount: c.length,
+        active: a.length,
+        oldest: aKnown.length ? Math.round(Math.max(...aKnown)) : null,
       };
     });
   }
