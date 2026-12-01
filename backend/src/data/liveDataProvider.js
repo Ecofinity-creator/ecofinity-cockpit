@@ -1,4 +1,4 @@
-const { PHASES } = require('../phases/phaseModel');
+const { PHASES, COCKPIT_PHASES } = require('../phases/phaseModel');
 
 /**
  * Leest exact hetzelfde "ProjectView"-contract als MockDataProvider, maar dan vanuit de
@@ -157,10 +157,13 @@ class LiveDataProvider {
 
     const install = installByProject.get(project.project_id);
 
-    // Cockpit-fase (enkel in de cockpit, Teamleader blijft op 04): toon "Geleverd, wachten op OK".
-    const cockpitOnly = project.cockpit_phase_code === '03b' && project.current_phase_code === '04' && !project.closed;
+    // Cockpit-fase (enkel in de cockpit; Teamleader blijft op de basisfase): 03b, 06a, 06b.
+    const cp = COCKPIT_PHASES[project.cockpit_phase_code];
+    const cockpitOnly = !!cp && project.current_phase_code === cp.base && !project.closed;
     if (cockpitOnly) {
-      history['03b'] = { done: false, date: null, cockpitOnly: true };
+      history[project.cockpit_phase_code] = { done: false, date: null, cockpitOnly: true };
+      // 06b na 06a: 06a telt als doorlopen in de tijdlijn
+      if (project.cockpit_phase_code === '06b') history['06a'] = { done: true, date: null, cockpitOnly: true };
       phaseEnteredDate = toDateStr(project.cockpit_phase_since) || phaseEnteredDate;
     }
 
@@ -191,8 +194,8 @@ class LiveDataProvider {
         : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,
-      currentPhaseCode: cockpitOnly ? '03b' : project.current_phase_code,
-      cockpitPhase: cockpitOnly ? { code: '03b', since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null } : null,
+      currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,
+      cockpitPhase: cockpitOnly ? { code: project.cockpit_phase_code, base: cp.base, since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null } : null,
       closed: project.closed,
       dataIssue: project.data_issue,
       unknownPhaseLabel: project.unknown_phase_label,
