@@ -2429,6 +2429,40 @@ function finTodoSection(all){
         <td>${r.p.dealWebUrl ? `<a href="${esc(r.p.dealWebUrl)}" target="teamleader" data-qtl>Deal ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Niets aan te vullen.</td></tr>'}
       </tbody></table>` : ''}`;
 }
+/* Diagnose agenda-koppeling (supervisor/beheerder): waarom wordt er geen afspraak gevonden? */
+const agendaDiag = {};
+function agendaDiagBlock(p){
+  if(!state.connected || !p.projectId || p.currentPhaseCode!=='05' || p.installation) return '';
+  if(!auth.user || auth.user.role==='user') return '';
+  const d = agendaDiag[p.projectId];
+  const ev = e => `<li>${esc(e.title||'(zonder titel)')} — ${esc((e.starts_at||'').slice(0,16).replace('T',' '))} · gekoppeld aan: ${e.links ? e.links.map(l=>esc(l.type)).join(', ')||'niets' : '<i>geen links-veld</i>'}</li>`;
+  return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+    <button class="pill-btn" data-agendadiag="${esc(p.projectId)}" ${d && d.loading ? 'disabled' : ''}>${d && d.loading ? 'Agenda doorzoeken…' : '🔎 Agenda nu opnieuw doorzoeken (diagnose)'}</button>
+    ${d && d.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(d.error)}</div>` : ''}
+    ${d && d.data ? (()=>{ const x = d.data; return `<div style="margin-top:10px; line-height:1.6;">
+      <b>Laatste ronde:</b> ${x.lastRun ? (x.lastRun.error ? 'fout: '+esc(x.lastRun.error) : `${esc(String(x.lastRun.at||'').slice(11,16))} · ${x.lastRun.projects} projecten · ${x.lastRun.events} afspraken · ${x.lastRun.found} gekoppeld`) : 'nog niet gelopen sinds de laatste herstart'}<br>
+      <b>Deal:</b> klant ${esc(x.deal.customer||'')} · klant-ID ${x.deal.customerId ? 'gekend ('+esc(x.deal.customerSource)+')' : '<span style="color:#b5502b;">niet gekend</span>'} · besteld ${esc(x.deal.closedAt||'')}<br>
+      <b>Afspraken in de agenda (2 maanden terug – 1 jaar vooruit):</b> ${x.eventsInWindow}${x.listError ? ' — fout: '+esc(x.listError) : ''} · velden: <span class="mono">${esc((x.sampleEventKeys||[]).join(', '))}</span><br>
+      <b>Gekoppeld aan deze deal of klant:</b> ${x.linkedToDealOrCustomer.length ? `<ul style="margin:2px 0 2px 18px;">${x.linkedToDealOrCustomer.map(ev).join('')}</ul>` : 'geen'}<br>
+      <b>Met de klantnaam in de titel:</b> ${x.withCustomerNameInTitle.length ? `<ul style="margin:2px 0 2px 18px;">${x.withCustomerNameInTitle.map(ev).join('')}</ul>` : 'geen'}<br>
+      <b>Gekozen afspraak:</b> ${x.picked ? esc(x.picked.title||'')+' — '+esc((x.picked.starts_at||'').slice(0,16).replace('T',' ')) : '<span style="color:#b5502b;">geen</span>'}
+    </div>`; })() : ''}
+  </div>`;
+}
+document.addEventListener('click', async e=>{
+  const b = e.target && e.target.closest && e.target.closest('[data-agendadiag]'); if(!b) return;
+  const id = b.getAttribute('data-agendadiag');
+  agendaDiag[id] = {loading:true}; render();
+  try{
+    const r = await fetch(state.apiBase + '/api/diagnostics/agenda/' + encodeURIComponent(id) + '?run=1');
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+    agendaDiag[id] = {data:j};
+    if(j.picked) setTimeout(refreshCockpitData, 500);
+  }catch(err){ agendaDiag[id] = {error:err.message}; }
+  render();
+});
+
 function viewFinance(){
   if(!fin.loaded && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false),0);
   const d = fin.data;
@@ -2805,6 +2839,7 @@ function viewDetail(){
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
+    ${agendaDiagBlock(p)}
     ${p.installation ? `
       <div class="panel" style="margin-bottom:18px;">
         <h3>Uitvoeringsafspraak</h3>

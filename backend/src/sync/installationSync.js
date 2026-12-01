@@ -125,4 +125,50 @@ class InstallationSync {
   }
 }
 
+/**
+ * Diagnose voor één project (enkel lezen): wat zag de laatste ronde, welke afspraken zijn er
+ * gekoppeld aan de deal/klant, en welke vermelden de klantnaam. Toont ook welke velden Teamleader
+ * in events.list meestuurt (om te zien of 'links' aanwezig is).
+ */
+InstallationSync.prototype.diagnose = async function diagnose(projectId) {
+  const p = (await this.pool.query(`
+    SELECT p.project_id, p.deal_id, p.current_phase_code, p.cockpit_phase_code, p.closed, d.customer, d.customer_tl_id, d.customer_tl_type, d.deal_closed_at
+      FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $1`, [projectId])).rows[0];
+  if (!p) return { error: 'Project niet gevonden.' };
+  let customerId = p.customer_tl_id;
+  let customerSource = 'database';
+  if (!customerId) {
+    try {
+      const d = (await this.client.call('deals.info', { id: p.deal_id })).data || {};
+      customerId = d.lead && d.lead.customer ? d.lead.customer.id : null; customerSource = 'deals.info';
+    } catch (e) { customerSource = `fout: ${e.message}`; }
+  }
+  const now = Date.now();
+  let events = []; let listError = null;
+  try {
+    events = await this.client.listAll('events', {
+      filter: { ends_after: new Date(now - 60 * 86400000).toISOString(), starts_before: new Date(now + 365 * 86400000).toISOString() },
+      pageSize: 100, maxPages: 30,
+    });
+  } catch (e) { listError = e.message; }
+  const name = norm(p.customer);
+  const view = (e) => ({ id: e.id, title: e.title, starts_at: e.starts_at, ends_at: e.ends_at, links: e.links || null, keys: Object.keys(e) });
+  const linked = events.filter((e) => (e.links || []).some((l) => l.id === p.deal_id || (customerId && l.id === customerId)));
+  const byName = events.filter((e) => name.length >= 3 && norm(e.title).includes(name));
+  const inst = (await this.pool.query('SELECT * FROM project_installations WHERE project_id = $1', [projectId])).rows[0] || null;
+  const closedAt = p.deal_closed_at ? (p.deal_closed_at instanceof Date ? p.deal_closed_at.toISOString() : String(p.deal_closed_at)).slice(0, 10) : null;
+  const picked = pickEvent(events, { dealId: p.deal_id, customerId, customerName: p.customer, closedAt, today: dateIn(new Date().toISOString()) });
+  return {
+    lastRun: this.lastRun || null,
+    project: { phase: p.current_phase_code, cockpitPhase: p.cockpit_phase_code, closed: p.closed, inRelevantPhase: RELEVANT_PHASES.includes(p.current_phase_code) || RELEVANT_PHASES.includes(p.cockpit_phase_code) },
+    deal: { id: p.deal_id, closedAt, customer: p.customer, customerId: customerId || null, customerType: p.customer_tl_type || null, customerSource },
+    eventsInWindow: events.length, listError,
+    sampleEventKeys: events[0] ? Object.keys(events[0]) : [],
+    linkedToDealOrCustomer: linked.slice(0, 10).map(view),
+    withCustomerNameInTitle: byName.slice(0, 10).map(view),
+    picked: picked ? view(picked) : null,
+    stored: inst,
+  };
+};
+
 module.exports = { InstallationSync, pickEvent, RELEVANT_PHASES };
