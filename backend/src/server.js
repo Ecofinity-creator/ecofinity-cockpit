@@ -124,6 +124,15 @@ async function main() {
     const client = new TeamleaderClient(tokenStore);
     // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde). Na `client` (anders crasht de start).
     const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
+    // Diagnose agenda-koppeling (enkel lezen; supervisors/beheerders) + ronde nu starten.
+    app.get('/api/diagnostics/agenda/:projectId', async (req, res) => {
+      if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(req.params.projectId)) return res.status(400).json({ error: 'Ongeldig project.' });
+      try {
+        if (req.query.run === '1') await installations.run().catch((e) => ({ error: e.message }));
+        res.set('Cache-Control', 'no-store').json(await installations.diagnose(req.params.projectId));
+      } catch (e) { res.status(502).json({ error: e.message }); }
+    });
     const dealsApi = new DealsApi(client);
     const projectsApi = new ProjectsApi(client);
     syncEngine = new SyncEngine({ dealsApi, projectsApi, dealsRepo, projectsRepo, settingsRepo });
