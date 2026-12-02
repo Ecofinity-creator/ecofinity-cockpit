@@ -391,26 +391,37 @@ async function main() {
       }
     });
 
+    // Eén synchronisatieronde. Wordt elke 5 minuten door de server zelf gestart, en ook door de
+    // externe pinger (cron-job.org) via /admin/sync-now. Lopende onderdelen worden niet dubbel gestart.
+    let chainRunning = false;
+    let lastRoundAt = null;
+    const runRound = (source) => {
+      lastRoundAt = new Date().toISOString();
+      liveSync.run().catch((err) => console.error(`[${source}] live projectsync mislukt:`, err.message));
+      quoteService.snapshotIfDue().catch((err) => console.warn(`[${source}] scorebord-snapshot mislukt:`, err.message));
+      if (!chainRunning) {
+        chainRunning = true;
+        // offertebedragen (verkoop/kost) van lopende projecten aanvullen, per ronde een beperkt aantal
+        billing.fillDealValues()
+          .catch((err) => console.warn(`[${source}] dealwaarden ophalen mislukt:`, err.message))
+          .then(() => billing.refreshFinancialsBatch())
+          .catch((err) => console.warn(`[${source}] financieel bijwerken mislukt:`, err.message))
+          .then(() => financeService.snapshotIfDue(dataProvider))
+          .catch((err) => console.warn(`[${source}] financiële stand bewaren mislukt:`, err.message))
+          .then(() => documents.ensureFoldersBatch(10))
+          .catch((err) => console.warn(`[${source}] documentmappen aanmaken mislukt:`, err.message))
+          .finally(() => { chainRunning = false; });
+      }
+      // Projectfacturen en agenda los van de keten (hebben elk hun eigen bewaking tegen dubbel lopen).
+      financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message));
+      installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message));
+    };
+    setInterval(() => runRound('planner'), 5 * 60 * 1000);
+    setTimeout(() => runRound('planner'), 60 * 1000);
+
     app.post('/admin/sync-now', (req, res) => {
-      // Start één ronde van de live projectsync (enkel lopende projecten) op de achtergrond.
-      // De externe pinger (cron-job.org) mag dit gewoon elke 5 min blijven aanroepen: loopt er al
-      // een ronde, dan wordt deze aanroep overgeslagen.
-      res.status(202).json({ started: true, message: 'Ronde live projectsync gestart. Volg via /admin/sync-status.' });
-      liveSync.run().catch((err) => console.error('[admin] live projectsync mislukt:', err.message));
-      quoteService.snapshotIfDue().catch((err) => console.warn('[admin] scorebord-snapshot mislukt:', err.message));
-      // offertebedragen (verkoop/kost) van lopende projecten aanvullen, per ronde een beperkt aantal
-      billing.fillDealValues()
-        .catch((err) => console.warn('[admin] dealwaarden ophalen mislukt:', err.message))
-        .then(() => billing.refreshFinancialsBatch())
-        .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message))
-        .then(() => financeService.snapshotIfDue(dataProvider))
-        .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message))
-        .then(() => documents.ensureFoldersBatch(10))
-        .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message));
-      // Projectfacturen los van de keten: anders bleven ze wachten tot de offertebedragen klaar waren.
-      financeService.refreshProjectsBatch(40).catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message));
-      // Agenda los van de lange keten hierboven: anders kwam ze pas na 5-10 minuten aan bod.
-      installations.run().catch((err) => console.warn('[admin] agenda-afspraken ophalen mislukt:', err.message));
+      res.status(202).json({ started: true, lastRoundAt, message: 'Ronde live projectsync gestart. Volg via /admin/sync-status.' });
+      runRound('admin');
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
