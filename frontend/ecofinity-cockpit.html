@@ -2570,12 +2570,51 @@ function nasTargetNames(folders){
     return name;
   });
 }
+/** Soort werk van een NAS-map (categorie of voorvoegsel) en van een project (titel), om ze te koppelen. */
+const NAS_KINDS = [
+  ['wpboiler', /(wp ?boiler|warmtepompboiler)/],
+  ['zonneboiler', /(zonneboiler|^zb\b|\bzb\b)/],
+  ['batterij', /(batterij|^batt?\b|\bbatt?\b|thuisbatterij)/],
+  ['pv', /(\bpv\b|zonnepane|omvormer)/],
+  ['warmtepomp', /(warmtepomp|\bwp\b|airco|lucht)/],
+  ['laadpunt', /(laadpunt|laadpaal|laadstation)/],
+  ['ventilatie', /ventila/],
+  ['elektriciteit', /(elektri|\belek\b)/],
+  ['sanitair', /(sanitair|badkamer|douche|toilet)/],
+  ['domotica', /domotica/],
+  ['onderhoud', /onderhoud/],
+];
+const nasKindOf = (txt) => { const t = nasNorm(txt); const k = NAS_KINDS.find(([,re])=>re.test(t)); return k ? k[0] : null; };
+/** NAS-map -> projectmap van dezelfde klant (zelfde soort werk), of null (dan rechtstreeks onder de klant). */
+function nasProjectFor(folder, projects){
+  if(!projects || !projects.length) return null;
+  const segs = folder.label.split(' \\ ');
+  const fin = /^afgewerkte projecten$/i.test(segs[0]);
+  const rest = fin ? segs.slice(1) : segs;
+  const kind = nasKindOf(rest.join(' '));
+  if(kind){
+    const hits = projects.filter(p=>nasKindOf(p.title)===kind);
+    if(hits.length===1) return hits[0];
+    if(hits.length>1) return hits.slice().sort((a,b)=>String(b.folderName).localeCompare(String(a.folderName)))[0];
+  }
+  // geen soort herkend: enkel bij precies één lopend project, en niet voor afgewerkte (oudere) projecten
+  if(!fin && projects.length===1 && !kind) return projects[0];
+  return null;
+}
 /*NASMATCH-END*/
 const nas = {text:'', fileName:'', result:null, picks:{}, filter:'all', library:'Documenten', sub:'', msg:''};
 function nasRun(){
   const custs = [...new Set(PROJECTS.filter(p=>p.projectId && p.customer).map(p=>p.customer))].sort((a,b)=>a.localeCompare(b,'nl'));
   nas.result = nasMatch(custs, nasParse(nas.text));
-  nas.result.forEach(r=>{ const t = nasTargetNames(r.folders); r.folders.forEach((f,i)=>{ f.target = t[i]; }); });
+  nas.result.forEach(r=>{
+    const t = nasTargetNames(r.folders);
+    const projs = (nas.projectFolders||[]).filter(p=>p.customer===r.customer);
+    r.folders.forEach((f,i)=>{
+      const pr = nasProjectFor(f, projs);
+      f.target = pr ? `${pr.folderName}/NAS - ${t[i]}` : t[i];
+      f.inProject = !!pr;
+    });
+  });
   nas.picks = {};
   nas.result.forEach(r=>r.folders.forEach(f=>{ nas.picks[r.customer+'|'+f.path] = false; }));
 }
@@ -2618,7 +2657,12 @@ function nasSection(){
   document.addEventListener('change', async e=>{
     const t = e.target;
     if(t && t.id==='nasFile' && t.files && t.files[0]){
-      nas.fileName = t.files[0].name; nas.text = await t.files[0].text(); nasRun(); nas.msg=''; render();
+      nas.fileName = t.files[0].name; nas.text = await t.files[0].text();
+      try{
+        if(state.connected) nas.projectFolders = (await docsApi('/project-folders')).items;
+        else nas.projectFolders = PROJECTS.filter(p=>p.projectId).map(p=>({projectId:p.projectId, customer:p.customer, title:p.type||'', folderName:nasSafeName(`${p.dealClosedAt||''} ${p.type||'Project'}`.trim())}));
+      }catch(err){ nas.projectFolders = []; nas.msg = '⚠ Projectmappen niet opgehaald: ' + err.message; }
+      nasRun(); render();
     }
     if(t && t.matches && t.matches('[data-naspick]')){ nas.picks[t.getAttribute('data-naspick')] = t.checked; render(); }
   });
