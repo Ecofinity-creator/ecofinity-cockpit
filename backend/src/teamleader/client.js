@@ -49,6 +49,8 @@ class TeamleaderClient {
           'Content-Type': 'application/json',
         },
         validateStatus: () => true,
+        // zonder timeout kon één hangende aanroep de hele (seriële) wachtrij blokkeren
+        timeout: 60000,
       });
 
       if (res.status === 401 && retries > 0) {

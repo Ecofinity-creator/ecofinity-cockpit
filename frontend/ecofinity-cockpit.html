@@ -2719,7 +2719,7 @@ function viewFinance(){
         ${[yearNow, yearNow-1, yearNow-2].map(y=>`<option value="${y}" ${fin.year===y?'selected':''}>${y}</option>`).join('')}
       </select>
       <button class="pill-btn" data-finrefresh ${fin.loading?'disabled':''}>${fin.loading?'Bezig…':'Nu bijwerken'}</button>
-      ${d ? `<span class="sub">bijgewerkt ${new Date(d.generatedAt).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}${d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald` : ''}${d.demo?' · demo-cijfers':''}${d.lastBatch && d.lastBatch.error ? ` · <span style="color:#b5502b;">⚠ facturen ophalen mislukt: ${esc(d.lastBatch.error)}</span>` : ''}</span>` : ''}
+      ${d ? `<span class="sub">bijgewerkt ${new Date(d.generatedAt).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}${d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald` : ''}${d.pendingProjects && d.lastBatch && d.lastBatch.at ? ` (laatste ronde ${new Date(d.lastBatch.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}: ${d.lastBatch.done||0}/${d.lastBatch.requested!=null?d.lastBatch.requested:'?'})` : d.pendingProjects ? ' (nog geen ronde gelopen sinds de herstart)' : ''}${d.demo?' · demo-cijfers':''}${d.lastBatch && d.lastBatch.error ? ` · <span style="color:#b5502b;">⚠ facturen ophalen mislukt: ${esc(d.lastBatch.error)}</span>` : ''}</span>` : ''}
     </div>`;
   if(fin.error && !d) return head + `<div class="warnbox crit">Kon het financieel overzicht niet laden: ${esc(fin.error)}</div>`;
   if(!d) return head + '<div class="sub">Laden…</div>';
@@ -2743,7 +2743,7 @@ function viewFinance(){
 
   return head + `
     <div class="kpi-grid fin-kpis">
-      ${ys ? kpi(eur0(ys.totalExcl), `Gefactureerd in ${d.year} (incl. concepten)`, `geboekt ${eur0(ys.bookedExcl)} · concepten ${eur0(ys.draftsExcl)}${ys.creditNotes?`<br>creditnota's −${eur0(ys.creditNotes.totalExcl)} → netto ${eur0(ys.netExcl)}`:''}`)
+      ${ys ? kpi(eur0(ys.creditNotes ? ys.netExcl : ys.totalExcl), `Omzet ${d.year} (gefactureerd − creditnota's, incl. concepten)`, `gefactureerd ${eur0(ys.totalExcl)} (geboekt ${eur0(ys.bookedExcl)} · concepten ${eur0(ys.draftsExcl)})${ys.creditNotes?`<br>creditnota's −${eur0(ys.creditNotes.totalExcl)}`:''}`)
            : kpi('—', `Gefactureerd in ${d.year}`, esc(d.yearError||''))}
       ${kpi(eur0(sumOf(nd,'invoiced')), 'Voorschotten gefactureerd, materiaal nog niet geleverd', `${nd.filter(r=>r.invoiced).length} van ${nd.length} projecten in Bij bestelling / Materiaal bestellen / Wacht op levering${pending(nd)?` · ${pending(nd)} nog te laden`:''}`)}
       ${kpi(eur0(sumOf(st,'cost')), 'Materiaal bij ons, nog niet bij de klant (kostprijs)', `${st.length} projecten · verkoopwaarde ${eur0(sumOf(st,'sell'))} · al gefactureerd ${eur0(sumOf(st,'invoiced'))}`)}
@@ -2774,17 +2774,16 @@ function viewFinance(){
       const live = {notDelivered:sumOf(nd,'invoiced'), inStockCost:sumOf(st,'cost'), executedOpen:sumOf(ex,'open')};
       const snaps = {}; (d.monthBalances||[]).forEach(b=>{ snaps[b.month] = b; });
       const balOf = m => m===curM ? live : (snaps[m] || null);
-      const months = ys.months.filter(m=>m.booked||m.drafts||m.month===curM||snaps[m.month]);
+      const months = ys.months.filter(m=>m.booked||m.drafts||m.credit||m.month===curM||snaps[m.month]);
       const bal = (b,k) => b ? eur0(b[k]) : '<span class="sub">—</span>';
       const hasHistory = (d.monthBalances||[]).some(b=>b.month!==curM);
       return `<div class="fin-sec"><h2>Facturatie ${d.year} per maand</h2><span class="sub">${ys.bookedCount} geboekte facturen · ${ys.draftsCount} concepten · betaald ${eur0(ys.paidExcl)} · openstaand ${eur0(ys.outstandingExcl)}${curM ? `<br><b>Stand vandaag:</b> voorschotten zonder geleverd materiaal ${eur0(live.notDelivered)} · materiaal bij ons ${eur0(live.inStockCost)} (kostprijs) · uitgevoerd, nog te factureren ${eur0(live.executedOpen)}` : ''}</span></div>
-    <table class="ledger"><thead><tr><th>Maand</th><th class="r">Geboekt</th><th class="r">Concepten</th><th class="r">Totaal</th>
+    <table class="ledger"><thead><tr><th>Maand</th><th class="r">Geboekt</th><th class="r">Concepten</th><th class="r">Creditnota's</th><th class="r">Omzet</th>
       <th class="r" title="stand op het einde van de maand">Voorschotten zonder<br>geleverd materiaal</th><th class="r" title="stand op het einde van de maand, aan kostprijs">Materiaal bij ons<br>(kostprijs)</th><th class="r" title="stand op het einde van de maand">Uitgevoerd,<br>nog te factureren</th></tr></thead><tbody>
-      ${months.map(m=>{ const b = balOf(m.month); return `<tr><td>${MONTHS[m.month-1]} ${d.year}${m.month===curM?' <span class="sub">(tot vandaag)</span>':''}</td><td class="r">${eur0(m.booked)}</td><td class="r">${m.drafts?eur0(m.drafts):''}</td><td class="r">${eur0(m.booked+m.drafts)}</td>
+      ${months.map(m=>{ const b = balOf(m.month); const cr = m.credit||0; return `<tr><td>${MONTHS[m.month-1]} ${d.year}${m.month===curM?' <span class="sub">(tot vandaag)</span>':''}</td><td class="r">${eur0(m.booked)}</td><td class="r">${m.drafts?eur0(m.drafts):''}</td><td class="r">${cr?'−'+eur0(cr):''}</td><td class="r"><b>${eur0(m.booked+m.drafts-cr)}</b></td>
         <td class="r">${bal(b,'notDelivered')}</td><td class="r">${bal(b,'inStockCost')}</td><td class="r">${bal(b,'executedOpen')}</td></tr>`; }).join('')}
-      <tr class="tot"><td>Totaal${curM?' <span class="sub">/ stand vandaag</span>':''}</td><td class="r">${eur0(ys.bookedExcl)}</td><td class="r">${eur0(ys.draftsExcl)}</td><td class="r">${eur0(ys.totalExcl)}</td>
+      <tr class="tot"><td>Totaal${curM?' <span class="sub">/ stand vandaag</span>':''}</td><td class="r">${eur0(ys.bookedExcl)}</td><td class="r">${eur0(ys.draftsExcl)}</td><td class="r">${ys.creditNotes?'−'+eur0(ys.creditNotes.totalExcl):''}</td><td class="r">${eur0(ys.creditNotes ? ys.netExcl : ys.totalExcl)}</td>
         ${curM ? `<td class="r">${eur0(live.notDelivered)}</td><td class="r">${eur0(live.inStockCost)}</td><td class="r">${eur0(live.executedOpen)}</td>` : '<td></td><td></td><td></td>'}</tr>
-      ${ys.creditNotes ? `<tr><td>Creditnota's (${ys.creditNotes.count})</td><td></td><td></td><td class="r">−${eur0(ys.creditNotes.totalExcl)}</td><td></td><td></td><td></td></tr><tr class="tot"><td>Netto</td><td></td><td></td><td class="r">${eur0(ys.netExcl)}</td><td></td><td></td><td></td></tr>` : ''}
     </tbody></table>
     <div class="sub" style="margin-top:6px;">De laatste drie kolommen zijn <b>standen</b> (geen maandomzet): per maand de stand op het einde van die maand, voor de lopende maand de stand van vandaag; de totaalrij toont de stand van vandaag. ${hasHistory ? '' : 'De cockpit bewaart die standen vanaf vandaag elke dag; vorige maanden blijven daarom leeg (—).'}</div>`; })() : ''}
     ${d.yearSummary && d.yearSummary.creditNotesError ? `<div class="sub" style="margin-top:6px;">Creditnota's konden niet opgehaald worden: ${esc(d.yearSummary.creditNotesError)}</div>` : ''}
