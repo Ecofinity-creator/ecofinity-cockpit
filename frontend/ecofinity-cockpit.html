@@ -2465,8 +2465,157 @@ function docsSettingsSection(){
         <div><div class="lbl">MAPPEN VERBORGEN VOOR "GEBRUIKER" <span class="sub">(financieel)</span></div><textarea data-docsset="restricted" style="min-height:140px;">${esc(d.restricted)}</textarea></div>
       </div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:8px;"><button class="pill-btn" data-docssave>Opslaan</button><span class="sub">${esc(docs.msg||'Nieuwe submappen gelden voor mappen die vanaf nu aangemaakt worden.')}</span></div>
-    </div>`;
+    </div>
+    ${nasSection()}`;
 }
+
+/* ============================================================
+   NAS-MIGRATIE — mapnamen van de Synology koppelen aan lopende klanten
+   en een koppelbestand (CSV) maken voor de SharePoint Migration Tool.
+   ============================================================ */
+/*NASMATCH-START*/
+const NAS_SKIP_ROOTS = ['#recycle','trashbox','synologydrive','network trash folder','ai','bluewave','michelbeke','astridstraat 15','@eadir'];
+const NAS_NOISE = new Set(['pv','wp','zb','zo','ll','lw','bat','batt','batterij','batterijen','laadpunt','laadpunten','laadpaal','technieken','elek','elektriciteit','herst','herstelling','ventilatie','ventilaite','sanitair','domotica','cv','uitbreiding','fase','deel','bv','bvba','nv','vof','commv','familie','fam','en','boiler','privé','prive','thuis','warmtepomp','warmtepompen','zonnepanelen','zonneboiler','airco','project','2']);
+const nasNorm = t => String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+function nasTokens(name){
+  const raw = nasNorm(name).replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(w=>w && !/^\d+$/.test(w));
+  const toks = raw.filter(w=>!NAS_NOISE.has(w));
+  // "De Smet" ook als "desmet", "Van den Berghe" ook als "vandenberghe"
+  const joined = [];
+  for(let i=0;i<toks.length;i++){ let j = toks[i]; for(let k=i+1;k<Math.min(toks.length,i+3);k++){ j += toks[k]; joined.push(j); } }
+  return {toks, all:new Set([...toks, ...joined])};
+}
+function nasLev1(a, b){ // afstand ≤ 1 (één letter anders/extra), enkel voor langere woorden
+  if(a===b) return true; if(Math.min(a.length,b.length) < 5 || Math.abs(a.length-b.length) > 1) return false;
+  let i=0, j=0, diff=0;
+  while(i<a.length && j<b.length){ if(a[i]===b[j]){ i++; j++; continue; } if(++diff>1) return false; if(a.length>b.length) i++; else if(b.length>a.length) j++; else { i++; j++; } }
+  return diff + (a.length-i) + (b.length-j) <= 1;
+}
+/** Score 0..1: hoeveel betekenisvolle woorden van de klant in de mapnaam voorkomen (achternaam telt zwaarst). */
+function nasScore(customer, folder){
+  const c = nasTokens(customer), f = nasTokens(folder);
+  const ct = c.toks.filter(w=>w.length>=2 && !['de','van','der','den','het','ter','le','la','vd'].includes(w));
+  if(!ct.length) return 0;
+  const has = w => f.all.has(w) || [...f.all].some(x=>nasLev1(w, x));
+  // achternamen met tussenvoegsel: "de maertelaere" -> ook "demaertelaere"
+  const joinedC = []; for(let i=0;i<c.toks.length-1;i++) joinedC.push(c.toks[i]+c.toks[i+1]);
+  let hit = 0; for(const w of ct) if(has(w)) hit++;
+  const longest = ct.slice().sort((a,b)=>b.length-a.length)[0];
+  const surnameHit = has(longest) || joinedC.some(has);
+  if(!surnameHit) return 0;
+  // map met veel extra woorden die niet bij de klant horen (bv. "Batterij - Bert De Nayer" vs klant "Bert") -> lager
+  const extra = f.toks.filter(w=>w.length>=3 && !['van','der','den'].includes(w) && !c.all.has(w) && !ct.some(x=>nasLev1(x,w))).length;
+  return Math.max(0, hit/ct.length - extra*0.15);
+}
+/** Mappenlijst (één pad per lijn) -> kandidaat-klantmappen. */
+function nasParse(text){
+  const rows = String(text||'').split(/\r?\n/).map(l=>l.replace(/^﻿/,'').trim()).filter(Boolean);
+  const paths = rows.filter(l=>/^([a-z]:\\|\\\\)/i.test(l));
+  const set = new Set(paths);
+  const hasChild = new Set(); for(const p of paths){ const i = p.lastIndexOf('\\'); if(i>2) hasChild.add(p.slice(0,i)); }
+  const out = [];
+  for(const p of paths){
+    const m = /^([a-z]:\\|\\\\[^\\]+\\[^\\]+\\)(.*)$/i.exec(p); if(!m) continue;
+    const segs = m[2].split('\\').filter(Boolean); if(!segs.length) continue;
+    if(NAS_SKIP_ROOTS.includes(segs[0].toLowerCase())) continue;
+    out.push({path:p, segs, name:segs[segs.length-1], depth:segs.length, isCategory: hasChild.has(p) && segs.length===1});
+  }
+  return out;
+}
+/** Per klant: beste mappen. Een map die een ouder heeft met dezelfde klant valt weg (de oudermap gaat mee). */
+function nasMatch(customers, folders){
+  const res = [];
+  for(const cust of customers){
+    let cands = [];
+    for(const f of folders){
+      if(f.isCategory) continue;
+      const sc = nasScore(cust, f.name);
+      if(sc >= 0.5) cands.push({...f, score:sc});
+    }
+    // dubbels: kind van een gekozen map weglaten
+    cands.sort((a,b)=>a.depth-b.depth || b.score-a.score);
+    const kept = [];
+    for(const c of cands){ if(!kept.some(k=>c.path.toLowerCase().startsWith(k.path.toLowerCase()+'\\'))) kept.push(c); }
+    const best = kept.length ? Math.max(...kept.map(k=>k.score)) : 0;
+    res.push({customer:cust, folders:kept.filter(k=>k.score >= Math.min(best, 0.99) - 0.001 || k.score>=0.99).map(k=>({
+      path:k.path, label:k.segs.join(' \\ '), score:k.score, finished:/^afgewerkte projecten$/i.test(k.segs[0]),
+    }))});
+  }
+  return res;
+}
+const nasSafeName = (name, fallback='Zonder naam') => (String(name||'').replace(/["*:<>?/\\|\u0000-\u001f]/g,'-').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'').slice(0,120)) || fallback;
+/** SPMT-koppelbestand: bron, -, -, doelsite, bibliotheek, doelmap. */
+function nasCsv(rows, {siteUrl, library, root, sub}){
+  const q = v => '"' + String(v==null?'':v).replace(/"/g,'""') + '"';
+  return '﻿' + rows.map(r=>[r.path, '', '', siteUrl, library,
+    `${root}/${nasSafeName(r.customer,'Onbekende klant')}/${sub}/${nasSafeName(r.label.replace(/ \\ /g,' - '))}`].map(q).join(',')).join('\r\n') + '\r\n';
+}
+/*NASMATCH-END*/
+const nas = {text:'', fileName:'', result:null, picks:{}, filter:'all', library:'Documenten', sub:'Van NAS', msg:''};
+function nasRun(){
+  const custs = [...new Set(PROJECTS.filter(p=>p.projectId && p.customer).map(p=>p.customer))].sort((a,b)=>a.localeCompare(b,'nl'));
+  nas.result = nasMatch(custs, nasParse(nas.text));
+  nas.picks = {};
+  nas.result.forEach(r=>r.folders.forEach(f=>{ nas.picks[r.customer+'|'+f.path] = f.score >= 0.99; }));
+}
+function nasSection(){
+  if(!state.connected && !nas.result && !nas.text){ /* demo mag ook */ }
+  const R = nas.result;
+  const stat = R ? {sure:R.filter(r=>r.folders.some(f=>f.score>=0.99)).length, doubt:R.filter(r=>r.folders.length && !r.folders.some(f=>f.score>=0.99)).length, none:R.filter(r=>!r.folders.length).length} : null;
+  const shown = !R ? [] : R.filter(r=> nas.filter==='all' ? true : nas.filter==='sure' ? r.folders.some(f=>f.score>=0.99) : nas.filter==='doubt' ? (r.folders.length && !r.folders.some(f=>f.score>=0.99)) : !r.folders.length);
+  const nPicked = Object.values(nas.picks).filter(Boolean).length;
+  const lvl = sc => sc>=0.99 ? '<span class="badge ok">zeker</span>' : '<span class="badge warn">twijfel</span>';
+  return `<div class="panel mailbox" style="margin-bottom:24px;">
+    <h3>Overzetten vanaf de NAS</h3>
+    <div class="sub" style="margin-bottom:8px;">1. Laad de mappenlijst (nas-mappen.txt). 2. Kijk de koppelingen na. 3. Download het koppelbestand en open het in de <b>SharePoint Migration Tool</b> (optie "JSON- of CSV-bestand voor bulkmigratie"). Elke NAS-map komt bij de klant onder <span class="mono">${esc((docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten')}/&lt;klant&gt;/${esc(nas.sub)}/</span>. De NAS zelf blijft ongewijzigd.</div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <label class="q-btn" style="cursor:pointer;">📄 Mappenlijst kiezen<input type="file" id="nasFile" accept=".txt,text/plain" style="display:none;"></label>
+      <span class="sub">${esc(nas.fileName||'nog geen lijst geladen')}</span>
+    </div>
+    ${R ? `<div style="display:flex; gap:6px; margin:12px 0 8px; flex-wrap:wrap; align-items:center;">
+        ${[['all',`Alle klanten (${R.length})`],['sure',`Zeker (${stat.sure})`],['doubt',`Twijfel (${stat.doubt})`],['none',`Niet gevonden (${stat.none})`]].map(([k,l])=>`<button class="pill-btn" data-nasfilter="${k}" style="${nas.filter===k?'background:var(--steel);color:#fff;':''}">${l}</button>`).join('')}
+      </div>
+      <div style="max-height:420px; overflow:auto; border:1px solid var(--line); border-radius:8px;">
+      <table class="ledger"><thead><tr><th>Klant (cockpit)</th><th>Map op de NAS</th><th></th><th style="text-align:center;">Overzetten</th></tr></thead><tbody>
+        ${shown.map(r=> r.folders.length ? r.folders.map((f,i)=>`<tr>${i===0?`<td rowspan="${r.folders.length}"><b>${esc(r.customer)}</b></td>`:''}
+            <td class="mono" style="font-size:11.5px;">${esc(f.label)}${f.finished?' <span class="sub">(afgewerkte projecten)</span>':''}</td><td>${lvl(f.score)}</td>
+            <td style="text-align:center;"><input type="checkbox" data-naspick="${esc(r.customer+'|'+f.path)}" ${nas.picks[r.customer+'|'+f.path]?'checked':''}></td></tr>`).join('')
+          : `<tr><td><b>${esc(r.customer)}</b></td><td class="sub" colspan="3">geen map gevonden</td></tr>`).join('')}
+      </tbody></table></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:10px;">
+        <div><div class="lbl">DOCUMENTBIBLIOTHEEK IN SHAREPOINT</div><input type="text" data-nasset="library" value="${esc(nas.library)}"></div>
+        <div><div class="lbl">SUBMAP PER KLANT</div><input type="text" data-nasset="sub" value="${esc(nas.sub)}"></div>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
+        <button class="pill-btn" data-nascsv ${nPicked?'':'disabled'}>⬇ Koppelbestand downloaden (${nPicked} map${nPicked===1?'':'pen'})</button>
+        <span class="sub">${esc(nas.msg||'Standaard aangevinkt: alle zekere koppelingen. Twijfelgevallen vink je zelf aan.')}</span>
+      </div>` : ''}
+  </div>`;
+}
+(function(){
+  document.addEventListener('change', async e=>{
+    const t = e.target;
+    if(t && t.id==='nasFile' && t.files && t.files[0]){
+      nas.fileName = t.files[0].name; nas.text = await t.files[0].text(); nasRun(); nas.msg=''; render();
+    }
+    if(t && t.matches && t.matches('[data-naspick]')){ nas.picks[t.getAttribute('data-naspick')] = t.checked; render(); }
+  });
+  document.addEventListener('input', e=>{
+    const k = e.target && e.target.getAttribute && e.target.getAttribute('data-nasset'); if(k) nas[k] = e.target.value;
+  });
+  document.addEventListener('click', e=>{
+    const t = e.target; if(!t || !t.matches) return;
+    if(t.matches('[data-nasfilter]')){ nas.filter = t.getAttribute('data-nasfilter'); render(); }
+    if(t.matches('[data-nascsv]')){
+      const rows = [];
+      (nas.result||[]).forEach(r=>r.folders.forEach(f=>{ if(nas.picks[r.customer+'|'+f.path]) rows.push({customer:r.customer, path:f.path, label:f.label}); }));
+      const site = (docs.cfg && docs.cfg.siteUrl) || 'https://ecofinitybv.sharepoint.com/sites/EcofinityDossiers';
+      const csv = nasCsv(rows, {siteUrl:site, library:nas.library||'Documenten', root:(docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten', sub:nas.sub||'Van NAS'});
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'})); a.download = 'spmt-koppeling.csv'; a.click();
+      nas.msg = `✓ ${rows.length} mappen in het koppelbestand.`; render();
+    }
+  });
+})();
 (function(){
   // instellingen-knoppen (aparte binding, want de sectie staat in viewSettings)
   document.addEventListener('input', e=>{
