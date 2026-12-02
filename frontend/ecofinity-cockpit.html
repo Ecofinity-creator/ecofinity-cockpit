@@ -82,6 +82,9 @@ h1,h2,h3,h4{
 .link-card{border:1px solid var(--line); background:var(--paper-raised); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:4px;}
 .link-card a.t{font-weight:700; font-size:14px; color:var(--ink); text-decoration:none;}
 .link-card a.t:hover{text-decoration:underline;}
+.link-card .head{display:flex; align-items:center; gap:10px;}
+.link-card .logo{width:28px; height:28px; flex:none; border-radius:6px; background:#fff; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:13px; color:var(--steel-dark);}
+.link-card .logo img{width:20px; height:20px; object-fit:contain;}
 .link-card .u{font-size:11px; color:var(--slate); word-break:break-all;}
 .link-card .acts{margin-top:6px; display:flex; gap:10px; font-size:11px;}
 .link-card .acts button{background:none; border:none; padding:0; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:11px;}
@@ -2658,6 +2661,13 @@ function nasSection(){
 /* ============================================================
    VIEW: NUTTIGE LINKS (leveranciersportalen e.d.)
    ============================================================ */
+/** Klein logo van de site (favicon via Google); lukt dat niet, dan de eerste letter van de titel. */
+function linkLogo(l){
+  let host = ''; try{ host = new URL(l.url).hostname; }catch(e){}
+  const letter = esc((l.title||host||'?').trim().charAt(0).toUpperCase());
+  if(!host) return letter;
+  return `<img src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${letter.replace(/'/g,'')}'))">`;
+}
 const links = {items:null, error:null, loading:false, form:null, q:''};
 const DEMO_LINKS = [
   {id:1, category:'Leveranciers', title:'Voorbeeld groothandel', url:'https://www.example.com', note:'Bestellingen en leverstatus', username:'info@ecofinity.eu'},
@@ -2706,7 +2716,7 @@ function viewLinks(){
     ${links.items && !links.items.length ? '<div class="panel"><div class="sub">Nog geen links. Klik op "+ Link toevoegen" om je eerste leveranciersportaal toe te voegen.</div></div>' : ''}
     ${groups.map(g=>`<div class="section-title" style="margin-top:18px;">${esc(g.toUpperCase())}</div>
       <div class="links-grid">${shown.filter(l=>l.category===g).map(l=>`<div class="link-card">
-        <a class="t" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a>
+        <div class="head"><span class="logo">${linkLogo(l)}</span><a class="t" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a></div>
         <div class="u">${esc(l.url.replace(/^https?:\/\//,'').replace(/\/$/,''))}</div>
         ${l.username ? `<div style="font-size:12px;">👤 <span class="mono">${esc(l.username)}</span> <button class="pill-btn" data-linkcopy="${esc(l.username)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
         ${l.note ? `<div class="sub">${esc(l.note)}</div>` : ''}
