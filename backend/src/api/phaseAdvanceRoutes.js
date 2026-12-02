@@ -90,6 +90,19 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     } catch (err) { sendErr(res, err); }
   });
 
+  /** Logboek van de faseverschuivingen via de cockpit (datum + wie), voor "afgewerkt op". */
+  router.get('/:projectId/log', writeCors, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Enkel vanuit de cockpit.');
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const r = await pool.query(
+        `SELECT phase_code, legacy_milestone_id, author, created_at FROM phase_writes WHERE project_id = $1 ORDER BY created_at, id`, [projectId]);
+      res.json({ entries: r.rows.map((x) => ({ code: x.phase_code, kind: /^cockpit:/.test(x.legacy_milestone_id) ? x.legacy_milestone_id.slice(8) : 'close', author: x.author || null, at: x.created_at })) });
+    } catch (err) { sendErr(res, err); }
+  });
+
   /** Totaal / kostprijs / marge (aanvaarde offerte) + facturen die de cockpit al maakte. */
   router.get('/:projectId/financials', writeCors, async (req, res) => {
     res.set('Cache-Control', 'no-store');
