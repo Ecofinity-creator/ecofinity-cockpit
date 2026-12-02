@@ -41,6 +41,13 @@ function buildDocumentRouter({ documents, projects = true, allowedOrigins = [], 
     res.json({ svg, link, name: item.name });
   }));
 
+  // Mapnamen van de lopende projecten (zoals de cockpit ze aanmaakt), voor de NAS-migratie.
+  if (projects) router.get('/project-folders', wrap(async (req, res) => {
+    const r = await documents.pool.query(
+      `SELECT p.project_id, p.project_title, d.title AS deal_title, d.customer, d.deal_closed_at
+         FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE NOT p.closed`);
+    res.json({ items: r.rows.map((row) => ({ projectId: row.project_id, customer: row.customer, title: row.project_title || row.deal_title || '', folderName: documents.constructor.projectFolderName(row) })) });
+  }));
   if (projects) router.post('/customer/folder', express.json(), wrap(async (req, res) => {
     const ids = Array.isArray((req.body || {}).projectIds) ? req.body.projectIds : [];
     const listing = await documents.ensureCustomerFolder(ids, req.user);
