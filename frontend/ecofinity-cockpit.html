@@ -1190,7 +1190,7 @@ function bindWork(main){
 }
 
 function goTo(view, filter){ state.view=view; state.filter=filter||null; state.selectedId=null; render(); }
-function openProject(id){ state.selectedId=id; state.view='detail'; render(); }
+function openProject(id){ state.selectedId=id; state.view='detail'; { const pr = PROJECTS.find(x=>x.id===id); if(pr) delete phaseLog[pr.projectId]; } render(); }
 
 /* ============================================================
    VIEW: DASHBOARD
@@ -3354,10 +3354,33 @@ function viewDetail(){
   `;
 }
 
+/* Logboek faseverschuivingen (cockpit) per project: wanneer en door wie werd een fase afgewerkt. */
+const phaseLog = {};
+function loadPhaseLog(projectId){
+  if(!state.connected || !projectId || phaseLog[projectId]) return;
+  phaseLog[projectId] = {loading:true, entries:[]};
+  fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/log')
+    .then(r=>r.ok ? r.json() : {entries:[]}).catch(()=>({entries:[]}))
+    .then(j=>{ phaseLog[projectId] = {entries:j.entries||[]}; if(state.view==='detail') render(); });
+}
+/** Afgewerkt op (+ door wie) per fasecode. Teamleaderfasen: het moment dat de cockpit de fase op klaar zette.
+ *  Cockpitfasen (03b, 06a, 06b): het moment dat het project eruit verschoven werd. */
+function phaseDoneDates(p){
+  const out = {};
+  const L = (phaseLog[p.projectId] && phaseLog[p.projectId].entries) || [];
+  L.forEach((e,i)=>{
+    if(e.kind==='close') out[e.code] = {at:e.at, author:e.author, exact:true};
+    if(e.kind==='set'){ const next = L.slice(i+1).find(x=>x.code!==e.code || x.kind!=='set'); if(next) out[e.code] = {at:next.at, author:next.author, exact:true}; else delete out[e.code]; }
+  });
+  phasesOf(p).forEach(ph=>{ const h = p.history && p.history[ph.code]; if(!out[ph.code] && h && h.done && h.date) out[ph.code] = {at:h.date, author:null, exact:false}; });
+  return out;
+}
 function renderWorkOverview(p){
+  loadPhaseLog(p.projectId);
+  const doneAt = phaseDoneDates(p);
   return `
   <table class="workoverview" style="margin-bottom:24px;">
-    <thead><tr><th>Fase</th><th class="num">Geregistreerde tijd</th><th class="num">Geschatte tijd</th><th class="num">Opleverdatum</th></tr></thead>
+    <thead><tr><th>Fase</th><th class="num">Geregistreerde tijd</th><th class="num">Geschatte tijd</th><th class="num">Opleverdatum</th><th class="num">Afgewerkt op</th></tr></thead>
     <tbody>
       ${phasesOf(p).map(ph=>{
         const hist = p.history && p.history[ph.code];
@@ -3369,6 +3392,7 @@ function renderWorkOverview(p){
           <td class="num">${wo.reg}</td>
           <td class="num">${wo.est}</td>
           <td class="num">${oplever}</td>
+          <td class="num">${doneAt[ph.code] ? `${doneAt[ph.code].exact ? new Date(doneAt[ph.code].at).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'}) : fmt(doneAt[ph.code].at)}${doneAt[ph.code].exact ? ' <span class="sub">'+new Date(doneAt[ph.code].at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})+'</span>' : ''}${doneAt[ph.code].author ? `<div class="sub">${esc(doneAt[ph.code].author)}</div>` : !doneAt[ph.code].exact ? '<div class="sub" title="vastgesteld bij synchronisatie (fase in Teamleader op klaar gezet)">via Teamleader</div>' : ''}` : '<span class="sub">—</span>'}</td>
         </tr>`;
       }).join('')}
     </tbody>
