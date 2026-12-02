@@ -2574,7 +2574,7 @@ function nasRun(){
   nas.result = nasMatch(custs, nasParse(nas.text));
   nas.result.forEach(r=>{ const t = nasTargetNames(r.folders); r.folders.forEach((f,i)=>{ f.target = t[i]; }); });
   nas.picks = {};
-  nas.result.forEach(r=>r.folders.forEach(f=>{ nas.picks[r.customer+'|'+f.path] = f.score >= 0.99; }));
+  nas.result.forEach(r=>r.folders.forEach(f=>{ nas.picks[r.customer+'|'+f.path] = false; }));
 }
 function nasSection(){
   if(!state.connected && !nas.result && !nas.text){ /* demo mag ook */ }
@@ -2607,7 +2607,7 @@ function nasSection(){
       </div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
         <button class="pill-btn" data-nascsv ${nPicked?'':'disabled'}>⬇ Koppelbestand downloaden (${nPicked} map${nPicked===1?'':'pen'})</button>
-        <span class="sub">${esc(nas.msg||'Standaard aangevinkt: alle zekere koppelingen. Twijfelgevallen vink je zelf aan.')}</span>
+        <span class="sub">${esc(nas.msg||'Niets staat standaard aangevinkt: vink zelf aan wat overgezet moet worden.')}</span>
       </div>` : ''}
   </div>`;
 }
