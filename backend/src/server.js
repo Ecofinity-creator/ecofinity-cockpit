@@ -403,12 +403,12 @@ async function main() {
         .catch((err) => console.warn('[admin] dealwaarden ophalen mislukt:', err.message))
         .then(() => billing.refreshFinancialsBatch())
         .catch((err) => console.warn('[admin] financieel bijwerken mislukt:', err.message))
-        .then(() => financeService.refreshProjectsBatch(40))
-        .catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message))
         .then(() => financeService.snapshotIfDue(dataProvider))
         .catch((err) => console.warn('[admin] financiële stand bewaren mislukt:', err.message))
         .then(() => documents.ensureFoldersBatch(10))
         .catch((err) => console.warn('[admin] documentmappen aanmaken mislukt:', err.message));
+      // Projectfacturen los van de keten: anders bleven ze wachten tot de offertebedragen klaar waren.
+      financeService.refreshProjectsBatch(40).catch((err) => console.warn('[admin] projectfacturen bijwerken mislukt:', err.message));
       // Agenda los van de lange keten hierboven: anders kwam ze pas na 5-10 minuten aan bod.
       installations.run().catch((err) => console.warn('[admin] agenda-afspraken ophalen mislukt:', err.message));
     });

@@ -152,7 +152,7 @@ class FinanceService {
   static summarizeYear(year, invoices, drafts, creditNotes) {
     const byId = new Map();
     for (const i of [...invoices, ...drafts]) byId.set(i.id, i);
-    const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, booked: 0, drafts: 0 }));
+    const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, booked: 0, drafts: 0, credit: 0 }));
     let booked = 0; let draftTotal = 0; let paid = 0; let outstanding = 0; let nBooked = 0; let nDrafts = 0;
     for (const i of byId.values()) {
       const dt = i.invoice_date ? String(i.invoice_date).slice(0, 10) : null;
@@ -168,6 +168,10 @@ class FinanceService {
     let credit = null;
     if (Array.isArray(creditNotes)) {
       credit = { totalExcl: round2(creditNotes.reduce((s, c) => s + amountOf(c), 0)), count: creditNotes.length };
+      for (const c of creditNotes) {
+        const dt = c.credit_note_date ? String(c.credit_note_date).slice(0, 10) : null;
+        if (dt && dt.startsWith(String(year))) months[Number(dt.slice(5, 7)) - 1].credit += amountOf(c);
+      }
     }
     const total = booked + draftTotal;
     return {
@@ -178,7 +182,7 @@ class FinanceService {
       paidExcl: round2(paid), outstandingExcl: round2(outstanding),
       creditNotes: credit,
       netExcl: round2(total - (credit ? credit.totalExcl : 0)),
-      months: months.map((x) => ({ month: x.month, booked: round2(x.booked), drafts: round2(x.drafts) })),
+      months: months.map((x) => ({ month: x.month, booked: round2(x.booked), drafts: round2(x.drafts), credit: round2(x.credit), net: round2(x.booked + x.drafts - x.credit) })),
     };
   }
 
