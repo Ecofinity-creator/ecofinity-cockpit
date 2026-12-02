@@ -2548,15 +2548,33 @@ const nasSafeName = (name, fallback='Zonder naam') => (String(name||'').replace(
 function nasCsv(rows, {siteUrl, library, root, sub}){
   const q = v => '"' + String(v==null?'':v).replace(/"/g,'""') + '"';
   return '﻿' + rows.map(r=>[r.path, '', '', siteUrl, library,
-    `${root}/${nasSafeName(r.customer,'Onbekende klant')}/${sub}/${nasSafeName(r.label.replace(/ \\ /g,' - '))}`].map(q).join(',')).join('\r\n') + '\r\n';
+    nasTargetPath(r, {root, sub})].map(q).join(',')).join('\r\n') + '\r\n';
+}
+function nasTargetPath(r, {root, sub}){
+  return [root, nasSafeName(r.customer,'Onbekende klant'), sub ? nasSafeName(sub) : null, r.target].filter(Boolean).join('/');
+}
+/** Leesbare mapnaam onder de klant: de categorie op de NAS, bv. "Laadpunten" of "Totaalprojecten technieken (afgewerkt)". */
+function nasTargetNames(folders){
+  const used = {};
+  return folders.map(f=>{
+    const segs = f.label.split(' \\ ');
+    const fin = /^afgewerkte projecten$/i.test(segs[0]);
+    const rest = fin ? segs.slice(1) : segs;
+    let base = rest.length > 1 ? rest[0] : rest[0].replace(/\s*-.*$/, '').trim() || rest[0];
+    if(rest.length === 1 && !/\s-\s/.test(rest[0])) base = 'Map ' + rest[0];
+    let name = nasSafeName(base + (fin ? ' (afgewerkt)' : ''));
+    const k = name.toLowerCase(); used[k] = (used[k]||0) + 1; if(used[k] > 1) name += ' ' + used[k];
+    return name;
+  });
 }
 /*NASMATCH-END*/
-const nas = {text:'', fileName:'', result:null, picks:{}, filter:'all', library:'Documenten', sub:'Van NAS', msg:''};
+const nas = {text:'', fileName:'', result:null, picks:{}, filter:'all', library:'Documenten', sub:'', msg:''};
 function nasRun(){
   const custs = [...new Set(PROJECTS.filter(p=>p.projectId && p.customer).map(p=>p.customer))].sort((a,b)=>a.localeCompare(b,'nl'));
   nas.result = nasMatch(custs, nasParse(nas.text));
+  nas.result.forEach(r=>{ const t = nasTargetNames(r.folders); r.folders.forEach((f,i)=>{ f.target = t[i]; }); });
   nas.picks = {};
-  nas.result.forEach(r=>r.folders.forEach(f=>{ nas.picks[r.customer+'|'+f.path] = f.score >= 0.99; }));
+  nas.result.forEach(r=>r.folders.forEach(f=>{ nas.picks[r.customer+'|'+f.path] = false; }));
 }
 function nasSection(){
   if(!state.connected && !nas.result && !nas.text){ /* demo mag ook */ }
@@ -2567,7 +2585,7 @@ function nasSection(){
   const lvl = sc => sc>=0.99 ? '<span class="badge ok">zeker</span>' : '<span class="badge warn">twijfel</span>';
   return `<div class="panel mailbox" style="margin-bottom:24px;">
     <h3>Overzetten vanaf de NAS</h3>
-    <div class="sub" style="margin-bottom:8px;">1. Laad de mappenlijst (nas-mappen.txt). 2. Kijk de koppelingen na. 3. Download het koppelbestand en open het in de <b>SharePoint Migration Tool</b> (optie "JSON- of CSV-bestand voor bulkmigratie"). Elke NAS-map komt bij de klant onder <span class="mono">${esc((docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten')}/&lt;klant&gt;/${esc(nas.sub)}/</span>. De NAS zelf blijft ongewijzigd.</div>
+    <div class="sub" style="margin-bottom:8px;">1. Laad de mappenlijst (nas-mappen.txt). 2. Kijk de koppelingen na. 3. Download het koppelbestand en open het in de <b>SharePoint Migration Tool</b> (optie "JSON- of CSV-bestand voor bulkmigratie"). Elke NAS-map komt met al haar submappen en documenten onder de klantmap <span class="mono">${esc((docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten')}/&lt;klant&gt;/</span> (kolom "Komt in SharePoint als"). De NAS zelf blijft ongewijzigd.</div>
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <label class="q-btn" style="cursor:pointer;">📄 Mappenlijst kiezen<input type="file" id="nasFile" accept=".txt,text/plain" style="display:none;"></label>
       <span class="sub">${esc(nas.fileName||'nog geen lijst geladen')}</span>
@@ -2576,19 +2594,20 @@ function nasSection(){
         ${[['all',`Alle klanten (${R.length})`],['sure',`Zeker (${stat.sure})`],['doubt',`Twijfel (${stat.doubt})`],['none',`Niet gevonden (${stat.none})`]].map(([k,l])=>`<button class="pill-btn" data-nasfilter="${k}" style="${nas.filter===k?'background:var(--steel);color:#fff;':''}">${l}</button>`).join('')}
       </div>
       <div style="max-height:420px; overflow:auto; border:1px solid var(--line); border-radius:8px;">
-      <table class="ledger"><thead><tr><th>Klant (cockpit)</th><th>Map op de NAS</th><th></th><th style="text-align:center;">Overzetten</th></tr></thead><tbody>
+      <table class="ledger"><thead><tr><th>Klant (cockpit)</th><th>Map op de NAS</th><th>Komt in SharePoint als</th><th></th><th style="text-align:center;">Overzetten</th></tr></thead><tbody>
         ${shown.map(r=> r.folders.length ? r.folders.map((f,i)=>`<tr>${i===0?`<td rowspan="${r.folders.length}"><b>${esc(r.customer)}</b></td>`:''}
-            <td class="mono" style="font-size:11.5px;">${esc(f.label)}${f.finished?' <span class="sub">(afgewerkte projecten)</span>':''}</td><td>${lvl(f.score)}</td>
+            <td class="mono" style="font-size:11.5px;">${esc(f.label)}</td>
+            <td style="font-size:11.5px;"><span class="sub">${esc(nasSafeName(r.customer))}/${nas.sub?esc(nasSafeName(nas.sub))+'/':''}</span><b>${esc(f.target)}</b>/…</td><td>${lvl(f.score)}</td>
             <td style="text-align:center;"><input type="checkbox" data-naspick="${esc(r.customer+'|'+f.path)}" ${nas.picks[r.customer+'|'+f.path]?'checked':''}></td></tr>`).join('')
-          : `<tr><td><b>${esc(r.customer)}</b></td><td class="sub" colspan="3">geen map gevonden</td></tr>`).join('')}
+          : `<tr><td><b>${esc(r.customer)}</b></td><td class="sub" colspan="4">geen map gevonden</td></tr>`).join('')}
       </tbody></table></div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:10px;">
         <div><div class="lbl">DOCUMENTBIBLIOTHEEK IN SHAREPOINT</div><input type="text" data-nasset="library" value="${esc(nas.library)}"></div>
-        <div><div class="lbl">SUBMAP PER KLANT</div><input type="text" data-nasset="sub" value="${esc(nas.sub)}"></div>
+        <div><div class="lbl">EXTRA TUSSENMAP PER KLANT <span class="sub">(leeg = rechtstreeks onder de klant)</span></div><input type="text" data-nasset="sub" value="${esc(nas.sub)}"></div>
       </div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
         <button class="pill-btn" data-nascsv ${nPicked?'':'disabled'}>⬇ Koppelbestand downloaden (${nPicked} map${nPicked===1?'':'pen'})</button>
-        <span class="sub">${esc(nas.msg||'Standaard aangevinkt: alle zekere koppelingen. Twijfelgevallen vink je zelf aan.')}</span>
+        <span class="sub">${esc(nas.msg||'Niets staat standaard aangevinkt: vink zelf aan wat overgezet moet worden.')}</span>
       </div>` : ''}
   </div>`;
 }
@@ -2608,7 +2627,7 @@ function nasSection(){
     if(t.matches('[data-nasfilter]')){ nas.filter = t.getAttribute('data-nasfilter'); render(); }
     if(t.matches('[data-nascsv]')){
       const rows = [];
-      (nas.result||[]).forEach(r=>r.folders.forEach(f=>{ if(nas.picks[r.customer+'|'+f.path]) rows.push({customer:r.customer, path:f.path, label:f.label}); }));
+      (nas.result||[]).forEach(r=>r.folders.forEach(f=>{ if(nas.picks[r.customer+'|'+f.path]) rows.push({customer:r.customer, path:f.path, label:f.label, target:f.target}); }));
       const site = (docs.cfg && docs.cfg.siteUrl) || 'https://ecofinitybv.sharepoint.com/sites/EcofinityDossiers';
       const csv = nasCsv(rows, {siteUrl:site, library:nas.library||'Documenten', root:(docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten', sub:nas.sub||'Van NAS'});
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'})); a.download = 'spmt-koppeling.csv'; a.click();
