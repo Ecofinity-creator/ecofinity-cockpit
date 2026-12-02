@@ -2600,13 +2600,13 @@ function nasSection(){
       <table class="ledger"><thead><tr><th>Klant (cockpit)</th><th>Map op de NAS</th><th>Komt in SharePoint als</th><th></th><th style="text-align:center;">Overzetten</th></tr></thead><tbody>
         ${shown.map(r=> r.folders.length ? r.folders.map((f,i)=>`<tr>${i===0?`<td rowspan="${r.folders.length}"><b>${esc(r.customer)}</b></td>`:''}
             <td class="mono" style="font-size:11.5px;">${esc(f.label)}</td>
-            <td style="font-size:11.5px;"><span class="sub">${esc(nasSafeName(r.customer))}/${nas.sub?esc(nasSafeName(nas.sub))+'/':''}</span><b>${esc(f.target)}</b>/…</td><td>${lvl(f.score)}</td>
+            <td style="font-size:11.5px;"><span class="sub">${esc(nasSafeName(r.customer))}/</span><b>${esc(f.target)}</b>/…</td><td>${lvl(f.score)}</td>
             <td style="text-align:center;"><input type="checkbox" data-naspick="${esc(r.customer+'|'+f.path)}" ${nas.picks[r.customer+'|'+f.path]?'checked':''}></td></tr>`).join('')
           : `<tr><td><b>${esc(r.customer)}</b></td><td class="sub" colspan="4">geen map gevonden</td></tr>`).join('')}
       </tbody></table></div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:10px;">
         <div><div class="lbl">DOCUMENTBIBLIOTHEEK IN SHAREPOINT</div><input type="text" data-nasset="library" value="${esc(nas.library)}"></div>
-        <div><div class="lbl">EXTRA TUSSENMAP PER KLANT <span class="sub">(leeg = rechtstreeks onder de klant)</span></div><input type="text" data-nasset="sub" value="${esc(nas.sub)}"></div>
+        
       </div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
         <button class="pill-btn" data-nascsv ${nPicked?'':'disabled'}>⬇ Koppelbestand downloaden (${nPicked} map${nPicked===1?'':'pen'})</button>
@@ -2632,7 +2632,7 @@ function nasSection(){
       const rows = [];
       (nas.result||[]).forEach(r=>r.folders.forEach(f=>{ if(nas.picks[r.customer+'|'+f.path]) rows.push({customer:r.customer, path:f.path, label:f.label, target:f.target}); }));
       const site = (docs.cfg && docs.cfg.siteUrl) || 'https://ecofinitybv.sharepoint.com/sites/EcofinityDossiers';
-      const csv = nasCsv(rows, {siteUrl:site, library:nas.library||'Documenten', root:(docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten', sub:nas.sub||'Van NAS'});
+      const csv = nasCsv(rows, {siteUrl:site, library:nas.library||'Documenten', root:(docs.cfg&&docs.cfg.settings&&docs.cfg.settings.root)||'Klanten', sub:''});
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'})); a.download = 'spmt-koppeling.csv'; a.click();
       nas.msg = `✓ ${rows.length} mappen in het koppelbestand.`; render();
     }
