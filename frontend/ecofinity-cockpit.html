@@ -2891,12 +2891,15 @@ function supChip(sup, star){
 }
 function matCatSelect(name, value, list, isNewFlag, placeholder){
   const isNew = isNewFlag || (value && !list.includes(value));
-  return `<select name="${isNew?'_'+name:name}" data-matcatsel="${name}">${list.map(c=>`<option value="${esc(c)}" ${!isNew && c===value?'selected':''}>${esc(c)}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe groep…</option></select>
+  return `<select name="${isNew?'_'+name:name}" data-matcatsel="${name}" style="width:100%;">${list.map(c=>`<option value="${esc(c)}" ${!isNew && c===value?'selected':''}>${esc(c)}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe groep…</option></select>
     ${isNew ? `<input type="text" name="${name}" value="${esc(list.includes(value)?'':(value||''))}" placeholder="${esc(placeholder)}" style="margin-top:6px;" required>` : ''}`;
 }
 function supSelect(name, value, label){
   const sups = (mat.data && mat.data.suppliers) || [];
-  return `<div><div class="lbl">${label}</div><select name="${name}"><option value="">—</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}</select></div>`;
+  const f = mat.form || {};
+  const isNew = value === '__new';
+  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">—</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${name==='wholesaler_id'?'groothandel':'leverancier'}…</option></select>
+    ${isNew ? `<input type="text" name="${name}_new" value="${esc(f[name+'_new']||'')}" placeholder="naam" style="margin-top:6px;" required>` : ''}</div>`;
 }
 function viewMaterials(){
   if(!mat.data && !mat.error) setTimeout(loadMaterials, 0);
@@ -2927,7 +2930,7 @@ function viewMaterials(){
     </div>
     ${f ? `<form class="panel mailbox" id="matForm" style="margin-bottom:18px;">
       <h3 style="margin-top:0;">${f.id ? 'Materiaal bewerken' : 'Nieuw materiaal'}</h3>
-      ${!D.suppliers.length ? '<div class="warnbox" style="margin-bottom:10px;">Nog geen leveranciers. Voeg ze eerst toe bij het tabblad "Leveranciers & groothandels".</div>' : ''}
+      ${!D.suppliers.length ? '<div class="sub" style="margin-bottom:10px;">Nog geen leveranciers: kies "+ Nieuwe leverancier…" om er meteen een toe te voegen. Webshop, klantnummer en contact vul je later aan bij het tabblad "Leveranciers & groothandels".</div>' : ''}
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
         <div><div class="lbl">MATERIAALGROEP</div>${matCatSelect('grp', f.grp || groupList[0], groupList, f.newGrp, 'bv. Ventilatie')}</div>
         <div><div class="lbl">MATERIAAL / MERK / TYPE</div><input type="text" name="name" value="${esc(f.name||'')}" required placeholder="bv. Huawei SUN2000 1-fase"></div>
@@ -3016,6 +3019,10 @@ function bindMaterials(main){
   main.querySelectorAll('[data-matnew]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = {}; render(); }));
   main.querySelectorAll('[data-matcancel]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = null; render(); }));
   main.querySelectorAll('[data-matedit]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = {...mat.data.items.find(x=>x.id===Number(b.getAttribute('data-matedit')))}; render(); window.scrollTo(0,0); }));
+  main.querySelectorAll('[data-supsel]').forEach(sel=>sel.addEventListener('change', ()=>{
+    const k = sel.getAttribute('data-supsel'); mat.form[k] = sel.value; render();
+    if(sel.value==='__new'){ const i = document.querySelector(`#matForm input[name="${k}_new"]`); if(i) i.focus(); }
+  }));
   main.querySelectorAll('[data-matcatsel]').forEach(sel=>sel.addEventListener('change', ()=>{
     if(sel.value==='__new'){ mat.form.newGrp = true; mat.form.grp = ''; } else { mat.form.newGrp = false; mat.form.grp = sel.value; }
     render(); if(mat.form.newGrp){ const i = document.querySelector('#matForm input[name="grp"]'); if(i) i.focus(); }
@@ -3041,7 +3048,25 @@ function bindMaterials(main){
   const form = main.querySelector('#matForm');
   if(form){
     form.addEventListener('input', ()=>{ const d = Object.fromEntries(new FormData(form).entries()); delete d._grp; Object.assign(mat.form, d); });
-    form.addEventListener('submit', e=>{ e.preventDefault(); const d = Object.fromEntries(new FormData(form).entries()); delete d._grp; save('item', d); });
+    form.addEventListener('submit', async e=>{
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(form).entries()); delete d._grp;
+      // nieuw ingetypte leveranciers/groothandels eerst aanmaken (of bestaande met dezelfde naam gebruiken)
+      try{
+        for(const k of ['supplier_id','wholesaler_id','alt_supplier_id']){
+          if(d[k] !== '__new') continue;
+          const name = String(d[k+'_new']||'').trim(); delete d[k+'_new'];
+          if(!name){ d[k] = ''; continue; }
+          const ex = mat.data.suppliers.find(x=>x.name.toLowerCase()===name.toLowerCase());
+          if(ex){ d[k] = ex.id; continue; }
+          const kind = k==='wholesaler_id' ? 'groothandel' : 'leverancier';
+          if(!state.connected){ const sup = {id:Date.now()+Math.floor(Math.random()*1000), name, kind}; mat.data.suppliers.push(sup); d[k] = sup.id; }
+          else{ const r = await matPost('/suppliers', {name, kind}); mat.data.suppliers.push(r.supplier); d[k] = r.supplier.id; }
+        }
+      }catch(err){ mat.form.error = err.message; render(); return; }
+      ['supplier_id','wholesaler_id','alt_supplier_id'].forEach(k=>delete d[k+'_new']);
+      save('item', d);
+    });
   }
   main.querySelectorAll('[data-matdel]').forEach(b=>b.addEventListener('click', ()=>{ if(confirm('Dit materiaal verwijderen?')) save('item', {delete:true}); }));
   // leveranciers
