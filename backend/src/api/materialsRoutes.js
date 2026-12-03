@@ -1,8 +1,55 @@
 const express = require('express');
 
 /** /api/materials — welk materiaal bestellen we bij welke leverancier/groothandel (met webshoplinks). */
-function buildMaterialsRouter({ pool, findIcon = require('../links/iconFinder').findIcon }) {
+function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require('../links/iconFinder').findIcon }) {
   const router = express.Router();
+  const { extractContactInfo } = require('../quotes/quoteHelpers');
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\b(bv|bvba|nv|vof|srl|sa|bvba|cvba|gmbh|ltd|benelux|belgium|belgie)\b/g, '').replace(/[^a-z0-9]+/g, '');
+
+  /** Bedrijven in Teamleader met deze naam, met website, telefoon, e-mail en (indien te vinden) contactpersoon. */
+  const lookupTeamleader = async (q) => {
+    const client = getClient();
+    if (!client) throw fail(503, 'Teamleader is niet gekoppeld.');
+    const res = await client.call('companies.list', { filter: { term: q }, page: { size: 8, number: 1 } });
+    const out = [];
+    for (const c of res.data || []) {
+      let full = c;
+      try { full = (await client.call('companies.info', { id: c.id })).data || c; } catch (e) { /* lijstgegevens volstaan */ } // eslint-disable-line no-await-in-loop
+      const info = extractContactInfo(full) || { phones: [], emails: [], addresses: [] };
+      let contactName = null;
+      try {
+        const cs = await client.call('contacts.list', { filter: { company_id: c.id }, page: { size: 1, number: 1 } }); // eslint-disable-line no-await-in-loop
+        const k = (cs.data || [])[0];
+        if (k) contactName = [k.first_name, k.last_name].filter(Boolean).join(' ') || null;
+      } catch (e) { /* contactpersoon is optioneel */ }
+      out.push({
+        companyId: c.id, name: full.name || c.name, website: full.website || null,
+        phone: info.phones[0] ? info.phones[0].number : null, email: info.emails[0] || null,
+        address: info.addresses[0] ? info.addresses[0].text : null, contactName,
+      });
+    }
+    return out;
+  };
+  /** Na aanmaken: zelf zoeken in Teamleader en lege velden aanvullen bij een duidelijke treffer. */
+  const enrichFromTeamleader = async (id) => {
+    try {
+      if (!getClient()) return;
+      const s = (await pool.query('SELECT * FROM suppliers WHERE id = $1', [id])).rows[0];
+      if (!s || s.teamleader_company_id) return;
+      const hits = await lookupTeamleader(s.name);
+      const exact = hits.filter((h) => norm(h.name) === norm(s.name));
+      const hit = exact.length === 1 ? exact[0] : (hits.length === 1 && (norm(hits[0].name).includes(norm(s.name)) || norm(s.name).includes(norm(hits[0].name))) ? hits[0] : null);
+      if (!hit) return;
+      const site = hit.website ? (/^https?:\/\//i.test(hit.website) ? hit.website : `https://${hit.website}`) : null;
+      await pool.query(
+        `UPDATE suppliers SET teamleader_company_id = $2,
+           webshop_url = COALESCE(webshop_url, $3), phone = COALESCE(phone, $4), email = COALESCE(email, $5), contact_name = COALESCE(contact_name, $6),
+           icon_checked_at = CASE WHEN webshop_url IS NULL AND $3::text IS NOT NULL THEN NULL ELSE icon_checked_at END
+         WHERE id = $1`, [id, hit.companyId, site, hit.phone, hit.email, hit.contactName]);
+      fillIcons(); // eslint-disable-line no-use-before-define
+    } catch (e) { console.warn('[materiaal] Teamleader-gegevens ophalen mislukt:', e.message); }
+  };
   router.use(express.json());
   const fail = (status, message) => Object.assign(new Error(message), { status });
   const wrap = (fn) => async (req, res) => {
@@ -41,7 +88,8 @@ function buildMaterialsRouter({ pool, findIcon = require('../links/iconFinder').
     const email = txt(b.email, 200);
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Ongeldig e-mailadres.');
     return {
-      name, kind: KINDS.includes(b.kind) ? b.kind : 'leverancier', webshop_url: url(b.webshop_url, 'Webshop'),
+      name, kind: KINDS.includes(b.kind) ? b.kind : 'leverancier', webshop_url: url(b.webshop_url, 'Webshop'), webshop_login: txt(b.webshop_login, 120),
+      teamleader_company_id: txt(b.teamleader_company_id, 64),
       customer_number: txt(b.customer_number, 80), contact_name: txt(b.contact_name, 120), phone: txt(b.phone, 60), email, note: txt(b.note, 1000),
     };
   };
@@ -66,11 +114,18 @@ function buildMaterialsRouter({ pool, findIcon = require('../links/iconFinder').
   router.post('/suppliers', wrap(async (req, res) => {
     const s = cleanSupplier(req.body || {});
     const r = await pool.query(
-      `INSERT INTO suppliers (name, kind, webshop_url, customer_number, contact_name, phone, email, note, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, who(req)]);
+      `INSERT INTO suppliers (name, kind, webshop_url, customer_number, contact_name, phone, email, note, webshop_login, teamleader_company_id, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, s.webshop_login, s.teamleader_company_id, who(req)]);
     fillIcons();
+    if (!s.teamleader_company_id) enrichFromTeamleader(r.rows[0].id);
     res.json({ supplier: r.rows[0] });
+  }));
+  // gegevens van een leverancier opzoeken in Teamleader (bedrijven)
+  router.get('/suppliers/lookup', wrap(async (req, res) => {
+    const q = txt(req.query.q, 80);
+    if (!q || q.length < 2) return res.json({ results: [] });
+    res.json({ results: await lookupTeamleader(q) });
   }));
   // leveranciers overnemen uit Nuttige links (namen die nog niet bestaan)
   router.post('/suppliers/import-links', wrap(async (req, res) => {
@@ -78,18 +133,21 @@ function buildMaterialsRouter({ pool, findIcon = require('../links/iconFinder').
     if (!ids.length) throw fail(400, 'Geen links gekozen.');
     const links = (await pool.query('SELECT * FROM useful_links WHERE id = ANY($1::int[])', [ids])).rows;
     let added = 0;
+    const ins = [];
     for (const l of links) {
       // eslint-disable-next-line no-await-in-loop
       const exists = (await pool.query('SELECT 1 FROM suppliers WHERE lower(name) = lower($1)', [l.title])).rows.length;
       if (exists) continue;
       // eslint-disable-next-line no-await-in-loop
-      await pool.query(
-        `INSERT INTO suppliers (name, kind, webshop_url, customer_number, note, icon, icon_checked_at, created_by)
-         VALUES ($1,'leverancier',$2,$3,$4,$5,$6,$7)`,
+      const r = await pool.query(
+        `INSERT INTO suppliers (name, kind, webshop_url, webshop_login, note, icon, icon_checked_at, created_by)
+         VALUES ($1,'leverancier',$2,$3,$4,$5,$6,$7) RETURNING id`,
         [l.title.slice(0, 120), l.url, l.username, l.note, l.icon || null, l.icon_checked_at || null, who(req)]);
       added += 1;
+      ins.push(r.rows[0].id);
     }
     fillIcons();
+    (async () => { for (const id of ins) await enrichFromTeamleader(id); })(); // eslint-disable-line no-await-in-loop
     res.json({ added });
   }));
   router.post('/suppliers/:id', wrap(async (req, res) => {
@@ -102,11 +160,11 @@ function buildMaterialsRouter({ pool, findIcon = require('../links/iconFinder').
     const s = cleanSupplier(req.body || {});
     const r = await pool.query(
       `UPDATE suppliers SET name=$2, kind=$3, webshop_url=$4, customer_number=$5, contact_name=$6, phone=$7, email=$8, note=$9,
-         updated_by=$10, updated_at=now(),
+         updated_by=$10, updated_at=now(), webshop_login=$11, teamleader_company_id=COALESCE($12, teamleader_company_id),
          icon_checked_at = CASE WHEN webshop_url IS DISTINCT FROM $4 THEN NULL ELSE icon_checked_at END,
          icon = CASE WHEN webshop_url IS DISTINCT FROM $4 THEN NULL ELSE icon END
        WHERE id=$1 RETURNING *`,
-      [id, s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, who(req)]);
+      [id, s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, who(req), s.webshop_login, s.teamleader_company_id]);
     if (!r.rows[0]) throw fail(404, 'Leverancier niet gevonden.');
     fillIcons();
     res.json({ supplier: r.rows[0] });

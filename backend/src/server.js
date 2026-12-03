@@ -82,7 +82,8 @@ async function main() {
     app.use('/api/phase-advance', (req, res, next) => (/\/financials\/?$/.test(req.path) ? requireFinance(req, res, next) : next()));
     app.use('/api', financeFilter);
     app.use('/api/links', require('./api/linksRoutes')({ pool }));
-    app.use('/api/materials', require('./api/materialsRoutes')({ pool }));
+    let tlClientForMaterials = null; // wordt hieronder gezet zodra de Teamleader-client bestaat
+    app.use('/api/materials', require('./api/materialsRoutes')({ pool, getClient: () => tlClientForMaterials }));
 
     // Documenten in SharePoint (Microsoft 365) — zelfde Entra-app als de klantmails.
     const { GraphClient } = require('./m365/graphClient');
@@ -127,6 +128,7 @@ async function main() {
 
     const tokenStore = new TokenStore(settingsRepo);
     const client = new TeamleaderClient(tokenStore);
+    tlClientForMaterials = client;
     // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde). Na `client` (anders crasht de start).
     const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
     // eerste ronde kort na het opstarten (niet wachten op de eerstvolgende cron-aanroep)
