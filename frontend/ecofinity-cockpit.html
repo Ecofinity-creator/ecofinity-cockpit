@@ -3252,6 +3252,76 @@ document.addEventListener('click', async e=>{
   render();
 });
 
+
+/* ---------- Bedrijfscijfers uit Yuki (week / maand / jaar) ---------- */
+const yk = {year:null, data:null, loading:false, error:null, mode:'week', timer:null, showAll:false};
+function demoYuki(year){
+  const weeks = []; let t = {revenue:0,gross:0,ebitda:0,net:0};
+  for(let w=1; w<=48; w++){
+    const revenue = 30000 + Math.round(Math.sin(w/3)*9000) + (w%5)*2500, gross = revenue*(0.36+((w%7)-3)/100), ebitda = gross - 6500, net = ebitda - 900;
+    weeks.push({week:w, from:'', to:'', revenue, gross, ebitda, net, grossPct:Math.round(gross/revenue*1000)/10, ebitdaPct:Math.round(ebitda/revenue*1000)/10, netPct:Math.round(net/revenue*1000)/10});
+    t.revenue+=revenue; t.gross+=gross; t.ebitda+=ebitda; t.net+=net;
+  }
+  const months = Array.from({length:11},(_,i)=>{ const ws = weeks.slice(i*4.36|0, (i+1)*4.36|0); const r = ws.reduce((a,w)=>({revenue:a.revenue+w.revenue, gross:a.gross+w.gross, ebitda:a.ebitda+w.ebitda, net:a.net+w.net}),{revenue:0,gross:0,ebitda:0,net:0});
+    return {month:i+1, ...r, grossPct:Math.round(r.gross/r.revenue*1000)/10, ebitdaPct:Math.round(r.ebitda/r.revenue*1000)/10, netPct:Math.round(r.net/r.revenue*1000)/10}; });
+  return {configured:true, demo:true, year, asOf:`${year}-12-03`, ytd:{...t, grossPct:Math.round(t.gross/t.revenue*1000)/10, ebitdaPct:Math.round(t.ebitda/t.revenue*1000)/10, netPct:Math.round(t.net/t.revenue*1000)/10},
+    weeks, months, balance:{cash:184000, receivables:212000, payables:143000, currentRatio:1.6, quickRatio:1.1, solvency:34, dso:41, dpo:29}};
+}
+async function loadYuki(year){
+  if(yk.loading) return;
+  yk.loading = true; yk.year = year;
+  try{
+    if(!state.connected) yk.data = demoYuki(year);
+    else{ const r = await fetch(state.apiBase + '/api/finance/yuki?year=' + year); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); yk.data = j; yk.error = null; }
+  }catch(err){ yk.error = err.message; }
+  yk.loading = false;
+  clearTimeout(yk.timer);
+  if(yk.data && yk.data.loading && state.view==='finance') yk.timer = setTimeout(()=>loadYuki(year), 10000);
+  if(state.view==='finance') render();
+}
+function yukiSection(year){
+  if((yk.year!==year || (!yk.data && !yk.error)) && !yk.loading) setTimeout(()=>loadYuki(year), 0);
+  const D = yk.data;
+  const head = `<div class="fin-sec"><h2>Bedrijfscijfers</h2><span class="sub">uit de boekhouding (Yuki)${D && D.asOf ? ` · stand ${fmt(D.asOf)}` : ''}${D && D.demo ? ' · demo' : ''}</span></div>`;
+  if(yk.error && !D) return head + `<div class="warnbox crit" style="margin-bottom:18px;">Yuki: ${esc(yk.error)}</div>`;
+  if(!D) return head + '<div class="sub" style="margin-bottom:18px;">Laden…</div>';
+  if(!D.configured) return head + `<div class="panel" style="margin-bottom:18px; font-size:13px;">Nog niet gekoppeld. Maak in Yuki een <b>administratie-API-sleutel</b> aan (Instellingen → Integraties → Webservices) en zet in Render de variabelen <span class="mono">YUKI_API_KEY</span> en <span class="mono">YUKI_ADMIN_ID</span>. Daarna verschijnen hier omzet, marges en ratio's per week, maand en jaar.</div>`;
+  if(!D.ytd) return head + `<div class="panel" style="margin-bottom:18px; font-size:13px;">Gegevens worden opgehaald uit Yuki… ${D.total ? `(${D.total - D.missing} van ${D.total} datums)` : ''}${D.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(D.error)}</div>` : ''}</div>`;
+  const y = D.ytd, b = D.balance || {};
+  const pct = v => v==null ? '—' : String(v).replace('.',',') + '%';
+  const col = v => v==null ? '' : v < 0 ? 'color:#b5502b;' : '';
+  const kpi = (num, label, sub, style='') => `<div class="kpi"><div class="num" style="${style}">${num}</div><div class="lbl">${label}</div>${sub?`<div class="sub2">${sub}</div>`:''}</div>`;
+  const rows = yk.mode==='week' ? D.weeks : D.months;
+  const MONTHS = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
+  const shown = yk.mode==='week' && !yk.showAll ? rows.slice(-12) : rows;
+  const maxRev = Math.max(1, ...shown.map(r=>r.revenue));
+  const label = r => yk.mode==='week' ? `W${r.week}${r.from ? ` <span class="sub">${fmt(r.from).slice(0,5)}–${fmt(r.to).slice(0,5)}</span>` : ''}` : `${MONTHS[r.month-1]} ${D.year}`;
+  return head + `
+    <div class="kpi-grid fin-kpis" style="margin-bottom:10px;">
+      ${kpi(eur0(y.revenue), `Omzet ${D.year} (geboekt)`, `brutomarge ${eur0(y.gross)}`)}
+      ${kpi(pct(y.grossPct), 'Brutomarge', 'omzet − aankopen (60)', col(y.grossPct))}
+      ${kpi(pct(y.ebitdaPct), 'EBITDA-marge', `${eur0(y.ebitda)} · na diensten, lonen en andere kosten`, col(y.ebitdaPct))}
+      ${kpi(pct(y.netPct), 'Nettomarge', `${eur0(y.net)} · na afschrijvingen, financieel en belastingen`, col(y.netPct))}
+      ${kpi(eur0(b.cash), 'Liquide middelen', `klanten ${eur0(b.receivables)} · leveranciers ${eur0(b.payables)}`)}
+      ${kpi(b.currentRatio==null?'—':String(b.currentRatio).replace('.',','), 'Liquiditeit (current ratio)', `quick ratio ${b.quickRatio==null?'—':String(b.quickRatio).replace('.',',')} · gezond vanaf ± 1,2`)}
+      ${kpi(pct(b.solvency), 'Solvabiliteit', 'eigen vermogen ÷ balanstotaal')}
+      ${kpi(b.dso==null?'—':b.dso+' d.', 'Klantenkrediet (DSO)', `leverancierskrediet ${b.dpo==null?'—':b.dpo+' d.'} · indicatief (incl. btw)`)}
+    </div>
+    <div style="display:flex; gap:6px; align-items:center; margin:6px 0 8px;">
+      <button class="pill-btn" data-ykmode="week" style="${yk.mode==='week'?'background:var(--steel);color:#fff;':''}">Per week</button>
+      <button class="pill-btn" data-ykmode="month" style="${yk.mode==='month'?'background:var(--steel);color:#fff;':''}">Per maand</button>
+      ${yk.mode==='week' && rows.length > 12 ? `<button class="pill-btn" data-ykall>${yk.showAll ? 'Laatste 12 weken' : `Alle ${rows.length} weken`}</button>` : ''}
+      ${D.loading ? `<span class="sub">nog ${D.missing} datum${D.missing===1?'':'s'} op te halen…</span>` : ''}
+    </div>
+    <table class="ledger" style="margin-bottom:22px;"><thead><tr><th>${yk.mode==='week'?'Week':'Maand'}</th><th class="r">Omzet</th><th class="r">Brutomarge</th><th class="r">%</th><th class="r">EBITDA</th><th class="r">%</th><th class="r">Netto</th><th class="r">%</th></tr></thead><tbody>
+      ${shown.slice().reverse().map(r=>`<tr${r.partial?' style="opacity:.75;" title="lopende periode"':''}><td>${label(r)}${r.partial?' <span class="sub">(lopend)</span>':''}</td>
+        <td class="r"><span style="display:inline-block; vertical-align:middle; height:6px; width:${Math.round(60*Math.max(0,r.revenue)/maxRev)}px; background:var(--steel); opacity:.35; border-radius:3px; margin-right:6px;"></span>${eur0(r.revenue)}</td>
+        <td class="r">${eur0(r.gross)}</td><td class="r" style="${col(r.grossPct)}">${pct(r.grossPct)}</td>
+        <td class="r">${eur0(r.ebitda)}</td><td class="r" style="${col(r.ebitdaPct)}">${pct(r.ebitdaPct)}</td>
+        <td class="r">${eur0(r.net)}</td><td class="r" style="${col(r.netPct)}"><b>${pct(r.netPct)}</b></td></tr>`).join('')}
+      <tr class="tot"><td>${D.year} tot nu</td><td class="r">${eur0(y.revenue)}</td><td class="r">${eur0(y.gross)}</td><td class="r">${pct(y.grossPct)}</td><td class="r">${eur0(y.ebitda)}</td><td class="r">${pct(y.ebitdaPct)}</td><td class="r">${eur0(y.net)}</td><td class="r"><b>${pct(y.netPct)}</b></td></tr>
+    </tbody></table>`;
+}
 function viewFinance(){
   if(!fin.loaded && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false),0);
   const d = fin.data;
@@ -3295,6 +3365,7 @@ function viewFinance(){
       ${kpi(eur0(T.sell), 'Lopende orders (verkoop)', `kost ${eur0(T.cost)} · marge ${eur0(T.sell-T.cost)}${T.sell?` (${Math.round((T.sell-T.cost)/T.sell*100)}%)`:''}<br>nog te factureren ${eur0(T.open)}`)}
     </div>
 
+    ${yukiSection(d.year)}
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
       ${phaseRows.map(x=>`<tr><td>${esc(x.ph.label)}</td><td class="r">${x.n}</td><td class="r">${eur0(x.sell)}</td><td class="r">${eur0(x.cost)}</td><td class="r">${eur0(x.sell-x.cost)}${mPct(x.sell,x.cost)}</td><td class="r">${part(x.inv,x.pend)}</td><td class="r">${part(x.open,x.pend)}</td></tr>`).join('')}
@@ -3344,6 +3415,8 @@ function bindFinance(main){
   if(state.view!=='finance') return;
   const y = main.querySelector('#finYear');
   if(y) y.addEventListener('change', ()=>{ fin.year = Number(y.value); fin.loaded = false; fin.data = null; loadFinance(false); });
+  main.querySelectorAll('[data-ykmode]').forEach(b=>b.addEventListener('click', ()=>{ yk.mode = b.getAttribute('data-ykmode'); render(); }));
+  main.querySelectorAll('[data-ykall]').forEach(b=>b.addEventListener('click', ()=>{ yk.showAll = !yk.showAll; render(); }));
   main.querySelectorAll('[data-finrefresh]').forEach(b=>b.addEventListener('click', ()=>loadFinance(true)));
   main.querySelectorAll('[data-fintoggle]').forEach(b=>b.addEventListener('click', ()=>{ const k=b.getAttribute('data-fintoggle'); fin.open[k]=!fin.open[k]; render(); }));
   main.querySelectorAll('[data-fincsv]').forEach(b=>b.addEventListener('click', ()=>{

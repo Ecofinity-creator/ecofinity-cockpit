@@ -5,7 +5,7 @@ const cors = require('cors');
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -39,6 +39,14 @@ function buildFinanceRouter({ financeService, allowedOrigins }) {
     try {
       const batch = await financeService.refreshProjectsBatch(40);
       res.json({ ...(await overview(req, true)), batch });
+    } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
+  // Bedrijfscijfers uit Yuki (week / maand / jaar + balansratio's)
+  router.get('/yuki', async (req, res) => {
+    try {
+      if (!yukiService) return res.json({ configured: false });
+      res.json(await yukiService.summary(yearOf(req.query.year)));
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
 
