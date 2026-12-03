@@ -1880,6 +1880,21 @@ function bindFollowup(main){
   main.querySelectorAll('[data-fuclear]').forEach(el=>el.addEventListener('click', ()=>saveFollowup(true)));
 }
 
+/** Projecten die (met de huidige filter) gevonden worden maar geen kolom hebben: geen herkende fase in Teamleader. */
+function kanbanOffBoard(live){
+  const off = live.filter(p=>matchesSearch(p) && !PHASES.some(ph=>ph.code===p.currentPhaseCode));
+  if(!off.length) return '';
+  const filtered = !!(state.search || state.typeFilter);
+  const open = filtered || state.kOffOpen;
+  return `<div class="panel" style="margin-bottom:12px; font-size:13px;">
+    <div style="display:flex; gap:10px; align-items:center;">⚠ <b>${off.length} project${off.length===1?'':'en'}</b> ${off.length===1?'staat':'staan'} niet op het bord: in Teamleader is geen fase (mijlpaal) herkend.
+      ${!filtered ? `<button class="pill-btn" data-koff style="margin-left:auto;">${open?'Verbergen':'Tonen'}</button>` : ''}</div>
+    ${open ? `<table class="ledger" style="margin-top:8px;"><thead><tr><th>Klant</th><th>Project</th><th>Besteld</th><th>Waarom</th></tr></thead><tbody>
+      ${off.sort((a,b)=>a.priority-b.priority).map(p=>`<tr data-open="${p.id}" style="cursor:pointer;"><td><b>${esc(p.customer)}</b></td><td>${esc(p.type||'')}</td><td>${fmt(p.dealClosedAt)}</td>
+        <td class="sub">${esc(typeof p.dataIssue==='string' && p.dataIssue ? p.dataIssue : (p.dataIssue && p.dataIssue.message) || 'Het project heeft geen van de vaste fasen (Bij bestelling … Administratie afgewerkt) als mijlpaal in Teamleader.')}</td></tr>`).join('')}
+    </tbody></table><div class="sub" style="margin-top:6px;">Voeg in Teamleader de vaste fasen toe aan het project (of koppel afwijkende mijlpaalnamen in Instellingen), dan verschijnt het vanzelf op het bord.</div>` : ''}
+  </div>`;
+}
 function viewKanban(){
   const live = activeProjects();
   return `
@@ -1891,6 +1906,7 @@ function viewKanban(){
     ${kanbanModal()}
     ${followupModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
+    ${kanbanOffBoard(live)}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
         const items = live.filter(p=>p.currentPhaseCode===ph.code && matchesSearch(p)).sort((a,b)=>a.priority-b.priority);
@@ -4403,6 +4419,7 @@ function render(){
   bindManuals(main);
   bindUsers(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
+  main.querySelectorAll('[data-koff]').forEach(b=>b.addEventListener('click', ()=>{ state.kOffOpen = !state.kOffOpen; render(); }));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));
   });
