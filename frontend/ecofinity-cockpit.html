@@ -1106,7 +1106,8 @@ function viewWork(kind){
         <td style="min-width:220px;">${custView(i)}</td>
         <td style="max-width:320px; white-space:normal;">${esc(i.description)}${i.note?`<div class="sub">${esc(i.note)}</div>`:''}</td>
         <td>${i.urgency==='dringend' ? '<span class="badge late">Dringend</span>' : '<span class="sub">Normaal</span>'}</td>
-        <td>${i.status==='ingepland' ? `<b>Ingepland</b><div class="sub">${fmt(isoDay(i.planned_date))}</div>` : esc(IV_STATUS_LABELS[i.status]||i.status)}</td>
+        <td>${i.status==='ingepland' ? `<b>Ingepland</b><div class="sub">${fmt(isoDay(i.planned_date))}</div>` : esc(IV_STATUS_LABELS[i.status]||i.status)}
+          ${['afgewerkt','geannuleerd'].includes(i.status) && i.done_at ? `<div class="sub">op ${new Date(i.done_at).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}${i.done_by?' · '+esc(i.done_by):''}</div><div class="sub">${(()=>{ const n = Math.round((new Date(i.done_at)-new Date(i.created_at))/864e5); return i.status==='afgewerkt' ? (n<=0 ? 'zelfde dag als melding' : n+' d. na melding') : ''; })()}</div>` : ''}</td>
         <td><span style="${old?'color:#c0562e; font-weight:600;':''}">${fmt(isoDay(i.created_at))}</span><div class="sub">${d!=null?d+' d. geleden':''}${i.created_by?' · '+esc(i.created_by):''}</div></td>
         <td style="white-space:nowrap;">
           ${i.status==='open' ? `<button class="q-btn ghost" data-wedit="${i.id}">Inplannen</button>` : ''}
