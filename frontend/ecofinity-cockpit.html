@@ -2898,7 +2898,7 @@ function supSelect(name, value, label){
   const sups = (mat.data && mat.data.suppliers) || [];
   const f = mat.form || {};
   const isNew = value === '__new';
-  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">—</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${name==='wholesaler_id'?'groothandel':'leverancier'}…</option></select>
+  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">—</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${/wholesaler/.test(name)?'groothandel':'leverancier'}…</option></select>
     ${isNew ? `<input type="text" name="${name}_new" value="${esc(f[name+'_new']||'')}" placeholder="naam" style="margin-top:6px;" required>` : ''}</div>`;
 }
 function viewMaterials(){
@@ -2918,8 +2918,8 @@ function viewMaterials(){
   const groups = [...new Set(D.items.map(i=>i.grp))].sort((a,b)=>a.localeCompare(b,'nl'));
   const shown = D.items.filter(i=>{
     if(!q) return true;
-    const s1 = supById(i.supplier_id), s2 = supById(i.alt_supplier_id), s3 = supById(i.wholesaler_id);
-    return [i.grp, i.name, i.note, i.lead_time, s1&&s1.name, s2&&s2.name, s3&&s3.name].join(' ').toLowerCase().includes(q);
+    const s1 = supById(i.supplier_id), s2 = supById(i.alt_supplier_id), s3 = supById(i.wholesaler_id), s4 = supById(i.alt_wholesaler_id);
+    return [i.grp, i.name, i.note, i.lead_time, s1&&s1.name, s2&&s2.name, s3&&s3.name, s4&&s4.name].join(' ').toLowerCase().includes(q);
   });
   const f = mat.form;
   const groupList = [...new Set(['Omvormers','Zonnepanelen','Batterijen','Warmtepompen','Laadpalen','Montagemateriaal','Kabels & beveiliging', ...groups])].sort((a,b)=>a.localeCompare(b,'nl'));
@@ -2938,7 +2938,8 @@ function viewMaterials(){
         ${supSelect('wholesaler_id', f.wholesaler_id, 'GROOTHANDEL <span class="sub">(optioneel)</span>')}
         <div style="grid-column:1/-1;"><div class="lbl">WEBSHOPLINK <span class="sub">(product of categorie)</span></div><input type="text" name="url" value="${esc(f.url||'')}" placeholder="https://…"></div>
         ${supSelect('alt_supplier_id', f.alt_supplier_id, 'ALTERNATIEVE LEVERANCIER <span class="sub">(optioneel)</span>')}
-        <div><div class="lbl">WEBSHOPLINK ALTERNATIEF</div><input type="text" name="alt_url" value="${esc(f.alt_url||'')}" placeholder="https://…"></div>
+        ${supSelect('alt_wholesaler_id', f.alt_wholesaler_id, 'ALTERNATIEVE GROOTHANDEL <span class="sub">(optioneel)</span>')}
+        <div style="grid-column:1/-1;"><div class="lbl">WEBSHOPLINK ALTERNATIEF</div><input type="text" name="alt_url" value="${esc(f.alt_url||'')}" placeholder="https://…"></div>
         <div><div class="lbl">LEVERTERMIJN</div><input type="text" name="lead_time" value="${esc(f.lead_time||'')}" placeholder="bv. voor 12u besteld → volgende dag"></div>
         <div><div class="lbl">OPMERKING</div><input type="text" name="note" value="${esc(f.note||'')}"></div>
       </div>
@@ -2951,11 +2952,11 @@ function viewMaterials(){
     ${!D.items.length ? '<div class="panel"><div class="sub">Nog geen materiaal. Voeg eerst je leveranciers en groothandels toe, daarna het materiaal met "+ Materiaal toevoegen".</div></div>' : ''}
     ${groups.filter(g=>shown.some(i=>i.grp===g)).map(g=>`<div class="section-title" style="margin-top:18px;">${esc(g.toUpperCase())}</div>
       <table class="ledger"><thead><tr><th>Materiaal</th><th>Bestellen bij</th><th>Groothandel</th><th>Webshop</th><th>Levertermijn / opmerking</th><th></th></tr></thead><tbody>
-      ${shown.filter(i=>i.grp===g).map(i=>{ const s1 = supById(i.supplier_id), s2 = supById(i.alt_supplier_id), s3 = supById(i.wholesaler_id);
+      ${shown.filter(i=>i.grp===g).map(i=>{ const s1 = supById(i.supplier_id), s2 = supById(i.alt_supplier_id), s3 = supById(i.wholesaler_id), s4 = supById(i.alt_wholesaler_id);
         return `<tr>
           <td><b>${esc(i.name)}</b></td>
           <td>${supChip(s1, true)}${s2 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s2.name)}</div>` : ''}</td>
-          <td>${s3 ? supChip(s3) : '<span class="sub">—</span>'}</td>
+          <td>${s3 ? supChip(s3) : '<span class="sub">—</span>'}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
           <td style="white-space:nowrap;">${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">↗ bestellen</a>` : (s1 && s1.webshop_url ? `<a href="${esc(s1.webshop_url)}" target="_blank" rel="noopener noreferrer">↗ webshop</a>` : '<span class="sub">—</span>')}
             ${i.alt_url ? `<div><a href="${esc(i.alt_url)}" target="_blank" rel="noopener noreferrer" class="sub">↗ alternatief</a></div>` : ''}</td>
           <td class="sub">${esc(i.lead_time||'')}${i.lead_time && i.note ? '<br>' : ''}${esc(i.note||'')}</td>
@@ -2966,7 +2967,7 @@ function viewMaterials(){
 function viewSuppliers(D, q){
   const f = mat.sform;
   const shown = D.suppliers.filter(x=>!q || [x.name,x.kind,x.contact_name,x.email,x.phone,x.customer_number,x.note].join(' ').toLowerCase().includes(q));
-  const used = id => D.items.filter(i=>i.supplier_id===id || i.alt_supplier_id===id || i.wholesaler_id===id).length;
+  const used = id => D.items.filter(i=>[i.supplier_id, i.alt_supplier_id, i.wholesaler_id, i.alt_wholesaler_id].includes(id)).length;
   const imp = mat.imp;
   return `
     <div style="display:flex; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
@@ -3041,7 +3042,7 @@ function bindMaterials(main){
     try{
       const list = kind==='item' ? 'items' : 'suppliers';
       if(!state.connected){
-        const num = ['supplier_id','alt_supplier_id','wholesaler_id']; num.forEach(k=>{ if(k in body) body[k] = body[k] ? Number(body[k]) : null; });
+        const num = ['supplier_id','alt_supplier_id','wholesaler_id','alt_wholesaler_id']; num.forEach(k=>{ if(k in body) body[k] = body[k] ? Number(body[k]) : null; });
         if(body.delete) mat.data[list] = mat.data[list].filter(x=>x.id!==f.id);
         else if(f.id) Object.assign(mat.data[list].find(x=>x.id===f.id), body);
         else mat.data[list].push({...body, id: Date.now()});
@@ -3061,18 +3062,18 @@ function bindMaterials(main){
       const d = Object.fromEntries(new FormData(form).entries()); delete d._grp;
       // nieuw ingetypte leveranciers/groothandels eerst aanmaken (of bestaande met dezelfde naam gebruiken)
       try{
-        for(const k of ['supplier_id','wholesaler_id','alt_supplier_id']){
+        for(const k of ['supplier_id','wholesaler_id','alt_supplier_id','alt_wholesaler_id']){
           if(d[k] !== '__new') continue;
           const name = String(d[k+'_new']||'').trim(); delete d[k+'_new'];
           if(!name){ d[k] = ''; continue; }
           const ex = mat.data.suppliers.find(x=>x.name.toLowerCase()===name.toLowerCase());
           if(ex){ d[k] = ex.id; continue; }
-          const kind = k==='wholesaler_id' ? 'groothandel' : 'leverancier';
+          const kind = /wholesaler/.test(k) ? 'groothandel' : 'leverancier';
           if(!state.connected){ const sup = {id:Date.now()+Math.floor(Math.random()*1000), name, kind}; mat.data.suppliers.push(sup); d[k] = sup.id; }
           else{ const r = await matPost('/suppliers', {name, kind}); mat.data.suppliers.push(r.supplier); d[k] = r.supplier.id; }
         }
       }catch(err){ mat.form.error = err.message; render(); return; }
-      ['supplier_id','wholesaler_id','alt_supplier_id'].forEach(k=>delete d[k+'_new']);
+      ['supplier_id','wholesaler_id','alt_supplier_id','alt_wholesaler_id'].forEach(k=>delete d[k+'_new']);
       save('item', d);
     });
   }
@@ -3105,7 +3106,7 @@ function bindMaterials(main){
     f.teamleader_company_id = h.companyId; f.tlResults = null; render();
   }));
   main.querySelectorAll('[data-supdel]').forEach(b=>b.addEventListener('click', ()=>{
-    const n = mat.data.items.filter(i=>[i.supplier_id,i.alt_supplier_id,i.wholesaler_id].includes(mat.sform.id)).length;
+    const n = mat.data.items.filter(i=>[i.supplier_id,i.alt_supplier_id,i.wholesaler_id,i.alt_wholesaler_id].includes(mat.sform.id)).length;
     if(confirm(`Deze leverancier verwijderen?${n ? ` Hij staat bij ${n} materiaal; daar wordt hij leeggemaakt.` : ''}`)) save('supplier', {delete:true});
   }));
   // overnemen uit Nuttige links
