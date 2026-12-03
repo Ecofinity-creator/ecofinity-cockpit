@@ -372,3 +372,9 @@ CREATE TABLE IF NOT EXISTS material_items (
 );
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS webshop_login TEXT;
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS teamleader_company_id TEXT;
+
+-- Interventies: wanneer en door wie afgewerkt/geannuleerd (bestaande: laatste wijziging als beste schatting)
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_at TIMESTAMPTZ;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_by TEXT;
+UPDATE interventions SET done_at = updated_at, done_by = updated_by
+  WHERE status IN ('afgewerkt','geannuleerd') AND done_at IS NULL;
