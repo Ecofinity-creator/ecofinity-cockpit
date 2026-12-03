@@ -370,3 +370,5 @@ CREATE TABLE IF NOT EXISTS material_items (
   updated_by      TEXT,
   updated_at      TIMESTAMPTZ
 );
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS webshop_login TEXT;
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS teamleader_company_id TEXT;

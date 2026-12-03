@@ -2983,10 +2983,17 @@ function viewSuppliers(D, q){
       <div style="display:flex; gap:10px; margin-top:10px;"><button class="q-btn" data-supimpdo ${imp.busy?'disabled':''}>Overnemen</button><button class="pill-btn" data-supimpcancel>Annuleren</button></div></div>` : ''}
     ${f ? `<form class="panel mailbox" id="supForm" style="margin-bottom:18px;">
       <h3 style="margin-top:0;">${f.id ? 'Leverancier bewerken' : 'Nieuwe leverancier'}</h3>
+      ${state.connected ? `<div style="display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
+        <button class="pill-btn" type="button" data-suptl ${f.tlBusy?'disabled':''}>${f.tlBusy?'Zoeken in Teamleader…':'🔎 Gegevens uit Teamleader'}</button>
+        <span class="sub">${f.teamleader_company_id ? '✓ gekoppeld aan een bedrijf in Teamleader' : 'zoekt het bedrijf op naam en vult lege velden in'}</span></div>
+        ${f.tlResults ? (f.tlResults.length ? `<div class="panel" style="margin-bottom:10px; font-size:12.5px;">${f.tlResults.map((h,i)=>`<div style="padding:5px 0; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center;">
+            <div style="flex:1;"><b>${esc(h.name)}</b> <span class="sub">${[h.website, h.phone, h.email, h.contactName, h.address].filter(Boolean).map(esc).join(' · ')}</span></div>
+            <button class="pill-btn" type="button" data-suptlpick="${i}">Overnemen</button></div>`).join('')}</div>` : '<div class="sub" style="margin-bottom:10px;">Niets gevonden in Teamleader met die naam.</div>') : ''}` : ''}
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
         <div><div class="lbl">NAAM</div><input type="text" name="name" value="${esc(f.name||'')}" required></div>
         <div><div class="lbl">SOORT</div><select name="kind">${['leverancier','groothandel','fabrikant'].map(k=>`<option value="${k}" ${f.kind===k?'selected':''}>${k}</option>`).join('')}</select></div>
         <div style="grid-column:1/-1;"><div class="lbl">WEBSHOP</div><input type="text" name="webshop_url" value="${esc(f.webshop_url||'')}" placeholder="https://…"></div>
+        <div><div class="lbl">LOGIN WEBSHOP <span class="sub">(gebruikersnaam, geen wachtwoord)</span></div><input type="text" name="webshop_login" value="${esc(f.webshop_login||'')}"></div>
         <div><div class="lbl">KLANTNUMMER</div><input type="text" name="customer_number" value="${esc(f.customer_number||'')}"></div>
         <div><div class="lbl">CONTACTPERSOON</div><input type="text" name="contact_name" value="${esc(f.contact_name||'')}"></div>
         <div><div class="lbl">TELEFOON</div><input type="text" name="phone" value="${esc(f.phone||'')}"></div>
@@ -3003,6 +3010,7 @@ function viewSuppliers(D, q){
     <div class="links-grid">${shown.map(x=>`<div class="link-card">
       <div class="head"><span class="logo">${supLogo(x)}</span>${x.webshop_url ? `<a class="t" href="${esc(x.webshop_url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)} ↗</a>` : `<b>${esc(x.name)}</b>`}</div>
       <div class="sub">${esc(x.kind)}${used(x.id) ? ` · ${used(x.id)} materiaal` : ''}</div>
+      ${x.webshop_login ? `<div style="font-size:12px;">👤 <span class="mono">${esc(x.webshop_login)}</span> <button class="pill-btn" data-linkcopy="${esc(x.webshop_login)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
       ${x.customer_number ? `<div style="font-size:12px;">Klantnr. <span class="mono">${esc(x.customer_number)}</span> <button class="pill-btn" data-linkcopy="${esc(x.customer_number)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
       ${x.contact_name || x.phone || x.email ? `<div style="font-size:12px;">${esc(x.contact_name||'')}${x.phone ? ` · <a href="tel:${esc(x.phone.replace(/[^\d+]/g,''))}">${esc(x.phone)}</a>` : ''}${x.email ? ` · <a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}</div>` : ''}
       ${x.note ? `<div class="sub">${esc(x.note)}</div>` : ''}
@@ -3076,8 +3084,26 @@ function bindMaterials(main){
   const sform = main.querySelector('#supForm');
   if(sform){
     sform.addEventListener('input', ()=>{ Object.assign(mat.sform, Object.fromEntries(new FormData(sform).entries())); });
-    sform.addEventListener('submit', e=>{ e.preventDefault(); save('supplier', Object.fromEntries(new FormData(sform).entries())); });
+    sform.addEventListener('submit', e=>{ e.preventDefault(); save('supplier', {...Object.fromEntries(new FormData(sform).entries()), teamleader_company_id: mat.sform.teamleader_company_id || null}); });
   }
+  main.querySelectorAll('[data-suptl]').forEach(b=>b.addEventListener('click', async ()=>{
+    const f = mat.sform; const q = String(f.name||'').trim();
+    if(q.length < 2){ f.error = 'Vul eerst de naam in.'; render(); return; }
+    f.tlBusy = true; f.error = null; render();
+    try{ const r = await fetch(state.apiBase + '/api/materials/suppliers/lookup?q=' + encodeURIComponent(q)); const j = await r.json(); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); f.tlResults = j.results; }
+    catch(err){ f.error = err.message; }
+    f.tlBusy = false; render();
+  }));
+  main.querySelectorAll('[data-suptlpick]').forEach(b=>b.addEventListener('click', ()=>{
+    const f = mat.sform; const h = f.tlResults[Number(b.getAttribute('data-suptlpick'))];
+    // enkel lege velden invullen, niets overschrijven wat je zelf typte
+    const site = h.website ? (/^https?:\/\//i.test(h.website) ? h.website : 'https://' + h.website) : '';
+    if(!f.webshop_url && site) f.webshop_url = site;
+    if(!f.phone && h.phone) f.phone = h.phone;
+    if(!f.email && h.email) f.email = h.email;
+    if(!f.contact_name && h.contactName) f.contact_name = h.contactName;
+    f.teamleader_company_id = h.companyId; f.tlResults = null; render();
+  }));
   main.querySelectorAll('[data-supdel]').forEach(b=>b.addEventListener('click', ()=>{
     const n = mat.data.items.filter(i=>[i.supplier_id,i.alt_supplier_id,i.wholesaler_id].includes(mat.sform.id)).length;
     if(confirm(`Deze leverancier verwijderen?${n ? ` Hij staat bij ${n} materiaal; daar wordt hij leeggemaakt.` : ''}`)) save('supplier', {delete:true});
