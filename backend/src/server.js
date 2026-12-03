@@ -82,6 +82,7 @@ async function main() {
     app.use('/api/phase-advance', (req, res, next) => (/\/financials\/?$/.test(req.path) ? requireFinance(req, res, next) : next()));
     app.use('/api', financeFilter);
     app.use('/api/links', require('./api/linksRoutes')({ pool }));
+    app.use('/api/materials', require('./api/materialsRoutes')({ pool }));
 
     // Documenten in SharePoint (Microsoft 365) — zelfde Entra-app als de klantmails.
     const { GraphClient } = require('./m365/graphClient');
