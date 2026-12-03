@@ -372,6 +372,7 @@ CREATE TABLE IF NOT EXISTS material_items (
 );
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS webshop_login TEXT;
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS teamleader_company_id TEXT;
+ALTER TABLE material_items ADD COLUMN IF NOT EXISTS alt_wholesaler_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;
 
 -- Yuki: saldibalans per datum (voor de bedrijfscijfers per week/maand/jaar)
 CREATE TABLE IF NOT EXISTS yuki_balances (

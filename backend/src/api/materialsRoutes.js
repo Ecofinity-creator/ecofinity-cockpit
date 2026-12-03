@@ -98,7 +98,7 @@ function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require
     if (!name) throw fail(400, 'Omschrijving van het materiaal is verplicht.');
     return {
       grp: txt(b.grp, 60) || 'Algemeen', name, supplier_id: idOrNull(b.supplier_id), alt_supplier_id: idOrNull(b.alt_supplier_id),
-      wholesaler_id: idOrNull(b.wholesaler_id), url: url(b.url, 'Webshoplink'), alt_url: url(b.alt_url, 'Webshoplink alternatief'),
+      wholesaler_id: idOrNull(b.wholesaler_id), alt_wholesaler_id: idOrNull(b.alt_wholesaler_id), url: url(b.url, 'Webshoplink'), alt_url: url(b.alt_url, 'Webshoplink alternatief'),
       lead_time: txt(b.lead_time, 120), note: txt(b.note, 1000),
     };
   };
@@ -174,9 +174,9 @@ function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require
   router.post('/items', wrap(async (req, res) => {
     const i = cleanItem(req.body || {});
     const r = await pool.query(
-      `INSERT INTO material_items (grp, name, supplier_id, alt_supplier_id, wholesaler_id, url, alt_url, lead_time, note, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [i.grp, i.name, i.supplier_id, i.alt_supplier_id, i.wholesaler_id, i.url, i.alt_url, i.lead_time, i.note, who(req)]);
+      `INSERT INTO material_items (grp, name, supplier_id, alt_supplier_id, wholesaler_id, url, alt_url, lead_time, note, created_by, alt_wholesaler_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [i.grp, i.name, i.supplier_id, i.alt_supplier_id, i.wholesaler_id, i.url, i.alt_url, i.lead_time, i.note, who(req), i.alt_wholesaler_id]);
     res.json({ item: r.rows[0] });
   }));
   router.post('/items/:id', wrap(async (req, res) => {
@@ -189,8 +189,8 @@ function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require
     const i = cleanItem(req.body || {});
     const r = await pool.query(
       `UPDATE material_items SET grp=$2, name=$3, supplier_id=$4, alt_supplier_id=$5, wholesaler_id=$6, url=$7, alt_url=$8, lead_time=$9, note=$10,
-         updated_by=$11, updated_at=now() WHERE id=$1 RETURNING *`,
-      [id, i.grp, i.name, i.supplier_id, i.alt_supplier_id, i.wholesaler_id, i.url, i.alt_url, i.lead_time, i.note, who(req)]);
+         updated_by=$11, updated_at=now(), alt_wholesaler_id=$12 WHERE id=$1 RETURNING *`,
+      [id, i.grp, i.name, i.supplier_id, i.alt_supplier_id, i.wholesaler_id, i.url, i.alt_url, i.lead_time, i.note, who(req), i.alt_wholesaler_id]);
     if (!r.rows[0]) throw fail(404, 'Materiaal niet gevonden.');
     res.json({ item: r.rows[0] });
   }));
