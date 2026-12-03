@@ -373,3 +373,15 @@ CREATE TABLE IF NOT EXISTS material_items (
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS webshop_login TEXT;
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS teamleader_company_id TEXT;
 ALTER TABLE material_items ADD COLUMN IF NOT EXISTS alt_wholesaler_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;
+
+-- Yuki: saldibalans per datum (voor de bedrijfscijfers per week/maand/jaar)
+CREATE TABLE IF NOT EXISTS yuki_balances (
+  as_of      DATE PRIMARY KEY,
+  accounts   JSONB NOT NULL,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Interventies: wanneer en door wie afgewerkt/geannuleerd (bestaande: laatste wijziging als beste schatting)
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_at TIMESTAMPTZ;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_by TEXT;
+UPDATE interventions SET done_at = updated_at, done_by = updated_by
+  WHERE status IN ('afgewerkt','geannuleerd') AND done_at IS NULL;

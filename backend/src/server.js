@@ -182,7 +182,9 @@ async function main() {
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
     const financeService = new (require('./billing/financeService'))({ client, pool });
     const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool, financeService });
-    app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins }));
+    const { YukiService } = require('./yuki/yukiService');
+    const yukiService = new YukiService({ pool });
+    app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');
     const mailService = new CustomerMailService({

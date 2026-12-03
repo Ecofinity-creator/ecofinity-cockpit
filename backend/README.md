@@ -274,3 +274,12 @@ Menu **Handleidingen**: zelfde SharePoint-site als de documenten (`SHAREPOINT_SI
 hoofdmap `Handleidingen / <categorie> / <merk> / <toestel>`. De map wordt automatisch aangemaakt.
 Per toestel maakt de cockpit een QR-code (knop "QR-code / sticker afdrukken") die naar
 `<cockpit-URL>#handleiding=<id>` leidt; na aanmelden opent de cockpit meteen dat toestel.
+
+## Bedrijfscijfers uit Yuki
+
+Financieel → **Bedrijfscijfers**: omzet, brutomarge, EBITDA en nettomarge per week, maand en jaar, plus
+liquiditeit, solvabiliteit en klanten-/leverancierskrediet. De server leest via de Yuki Accounting-webservice
+(`GLAccountBalance`) de saldibalans op elke zondag, elk maandeinde en vandaag, en rekent de verschillen uit
+(Belgisch rekeningstelsel: 60–67 kosten, 70–77 opbrengsten). Saldi worden bewaard in `yuki_balances`;
+vandaag wordt elk uur, de laatste 6 weken dagelijks en oudere weken wekelijks opnieuw opgehaald.
+Instellen: `YUKI_API_KEY` en `YUKI_ADMIN_ID` in Render (zie `.env.example`).
