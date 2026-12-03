@@ -335,3 +335,38 @@ ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS error TEXT;
 -- Nuttige links: gevonden icoontje (data-URI) + wanneer gezocht
 ALTER TABLE useful_links ADD COLUMN IF NOT EXISTS icon TEXT;
 ALTER TABLE useful_links ADD COLUMN IF NOT EXISTS icon_checked_at TIMESTAMPTZ;
+
+-- Materiaal & leveranciers: waar bestellen we wat
+CREATE TABLE IF NOT EXISTS suppliers (
+  id              SERIAL PRIMARY KEY,
+  name            TEXT NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'leverancier',   -- leverancier | groothandel | fabrikant
+  webshop_url     TEXT,
+  customer_number TEXT,
+  contact_name    TEXT,
+  phone           TEXT,
+  email           TEXT,
+  note            TEXT,
+  icon            TEXT,
+  icon_checked_at TIMESTAMPTZ,
+  created_by      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by      TEXT,
+  updated_at      TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS material_items (
+  id              SERIAL PRIMARY KEY,
+  grp             TEXT NOT NULL DEFAULT 'Algemeen',
+  name            TEXT NOT NULL,
+  supplier_id     INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  alt_supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  wholesaler_id   INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  url             TEXT,
+  alt_url         TEXT,
+  lead_time       TEXT,
+  note            TEXT,
+  created_by      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by      TEXT,
+  updated_at      TIMESTAMPTZ
+);
