@@ -331,3 +331,7 @@ ALTER TABLE project_invoice_totals ADD COLUMN IF NOT EXISTS error TEXT;
 ALTER TABLE project_invoice_totals ALTER COLUMN invoices DROP NOT NULL;
 -- Fout bij het ophalen van de offertebedragen (blokkeert de volgende deals niet meer).
 ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS error TEXT;
+
+-- Nuttige links: gevonden icoontje (data-URI) + wanneer gezocht
+ALTER TABLE useful_links ADD COLUMN IF NOT EXISTS icon TEXT;
+ALTER TABLE useful_links ADD COLUMN IF NOT EXISTS icon_checked_at TIMESTAMPTZ;

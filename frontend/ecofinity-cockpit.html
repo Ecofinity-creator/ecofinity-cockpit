@@ -2705,11 +2705,13 @@ function nasSection(){
 /* ============================================================
    VIEW: NUTTIGE LINKS (leveranciersportalen e.d.)
    ============================================================ */
-/** Klein logo van de site (favicon via Google); lukt dat niet, dan de eerste letter van de titel. */
+/** Klein logo: het icoon dat de server opzocht (pagina, hoofddomein, favicon, icoonservices);
+ *  nog niet gezocht -> voorlopig het Google-favicon; niets gevonden -> eerste letter van de naam. */
 function linkLogo(l){
   let host = ''; try{ host = new URL(l.url).hostname; }catch(e){}
   const letter = esc((l.title||host||'?').trim().charAt(0).toUpperCase());
-  if(!host) return letter;
+  if(l.icon && /^data:image\//.test(l.icon)) return `<img src="${esc(l.icon)}" alt="">`;
+  if(!host || l.icon_checked_at) return letter;
   return `<img src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${letter.replace(/'/g,'')}'))">`;
 }
 const links = {items:null, error:null, loading:false, form:null, q:''};
@@ -2724,6 +2726,8 @@ async function loadLinks(){
   try{ const r = await fetch(state.apiBase + '/api/links'); const j = await r.json(); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); links.items = j.links; links.error = null; }
   catch(err){ links.error = err.message; }
   links.loading = false;
+  // de server zoekt ontbrekende icoontjes op de achtergrond: even later opnieuw ophalen
+  if(links.items && links.items.some(l=>!l.icon_checked_at) && (links.retries = (links.retries||0) + 1) <= 6) setTimeout(loadLinks, 8000);
   if(state.view==='links') render();
 }
 function viewLinks(){
@@ -2744,7 +2748,13 @@ function viewLinks(){
       <h3 style="margin-top:0;">${f.id ? 'Link bewerken' : 'Nieuwe link'}</h3>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
         <div><div class="lbl">NAAM</div><input type="text" name="title" value="${esc(f.title||'')}" required placeholder="bv. Vaillant partnerportaal"></div>
-        <div><div class="lbl">CATEGORIE</div><input type="text" name="category" value="${esc(f.category||'Leveranciers')}" list="linkCats"><datalist id="linkCats">${[...new Set(['Leveranciers','Overheid & premies','Planning','Intern',...cats])].map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div>
+        <div><div class="lbl">CATEGORIE</div>${(()=>{
+          const list = [...new Set(['Leveranciers', ...cats])].sort((a,b)=>a.localeCompare(b,'nl'));
+          const cur = f.category || 'Leveranciers';
+          const isNew = f.newCat || !list.includes(cur);
+          return `<select name="${isNew?'_catsel':'category'}" data-linkcatsel>${list.map(c=>`<option value="${esc(c)}" ${!isNew && c===cur?'selected':''}>${esc(c)}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe categorie…</option></select>
+            ${isNew ? `<input type="text" name="category" value="${esc(list.includes(cur)?'':cur)}" placeholder="naam van de nieuwe categorie" style="margin-top:6px;" required>` : ''}`;
+        })()}</div>
         <div style="grid-column:1/-1;"><div class="lbl">LINK</div><input type="text" name="url" value="${esc(f.url||'')}" required placeholder="https://…"></div>
         <div><div class="lbl">GEBRUIKERSNAAM <span class="sub">(optioneel, geen wachtwoord)</span></div><input type="text" name="username" value="${esc(f.username||'')}"></div>
         <div><div class="lbl">NOTITIE <span class="sub">(optioneel)</span></div><input type="text" name="note" value="${esc(f.note||'')}"></div>
@@ -2753,6 +2763,7 @@ function viewLinks(){
       <div style="display:flex; gap:10px; margin-top:12px;">
         <button class="q-btn" type="submit" ${f.busy?'disabled':''}>${f.busy?'Bewaren…':'Bewaren'}</button>
         <button class="pill-btn" type="button" data-linkcancel>Annuleren</button>
+        ${f.id && state.connected ? `<button class="pill-btn" type="button" data-linkicon>${f.iconBusy?'Icoon zoeken…':'Icoon opnieuw zoeken'}</button>` : ''}
         ${f.id ? '<button class="pill-btn" type="button" data-linkdel style="margin-left:auto;">Verwijderen</button>' : ''}
       </div></form>` : ''}
     ${links.error ? `<div class="warnbox crit">Kon de links niet laden: ${esc(links.error)}</div>` : ''}
@@ -2771,7 +2782,7 @@ function bindLinks(main){
   if(state.view!=='links') return;
   const se = main.querySelector('#linkSearch');
   if(se) se.addEventListener('input', ()=>{ links.q = se.value; render(); const n = document.getElementById('linkSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
-  main.querySelectorAll('[data-linknew]').forEach(b=>b.addEventListener('click', ()=>{ links.form = {category:'Leveranciers'}; render(); }));
+  main.querySelectorAll('[data-linknew]').forEach(b=>b.addEventListener('click', ()=>{ links.form = {category:'Leveranciers'}; links.retries = 0; render(); }));
   main.querySelectorAll('[data-linkcancel]').forEach(b=>b.addEventListener('click', ()=>{ links.form = null; render(); }));
   main.querySelectorAll('[data-linkedit]').forEach(b=>b.addEventListener('click', ()=>{ const l = links.items.find(x=>x.id===Number(b.getAttribute('data-linkedit'))); links.form = {...l}; render(); window.scrollTo(0,0); }));
   main.querySelectorAll('[data-linkcopy]').forEach(b=>b.addEventListener('click', ()=>{ try{ navigator.clipboard.writeText(b.getAttribute('data-linkcopy')); b.textContent='✓'; }catch(e){} }));
@@ -2803,6 +2814,23 @@ function bindLinks(main){
     });
   }
   main.querySelectorAll('[data-linkdel]').forEach(b=>b.addEventListener('click', ()=>{ if(confirm('Deze link verwijderen?')) save({delete:true}); }));
+  main.querySelectorAll('[data-linkcatsel]').forEach(sel=>sel.addEventListener('change', ()=>{
+    if(sel.value==='__new'){ links.form.newCat = true; links.form.category = ''; }
+    else { links.form.newCat = false; links.form.category = sel.value; }
+    render();
+    if(links.form.newCat){ const i = document.querySelector('#linkForm input[name="category"]'); if(i) i.focus(); }
+  }));
+  main.querySelectorAll('[data-linkicon]').forEach(b=>b.addEventListener('click', async ()=>{
+    const f = links.form; f.iconBusy = true; render();
+    try{
+      const r = await fetch(state.apiBase + '/api/links/' + f.id + '/icon', {method:'POST'});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      f.error = j.link && j.link.icon ? null : 'Geen icoon gevonden voor deze site.';
+      await loadLinks();
+    }catch(err){ f.error = err.message; }
+    f.iconBusy = false; render();
+  }));
 }
 
 /* ============================================================
