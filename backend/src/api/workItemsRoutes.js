@@ -125,7 +125,16 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     if ('description' in b) { const d = text(b.description, 1000); if (!d) throw fail(400, 'Omschrijving ontbreekt.'); set('description', d); }
     if ('urgency' in b) { if (!URGENCY.includes(b.urgency)) throw fail(400, 'Ongeldige urgentie.'); set('urgency', b.urgency); }
     if ('plannedDate' in b) set('planned_date', date(b.plannedDate, 'ingepland op'));
-    if ('status' in b) { if (!INTERVENTION_STATUS.includes(b.status)) throw fail(400, 'Ongeldige status.'); set('status', b.status); }
+    if ('status' in b) {
+      if (!INTERVENTION_STATUS.includes(b.status)) throw fail(400, 'Ongeldige status.');
+      set('status', b.status);
+      // afgewerkt/geannuleerd: moment + wie bijhouden (enkel bij de overgang); terug open: wissen
+      if (['afgewerkt', 'geannuleerd'].includes(b.status)) {
+        vals.push(b.status); const p = vals.length; vals.push(author(b)); const q = vals.length;
+        sets.push(`done_at = CASE WHEN status = $${p} AND done_at IS NOT NULL THEN done_at ELSE now() END`);
+        sets.push(`done_by = CASE WHEN status = $${p} AND done_at IS NOT NULL THEN done_by ELSE $${q} END`);
+      } else { sets.push('done_at = NULL'); sets.push('done_by = NULL'); }
+    }
     if ('note' in b) set('note', text(b.note));
     if (!sets.length) throw fail(400, 'Niets te wijzigen.');
     set('updated_by', author(b)); sets.push('updated_at = now()');
