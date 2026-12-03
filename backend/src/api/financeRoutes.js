@@ -42,6 +42,26 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
 
+  // Instellingen voor de gecorrigeerde cijfers (standaardvoorraad klein materiaal)
+  const FS_KEY = 'finance_settings';
+  const getFs = async () => {
+    const r = await financeService.pool.query('SELECT value FROM settings WHERE key = $1', [FS_KEY]);
+    const v = (r.rows[0] && r.rows[0].value) || {};
+    return { standardStock: Number.isFinite(Number(v.standardStock)) ? Number(v.standardStock) : 100000 };
+  };
+  router.get('/settings', async (req, res) => {
+    try { res.json(await getFs()); } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+  router.post('/settings', express.json(), async (req, res) => {
+    try {
+      const n = Number(String((req.body || {}).standardStock).replace(/[^\d.-]/g, ''));
+      if (!Number.isFinite(n) || n < 0 || n > 10000000) return res.status(400).json({ error: 'Ongeldig bedrag.' });
+      await financeService.pool.query(
+        'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [FS_KEY, JSON.stringify({ standardStock: Math.round(n) })]);
+      res.json(await getFs());
+    } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
   // Bedrijfscijfers uit Yuki (week / maand / jaar + balansratio's)
   router.get('/yuki', async (req, res) => {
     try {

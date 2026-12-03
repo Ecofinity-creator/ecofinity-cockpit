@@ -3255,7 +3255,25 @@ document.addEventListener('click', async e=>{
 
 
 /* ---------- Bedrijfscijfers uit Yuki (week / maand / jaar) ---------- */
-const yk = {year:null, data:null, loading:false, error:null, mode:'week', timer:null, showAll:false};
+const yk = {year:null, data:null, loading:false, error:null, mode:'week', timer:null, showAll:false, fs:null, fsEdit:null, fsMsg:''};
+async function loadFinSettings(){
+  if(!state.connected){ yk.fs = {standardStock:100000}; if(state.view==='finance') render(); return; }
+  try{ const r = await fetch(state.apiBase + '/api/finance/settings'); const j = await r.json(); if(r.ok) yk.fs = j; }catch(e){}
+  if(state.view==='finance') render();
+}
+/** Gecorrigeerde jaarcijfers: voorschotten (materiaal nog niet geleverd) uit de omzet, voorraad (standaard + materiaal bij ons) tegen de aankopen. */
+function yukiCorrected(y, b, c, standardStock){
+  const stockNow = standardStock + c.stockProjects;
+  const stockBooked = (b && b.stock) || 0;
+  const stockAdj = stockNow - stockBooked;            // minder kost dan geboekt
+  const revenue = y.revenue - c.advances;
+  const purchases = y.purchases - stockAdj;
+  const gross = revenue - purchases;
+  const ebitda = y.ebitda - c.advances + stockAdj;
+  const net = y.net - c.advances + stockAdj;
+  const pct = v => revenue > 0 ? Math.round(v / revenue * 1000) / 10 : null;
+  return {stockNow, stockBooked, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
+}
 function demoYuki(year){
   const weeks = []; let t = {revenue:0,gross:0,ebitda:0,net:0};
   for(let w=1; w<=48; w++){
@@ -3265,8 +3283,8 @@ function demoYuki(year){
   }
   const months = Array.from({length:11},(_,i)=>{ const ws = weeks.slice(i*4.36|0, (i+1)*4.36|0); const r = ws.reduce((a,w)=>({revenue:a.revenue+w.revenue, gross:a.gross+w.gross, ebitda:a.ebitda+w.ebitda, net:a.net+w.net}),{revenue:0,gross:0,ebitda:0,net:0});
     return {month:i+1, ...r, grossPct:Math.round(r.gross/r.revenue*1000)/10, ebitdaPct:Math.round(r.ebitda/r.revenue*1000)/10, netPct:Math.round(r.net/r.revenue*1000)/10}; });
-  return {configured:true, demo:true, year, asOf:`${year}-12-03`, ytd:{...t, grossPct:Math.round(t.gross/t.revenue*1000)/10, ebitdaPct:Math.round(t.ebitda/t.revenue*1000)/10, netPct:Math.round(t.net/t.revenue*1000)/10},
-    weeks, months, balance:{cash:184000, receivables:212000, payables:143000, currentRatio:1.6, quickRatio:1.1, solvency:34, dso:41, dpo:29}};
+  return {configured:true, demo:true, year, asOf:`${year}-12-03`, ytd:{...t, purchases:t.revenue-t.gross, grossPct:Math.round(t.gross/t.revenue*1000)/10, ebitdaPct:Math.round(t.ebitda/t.revenue*1000)/10, netPct:Math.round(t.net/t.revenue*1000)/10},
+    weeks, months, balance:{stock:80000, cash:184000, receivables:212000, payables:143000, currentRatio:1.6, quickRatio:1.1, solvency:34, dso:41, dpo:29}};
 }
 async function loadYuki(year){
   if(yk.loading) return;
@@ -3280,8 +3298,9 @@ async function loadYuki(year){
   if(yk.data && yk.data.loading && state.view==='finance') yk.timer = setTimeout(()=>loadYuki(year), 10000);
   if(state.view==='finance') render();
 }
-function yukiSection(year){
+function yukiSection(year, corr){
   if((yk.year!==year || (!yk.data && !yk.error)) && !yk.loading) setTimeout(()=>loadYuki(year), 0);
+  if(!yk.fs){ yk.fs = {loading:true}; setTimeout(loadFinSettings, 0); }
   const D = yk.data;
   const head = `<div class="fin-sec"><h2>Bedrijfscijfers</h2><span class="sub">uit de boekhouding (Yuki)${D && D.asOf ? ` · stand ${fmt(D.asOf)}` : ''}${D && D.demo ? ' · demo' : ''}</span></div>`;
   if(yk.error && !D) return head + `<div class="warnbox crit" style="margin-bottom:18px;">Yuki: ${esc(yk.error)}</div>`;
@@ -3308,6 +3327,42 @@ function yukiSection(year){
       ${kpi(pct(b.solvency), 'Solvabiliteit', 'eigen vermogen ÷ balanstotaal')}
       ${kpi(b.dso==null?'—':b.dso+' d.', 'Klantenkrediet (DSO)', `leverancierskrediet ${b.dpo==null?'—':b.dpo+' d.'} · indicatief (incl. btw)`)}
     </div>
+    ${corr && Number(year)===new Date().getFullYear() && yk.fs && yk.fs.standardStock!=null ? (()=>{
+      const C = yukiCorrected(y, b, corr, yk.fs.standardStock);
+      const line = (l, v, strong) => `<tr${strong?' class="tot"':''}><td>${l}</td><td class="r">${v}</td></tr>`;
+      return `<div class="fin-sec" style="margin-top:14px;"><h2 style="font-size:15px;">Gecorrigeerd voor voorraad en voorschotten</h2><span class="sub">${D.year} tot nu · zoals bij de jaarafsluiting</span></div>
+      <div class="kpi-grid fin-kpis" style="margin-bottom:10px;">
+        ${kpi(eur0(C.revenue), 'Omzet gecorrigeerd', 'zonder voorschotten voor nog niet geleverd materiaal')}
+        ${kpi(pct(C.grossPct), 'Brutomarge gecorrigeerd', eur0(C.gross), col(C.grossPct))}
+        ${kpi(pct(C.ebitdaPct), 'EBITDA-marge gecorrigeerd', eur0(C.ebitda), col(C.ebitdaPct))}
+        ${kpi(pct(C.netPct), 'Nettomarge gecorrigeerd', eur0(C.net), col(C.netPct))}
+      </div>
+      <details class="panel" style="margin-bottom:12px; font-size:13px;" ${yk.openExplain?'open':''} data-ykexplain>
+        <summary style="cursor:pointer;"><b>Hoe wordt dit berekend?</b> <span class="sub">— uitleg en bedragen</span></summary>
+        <div style="margin-top:10px; line-height:1.55;">
+          <p style="margin:0 0 8px;">In de boekhouding staan aangekocht materiaal en gefactureerde voorschotten meteen als kost en omzet, ook als het project nog niet uitgevoerd is. De voorraad wordt pas bij de jaarafsluiting rechtgezet. Daardoor lijkt de marge tijdens het jaar lager (of hoger) dan ze werkelijk is. De gecorrigeerde cijfers doen die rechtzetting nu al, met de gegevens uit de cockpit:</p>
+          <ul style="margin:0 0 10px 18px; padding:0;">
+            <li><b>Voorschotten gefactureerd, materiaal nog niet geleverd</b> zijn nog geen verdiende omzet: ze gaan <b>uit de omzet</b>.</li>
+            <li><b>Materiaal bij ons, nog niet bij de klant</b> is nog geen kost maar <b>voorraad</b>, net als de <b>standaardvoorraad klein materiaal</b>. Het verschil met de voorraad die nu in de boekhouding staat, gaat <b>van de aankopen af</b>.</li>
+          </ul>
+          <table class="ledger" style="max-width:620px;"><tbody>
+            ${line('Omzet geboekt (Yuki, rekeningen 70)', eur0(y.revenue))}
+            ${line(`− Voorschotten gefactureerd, materiaal nog niet geleverd <span class="sub">(${corr.advancesN} projecten, cockpit)</span>`, '− ' + eur0(corr.advances))}
+            ${line('= Omzet gecorrigeerd', eur0(C.revenue), true)}
+            ${line('Standaardvoorraad klein materiaal', `${yk.fsEdit!=null ? `<input type="text" data-ykstock value="${esc(yk.fsEdit)}" style="width:110px; text-align:right;"> <button class="pill-btn" data-ykstocksave>Opslaan</button>` : `${eur0(yk.fs.standardStock)} <button class="backlink" data-ykstockedit style="font-size:11px;">wijzigen</button>`}`)}
+            ${line(`+ Materiaal bij ons, nog niet bij de klant <span class="sub">(${corr.stockN} projecten, kostprijs, cockpit)</span>`, '+ ' + eur0(corr.stockProjects))}
+            ${line('= Voorraad nu (geschat)', eur0(C.stockNow), true)}
+            ${line('− Voorraad die nu in de boekhouding staat <span class="sub">(rekeningen 3, laatste afsluiting)</span>', '− ' + eur0(C.stockBooked))}
+            ${line('= Correctie op de aankopen', eur0(C.stockAdj), true)}
+            ${line('Aankopen geboekt (rekeningen 60)', eur0(y.purchases))}
+            ${line('= Aankopen gecorrigeerd', eur0(C.purchases), true)}
+            ${line('Brutomarge gecorrigeerd (omzet − aankopen)', `${eur0(C.gross)} · ${pct(C.grossPct)}`, true)}
+          </tbody></table>
+          <p class="sub" style="margin:8px 0 0;">EBITDA en nettowinst krijgen dezelfde twee correcties. ${corr.pending ? `Let op: van ${corr.pending} project${corr.pending===1?'':'en'} zijn de facturen of kostprijzen nog niet volledig ingeladen, de correctie is dan nog onvolledig. ` : ''}De correctie gaat ervan uit dat voorschotfacturen in Yuki op omzet (70) geboekt worden. De weektabel hieronder toont de geboekte cijfers, zonder correctie.</p>
+          ${yk.fsMsg ? `<div class="sub">${esc(yk.fsMsg)}</div>` : ''}
+        </div>
+      </details>`;
+    })() : ''}
     <div style="display:flex; gap:6px; align-items:center; margin:6px 0 8px;">
       <button class="pill-btn" data-ykmode="week" style="${yk.mode==='week'?'background:var(--steel);color:#fff;':''}">Per week</button>
       <button class="pill-btn" data-ykmode="month" style="${yk.mode==='month'?'background:var(--steel);color:#fff;':''}">Per maand</button>
@@ -3366,7 +3421,7 @@ function viewFinance(){
       ${kpi(eur0(T.sell), 'Lopende orders (verkoop)', `kost ${eur0(T.cost)} · marge ${eur0(T.sell-T.cost)}${T.sell?` (${Math.round((T.sell-T.cost)/T.sell*100)}%)`:''}<br>nog te factureren ${eur0(T.open)}`)}
     </div>
 
-    ${yukiSection(d.year)}
+    ${yukiSection(d.year, {advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
       ${phaseRows.map(x=>`<tr><td>${esc(x.ph.label)}</td><td class="r">${x.n}</td><td class="r">${eur0(x.sell)}</td><td class="r">${eur0(x.cost)}</td><td class="r">${eur0(x.sell-x.cost)}${mPct(x.sell,x.cost)}</td><td class="r">${part(x.inv,x.pend)}</td><td class="r">${part(x.open,x.pend)}</td></tr>`).join('')}
@@ -3418,6 +3473,19 @@ function bindFinance(main){
   if(y) y.addEventListener('change', ()=>{ fin.year = Number(y.value); fin.loaded = false; fin.data = null; loadFinance(false); });
   main.querySelectorAll('[data-ykmode]').forEach(b=>b.addEventListener('click', ()=>{ yk.mode = b.getAttribute('data-ykmode'); render(); }));
   main.querySelectorAll('[data-ykall]').forEach(b=>b.addEventListener('click', ()=>{ yk.showAll = !yk.showAll; render(); }));
+  main.querySelectorAll('[data-ykexplain]').forEach(d=>d.addEventListener('toggle', ()=>{ yk.openExplain = d.open; }));
+  main.querySelectorAll('[data-ykstockedit]').forEach(b=>b.addEventListener('click', e=>{ e.preventDefault(); yk.fsEdit = String(yk.fs.standardStock); yk.openExplain = true; render(); }));
+  main.querySelectorAll('[data-ykstock]').forEach(i=>i.addEventListener('input', ()=>{ yk.fsEdit = i.value; }));
+  main.querySelectorAll('[data-ykstocksave]').forEach(b=>b.addEventListener('click', async e=>{
+    e.preventDefault();
+    const n = Number(String(yk.fsEdit).replace(/[^\d]/g,''));
+    try{
+      if(!state.connected) yk.fs = {standardStock:n};
+      else{ const r = await fetch(state.apiBase + '/api/finance/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({standardStock:n})}); const j = await r.json(); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); yk.fs = j; }
+      yk.fsEdit = null; yk.fsMsg = '✓ Opgeslagen';
+    }catch(err){ yk.fsMsg = '⚠ ' + err.message; }
+    render();
+  }));
   main.querySelectorAll('[data-finrefresh]').forEach(b=>b.addEventListener('click', ()=>loadFinance(true)));
   main.querySelectorAll('[data-fintoggle]').forEach(b=>b.addEventListener('click', ()=>{ const k=b.getAttribute('data-fintoggle'); fin.open[k]=!fin.open[k]; render(); }));
   main.querySelectorAll('[data-fincsv]').forEach(b=>b.addEventListener('click', ()=>{
