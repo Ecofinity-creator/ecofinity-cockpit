@@ -1977,8 +1977,8 @@ function localProjectBlock(p){
   return `<div class="panel" style="margin-bottom:18px; ${p.billingScheme?'':'border-left:4px solid #e08a3c;'}">
     <h3>Cockpit-project</h3>
     <div class="sub" style="margin-bottom:8px;">Automatisch aangemaakt toen de deal gewonnen werd. Bestaat enkel in de cockpit (geen Teamleader-project); de fasen zet je hier op klaar.</div>
-    <div style="font-size:13px; margin-bottom:6px;"><b>Facturatieschema</b>: ${p.billingScheme ? `<b>${esc(p.billingScheme)}</b>` : '<span style="color:#b5502b; font-weight:600;">nog te bevestigen</span> — het veld op de deal in Teamleader was leeg of onbekend. Kies het schema vóór de eerste factuur.'}</div>
-    <div style="display:flex; gap:8px; flex-wrap:wrap;">${opt('30/70','30/70 (30% bestelling, 70% na afwerking)')}${opt('30/30/30/10','30/30/30/10 (bestelling · levering · plaatsing · afwerking)')}</div>
+    <div style="font-size:13px; margin-bottom:6px;"><b>Facturatieschema</b>: ${p.billingScheme ? `<b>${esc(p.billingScheme)}</b>` : '<span style="color:#b5502b; font-weight:600;">nog te bevestigen</span> — niet (eenduidig) gevonden in het dealveld of de offerte. Kies het schema vóór de eerste factuur.'}</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">${opt('30/70','30/70 (30% bestelling, 70% na afwerking)')}${opt('30/30/30/10','30/30/30/10 (bestelling · levering · plaatsing · afwerking)')}${opt('100% na plaatsing','100% na plaatsing (geen voorschot)')}${opt('100% bij ophaling','100% bij ophaling materiaal')}</div>
     <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:12.5px;">
       Geen project nodig voor deze deal? ${st.confirmDelete
         ? `<button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`

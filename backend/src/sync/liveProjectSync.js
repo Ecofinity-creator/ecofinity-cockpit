@@ -143,7 +143,7 @@ class LiveProjectSync {
   async createMissingProjects({ max = 20 } = {}) {
     if (!this.projectsRepo || !this.projectsRepo.createLocalProject) return 0;
     const config = require('../config');
-    const { detectSchemeStrict } = require('../billing/billingPlan');
+    const { resolveProjectScheme, pickAcceptedQuotation } = require('../billing/billingPlan');
     const todo = (await this.pool.query(
       `SELECT d.deal_id, d.title FROM deals d
         WHERE NOT d.has_linked_project
@@ -156,12 +156,22 @@ class LiveProjectSync {
       // eslint-disable-next-line no-await-in-loop
       const deal = await this.dealsApi.getDeal(r.deal_id);
       if (deal.status && deal.status !== 'won') continue;
-      const scheme = detectSchemeStrict(deal);
+      // facturatieschema: dealveld + tekst van de aanvaarde offerte; twijfel -> null (te bevestigen)
+      let quotation = null;
+      try {
+        const quotations = [];
+        for (const ref of deal.quotations || []) {
+          // eslint-disable-next-line no-await-in-loop
+          quotations.push((await this.client.call('quotations.info', { id: ref.id })).data);
+        }
+        quotation = pickAcceptedQuotation(quotations);
+      } catch (e) { /* offerte onleesbaar -> enkel dealveld */ }
+      const { scheme, source, conflict } = resolveProjectScheme(deal, quotation);
       // eslint-disable-next-line no-await-in-loop
       const projectId = await this.projectsRepo.createLocalProject({ dealId: r.deal_id, title: deal.title || r.title || 'Project', scheme });
       // eslint-disable-next-line no-await-in-loop
       await this.syncEngine.saveProjectSnapshot(r.deal_id, { id: projectId, title: deal.title || r.title, phases: [] }, null, { localOnly: true });
-      console.log(`[projecten] cockpit-project aangemaakt voor deal ${r.deal_id} (${deal.title || ''}) · schema ${scheme || 'te bevestigen'}`);
+      console.log(`[projecten] cockpit-project aangemaakt voor deal ${r.deal_id} (${deal.title || ''}) · schema ${scheme ? `${scheme} (${source})` : `te bevestigen${conflict ? ` — ${conflict}` : ''}`}`);
       created += 1;
     }
     return created;

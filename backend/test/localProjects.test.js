@@ -8,6 +8,22 @@ assert.strictEqual(detectSchemeStrict({ custom_fields: [{ value: '30 / 30 / 30 /
 assert.strictEqual(detectSchemeStrict({ custom_fields: [{ value: '30/70' }] }), '30/70');
 assert.strictEqual(detectSchemeStrict({ custom_fields: [{ value: '50/50' }] }), null);
 assert.strictEqual(detectSchemeStrict({}), null);
+// nieuwe schema's + offertetekst
+const P = require('../src/billing/billingPlan');
+assert.strictEqual(P.normalizeScheme('100% na plaatsing'), '100% na plaatsing');
+assert.strictEqual(P.normalizeScheme('Betaling bij afhaling'), '100% bij ophaling');
+assert.strictEqual(P.installmentFor('06', '100% na plaatsing').pct, 1);
+assert.strictEqual(P.installmentFor('03', '100% bij ophaling').pct, 1);
+assert.strictEqual(P.installmentFor('01', '100% na plaatsing'), null, 'geen voorschot');
+const Q = (text) => ({ id: 'q', grouped_lines: [{ section: { title: 'Installatie' }, line_items: [] }], text });
+assert.strictEqual(P.detectSchemeFromQuotation(Q('Betalingsvoorwaarden: 30% bij bestelling, 70% na uitvoering.')), '30/70');
+assert.strictEqual(P.detectSchemeFromQuotation(Q('30% bij bestelling, 30% bij levering, 30% na plaatsing en 10% na oplevering')), '30/30/30/10');
+assert.strictEqual(P.detectSchemeFromQuotation(Q('Betaling na plaatsing, zonder voorschot.')), '100% na plaatsing');
+assert.strictEqual(P.detectSchemeFromQuotation(Q('Te betalen bij ophaling van het materiaal.')), '100% bij ophaling');
+assert.strictEqual(P.detectSchemeFromQuotation(Q('Geen voorwaarden vermeld.')), null);
+assert.strictEqual(P.detectSchemeFromQuotation(Q('30% bij bestelling, 70% na uitvoering. Of: betaling bij afhaling.')), null, 'twee schema\'s = twijfel');
+assert.deepStrictEqual(P.resolveProjectScheme({ custom_fields: [{ value: '30/70' }] }, Q('Betaling bij ophaling')).scheme, null, 'tegenstrijdig = twijfel');
+assert.strictEqual(P.resolveProjectScheme({ custom_fields: [] }, Q('30% bij bestelling en 70% na plaatsing')).scheme, '30/70');
 // conceptfactuur zonder Teamleader-project: geen project_id meesturen
 assert.ok(!('project_id' in toDraftBody({ customer: { type: 'contact', id: 'c' }, departmentId: 'd', projectId: undefined, sectionTitle: 'x', lines: [], invoiceDate: '2026-12-04' })));
 
