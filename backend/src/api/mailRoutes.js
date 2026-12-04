@@ -11,7 +11,7 @@ const signaturePreview = (settings) => Sig.signatureHtml(settings.signature, `da
  * Alles enkel vanuit de cockpit-origins (zelfde regel als de andere schrijfacties).
  * Versturen zelf gebeurt samen met de faseovergang (phaseAdvanceRoutes).
  */
-function buildMailRouter({ mailService, allowedOrigins }) {
+function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -37,6 +37,7 @@ function buildMailRouter({ mailService, allowedOrigins }) {
       from: mailService.mailer ? mailService.mailer.from : null,
       settings, templates, signaturePreview: signaturePreview(settings), signatureDefault: Sig.DEFAULT_SIGNATURE,
       phases: T.MAIL_PHASES, typeKeys: T.TYPE_KEYS, placeholders: T.PLACEHOLDERS, defaults: T.DEFAULT_TEMPLATES,
+      watch: (() => { const w = getWatcher(); return w ? { mailbox: w.mailbox || null, configured: w.configured, lastRun: w.lastRun } : null; })(),
     });
   }));
 

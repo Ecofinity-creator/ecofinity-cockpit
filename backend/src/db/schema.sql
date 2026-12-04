@@ -396,3 +396,17 @@ CREATE TABLE IF NOT EXISTS local_phase_done (
   author TEXT,
   PRIMARY KEY (project_id, phase_code)
 );
+
+-- Mailbox meevolgen (offerte-opvolging): verwerkte mails (enkel die van/aan klanten met open offerte)
+-- en opgezochte e-mailadressen (Teamleader-klant of niet), om niet telkens opnieuw te zoeken.
+CREATE TABLE IF NOT EXISTS mail_followup_seen (
+  message_key TEXT PRIMARY KEY,
+  deal_ids TEXT[] NOT NULL DEFAULT '{}',
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mail_address_lookup (
+  address TEXT PRIMARY KEY,
+  contact_ids TEXT[] NOT NULL DEFAULT '{}',
+  company_ids TEXT[] NOT NULL DEFAULT '{}',
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

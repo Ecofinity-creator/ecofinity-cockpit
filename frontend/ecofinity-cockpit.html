@@ -3660,6 +3660,14 @@ function mailSettingsSection(){
       </div>
     </div>
     ${mailSignaturePanel(d)}
+    ${(()=>{ const w = d.watch; if(!w) return '';
+      const r = w.lastRun;
+      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+        <b>Offerte-opvolging via mailbox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit (MAIL_WATCH_MAILBOX niet ingesteld)'}.
+        <div class="sub" style="margin-top:4px;">Mails van of aan een klant met een open offerte komen als notitie bij alle open deals van die klant (ook in Teamleader), tellen als "Bereikt" en zetten de volgende opvolging op mail-datum + 5 dagen. Andere mails worden niet bewaard.</div>
+        ${w.mailbox ? `<div class="sub" style="margin-top:4px;">${r ? `Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.matched} van/aan klanten (${r.deals} deals, ${r.shifted} opvolgdatums verschoven).` : 'Nog geen ronde gelopen sinds de herstart.'}</div>` : ''}
+        ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}</div>` : ''}
+      </div>`; })()}
     <div class="panel" style="margin-bottom:14px; font-size:12px;">
       <b>Invulvelden</b> — worden automatisch ingevuld; ontbreekt een waarde, dan vraagt de popup om ze aan te vullen:<br>
       ${d.placeholders.map(ph=>`<span class="mono">{${esc(ph.key)}}</span> <span class="sub">${esc(ph.help)}</span>`).join(' · ')}
