@@ -119,13 +119,16 @@ class TimeTrackingService {
       .map((r) => [r.milestone_id, r.legacy_project_id]));
     const entries = (await this.pool.query('SELECT id, started_on, refs, project_id AS cur_project, customer_id AS cur_customer, ambiguous AS cur_amb FROM time_entries WHERE manual_project_id IS NULL')).rows;
     let assigned = 0; let unassigned = 0; let lookups = 0;
+    // diagnose: waaraan hangen de registraties, en waarom vonden we (geen) project
+    const types = {}; const why = { deal: 0, project: 0, fase: 0, klant: 0, twijfel: 0, 'klant zonder lopend project': 0, 'klant onbekend': 0, 'geen koppeling': 0 };
     for (const e of entries) {
       const refs = typeof e.refs === 'string' ? JSON.parse(e.refs) : (e.refs || []);
-      let projectId = null; let customerId = null; let candidates = null;
+      refs.forEach((x) => { types[x.type] = (types[x.type] || 0) + 1; });
+      let projectId = null; let customerId = null; let candidates = null; let via = null;
       for (const r of refs) {
         const t = String(r.type).toLowerCase();
-        if (t === 'deal' && byDeal.has(r.id)) { projectId = byDeal.get(r.id); break; }
-        if (t.includes('project') && byProjectId.has(r.id)) { projectId = byProjectId.get(r.id); break; }
+        if (t === 'deal' && byDeal.has(r.id)) { projectId = byDeal.get(r.id); via = 'deal'; break; }
+        if (t.includes('project') && byProjectId.has(r.id)) { projectId = byProjectId.get(r.id); via = 'project'; break; }
         if (t === 'milestone') {
           let legacy = milestoneCache.get(r.id);
           if (legacy === undefined && this.projectsApi && lookups < 200) {
@@ -136,7 +139,7 @@ class TimeTrackingService {
             // eslint-disable-next-line no-await-in-loop
             await this.pool.query('INSERT INTO time_milestone_projects (milestone_id, legacy_project_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [r.id, legacy || null]);
           }
-          if (legacy && byProjectId.has(legacy)) { projectId = byProjectId.get(legacy); break; }
+          if (legacy && byProjectId.has(legacy)) { projectId = byProjectId.get(legacy); via = 'fase'; break; }
         }
         if ((t === 'contact' || t === 'company') && !customerId) customerId = r.id;
       }
@@ -148,7 +151,7 @@ class TimeTrackingService {
           if (!p.closed) return true;
           return p.last_done && new Date(p.last_done) >= day;
         });
-        if (candidates.length === 1) projectId = candidates[0].project_id;
+        if (candidates.length === 1) { projectId = candidates[0].project_id; via = 'klant'; }
       }
       // twijfel: meerdere projecten van de klant liepen op die dag -> in de cockpit laten kiezen
       const ambiguous = !projectId && !!candidates && candidates.length > 1;
@@ -157,8 +160,10 @@ class TimeTrackingService {
         await this.pool.query('UPDATE time_entries SET project_id = $2, customer_id = $3, ambiguous = $4 WHERE id = $1', [e.id, projectId, customerId, ambiguous]);
       }
       if (projectId) assigned += 1; else if (ambiguous) unassigned += 1;
+      why[via || (ambiguous ? 'twijfel' : customerId ? ((byCustomer.get(customerId) || []).length ? 'klant zonder lopend project' : 'klant onbekend') : 'geen koppeling')] += 1;
     }
-    return { assigned, unassigned };
+    this.diag = { types, why };
+    return { assigned, unassigned, types, why };
   }
 }
 
