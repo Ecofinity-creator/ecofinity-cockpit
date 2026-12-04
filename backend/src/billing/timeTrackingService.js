@@ -237,4 +237,40 @@ TimeTrackingService.prototype.assignCustomer = async function assignCustomer(cus
   return { assigned: r.rowCount };
 };
 
+/** Detail van de toe te wijzen registraties van één klant (datum, medewerker, omschrijving, koppelingen). */
+TimeTrackingService.prototype.entriesFor = async function entriesFor(customerId) {
+  const rows = (await this.pool.query(
+    `SELECT id, user_id, started_on::text AS started_on, duration_seconds, description, refs
+       FROM time_entries WHERE customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous
+      ORDER BY started_on DESC LIMIT 300`, [customerId])).rows;
+  // namen van medewerkers (1 uur gecachet)
+  if (!this._users || Date.now() - this._users.at > 3600000) {
+    const map = new Map();
+    try {
+      const users = await this.client.listAll('users', { maxPages: 5 });
+      for (const u of users) map.set(u.id, [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email || u.id);
+    } catch (e) { /* namen zijn een extraatje */ }
+    this._users = { at: Date.now(), map };
+  }
+  const dealIds = [...new Set(rows.flatMap((r) => (r.refs || []).filter((x) => x.type === 'deal').map((x) => x.id)))];
+  const deals = new Map((await this.pool.query('SELECT deal_id, title FROM deals WHERE deal_id = ANY($1::text[])', [dealIds])).rows.map((d) => [d.deal_id, d.title]));
+  const label = { contact: 'klant', company: 'bedrijf', deal: 'deal', milestone: 'fase (oud project)', nextgenProject: 'project', project: 'project', event: 'afspraak', todo: 'taak', ticket: 'ticket', call: 'telefoon', meeting: 'vergadering' };
+  return rows.map((r) => ({
+    id: r.id, date: r.started_on, hours: Math.round((r.duration_seconds / 3600) * 100) / 100,
+    user: this._users.map.get(r.user_id) || null, description: r.description || '',
+    links: (r.refs || []).filter((x) => x.type !== 'contact' && x.type !== 'company')
+      .map((x) => `${label[x.type] || x.type}${x.type === 'deal' ? `: ${deals.get(x.id) || 'onbekende deal (niet gewonnen of zonder project)'}` : ''}`),
+  }));
+};
+
+/** Eén registratie manueel aan een project hangen. */
+TimeTrackingService.prototype.assignEntry = async function assignEntry(entryId, projectId) {
+  const r = await this.pool.query(
+    `UPDATE time_entries e SET manual_project_id = $2
+      WHERE e.id = $1 AND EXISTS (SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $2 AND d.customer_id = e.customer_id)`,
+    [entryId, projectId]);
+  if (!r.rowCount) throw Object.assign(new Error('Dit project hoort niet bij die klant.'), { status: 400 });
+  return { assigned: 1 };
+};
+
 module.exports = { TimeTrackingService, refsOf };
