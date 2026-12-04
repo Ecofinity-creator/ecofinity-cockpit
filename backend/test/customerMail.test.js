@@ -27,7 +27,7 @@ assert.match(T.toHtml('a <b>\nhttps://g.page/r/x'), /&lt;b&gt;<br><a href="https
 
 (async () => {
   // --- service ---
-  const db = { settings: { reviewUrl: 'https://g.page/r/ecofinity/review', bcc: 'tl@track.teamleader.eu' }, tpl: [], mails: [] };
+  const db = { settings: { reviewUrl: 'https://g.page/r/ecofinity/review', bcc: 'tl@track.teamleader.eu', copyBcc: 'info@ecofinity.eu, TL@track.teamleader.eu' }, tpl: [], mails: [] };
   const pool = { query: async (sql, p = []) => {
     if (/FROM settings/.test(sql)) return { rows: [{ value: db.settings }] };
     if (/FROM mail_templates/.test(sql)) return { rows: db.tpl };
@@ -62,7 +62,7 @@ assert.match(T.toHtml('a <b>\nhttps://g.page/r/x'), /&lt;b&gt;<br><a href="https
   await assert.rejects(svc.send('p1', { phaseCode: '05', to: ['geen-adres'], subject: 'x', body: 'y' }), /Ongeldig/);
   const r = await svc.send('p1', { phaseCode: '07', to: ['steven@example.be'], subject: 'Klaar', body: 'Tekst', author: 'Steven' });
   assert.equal(r.sent, true);
-  assert.deepEqual(sentMails[0].bcc, ['tl@track.teamleader.eu'], 'kopie naar Teamleader');
+  assert.deepEqual(sentMails[0].bcc, ['tl@track.teamleader.eu', 'info@ecofinity.eu'], 'kopie naar Teamleader + extra kopie, zonder dubbels');
   assert.equal(db.mails.at(-1).status, 'sent');
   assert.ok((await svc.preview('p1', '07', [])).alreadySent, 'al verstuurd wordt gemeld');
   fail = true;

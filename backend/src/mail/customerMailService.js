@@ -22,19 +22,28 @@ class CustomerMailService {
   async getSettings() {
     const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [SETTINGS_KEY]);
     const v = (r.rows[0] && r.rows[0].value) || {};
-    return { reviewUrl: v.reviewUrl || '', bcc: v.bcc || '', signature: Sig.normalizeSignature(v.signature) };
+    return { reviewUrl: v.reviewUrl || '', bcc: v.bcc || '', copyBcc: v.copyBcc || '', signature: Sig.normalizeSignature(v.signature) };
   }
 
-  async saveSettings({ reviewUrl, bcc, signature }) {
+  /** Alle bcc-adressen: Teamleader-trackingadres + extra kopie-adressen (zonder dubbels). */
+  static bccList(settings) {
+    const list = [settings.bcc, ...String(settings.copyBcc || '').split(/[,;\s]+/)].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+    return [...new Set(list)];
+  }
+
+  async saveSettings({ reviewUrl, bcc, copyBcc, signature }) {
     const current = await this.getSettings();
     const clean = {
       reviewUrl: reviewUrl ? String(reviewUrl).trim().slice(0, 500) : '',
       bcc: bcc ? String(bcc).trim().slice(0, 200) : '',
+      copyBcc: (copyBcc === undefined ? current.copyBcc : String(copyBcc || '')).split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean).join(', ').slice(0, 500),
       signature: Sig.normalizeSignature(signature === undefined ? current.signature : signature),
     };
     if (clean.signature.email && !EMAIL_RE.test(clean.signature.email)) throw Object.assign(new Error('Ongeldig e-mailadres in de handtekening.'), { status: 400 });
     if (clean.reviewUrl && !/^https:\/\/\S+$/.test(clean.reviewUrl)) throw Object.assign(new Error('De reviewlink moet met https:// beginnen.'), { status: 400 });
     if (clean.bcc && !EMAIL_RE.test(clean.bcc)) throw Object.assign(new Error('Ongeldig bcc-adres.'), { status: 400 });
+    const badCopy = clean.copyBcc ? clean.copyBcc.split(', ').filter((a) => !EMAIL_RE.test(a)) : [];
+    if (badCopy.length) throw Object.assign(new Error(`Ongeldig kopie-adres: ${badCopy.join(', ')}`), { status: 400 });
     await this.pool.query(
       `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [SETTINGS_KEY, JSON.stringify(clean)]);
@@ -151,13 +160,13 @@ class CustomerMailService {
     if (missing.length) throw Object.assign(new Error(`Vul eerst in: ${[...new Set(missing)].join(', ')}.`), { status: 400 });
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
-    const { bcc } = await this.getSettings();
+    const bccs = CustomerMailService.bccList(await this.getSettings());
     const log = async (status, error) => this.pool.query(
       `INSERT INTO customer_mails (project_id, deal_id, phase_code, to_email, subject, body, status, error, author)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [projectId, row.deal_id, phaseCode, recipients.join(', '), s, b, status, error, author || null]);
     try {
-      await this.mailer.send({ to: recipients, bcc: bcc ? [bcc] : [], subject: s, ...(await this._compose(b)) });
+      await this.mailer.send({ to: recipients, bcc: bccs, subject: s, ...(await this._compose(b)) });
     } catch (err) {
       await log('failed', String(err.message).slice(0, 500));
       throw err;
@@ -170,11 +179,14 @@ class CustomerMailService {
   async sendTest(to, author) {
     const addr = String(to || '').trim();
     if (!EMAIL_RE.test(addr)) throw Object.assign(new Error('Ongeldig e-mailadres.'), { status: 400 });
-    const { bcc } = await this.getSettings();
+    const settings = await this.getSettings();
+    const bcc = settings.bcc;
+    const extra = CustomerMailService.bccList({ copyBcc: settings.copyBcc });
     const body = `Dit is een testmail van de Ecofinity-cockpit${author ? `, verstuurd door ${author}` : ''}.\n\n`
       + `Komt deze mail aan, dan werkt de koppeling met Microsoft 365 en kunnen klantmails vertrekken vanaf ${this.mailer.from}.`
-      + (bcc ? `\n\nEen kopie ging naar ${bcc} (Teamleader).` : '');
-    await this.mailer.send({ to: [addr], bcc: bcc ? [bcc] : [], subject: 'Testmail Ecofinity-cockpit', ...(await this._compose(body)) });
+      + (bcc ? `\n\nEen kopie ging naar ${bcc} (Teamleader).` : '')
+      + (extra.length ? `\n\nExtra kopie (bcc) naar: ${extra.join(', ')}.` : '');
+    await this.mailer.send({ to: [addr], bcc: CustomerMailService.bccList(settings), subject: 'Testmail Ecofinity-cockpit', ...(await this._compose(body)) });
     return { sent: true, to: addr, from: this.mailer.from };
   }
 
