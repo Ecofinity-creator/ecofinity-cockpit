@@ -3276,16 +3276,21 @@ async function loadFinSettings(){
 }
 /** Gecorrigeerde jaarcijfers: voorschotten (materiaal nog niet geleverd) uit de omzet, voorraad (standaard + materiaal bij ons) tegen de aankopen. */
 function yukiCorrected(y, b, c, standardStock){
+  // Tussentijdse voorraadevaluatie van de accountant (609 + rekening 3 dit jaar) telt niet mee:
+  // we vergelijken onze eigen voorraad nu met de voorraad bij de start van het jaar.
   const stockNow = standardStock + c.stockProjects;
-  const stockBooked = (b && b.stock) || 0;
-  const stockAdj = stockNow - stockBooked;            // minder kost dan geboekt
+  const stockOpening = (b && b.openingStock) || 0;
+  const stockBooked = (b && b.stock) || 0;               // enkel ter info
+  const interim = y.stockChange || 0;                    // 609 dit jaar (wordt teruggedraaid)
+  const stockAdj = stockNow - stockOpening;              // minder kost dan geboekt
+  const purchasesExcl = y.purchases - interim;
   const revenue = y.revenue - c.advances;
-  const purchases = y.purchases - stockAdj;
+  const purchases = purchasesExcl - stockAdj;
   const gross = revenue - purchases;
-  const ebitda = y.ebitda - c.advances + stockAdj;
-  const net = y.net - c.advances + stockAdj;
+  const ebitda = y.ebitda - c.advances + interim + stockAdj;
+  const net = y.net - c.advances + interim + stockAdj;
   const pct = v => revenue > 0 ? Math.round(v / revenue * 1000) / 10 : null;
-  return {stockNow, stockBooked, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
+  return {stockNow, stockOpening, stockBooked, interim, purchasesExcl, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
 }
 function demoYuki(year){
   const weeks = []; let t = {revenue:0,gross:0,ebitda:0,net:0};
@@ -3356,7 +3361,8 @@ function yukiSection(year, corr){
           <p style="margin:0 0 8px;">In de boekhouding staan aangekocht materiaal en gefactureerde voorschotten meteen als kost en omzet, ook als het project nog niet uitgevoerd is. De voorraad wordt pas bij de jaarafsluiting rechtgezet. Daardoor lijkt de marge tijdens het jaar lager (of hoger) dan ze werkelijk is. De gecorrigeerde cijfers doen die rechtzetting nu al, met de gegevens uit de cockpit:</p>
           <ul style="margin:0 0 10px 18px; padding:0;">
             <li><b>Voorschotten gefactureerd, materiaal nog niet geleverd</b> zijn nog geen verdiende omzet: ze gaan <b>uit de omzet</b>.</li>
-            <li><b>Materiaal bij ons, nog niet bij de klant</b> is nog geen kost maar <b>voorraad</b>, net als de <b>standaardvoorraad klein materiaal</b>. Het verschil met de voorraad die nu in de boekhouding staat, gaat <b>van de aankopen af</b>.</li>
+            <li><b>Materiaal bij ons, nog niet bij de klant</b> is nog geen kost maar <b>voorraad</b>, net als de <b>standaardvoorraad klein materiaal</b>. Wat de voorraad sinds de start van het jaar gegroeid is, gaat <b>van de aankopen af</b>.</li>
+            <li>Een <b>tussentijdse voorraadevaluatie van de accountant</b> dit jaar (rekening 609 en de voorraad op rekening 3${C.stockBooked !== C.stockOpening ? `, nu ${eur0(C.stockBooked)}` : ''}) telt <b>niet</b> mee: anders zou de voorraad dubbel gerekend worden.</li>
           </ul>
           <table class="ledger" style="max-width:620px;"><tbody>
             ${line('Omzet geboekt (Yuki, rekeningen 70)', eur0(y.revenue))}
@@ -3365,9 +3371,11 @@ function yukiSection(year, corr){
             ${line('Standaardvoorraad klein materiaal', `${yk.fsEdit!=null ? `<input type="text" data-ykstock value="${esc(yk.fsEdit)}" style="width:110px; text-align:right;"> <button class="pill-btn" data-ykstocksave>Opslaan</button>` : `${eur0(yk.fs.standardStock)} <button class="backlink" data-ykstockedit style="font-size:11px;">wijzigen</button>`}`)}
             ${line(`+ Materiaal bij ons, nog niet bij de klant <span class="sub">(${corr.stockN} projecten, kostprijs, cockpit)</span>`, '+ ' + eur0(corr.stockProjects))}
             ${line('= Voorraad nu (geschat)', eur0(C.stockNow), true)}
-            ${line('− Voorraad die nu in de boekhouding staat <span class="sub">(rekeningen 3, laatste afsluiting)</span>', '− ' + eur0(C.stockBooked))}
+            ${line('− Voorraad bij de start van het jaar <span class="sub">(rekeningen 3 op 31/12 vorig jaar)</span>', '− ' + eur0(C.stockOpening))}
             ${line('= Correctie op de aankopen', eur0(C.stockAdj), true)}
             ${line('Aankopen geboekt (rekeningen 60)', eur0(y.purchases))}
+            ${C.interim ? line(`− Tussentijdse voorraadwijziging accountant <span class="sub">(609, telt niet mee)</span>`, (C.interim>0?'− ':'+ ') + eur0(Math.abs(C.interim))) : ''}
+            ${line('− Correctie op de aankopen', '− ' + eur0(C.stockAdj))}
             ${line('= Aankopen gecorrigeerd', eur0(C.purchases), true)}
             ${line('Brutomarge gecorrigeerd (omzet − aankopen)', `${eur0(C.gross)} · ${pct(C.grossPct)}`, true)}
           </tbody></table>

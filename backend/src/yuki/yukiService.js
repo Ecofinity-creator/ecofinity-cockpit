@@ -23,6 +23,7 @@ function pnl(acc) {
   const revenue = -sumPrefix(acc, ['70']);
   const otherIncome = -sumPrefix(acc, ['71', '72', '73', '74']);
   const purchases = sumPrefix(acc, ['60']);
+  const stockChange = sumPrefix(acc, ['609']); // voorraadwijziging (tussentijdse evaluatie van de accountant)
   const services = sumPrefix(acc, ['61']);
   const wages = sumPrefix(acc, ['62']);
   const depreciation = sumPrefix(acc, ['63']);
@@ -35,7 +36,7 @@ function pnl(acc) {
   const ebitda = revenue + otherIncome - purchases - services - wages - otherCosts;
   const ebit = ebitda - depreciation;
   const net = ebit + finIncome - finCosts - nonRecurring - taxes;
-  return { revenue, otherIncome, purchases, services, wages, depreciation, otherCosts, finCosts, finIncome, nonRecurring, taxes, gross, ebitda, ebit, net };
+  return { revenue, otherIncome, purchases, stockChange, services, wages, depreciation, otherCosts, finCosts, finIncome, nonRecurring, taxes, gross, ebitda, ebit, net };
 }
 const diff = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] - (b ? b[k] : 0)]));
 function withPct(p) {
@@ -178,7 +179,8 @@ class YukiService {
     return {
       configured: true, year, asOf: end, loading: missing.length > 0, missing: missing.length, total: dates.length, error: this.lastError,
       fetchedAt: have.get(end) ? have.get(end).fetched_at : null,
-      ytd, weeks, months, balance: ytd && acc(end) ? balanceRatios(acc(end), ytdRaw, daysYtd) : null,
+      ytd, weeks, months,
+      balance: ytd && acc(end) ? { ...balanceRatios(acc(end), ytdRaw, daysYtd), openingStock: round2(sumPrefix(prevEnd, ['3'])) } : null,
     };
   }
 }
