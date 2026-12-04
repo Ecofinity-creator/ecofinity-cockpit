@@ -34,6 +34,7 @@ async function main() {
   let syncEngine = null;
   let quoteService;
   let mailboxWatcher = null;
+  let timeService = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -191,7 +192,9 @@ async function main() {
     const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool, financeService });
     const { YukiService } = require('./yuki/yukiService');
     const yukiService = new YukiService({ pool });
-    app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService }));
+    const { TimeTrackingService } = require('./billing/timeTrackingService');
+    timeService = new TimeTrackingService({ client, pool, projectsApi });
+    app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');
     const mailService = new CustomerMailService({
@@ -437,6 +440,7 @@ async function main() {
       const doneFin = require('./memlog').track('projectfacturen');
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
+      if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))

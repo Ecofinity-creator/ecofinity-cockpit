@@ -1,0 +1,235 @@
+/**
+ * Geregistreerde uren (Teamleader-app -> timeTracking.list) per project, voor de marge per project.
+ *
+ * - Elk uur (planner) worden de tijdsregistraties van de laatste WINDOW_DAYS opgehaald en bewaard
+ *   (time_entries); wat in Teamleader verwijderd werd, verdwijnt ook hier.
+ * - Koppeling aan een project, in volgorde:
+ *     1. manueel toegewezen in de cockpit;
+ *     2. gekoppeld aan de deal (subject/relates_to type 'deal');
+ *     3. gekoppeld aan een (oud of nieuw) Teamleader-project of een fase (milestone) daarvan;
+ *     4. enkel de klant: het project van die klant dat op de werkdatum liep (deal gewonnen vóór of op
+ *        die dag en nog niet afgewerkt, of afgewerkt na die dag). Precies één -> dat project;
+ *        meerdere of geen -> "toe te wijzen" (de cockpit vraagt het).
+ */
+const WINDOW_DAYS = 550;
+const MAX_PAGES = 120;
+const RUN_EVERY_MS = 60 * 60 * 1000;
+
+const refsOf = (e) => [e.subject, ...(Array.isArray(e.relates_to) ? e.relates_to : [])].filter((r) => r && r.id && r.type);
+
+class TimeTrackingService {
+  constructor({ client, pool, projectsApi }) {
+    this.client = client;
+    this.pool = pool;
+    this.projectsApi = projectsApi;
+    this._running = false;
+    this._lastRunAt = 0;
+    this.lastRun = null;
+  }
+
+  async run({ force = false } = {}) {
+    if (this._running) return { skipped: true };
+    if (!force && Date.now() - this._lastRunAt < RUN_EVERY_MS) return { skipped: true };
+    this._running = true;
+    this._lastRunAt = Date.now();
+    const stats = { at: new Date().toISOString(), entries: 0, assigned: 0, unassigned: 0, error: null };
+    try {
+      await this._fillCustomerIds();
+      const since = new Date(Date.now() - WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
+      const seen = [];
+      let complete = false;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await this.client.call('timeTracking.list', {
+          filter: { started_after: `${since}T00:00:00+00:00` },
+          sort: [{ field: 'starts_on', order: 'desc' }],
+          page: { size: 100, number: page },
+          includes: 'relates_to',
+        });
+        const data = res.data || [];
+        for (const e of data) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(
+            `INSERT INTO time_entries (id, user_id, started_on, duration_seconds, description, refs, fetched_at)
+             VALUES ($1,$2,$3,$4,$5,$6, now())
+             ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, started_on = EXCLUDED.started_on,
+               duration_seconds = EXCLUDED.duration_seconds, description = EXCLUDED.description, refs = EXCLUDED.refs, fetched_at = now()`,
+            [e.id, e.user && e.user.id, String(e.started_on || e.started_at || '').slice(0, 10) || null, Number(e.duration) || 0,
+              e.description ? String(e.description).slice(0, 500) : null, JSON.stringify(refsOf(e))]);
+          seen.push(e.id);
+        }
+        if (data.length < 100) { complete = true; break; }
+      }
+      // verwijderd in Teamleader (enkel als de volledige periode binnenkwam)
+      if (complete) {
+        await this.pool.query('DELETE FROM time_entries WHERE started_on >= $1 AND NOT (id = ANY($2::text[]))', [since, seen]);
+      }
+      stats.entries = seen.length;
+      const r = await this.resolveAll();
+      Object.assign(stats, r);
+      if (!complete) stats.error = `meer dan ${MAX_PAGES * 100} registraties: enkel de recentste verwerkt`;
+    } catch (err) {
+      stats.error = err.message;
+      console.warn('[uren] ophalen mislukt:', err.message);
+    } finally {
+      this._running = false;
+      this.lastRun = stats;
+    }
+    if (stats.entries) console.log(`[uren] ${stats.entries} registraties · ${stats.assigned} aan een project · ${stats.unassigned} toe te wijzen`);
+    return stats;
+  }
+
+  /** Klant-ID van de deals van alle projecten (deals.list met ids, 100 per call). */
+  async _fillCustomerIds() {
+    const ids = (await this.pool.query(
+      `SELECT d.deal_id FROM deals d JOIN projects p ON p.deal_id = d.deal_id WHERE d.customer_id IS NULL`)).rows.map((r) => r.deal_id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const wanted = new Set(chunk);
+      // eslint-disable-next-line no-await-in-loop
+      const res = await this.client.call('deals.list', { filter: { ids: chunk }, page: { size: 100, number: 1 } });
+      for (const d of res.data || []) {
+        const c = d.lead && d.lead.customer;
+        if (!wanted.has(d.id) || !c || !c.id) continue;
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query('UPDATE deals SET customer_id = $2 WHERE deal_id = $1', [d.id, c.id]);
+      }
+    }
+  }
+
+  /** Project voor elke registratie bepalen (zonder manuele toewijzing). */
+  async resolveAll() {
+    const projects = (await this.pool.query(`
+      SELECT p.project_id, p.deal_id, p.legacy_project_id, p.closed, d.customer_id, d.deal_closed_at,
+             (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done
+        FROM projects p JOIN deals d ON d.deal_id = p.deal_id`)).rows;
+    const byDeal = new Map(projects.map((p) => [p.deal_id, p.project_id]));
+    const byProjectId = new Map();
+    for (const p of projects) {
+      byProjectId.set(p.project_id, p.project_id);
+      if (p.legacy_project_id) byProjectId.set(p.legacy_project_id, p.project_id);
+    }
+    const byCustomer = new Map();
+    for (const p of projects) {
+      if (!p.customer_id) continue;
+      if (!byCustomer.has(p.customer_id)) byCustomer.set(p.customer_id, []);
+      byCustomer.get(p.customer_id).push(p);
+    }
+    const milestoneCache = new Map((await this.pool.query('SELECT milestone_id, legacy_project_id FROM time_milestone_projects')).rows
+      .map((r) => [r.milestone_id, r.legacy_project_id]));
+    const entries = (await this.pool.query('SELECT id, started_on, refs, project_id AS cur_project, customer_id AS cur_customer, ambiguous AS cur_amb FROM time_entries WHERE manual_project_id IS NULL')).rows;
+    let assigned = 0; let unassigned = 0; let lookups = 0;
+    for (const e of entries) {
+      const refs = typeof e.refs === 'string' ? JSON.parse(e.refs) : (e.refs || []);
+      let projectId = null; let customerId = null; let candidates = null;
+      for (const r of refs) {
+        const t = String(r.type).toLowerCase();
+        if (t === 'deal' && byDeal.has(r.id)) { projectId = byDeal.get(r.id); break; }
+        if (t.includes('project') && byProjectId.has(r.id)) { projectId = byProjectId.get(r.id); break; }
+        if (t === 'milestone') {
+          let legacy = milestoneCache.get(r.id);
+          if (legacy === undefined && this.projectsApi && lookups < 200) {
+            lookups += 1;
+            // eslint-disable-next-line no-await-in-loop
+            legacy = await this.projectsApi.getLegacyProjectIdForMilestone(r.id).catch(() => null);
+            milestoneCache.set(r.id, legacy || null);
+            // eslint-disable-next-line no-await-in-loop
+            await this.pool.query('INSERT INTO time_milestone_projects (milestone_id, legacy_project_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [r.id, legacy || null]);
+          }
+          if (legacy && byProjectId.has(legacy)) { projectId = byProjectId.get(legacy); break; }
+        }
+        if ((t === 'contact' || t === 'company') && !customerId) customerId = r.id;
+      }
+      if (!projectId && customerId) {
+        const day = e.started_on ? new Date(e.started_on) : null;
+        candidates = (byCustomer.get(customerId) || []).filter((p) => {
+          if (!day || !p.deal_closed_at) return false;
+          if (new Date(p.deal_closed_at) > day) return false; // uren vóór de bestelling = verkoop, geen project
+          if (!p.closed) return true;
+          return p.last_done && new Date(p.last_done) >= day;
+        });
+        if (candidates.length === 1) projectId = candidates[0].project_id;
+      }
+      // twijfel: meerdere projecten van de klant liepen op die dag -> in de cockpit laten kiezen
+      const ambiguous = !projectId && !!candidates && candidates.length > 1;
+      if (e.cur_project !== projectId || e.cur_customer !== customerId || !!e.cur_amb !== ambiguous) {
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query('UPDATE time_entries SET project_id = $2, customer_id = $3, ambiguous = $4 WHERE id = $1', [e.id, projectId, customerId, ambiguous]);
+      }
+      if (projectId) assigned += 1; else if (ambiguous) unassigned += 1;
+    }
+    return { assigned, unassigned };
+  }
+}
+
+/**
+ * Marge per project: verkoop (aanvaarde offerte) − materiaal (kostprijs offerte) − arbeid
+ * (geregistreerde uren x interne uurkost). status: 'open' | 'closed' | 'all'.
+ */
+TimeTrackingService.prototype.margins = async function margins({ status = 'all', laborCostPerHour = 30 } = {}) {
+  const rows = (await this.pool.query(`
+    SELECT p.project_id, p.deal_id, p.project_title, p.current_phase_code, p.closed, p.local_only,
+           d.customer, d.title AS deal_title, d.deal_closed_at::text AS deal_closed_at, d.web_url AS deal_web_url,
+           f.total_excl, f.purchase_price, f.quotation_id,
+           t.invoiced_excl, t.drafts_excl,
+           (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done,
+           COALESCE((SELECT sum(e.duration_seconds) FROM time_entries e WHERE COALESCE(e.manual_project_id, e.project_id) = p.project_id), 0) AS seconds,
+           (SELECT sum(h.time_estimated_seconds) FROM project_phase_history h WHERE h.project_id = p.project_id) AS est_seconds
+      FROM projects p JOIN deals d ON d.deal_id = p.deal_id
+      LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
+      LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
+     WHERE ($1::text = 'all' OR ($1::text = 'open' AND NOT p.closed) OR ($1::text = 'closed' AND p.closed))
+     ORDER BY d.deal_closed_at DESC`, [status])).rows;
+  const num = (x) => (x == null ? null : Number(x));
+  const projects = rows.map((r) => {
+    const sale = num(r.total_excl);
+    const material = num(r.purchase_price);
+    const hours = Math.round((Number(r.seconds) / 3600) * 100) / 100;
+    const labor = Math.round(hours * laborCostPerHour * 100) / 100;
+    const cost = material != null ? material + labor : null;
+    const margin = sale != null && cost != null ? sale - cost : null;
+    const quoteMargin = sale != null && material != null ? sale - material : null;
+    return {
+      projectId: r.project_id, dealId: r.deal_id, customer: r.customer, title: r.project_title || r.deal_title,
+      phaseCode: r.current_phase_code, closed: r.closed, localOnly: r.local_only,
+      orderedOn: r.deal_closed_at, finishedOn: r.closed && r.last_done ? r.last_done : null, dealWebUrl: r.deal_web_url,
+      sale, material, hours, estHours: r.est_seconds ? Math.round((Number(r.est_seconds) / 3600) * 10) / 10 : null,
+      labor, cost, margin, marginPct: margin != null && sale ? margin / sale : null,
+      quoteMargin, quoteMarginPct: quoteMargin != null && sale ? quoteMargin / sale : null,
+      invoiced: r.invoiced_excl != null ? Number(r.invoiced_excl) + Number(r.drafts_excl || 0) : null,
+      noQuote: !r.quotation_id && r.total_excl == null,
+    };
+  });
+  // uren bij een klant met meerdere (of geen lopende) projecten: toe te wijzen
+  const un = (await this.pool.query(`
+    SELECT e.customer_id, min(e.started_on)::text AS first_on, max(e.started_on)::text AS last_on, sum(e.duration_seconds) AS seconds, count(*) AS n,
+           array_agg(e.id) AS ids
+      FROM time_entries e
+     WHERE e.project_id IS NULL AND e.manual_project_id IS NULL AND e.ambiguous
+     GROUP BY e.customer_id ORDER BY max(e.started_on) DESC LIMIT 100`)).rows;
+  const custProjects = (await this.pool.query(`
+    SELECT d.customer_id, d.customer, p.project_id, COALESCE(p.project_title, d.title) AS title, d.deal_closed_at::text AS deal_closed_at, p.closed
+      FROM deals d JOIN projects p ON p.deal_id = d.deal_id WHERE d.customer_id = ANY($1::text[])
+     ORDER BY d.deal_closed_at DESC`, [un.map((u) => u.customer_id)])).rows;
+  const unassigned = un.map((u) => {
+    const options = custProjects.filter((c) => c.customer_id === u.customer_id);
+    return {
+      customerId: u.customer_id, customer: options[0] ? options[0].customer : '?', entries: Number(u.n),
+      hours: Math.round((Number(u.seconds) / 3600) * 100) / 100, firstOn: u.first_on, lastOn: u.last_on,
+      projects: options.map((o) => ({ projectId: o.project_id, title: o.title, orderedOn: o.deal_closed_at, closed: o.closed })),
+    };
+  });
+  return { laborCostPerHour, projects, unassigned, lastRun: this.lastRun };
+};
+
+/** Uren van een klant (nog niet toegewezen) manueel aan een project hangen. */
+TimeTrackingService.prototype.assignCustomer = async function assignCustomer(customerId, projectId) {
+  const ok = (await this.pool.query(
+    `SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $1 AND d.customer_id = $2`, [projectId, customerId])).rows.length;
+  if (!ok) throw Object.assign(new Error('Dit project hoort niet bij die klant.'), { status: 400 });
+  const r = await this.pool.query(
+    `UPDATE time_entries SET manual_project_id = $2 WHERE customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous`, [customerId, projectId]);
+  return { assigned: r.rowCount };
+};
+
+module.exports = { TimeTrackingService, refsOf };
