@@ -3436,6 +3436,7 @@ function viewFinance(){
   const MONTHS = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
 
   return head + `
+    <div class="fin-sec"><h2>Facturatie en projecten</h2><span class="sub">uit Teamleader · excl. btw</span></div>
     <div class="kpi-grid fin-kpis">
       ${ys ? kpi(eur0(ys.creditNotes ? ys.netExcl : ys.totalExcl), `Omzet ${d.year} (gefactureerd − creditnota's, incl. concepten)`, `gefactureerd ${eur0(ys.totalExcl)} (geboekt ${eur0(ys.bookedExcl)} · concepten ${eur0(ys.draftsExcl)})${ys.creditNotes?`<br>creditnota's −${eur0(ys.creditNotes.totalExcl)}`:''}`)
            : kpi('—', `Gefactureerd in ${d.year}`, esc(d.yearError||''))}
