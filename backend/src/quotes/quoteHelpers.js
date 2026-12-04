@@ -1,3 +1,5 @@
+// één keer aanmaken (Intl-objecten zijn duur in geheugen)
+const FMT_BE_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' });
 /** Pure helpers voor de offerte-opvolging — los van Express en Teamleader, dus testbaar. */
 
 function startOfDay(d) {
@@ -115,7 +117,7 @@ function extractContactInfo(customer) {
 
 /** 'YYYY-MM-DD' + n dagen (kalenderdagen, Belgische datum van het startmoment). */
 function addDaysIso(dateLike, n) {
-  const base = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(dateLike));
+  const base = FMT_BE_DATE.format(new Date(dateLike));
   const d = new Date(`${base}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);

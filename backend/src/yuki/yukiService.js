@@ -8,7 +8,8 @@ const { YukiClient } = require('./yukiClient');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const iso = (d) => d.toISOString().slice(0, 10);
-const todayBe = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+const FMT_BE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
+const todayBe = () => FMT_BE.format(new Date());
 const addDays = (s, n) => { const d = new Date(`${s}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
 
 /** Som van de saldi van rekeningen waarvan de code met een van de prefixen begint. */
