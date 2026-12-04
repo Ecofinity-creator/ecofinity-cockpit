@@ -95,9 +95,19 @@ const MS = (closedCount, extra = []) => [...NAMES.map((name, i) => ({ id: 'm' + 
     projectsRepo: { upsertProjectSnapshot: async (x) => saved.push(x) }, settingsRepo: { getPhaseAliases: async () => [] } });
   const d = await engine.saveProjectSnapshot('d1', { id: 'px', title: 'Lucht-lucht', phases: [
     { title: '30% bij bestelling', closed: true }, { title: '70% na plaatsing en opstart', closed: false }] }, [], { statusSource: 'legacy' });
-  assert3.equal(d.currentPhaseCode, null, 'niet in Bij bestelling');
-  assert3.equal(saved[0].currentPhaseCode, null);
-  assert3.match(saved[0].dataIssue, /enkel facturatieschijven/);
+  assert3.equal(d.currentPhaseCode, '06', '30% klaar, 70% open -> Uitvoering afgewerkt');
+  assert3.equal(saved[0].currentPhaseCode, '06');
+  assert3.ok(!saved[0].dataIssue, 'geen foutmelding meer');
+  const dOpen = await engine.saveProjectSnapshot('d3', { id: 'pz', title: 'WP', phases: [
+    { title: 'Bij bestelling 30%', closed: false }, { title: '70% na uitvoering', closed: false }] }, [], {});
+  assert3.equal(dOpen.currentPhaseCode, '01', 'nog niets klaar -> Bij bestelling');
+  const dDone = await engine.saveProjectSnapshot('d4', { id: 'pw', title: 'WP', phases: [
+    { title: '30% bij bestelling', closed: true }, { title: '70% na uitvoering', closed: true }] }, [], { statusSource: 'legacy' });
+  assert3.equal(dDone.closed, true, 'alles klaar -> afgewerkt');
+  const dOther = await engine.saveProjectSnapshot('d5', { id: 'pv', title: 'X', phases: [
+    { title: '10% na oplevering', closed: false }] }, [], {});
+  assert3.equal(dOther.currentPhaseCode, null, 'onherkenbare schijf -> niet in de doorloop');
+  assert3.match(saved[saved.length - 1].dataIssue, /enkel facturatieschijven/);
   // gewoon project met fasen + schijf blijft werken
   const d2 = await engine.saveProjectSnapshot('d2', { id: 'py', title: 'WP', phases: [
     { title: 'Bij bestelling', closed: true }, { title: '30% bij bestelling', closed: true }, { title: 'Materiaal bestellen', closed: false }] }, [], { statusSource: 'legacy' });
