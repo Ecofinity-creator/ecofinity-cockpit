@@ -85,6 +85,9 @@ h1,h2,h3,h4{
 .link-card .head{display:flex; align-items:center; gap:10px;}
 .link-card .logo{width:28px; height:28px; flex:none; border-radius:6px; background:#fff; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:13px; color:var(--steel-dark);}
 .link-card .logo img{width:20px; height:20px; object-fit:contain;}
+#matForm, #supForm{box-sizing:border-box; max-width:100%;}
+#matForm > div[style*="grid"] > div, #supForm > div[style*="grid"] > div{min-width:0;}
+#matForm input, #matForm select, #supForm input, #supForm select{box-sizing:border-box; max-width:100%;}
 .mat-logo{width:22px; height:22px; flex:none; border-radius:5px; background:#fff; border:1px solid var(--line); display:inline-flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:11px; color:var(--steel-dark);}
 .mat-logo img{width:16px; height:16px; object-fit:contain;}
 .link-card .u{font-size:11px; color:var(--slate); word-break:break-all;}
