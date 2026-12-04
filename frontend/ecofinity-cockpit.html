@@ -3284,13 +3284,14 @@ function yukiCorrected(y, b, c, standardStock){
   const interim = y.stockChange || 0;                    // 609 dit jaar (wordt teruggedraaid)
   const stockAdj = stockNow - stockOpening;              // minder kost dan geboekt
   const purchasesExcl = y.purchases - interim;
-  const revenue = y.revenue - c.advances;
+  const drafts = c.drafts || 0;                         // conceptfacturen Teamleader (nog niet in Yuki)
+  const revenue = y.revenue + drafts - c.advances;
   const purchases = purchasesExcl - stockAdj;
   const gross = revenue - purchases;
-  const ebitda = y.ebitda - c.advances + interim + stockAdj;
-  const net = y.net - c.advances + interim + stockAdj;
+  const ebitda = y.ebitda + drafts - c.advances + interim + stockAdj;
+  const net = y.net + drafts - c.advances + interim + stockAdj;
   const pct = v => revenue > 0 ? Math.round(v / revenue * 1000) / 10 : null;
-  return {stockNow, stockOpening, stockBooked, interim, purchasesExcl, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
+  return {drafts, stockNow, stockOpening, stockBooked, interim, purchasesExcl, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
 }
 function demoYuki(year){
   const weeks = []; let t = {revenue:0,gross:0,ebitda:0,net:0};
@@ -3320,7 +3321,7 @@ function yukiSection(year, corr){
   if((yk.year!==year || (!yk.data && !yk.error)) && !yk.loading) setTimeout(()=>loadYuki(year), 0);
   if(!yk.fs){ yk.fs = {loading:true}; setTimeout(loadFinSettings, 0); }
   const D = yk.data;
-  const head = `<div class="fin-sec"><h2>Bedrijfscijfers</h2><span class="sub">uit de boekhouding (Yuki)${D && D.asOf ? ` · stand ${fmt(D.asOf)}` : ''}${D && D.demo ? ' · demo' : ''}</span></div>`;
+  const head = `<div class="fin-sec"><h2>Bedrijfscijfers</h2><span class="sub">uit de boekhouding (Yuki) · excl. btw${D && D.asOf ? ` · stand ${fmt(D.asOf)}` : ''}${D && D.demo ? ' · demo' : ''}</span></div>`;
   if(yk.error && !D) return head + `<div class="warnbox crit" style="margin-bottom:18px;">Yuki: ${esc(yk.error)}</div>`;
   if(!D) return head + '<div class="sub" style="margin-bottom:18px;">Laden…</div>';
   if(!D.configured) return head + `<div class="panel" style="margin-bottom:18px; font-size:13px;">Nog niet gekoppeld. Maak in Yuki een <b>administratie-API-sleutel</b> aan (Instellingen → Integraties → Webservices) en zet in Render de variabelen <span class="mono">YUKI_API_KEY</span> en <span class="mono">YUKI_ADMIN_ID</span>. Daarna verschijnen hier omzet, marges en ratio's per week, maand en jaar.</div>`;
@@ -3350,7 +3351,7 @@ function yukiSection(year, corr){
       const line = (l, v, strong) => `<tr${strong?' class="tot"':''}><td>${l}</td><td class="r">${v}</td></tr>`;
       return `<div class="fin-sec" style="margin-top:14px;"><h2 style="font-size:15px;">Gecorrigeerd voor voorraad en voorschotten</h2><span class="sub">${D.year} tot nu · zoals bij de jaarafsluiting</span></div>
       <div class="kpi-grid fin-kpis" style="margin-bottom:10px;">
-        ${kpi(eur0(C.revenue), 'Omzet gecorrigeerd', 'zonder voorschotten voor nog niet geleverd materiaal')}
+        ${kpi(eur0(C.revenue), 'Omzet gecorrigeerd', 'met conceptfacturen, zonder voorschotten voor nog niet geleverd materiaal')}
         ${kpi(pct(C.grossPct), 'Brutomarge gecorrigeerd', eur0(C.gross), col(C.grossPct))}
         ${kpi(pct(C.ebitdaPct), 'EBITDA-marge gecorrigeerd', eur0(C.ebitda), col(C.ebitdaPct))}
         ${kpi(pct(C.netPct), 'Nettomarge gecorrigeerd', eur0(C.net), col(C.netPct))}
@@ -3360,12 +3361,14 @@ function yukiSection(year, corr){
         <div style="margin-top:10px; line-height:1.55;">
           <p style="margin:0 0 8px;">In de boekhouding staan aangekocht materiaal en gefactureerde voorschotten meteen als kost en omzet, ook als het project nog niet uitgevoerd is. De voorraad wordt pas bij de jaarafsluiting rechtgezet. Daardoor lijkt de marge tijdens het jaar lager (of hoger) dan ze werkelijk is. De gecorrigeerde cijfers doen die rechtzetting nu al, met de gegevens uit de cockpit:</p>
           <ul style="margin:0 0 10px 18px; padding:0;">
+            <li><b>Conceptfacturen in Teamleader</b> zijn nog niet in Yuki geboekt, maar horen wel bij de omzet: ze gaan <b>bij de omzet</b> (excl. btw).</li>
             <li><b>Voorschotten gefactureerd, materiaal nog niet geleverd</b> zijn nog geen verdiende omzet: ze gaan <b>uit de omzet</b>.</li>
             <li><b>Materiaal bij ons, nog niet bij de klant</b> is nog geen kost maar <b>voorraad</b>, net als de <b>standaardvoorraad klein materiaal</b>. Wat de voorraad sinds de start van het jaar gegroeid is, gaat <b>van de aankopen af</b>.</li>
             <li>Een <b>tussentijdse voorraadevaluatie van de accountant</b> dit jaar (rekening 609 en de voorraad op rekening 3${C.stockBooked !== C.stockOpening ? `, nu ${eur0(C.stockBooked)}` : ''}) telt <b>niet</b> mee: anders zou de voorraad dubbel gerekend worden.</li>
           </ul>
           <table class="ledger" style="max-width:620px;"><tbody>
             ${line('Omzet geboekt (Yuki, rekeningen 70)', eur0(y.revenue))}
+            ${line(`+ Conceptfacturen Teamleader, excl. btw <span class="sub">(${corr.draftsN||0} concepten, nog niet in Yuki)</span>`, '+ ' + eur0(C.drafts))}
             ${line(`− Voorschotten gefactureerd, materiaal nog niet geleverd <span class="sub">(${corr.advancesN} projecten, cockpit)</span>`, '− ' + eur0(corr.advances))}
             ${line('= Omzet gecorrigeerd', eur0(C.revenue), true)}
             ${line('Standaardvoorraad klein materiaal', `${yk.fsEdit!=null ? `<input type="text" data-ykstock value="${esc(yk.fsEdit)}" style="width:110px; text-align:right;"> <button class="pill-btn" data-ykstocksave>Opslaan</button>` : `${eur0(yk.fs.standardStock)} <button class="backlink" data-ykstockedit style="font-size:11px;">wijzigen</button>`}`)}
@@ -3379,7 +3382,7 @@ function yukiSection(year, corr){
             ${line('= Aankopen gecorrigeerd', eur0(C.purchases), true)}
             ${line('Brutomarge gecorrigeerd (omzet − aankopen)', `${eur0(C.gross)} · ${pct(C.grossPct)}`, true)}
           </tbody></table>
-          <p class="sub" style="margin:8px 0 0;">EBITDA en nettowinst krijgen dezelfde twee correcties. ${corr.pending ? `Let op: van ${corr.pending} project${corr.pending===1?'':'en'} zijn de facturen of kostprijzen nog niet volledig ingeladen, de correctie is dan nog onvolledig. ` : ''}De correctie gaat ervan uit dat voorschotfacturen in Yuki op omzet (70) geboekt worden. De weektabel hieronder toont de geboekte cijfers, zonder correctie.</p>
+          <p class="sub" style="margin:8px 0 0;">Alle bedragen excl. btw. EBITDA en nettowinst krijgen dezelfde correcties. Voorschot-concepten op projecten zonder geleverd materiaal worden eerst bijgeteld en daarna weer afgetrokken, dus ze tellen niet dubbel. ${corr.pending ? `Let op: van ${corr.pending} project${corr.pending===1?'':'en'} zijn de facturen of kostprijzen nog niet volledig ingeladen, de correctie is dan nog onvolledig. ` : ''}De correctie gaat ervan uit dat voorschotfacturen in Yuki op omzet (70) geboekt worden. De weektabel hieronder toont de geboekte cijfers, zonder correctie.</p>
           ${yk.fsMsg ? `<div class="sub">${esc(yk.fsMsg)}</div>` : ''}
         </div>
       </details>`;
@@ -3442,7 +3445,7 @@ function viewFinance(){
       ${kpi(eur0(T.sell), 'Lopende orders (verkoop)', `kost ${eur0(T.cost)} · marge ${eur0(T.sell-T.cost)}${T.sell?` (${Math.round((T.sell-T.cost)/T.sell*100)}%)`:''}<br>nog te factureren ${eur0(T.open)}`)}
     </div>
 
-    ${yukiSection(d.year, {advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
+    ${yukiSection(d.year, {drafts: ys ? ys.draftsExcl : 0, draftsN: ys ? ys.draftsCount : 0, advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
       ${phaseRows.map(x=>`<tr><td>${esc(x.ph.label)}</td><td class="r">${x.n}</td><td class="r">${eur0(x.sell)}</td><td class="r">${eur0(x.cost)}</td><td class="r">${eur0(x.sell-x.cost)}${mPct(x.sell,x.cost)}</td><td class="r">${part(x.inv,x.pend)}</td><td class="r">${part(x.open,x.pend)}</td></tr>`).join('')}
