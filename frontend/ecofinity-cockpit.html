@@ -85,6 +85,9 @@ h1,h2,h3,h4{
 .link-card .head{display:flex; align-items:center; gap:10px;}
 .link-card .logo{width:28px; height:28px; flex:none; border-radius:6px; background:#fff; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:13px; color:var(--steel-dark);}
 .link-card .logo img{width:20px; height:20px; object-fit:contain;}
+#matForm, #supForm{box-sizing:border-box; max-width:100%;}
+#matForm > div[style*="grid"] > div, #supForm > div[style*="grid"] > div{min-width:0;}
+#matForm input, #matForm select, #supForm input, #supForm select{box-sizing:border-box; max-width:100%;}
 .mat-logo{width:22px; height:22px; flex:none; border-radius:5px; background:#fff; border:1px solid var(--line); display:inline-flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:11px; color:var(--steel-dark);}
 .mat-logo img{width:16px; height:16px; object-fit:contain;}
 .link-card .u{font-size:11px; color:var(--slate); word-break:break-all;}
@@ -2905,7 +2908,7 @@ function supSelect(name, value, label){
   const sups = (mat.data && mat.data.suppliers) || [];
   const f = mat.form || {};
   const isNew = value === '__new';
-  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">—</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${/wholesaler/.test(name)?'groothandel':'leverancier'}…</option></select>
+  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">${name==='wholesaler_id' ? 'Rechtstreeks (geen groothandel)' : '—'}</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${/wholesaler/.test(name)?'groothandel':'leverancier'}…</option></select>
     ${isNew ? `<input type="text" name="${name}_new" value="${esc(f[name+'_new']||'')}" placeholder="naam" style="margin-top:6px;" required>` : ''}</div>`;
 }
 function viewMaterials(){
@@ -2943,7 +2946,7 @@ function viewMaterials(){
         <div><div class="lbl">MATERIAALGROEP</div>${matCatSelect('grp', f.grp || groupList[0], groupList, f.newGrp, 'bv. Ventilatie')}</div>
         <div><div class="lbl">MATERIAAL / MERK / TYPE</div><input type="text" name="name" value="${esc(f.name||'')}" required placeholder="bv. Huawei SUN2000 1-fase"></div>
         ${supSelect('supplier_id', f.supplier_id, '★ LEVERANCIER (VOORKEUR)')}
-        ${supSelect('wholesaler_id', f.wholesaler_id, 'GROOTHANDEL <span class="sub">(optioneel)</span>')}
+        ${supSelect('wholesaler_id', f.wholesaler_id, 'GROOTHANDEL <span class="sub">(leeg = rechtstreeks)</span>')}
         <div style="grid-column:1/-1;"><div class="lbl">WEBSHOPLINK <span class="sub">(product of categorie)</span></div><input type="text" name="url" value="${esc(f.url||'')}" placeholder="https://…"></div>
         ${supSelect('alt_supplier_id', f.alt_supplier_id, 'ALTERNATIEVE LEVERANCIER <span class="sub">(optioneel)</span>')}
         ${supSelect('alt_wholesaler_id', f.alt_wholesaler_id, 'ALTERNATIEVE GROOTHANDEL <span class="sub">(optioneel)</span>')}
@@ -2964,7 +2967,7 @@ function viewMaterials(){
         return `<tr>
           <td><b>${esc(i.name)}</b></td>
           <td>${supChip(s1, true)}${s2 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s2.name)}</div>` : ''}</td>
-          <td>${s3 ? supChip(s3) : '<span class="sub">—</span>'}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
+          <td>${s3 ? supChip(s3) : '<span class="sub" title="geen groothandel: rechtstreeks bij de leverancier">Rechtstreeks</span>'}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
           <td style="white-space:nowrap;">${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">↗ bestellen</a>` : (s1 && s1.webshop_url ? `<a href="${esc(s1.webshop_url)}" target="_blank" rel="noopener noreferrer">↗ webshop</a>` : '<span class="sub">—</span>')}
             ${i.alt_url ? `<div><a href="${esc(i.alt_url)}" target="_blank" rel="noopener noreferrer" class="sub">↗ alternatief</a></div>` : ''}</td>
           <td class="sub">${esc(i.lead_time||'')}${i.lead_time && i.note ? '<br>' : ''}${esc(i.note||'')}</td>
@@ -3273,16 +3276,21 @@ async function loadFinSettings(){
 }
 /** Gecorrigeerde jaarcijfers: voorschotten (materiaal nog niet geleverd) uit de omzet, voorraad (standaard + materiaal bij ons) tegen de aankopen. */
 function yukiCorrected(y, b, c, standardStock){
+  // Tussentijdse voorraadevaluatie van de accountant (609 + rekening 3 dit jaar) telt niet mee:
+  // we vergelijken onze eigen voorraad nu met de voorraad bij de start van het jaar.
   const stockNow = standardStock + c.stockProjects;
-  const stockBooked = (b && b.stock) || 0;
-  const stockAdj = stockNow - stockBooked;            // minder kost dan geboekt
+  const stockOpening = (b && b.openingStock) || 0;
+  const stockBooked = (b && b.stock) || 0;               // enkel ter info
+  const interim = y.stockChange || 0;                    // 609 dit jaar (wordt teruggedraaid)
+  const stockAdj = stockNow - stockOpening;              // minder kost dan geboekt
+  const purchasesExcl = y.purchases - interim;
   const revenue = y.revenue - c.advances;
-  const purchases = y.purchases - stockAdj;
+  const purchases = purchasesExcl - stockAdj;
   const gross = revenue - purchases;
-  const ebitda = y.ebitda - c.advances + stockAdj;
-  const net = y.net - c.advances + stockAdj;
+  const ebitda = y.ebitda - c.advances + interim + stockAdj;
+  const net = y.net - c.advances + interim + stockAdj;
   const pct = v => revenue > 0 ? Math.round(v / revenue * 1000) / 10 : null;
-  return {stockNow, stockBooked, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
+  return {stockNow, stockOpening, stockBooked, interim, purchasesExcl, stockAdj, revenue, purchases, gross, ebitda, net, grossPct:pct(gross), ebitdaPct:pct(ebitda), netPct:pct(net)};
 }
 function demoYuki(year){
   const weeks = []; let t = {revenue:0,gross:0,ebitda:0,net:0};
@@ -3353,7 +3361,8 @@ function yukiSection(year, corr){
           <p style="margin:0 0 8px;">In de boekhouding staan aangekocht materiaal en gefactureerde voorschotten meteen als kost en omzet, ook als het project nog niet uitgevoerd is. De voorraad wordt pas bij de jaarafsluiting rechtgezet. Daardoor lijkt de marge tijdens het jaar lager (of hoger) dan ze werkelijk is. De gecorrigeerde cijfers doen die rechtzetting nu al, met de gegevens uit de cockpit:</p>
           <ul style="margin:0 0 10px 18px; padding:0;">
             <li><b>Voorschotten gefactureerd, materiaal nog niet geleverd</b> zijn nog geen verdiende omzet: ze gaan <b>uit de omzet</b>.</li>
-            <li><b>Materiaal bij ons, nog niet bij de klant</b> is nog geen kost maar <b>voorraad</b>, net als de <b>standaardvoorraad klein materiaal</b>. Het verschil met de voorraad die nu in de boekhouding staat, gaat <b>van de aankopen af</b>.</li>
+            <li><b>Materiaal bij ons, nog niet bij de klant</b> is nog geen kost maar <b>voorraad</b>, net als de <b>standaardvoorraad klein materiaal</b>. Wat de voorraad sinds de start van het jaar gegroeid is, gaat <b>van de aankopen af</b>.</li>
+            <li>Een <b>tussentijdse voorraadevaluatie van de accountant</b> dit jaar (rekening 609 en de voorraad op rekening 3${C.stockBooked !== C.stockOpening ? `, nu ${eur0(C.stockBooked)}` : ''}) telt <b>niet</b> mee: anders zou de voorraad dubbel gerekend worden.</li>
           </ul>
           <table class="ledger" style="max-width:620px;"><tbody>
             ${line('Omzet geboekt (Yuki, rekeningen 70)', eur0(y.revenue))}
@@ -3362,9 +3371,11 @@ function yukiSection(year, corr){
             ${line('Standaardvoorraad klein materiaal', `${yk.fsEdit!=null ? `<input type="text" data-ykstock value="${esc(yk.fsEdit)}" style="width:110px; text-align:right;"> <button class="pill-btn" data-ykstocksave>Opslaan</button>` : `${eur0(yk.fs.standardStock)} <button class="backlink" data-ykstockedit style="font-size:11px;">wijzigen</button>`}`)}
             ${line(`+ Materiaal bij ons, nog niet bij de klant <span class="sub">(${corr.stockN} projecten, kostprijs, cockpit)</span>`, '+ ' + eur0(corr.stockProjects))}
             ${line('= Voorraad nu (geschat)', eur0(C.stockNow), true)}
-            ${line('− Voorraad die nu in de boekhouding staat <span class="sub">(rekeningen 3, laatste afsluiting)</span>', '− ' + eur0(C.stockBooked))}
+            ${line('− Voorraad bij de start van het jaar <span class="sub">(rekeningen 3 op 31/12 vorig jaar)</span>', '− ' + eur0(C.stockOpening))}
             ${line('= Correctie op de aankopen', eur0(C.stockAdj), true)}
             ${line('Aankopen geboekt (rekeningen 60)', eur0(y.purchases))}
+            ${C.interim ? line(`− Tussentijdse voorraadwijziging accountant <span class="sub">(609, telt niet mee)</span>`, (C.interim>0?'− ':'+ ') + eur0(Math.abs(C.interim))) : ''}
+            ${line('− Correctie op de aankopen', '− ' + eur0(C.stockAdj))}
             ${line('= Aankopen gecorrigeerd', eur0(C.purchases), true)}
             ${line('Brutomarge gecorrigeerd (omzet − aankopen)', `${eur0(C.gross)} · ${pct(C.grossPct)}`, true)}
           </tbody></table>

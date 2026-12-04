@@ -5,7 +5,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: npm install
-    startCommand: node src/server.js
+    startCommand: node --max-old-space-size=384 src/server.js
     healthCheckPath: /health
     envVars:
       - key: MOCK_MODE

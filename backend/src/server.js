@@ -400,8 +400,13 @@ async function main() {
     // externe pinger (cron-job.org) via /admin/sync-now. Lopende onderdelen worden niet dubbel gestart.
     let chainRunning = false;
     let lastRoundAt = null;
+    let memPeak = 0;
     const runRound = (source) => {
       lastRoundAt = new Date().toISOString();
+      // geheugengebruik in de logs, om een lek of een piek terug te vinden (Render-limiet: 512 MB)
+      const m = process.memoryUsage();
+      memPeak = Math.max(memPeak, m.rss);
+      console.log(`[geheugen] rss ${Math.round(m.rss / 1048576)} MB · heap ${Math.round(m.heapUsed / 1048576)}/${Math.round(m.heapTotal / 1048576)} MB · extern ${Math.round(m.external / 1048576)} MB · piek ${Math.round(memPeak / 1048576)} MB · ronde ${source}`);
       liveSync.run().catch((err) => console.error(`[${source}] live projectsync mislukt:`, err.message));
       quoteService.snapshotIfDue().catch((err) => console.warn(`[${source}] scorebord-snapshot mislukt:`, err.message));
       if (!chainRunning) {
