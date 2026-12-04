@@ -7,7 +7,9 @@ services:
     buildCommand: npm install
     startCommand: node --max-old-space-size=384 src/server.js
     # Let op: wijzigingen in dit bestand worden door Render automatisch toegepast (Blueprint).
-    healthCheckPath: /health
+    # Geen HTTP-healthcheck: op het gratis plan (weinig CPU) antwoordt /health tijdens een zware
+    # syncronde soms trager dan 5 s, waarna Render de server onnodig herstart. Render kijkt nu enkel
+    # of de poort openstaat.
     envVars:
       - key: MOCK_MODE
         value: "false"
