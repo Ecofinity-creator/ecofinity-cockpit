@@ -21,6 +21,7 @@ class LiveProjectSync {
   async run() {
     if (this._running) return { skipped: true, reason: 'ronde loopt al' };
     this._running = true;
+    require('../memlog').memlog('live-sync start');
     const started = Date.now();
     const stats = { startedAt: new Date(started).toISOString(), openProjects: 0, synced: 0, newDeals: 0, closedNow: 0, withoutDeal: 0, errors: [] };
     try {
@@ -42,6 +43,7 @@ class LiveProjectSync {
           this._legacyCache = { at: Date.now(), map: await this.projectsApi.listLegacyProjectsByDeal() };
         }
         legacyByDeal = this._legacyCache.map;
+        require('../memlog').memlog('live-sync na lijst oude projecten');
         stats.legacyProjects = [...legacyByDeal.values()].reduce((n, a) => n + a.length, 0);
       } catch (err) {
         stats.errors.push(`oude projectmodule: ${err.message}`);
@@ -110,6 +112,7 @@ class LiveProjectSync {
       stats.error = err.message;
       console.error('[live-sync] ronde mislukt:', err.message);
     } finally {
+      require('../memlog').memlog('live-sync einde');
       stats.finishedAt = new Date().toISOString();
       stats.durationSeconds = Math.round((Date.now() - started) / 1000);
       this.lastRun = stats;
