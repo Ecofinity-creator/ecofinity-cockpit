@@ -20,6 +20,9 @@ const REFRESH_WAIT_MS = 45 * 1000; // langer wachten we niet op Teamleader; daar
 const STUCK_FETCH_MS = 5 * 60 * 1000; // een ophaling die zo lang hangt, laten we vallen
 const LOOKUP_TTL_MS = 60 * 60 * 1000;
 
+// één keer aanmaken (Intl-objecten per aanroep laten het geheugen oplopen)
+const FMT_STAMP = new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Brussels', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 class QuoteFollowupService {
   constructor({ quotesApi, pool }) {
     this.api = quotesApi;
@@ -359,6 +362,29 @@ class QuoteFollowupService {
     await this.api.addDealNote(dealId, `Opvolging offerte${who ? ` (${who})` : ''} via cockpit:\n${text}`);
     await this._log(dealId, 'note', text, who);
     return { ok: true };
+  }
+
+  /**
+   * Mail van/aan de klant (meegelezen uit de mailbox): notitie in Teamleader + cockpit-log (telt als
+   * opgevolgd/"Bereikt") en de volgende opvolging naar nextDate, enkel als die later is dan de huidige.
+   */
+  async addMailFollowup(dealId, { direction, subject, text, at, address, nextDate }) {
+    const when = new Date(at);
+    const stamp = isNaN(when) ? '' : FMT_STAMP.format(when);
+    const head = direction === 'in' ? `✉ Mail van klant (${address})` : `✉ Mail aan klant (${address})`;
+    const body = sanitizeText(`${head}${stamp ? ` – ${stamp}` : ''}\nOnderwerp: ${subject || '(geen onderwerp)'}\n\n${text || ''}`, 5000);
+    await this.api.addDealNote(dealId, `Opvolging offerte via mailbox (cockpit):\n${body}`);
+    await this._log(dealId, 'note', body, 'mailbox', { mail: { direction, address, at } });
+    let shifted = false;
+    if (isIsoDate(nextDate)) {
+      const d = this._list && this._list.deals.find((x) => x.id === dealId);
+      const current = d && d.estimated_closing_date ? String(d.estimated_closing_date).slice(0, 10) : null;
+      if (!current || nextDate > current) {
+        await this.setFollowUpDate(dealId, { date: nextDate, author: 'mailbox' });
+        shifted = true;
+      }
+    }
+    return { ok: true, shifted };
   }
 
   async setFollowUpDate(dealId, { date, author }) {

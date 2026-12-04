@@ -33,6 +33,7 @@ async function main() {
   let dataProvider;
   let syncEngine = null;
   let quoteService;
+  let mailboxWatcher = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -197,7 +198,10 @@ async function main() {
       pool, client, projectsRepo,
       mailer: new GraphMailer({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret, from: config.mail.from }),
     });
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins }));
+    // offerte-opvolging: mails van/aan klanten uit één mailbox meelezen (enkel als MAIL_WATCH_MAILBOX ingesteld is)
+    const { MailboxWatcher } = require('./mail/mailboxWatcher');
+    mailboxWatcher = new MailboxWatcher({ mailer: mailService.mailer, mailbox: config.mail.watchMailbox, pool, quoteService, client });
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService,
@@ -433,6 +437,7 @@ async function main() {
       const doneFin = require('./memlog').track('projectfacturen');
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
+      if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
         .finally(() => { doneAg(); require('./memlog').memlog('agenda einde'); });

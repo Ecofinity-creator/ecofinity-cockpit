@@ -32,6 +32,8 @@ const config = {
     clientId: process.env.MS_CLIENT_ID || '',
     clientSecret: process.env.MS_CLIENT_SECRET || '',
     from: process.env.MAIL_FROM || 'info@ecofinity.eu',
+    // mailbox die de cockpit meeleest voor de offerte-opvolging (leeg = uit)
+    watchMailbox: process.env.MAIL_WATCH_MAILBOX || '',
   },
 
   db: {

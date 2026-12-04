@@ -85,3 +85,29 @@ Zodra jullie klaar zijn voor de échte Teamleader-koppeling (i.p.v. mock-data), 
 Render's **Environment**-instellingen `MOCK_MODE=false` en vul de overige variabelen aan
 zoals beschreven in `backend/README.md` (inclusief een Postgres-database — Render biedt
 daar ook een gratis laag voor via **New + → PostgreSQL**).
+
+
+## Mailbox meelezen voor de offerte-opvolging
+
+De cockpit kan één mailbox meelezen (`MAIL_WATCH_MAILBOX`, bv. `steven@ecofinity.eu`). Elke ronde (5 min)
+worden enkel de nieuwe mails in Postvak IN en Verzonden items bekeken. Is de afzender (inkomend) of een
+ontvanger (verzonden) een klant met een open offerte, dan komt de mail bij alle open deals van die klant als
+notitie in Teamleader en in de cockpit-opvolging (telt als "Bereikt"), en wordt de volgende opvolging
+mail-datum + 5 dagen (enkel als dat later is). Andere mails worden niet bewaard. Automatische antwoorden
+worden genegeerd. Mails van vóór de eerste ronde worden niet verwerkt.
+
+**Leesrecht, beperkt tot één mailbox** (RBAC for Applications in Exchange Online). Voeg Mail.Read
+**niet** toe bij de API-machtigingen van de app in Entra: dat zou alle mailboxen openzetten. In PowerShell:
+
+```powershell
+Install-Module ExchangeOnlineManagement   # eenmalig
+Connect-ExchangeOnline
+# AppId = toepassings-ID (client-ID); ObjectId = object-ID uit Entra > Bedrijfstoepassingen (NIET uit App-registraties)
+New-ServicePrincipal -AppId <client-ID> -ObjectId <object-ID bedrijfstoepassing> -DisplayName "Ecofinity Cockpit"
+New-ManagementScope -Name "Cockpit - mailbox Steven" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'steven@ecofinity.eu'"
+New-ManagementRoleAssignment -App <client-ID> -Role "Application Mail.Read" -CustomResourceScope "Cockpit - mailbox Steven"
+Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource steven@ecofinity.eu   # InScope = True
+Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource isabel@ecofinity.eu   # InScope = False
+```
+
+Zet daarna in Render `MAIL_WATCH_MAILBOX=steven@ecofinity.eu`. De status staat in Instellingen → Klantmails.

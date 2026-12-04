@@ -1,0 +1,242 @@
+/**
+ * Mailbox meevolgen voor de offerte-opvolging (Microsoft Graph, app-only, enkel lezen).
+ *
+ * Elke ronde (planner, 5 min) haalt de cockpit met een delta-query enkel de NIEUWE mails op uit
+ * "Postvak IN" en "Verzonden items" van één mailbox (MAIL_WATCH_MAILBOX, bv. steven@ecofinity.eu).
+ * Is de afzender (inkomend) of een ontvanger (verzonden) een klant met een open offerte in Teamleader,
+ * dan wordt de mail bij ALLE open deals van die klant:
+ *   - als notitie in Teamleader gezet,
+ *   - in de cockpit-opvolging gelogd (telt als "Bereikt"),
+ *   - en de volgende opvolgdatum wordt mail-datum + 5 dagen (enkel als dat later is dan de huidige).
+ * Andere mails worden niet bewaard. Oude mails (van vóór de eerste ronde) worden niet verwerkt.
+ *
+ * Toegang: in Exchange Online beperkt tot die ene mailbox (RBAC for Applications, zie README).
+ */
+const { addDaysIso } = require('../quotes/quoteHelpers');
+
+const FOLDERS = [
+  { key: 'inbox', direction: 'in' },
+  { key: 'sentitems', direction: 'out' },
+];
+const SELECT = 'subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,internetMessageId,bodyPreview,isDraft';
+const MAX_TEXT = 2000;
+const SHIFT_DAYS = 5;
+// adressen die geen klant zijn (nieuwsbrieven, leveranciers): 7 dagen onthouden, zodat Teamleader niet telkens bevraagd wordt
+const LOOKUP_TTL_MS = 7 * 24 * 3600 * 1000;
+
+const AUTO_SUBJECT = /^(automatisch antwoord|automatic reply|auto(matic)?[- ]?reply|afwezig|out of office|niet aanwezig|abwesend|réponse automatique|absence|gelezen:|read:|undeliverable|onbestelbaar|niet afgeleverd|delivery status|mail delivery)/i;
+const AUTO_SENDER = /^(no-?reply|noreply|mailer-daemon|postmaster|bounce|notifications?)@/i;
+
+const norm = (a) => String(a || '').trim().toLowerCase();
+
+/** Tekst van een mail inkorten: geen eerdere mails uit de draad, max. MAX_TEXT tekens. */
+function cleanText(text) {
+  let t = String(text || '').replace(/\r/g, '');
+  // eerdere mails in de draad afknippen (Outlook/Gmail-markeringen)
+  const cut = t.search(/\n(-{2,}\s*Oorspronkelijk bericht|-{2,}\s*Original Message|Van: .+\n(Verzonden|Datum|Gesprek|Sent)|From: .+\n(Sent|Date)|Op .{5,80} schreef .{1,120}:|On .{5,80} wrote:)/i);
+  if (cut > 0) t = t.slice(0, cut);
+  t = t.replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}…` : t;
+}
+
+function isAutomatic(msg) {
+  if (AUTO_SUBJECT.test(String(msg.subject || '').trim())) return true;
+  const from = norm(msg.from && msg.from.emailAddress && msg.from.emailAddress.address);
+  return AUTO_SENDER.test(from);
+}
+
+/** Adressen van de klant in deze mail: afzender (inkomend) of ontvangers (verzonden), zonder eigen domein. */
+function counterparties(msg, direction, ownDomains) {
+  const own = (a) => ownDomains.some((d) => a.endsWith(`@${d}`)) || /@track\.teamleader\./.test(a);
+  const list = direction === 'in'
+    ? [msg.from && msg.from.emailAddress && msg.from.emailAddress.address]
+    : [...(msg.toRecipients || []), ...(msg.ccRecipients || [])].map((r) => r.emailAddress && r.emailAddress.address);
+  return [...new Set(list.map(norm).filter((a) => a && a.includes('@') && !own(a)))];
+}
+
+/** Index e-mailadres -> deal-id's uit de open deals + sideloaded klanten (deals.list include lead.customer). */
+function indexOpenDeals(deals, included) {
+  const custEmails = new Map();
+  const list = Array.isArray(included) ? included : [];
+  for (const c of list) {
+    const emails = (c.emails || []).map((e) => norm(e.email)).filter(Boolean);
+    if (c.id && emails.length) custEmails.set(c.id, emails);
+  }
+  const byEmail = new Map();
+  const byCustomer = new Map();
+  const byContactPerson = new Map();
+  const add = (map, key, dealId) => { if (!key) return; if (!map.has(key)) map.set(key, new Set()); map.get(key).add(dealId); };
+  for (const d of deals || []) {
+    const custId = d.lead && d.lead.customer && d.lead.customer.id;
+    const personId = d.lead && d.lead.contact_person && d.lead.contact_person.id;
+    add(byCustomer, custId, d.id);
+    add(byContactPerson, personId, d.id);
+    for (const e of custEmails.get(custId) || []) add(byEmail, e, d.id);
+  }
+  return { byEmail, byCustomer, byContactPerson };
+}
+
+class MailboxWatcher {
+  constructor({ mailer, mailbox, pool, quoteService, client, ownDomains = ['ecofinity.eu'], fetchImpl } = {}) {
+    this.mailer = mailer;
+    this.mailbox = norm(mailbox);
+    this.pool = pool;
+    this.quoteService = quoteService;
+    this.client = client;
+    this.ownDomains = ownDomains;
+    this.fetch = fetchImpl || globalThis.fetch;
+    this._running = false;
+    this.lastRun = null;
+  }
+
+  get configured() { return !!(this.mailbox && this.mailer && this.mailer.configured); }
+
+  async _graph(url) {
+    const token = await this.mailer._getToken();
+    const res = await this.fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'odata.maxpagesize=50, outlook.body-content-type="text"' },
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = (j.error && j.error.message) || `HTTP ${res.status}`;
+      throw Object.assign(new Error(res.status === 403 ? `geen toegang tot de mailbox ${this.mailbox} (machtiging in Exchange ontbreekt?): ${msg}` : msg), { status: res.status });
+    }
+    return j;
+  }
+
+  async _getState(key) {
+    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [`mailwatch:${this.mailbox}:${key}`]);
+    return r.rows[0] ? r.rows[0].value : null;
+  }
+
+  async _setState(key, value) {
+    await this.pool.query(
+      `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [`mailwatch:${this.mailbox}:${key}`, JSON.stringify(value)]);
+  }
+
+  /** Nieuwe mails in een map sinds de vorige ronde. Eerste keer: enkel het startpunt vastleggen. */
+  async _newMessages(folder) {
+    const state = await this._getState(folder);
+    const base = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(this.mailbox)}/mailFolders/${folder}/messages/delta`;
+    let url = state && state.deltaLink
+      ? state.deltaLink
+      : `${base}?changeType=created&$select=${SELECT}&$filter=receivedDateTime+ge+${new Date().toISOString()}`;
+    const first = !(state && state.deltaLink);
+    const out = [];
+    for (let page = 0; page < 40 && url; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const j = await this._graph(url);
+      if (!first) out.push(...(j.value || []).filter((m) => !m['@removed']));
+      if (j['@odata.deltaLink']) { await this._setState(folder, { deltaLink: j['@odata.deltaLink'], at: new Date().toISOString() }); url = null; }
+      else url = j['@odata.nextLink'] || null;
+    }
+    return out;
+  }
+
+  /** Klant(en) in Teamleader voor een adres dat niet in de sideloaded klanten stond (gecachet). */
+  async _lookupAddress(address) {
+    const cached = (await this.pool.query('SELECT contact_ids, company_ids, checked_at FROM mail_address_lookup WHERE address = $1', [address])).rows[0];
+    if (cached && Date.now() - new Date(cached.checked_at).getTime() < LOOKUP_TTL_MS) return { contacts: cached.contact_ids || [], companies: cached.company_ids || [] };
+    const exact = (items) => (items || []).filter((c) => (c.emails || []).some((e) => norm(e.email) === address)).map((c) => c.id);
+    const [contacts, companies] = await Promise.all([
+      this.client.call('contacts.list', { filter: { term: address }, page: { size: 10, number: 1 } }).then((r) => exact(r.data)),
+      this.client.call('companies.list', { filter: { term: address }, page: { size: 10, number: 1 } }).then((r) => exact(r.data)),
+    ]);
+    await this.pool.query(
+      `INSERT INTO mail_address_lookup (address, contact_ids, company_ids, checked_at) VALUES ($1,$2,$3, now())
+       ON CONFLICT (address) DO UPDATE SET contact_ids = EXCLUDED.contact_ids, company_ids = EXCLUDED.company_ids, checked_at = now()`,
+      [address, contacts, companies]);
+    return { contacts, companies };
+  }
+
+  async _dealsFor(addresses, index) {
+    const ids = new Set();
+    for (const a of addresses) {
+      for (const id of index.byEmail.get(a) || []) ids.add(id);
+      if (index.byEmail.has(a)) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const found = await this._lookupAddress(a);
+      for (const c of [...found.contacts, ...found.companies]) {
+        for (const id of index.byCustomer.get(c) || []) ids.add(id);
+        for (const id of index.byContactPerson.get(c) || []) ids.add(id);
+      }
+    }
+    return { dealIds: [...ids] };
+  }
+
+  async _messageText(msg) {
+    try {
+      const j = await this._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(this.mailbox)}/messages/${encodeURIComponent(msg.id)}?$select=uniqueBody`);
+      const t = j.uniqueBody && j.uniqueBody.content;
+      if (t) return cleanText(t);
+    } catch (e) { /* val terug op het voorbeeld */ }
+    return cleanText(msg.bodyPreview);
+  }
+
+  async run() {
+    if (!this.configured) return { skipped: true, reason: 'niet ingesteld' };
+    if (this._running) return { skipped: true, reason: 'ronde loopt al' };
+    this._running = true;
+    const stats = { at: new Date().toISOString(), messages: 0, matched: 0, deals: 0, shifted: 0, errors: [] };
+    try {
+      const batches = [];
+      for (const f of FOLDERS) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const msgs = (await this._newMessages(f.key)).filter((m) => !m.isDraft && !isAutomatic(m));
+          stats.messages += msgs.length;
+          if (msgs.length) batches.push({ f, msgs });
+        } catch (e) { stats.errors.push(`${f.key}: ${e.message}`); }
+      }
+      // open offertes enkel ophalen als er nieuwe mails zijn
+      let index = null;
+      if (batches.length) {
+        const { deals, included } = await this.quoteService._getOpenDeals(false);
+        index = indexOpenDeals(deals, included);
+      }
+      for (const { f, msgs } of batches) {
+        for (const m of msgs) {
+          const key = m.internetMessageId || m.id;
+          // eslint-disable-next-line no-await-in-loop
+          if ((await this.pool.query('SELECT 1 FROM mail_followup_seen WHERE message_key = $1', [key])).rows.length) continue;
+          const addresses = counterparties(m, f.direction, this.ownDomains);
+          if (!addresses.length) continue;
+          let res;
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            res = await this._dealsFor(addresses, index);
+          } catch (e) { stats.errors.push(`opzoeken ${addresses[0]}: ${e.message}`); continue; }
+          if (!res.dealIds.length) continue; // geen klant met open offerte: niets bewaren
+          // eslint-disable-next-line no-await-in-loop
+          const text = await this._messageText(m);
+          const when = m.receivedDateTime || m.sentDateTime || new Date().toISOString();
+          stats.matched += 1;
+          for (const dealId of res.dealIds) {
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              const r = await this.quoteService.addMailFollowup(dealId, {
+                direction: f.direction, subject: m.subject || '', text, at: when, address: addresses.join(', '),
+                nextDate: addDaysIso(String(when).slice(0, 10), SHIFT_DAYS),
+              });
+              stats.deals += 1;
+              if (r && r.shifted) stats.shifted += 1;
+            } catch (e) { stats.errors.push(`deal ${dealId}: ${e.message}`); }
+          }
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query('INSERT INTO mail_followup_seen (message_key, deal_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [key, res.dealIds]);
+        }
+      }
+      if (stats.matched || stats.errors.length) console.log(`[mailbox] ${this.mailbox}: ${stats.messages} nieuwe mails, ${stats.matched} van/aan klanten met open offerte (${stats.deals} deals, ${stats.shifted} opvolgdatums verschoven)${stats.errors.length ? ` · fouten: ${stats.errors.slice(0, 3).join(' | ')}` : ''}`);
+      this.lastRun = stats;
+      return stats;
+    } catch (e) {
+      stats.errors.push(e.message);
+      this.lastRun = stats;
+      console.warn('[mailbox] ronde mislukt:', e.message);
+      return stats;
+    } finally { this._running = false; }
+  }
+}
+
+module.exports = { MailboxWatcher, cleanText, isAutomatic, counterparties, indexOpenDeals };
