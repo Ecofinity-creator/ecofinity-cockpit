@@ -101,7 +101,7 @@ class CustomerMailService {
     return { deal, emails: [...new Set(emails)], ...sal };
   }
 
-  async _vars(projectId, phaseCode) {
+  async _vars(projectId, phaseCode, extra = {}) {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
     const [rcpt, settings, inst] = await Promise.all([
@@ -122,6 +122,7 @@ class CustomerMailService {
         projecttype: row.project_title || rcpt.deal.title || null,
         fase: phase ? phase.label : null,
         leverdatum: T.fmtDate(row.delivery_date),
+        vorigeleverdatum: T.fmtDate(extra.prev),
         uitvoeringsdatum: T.fmtDate(inst.rows[0] && inst.rows[0].install_date),
         wachtenop,
         reviewlink: settings.reviewUrl || null,
@@ -130,14 +131,15 @@ class CustomerMailService {
   }
 
   /** Voorstel voor de popup: aan wie, welke tekst (ingevuld), wat ontbreekt nog. Verstuurt niets. */
-  async preview(projectId, phaseCode, typeKeys = []) {
+  async preview(projectId, phaseCode, typeKeys = [], extra = {}) {
     if (!T.MAIL_PHASES.some((p) => p.code === phaseCode)) return { phaseCode, applicable: false };
     const tpl = T.resolveTemplate(await this.listTemplates(), phaseCode, typeKeys);
     if (!tpl) return { phaseCode, applicable: false };
-    const { emails, vars } = await this._vars(projectId, phaseCode);
+    const { emails, vars } = await this._vars(projectId, phaseCode, extra);
     const subject = T.render(tpl.subject, vars);
     const body = T.stripSignature(T.render(tpl.body, vars));
-    const sent = (await this.pool.query(
+    // leverdatum-mails mogen meermaals (bij elke wijziging): geen waarschuwing 'al verstuurd'
+    const sent = ['lev', 'levw'].includes(phaseCode) ? null : (await this.pool.query(
       'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',
       [projectId, phaseCode, 'sent'])).rows[0] || null;
     return {

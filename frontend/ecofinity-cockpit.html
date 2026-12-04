@@ -1857,13 +1857,88 @@ async function saveFollowup(clear){
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
     }
     const p = PROJECTS.find(x=>x.projectId===e.projectId);
+    const prevDate = p && p.delivery ? p.delivery.date || null : null;
     if(p){
       const meta = {by:author, at:new Date().toISOString()};
       if(e.kind==='delivery') p.delivery = (body.deliveryDate||body.deliveryNote) ? {date:body.deliveryDate, note:body.deliveryNote, ...meta} : null;
       else p.waiting = (body.waitingFor||body.waitingNote) ? {reason:body.waitingFor, note:body.waitingNote, ...meta} : null;
     }
-    state.fuEdit = null; render();
+    state.fuEdit = null;
+    // nieuwe of gewijzigde leverdatum -> klant op de hoogte brengen (popup, versturen na bevestiging)
+    if(e.kind==='delivery' && body.deliveryDate && body.deliveryDate !== prevDate){
+      state.fuMail = {projectId:e.projectId, phase: prevDate ? 'levw' : 'lev', prev: prevDate, date: body.deliveryDate, loading:true};
+      loadDeliveryMail(state.fuMail);
+    }
+    render();
   }catch(err){ e.busy = false; e.error = err.message; render(); }
+}
+/* ---------- Klantmail bij een nieuwe/gewijzigde leverdatum ---------- */
+async function loadDeliveryMail(m){
+  const p = PROJECTS.find(x=>x.projectId===m.projectId);
+  try{
+    if(!state.connected){
+      m.data = {applicable:true, enabled:true, demo:true, to:['klant@voorbeeld.be'],
+        subject:(m.phase==='levw'?'Gewijzigde':'Voorziene')+' leverdatum van uw materiaal – '+(p?(p.projectTitle||p.type||''):''),
+        body:'Beste klant,\n\nOnze leverancier heeft '+fmt(m.date)+' opgegeven als voorziene leverdatum.\n\n(Demo-modus: tekst uit Instellingen → Klantmails.)'};
+    }else{
+      const types = p ? typeKeys(p).join(',') : '';
+      const res = await fetch(state.apiBase + '/api/mail/preview/' + encodeURIComponent(m.projectId) + '?phase=' + m.phase + '&types=' + encodeURIComponent(types) + (m.prev ? '&prev=' + encodeURIComponent(m.prev) : ''));
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+      m.data = data;
+    }
+    const d = m.data;
+    // mail voor deze situatie uitgezet in Instellingen -> geen popup
+    if(!d.applicable || d.enabled === false){ if(state.fuMail===m) state.fuMail = null; render(); return; }
+    m.toText = (d.to||[]).join(', '); m.subject = d.subject; m.body = d.body;
+  }catch(err){ m.error = 'Klantmail kon niet voorbereid worden: ' + err.message; }
+  m.loading = false;
+  if(state.fuMail===m) render();
+}
+function fuMailModal(){
+  const m = state.fuMail; if(!m) return '';
+  const p = PROJECTS.find(x=>x.projectId===m.projectId);
+  const d = m.data || {};
+  const blocked = !m.loading && !m.error && !d.configured && !d.demo ? 'Mailen via Microsoft 365 is nog niet ingesteld (Instellingen → Klantmails).' : null;
+  const missing = m.subject!=null ? mailMissing({subject:m.subject, body:m.body}) : [];
+  return `<div class="modal-back" data-fmcancel>
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <h3>Klant op de hoogte brengen van de ${m.phase==='levw'?'gewijzigde ':''}leverdatum?</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(p?p.customer:'')}</b> · ${esc(p?(p.projectTitle||p.type||''):'')} · levering <b>${fmt(m.date)}</b>${m.prev?` <span class="sub">(was ${fmt(m.prev)})</span>`:''}</div>
+      ${m.loading ? '<div class="sub">Mail voorbereiden…</div>' : m.error ? `<div class="warnbox">${esc(m.error)}</div>` : `
+        <div class="mailbox">
+        ${blocked ? `<div class="warnbox">${esc(blocked)}</div>` : ''}
+        ${!(d.to||[]).length ? '<div class="sub" style="color:#b5502b;">Geen e-mailadres bij deze klant in Teamleader. Vul hieronder een adres in.</div>' : ''}
+        <div class="lbl">AAN</div><input type="text" data-fmf="toText" value="${esc(m.toText||'')}" placeholder="naam@voorbeeld.be">
+        <div class="lbl">ONDERWERP</div><input type="text" data-fmf="subject" value="${esc(m.subject||'')}">
+        <div class="lbl">TEKST</div><textarea data-fmf="body" style="min-height:180px;">${esc(m.body||'')}</textarea>
+        <div class="sub" style="margin-top:4px;">De Ecofinity-handtekening met logo komt er automatisch onder. De tekst pas je blijvend aan in Instellingen → Klantmails.</div>
+        <div class="sub" data-fmmissing style="margin-top:4px;">${missing.length?`<span class="missing">Vul nog aan in de tekst: ${missing.map(esc).join(', ')}</span>`:''}</div></div>`}
+      ${m.sendError ? `<div class="warnbox crit" style="margin-top:10px;">${esc(m.sendError)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-fmcancel ${m.busy?'disabled':''}>Niet mailen</button>
+        <button class="q-btn" data-fmsend ${m.busy||m.loading||m.error||blocked?'disabled':''}>${m.busy?'Versturen…':'Mail versturen'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+async function sendDeliveryMail(){
+  const m = state.fuMail; if(!m || m.busy) return;
+  const miss = mailMissing({subject:m.subject, body:m.body});
+  if(miss.length){ m.sendError = 'Vul eerst in: ' + miss.join(', ') + '.'; render(); return; }
+  m.busy = true; m.sendError = null; render();
+  try{
+    if(state.connected){
+      const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
+      const res = await fetch(state.apiBase + '/api/mail/send/' + encodeURIComponent(m.projectId), {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({phaseCode:m.phase, to:m.toText, subject:m.subject, body:m.body, author}),
+      });
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    }
+    state.fuMail = null; render();
+  }catch(err){ m.busy = false; m.sendError = 'Niet verstuurd: ' + err.message; render(); }
 }
 function bindFollowup(main){
   main.querySelectorAll('[data-fu]').forEach(btn=>{
@@ -1883,6 +1958,14 @@ function bindFollowup(main){
   main.querySelectorAll('[data-fucancel]').forEach(el=>el.addEventListener('click', e=>{ if(e.target!==el || (state.fuEdit&&state.fuEdit.busy)) return; state.fuEdit=null; render(); }));
   main.querySelectorAll('[data-fusave]').forEach(el=>el.addEventListener('click', ()=>saveFollowup(false)));
   main.querySelectorAll('[data-fuclear]').forEach(el=>el.addEventListener('click', ()=>saveFollowup(true)));
+  main.querySelectorAll('[data-fmcancel]').forEach(el=>el.addEventListener('click', e=>{ if(e.target!==el || (state.fuMail&&state.fuMail.busy)) return; state.fuMail=null; render(); }));
+  main.querySelectorAll('[data-fmsend]').forEach(el=>el.addEventListener('click', sendDeliveryMail));
+  main.querySelectorAll('[data-fmf]').forEach(el=>el.addEventListener('input', ()=>{
+    const m = state.fuMail; if(!m) return;
+    m[el.getAttribute('data-fmf')] = el.value;
+    const info = main.querySelector('[data-fmmissing]');
+    if(info){ const miss = mailMissing({subject:m.subject, body:m.body}); info.innerHTML = miss.length ? `<span class="missing">Vul nog aan in de tekst: ${miss.map(esc).join(', ')}</span>` : ''; }
+  }));
 }
 
 /** Projecten die (met de huidige filter) gevonden worden maar geen kolom hebben: geen herkende fase in Teamleader. */
@@ -1909,7 +1992,7 @@ function viewKanban(){
     </div>
     ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(p=>matchesSearch(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
     ${kanbanModal()}
-    ${followupModal()}
+    ${followupModal()}${fuMailModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     ${kanbanOffBoard(live)}
     <div class="kanban">
@@ -3864,7 +3947,7 @@ function viewDetail(){
       </div>` : ''}
     ${followupBlock(p)}
     ${financialBlock(p)}
-    ${followupModal()}
+    ${followupModal()}${fuMailModal()}
     <div class="section-title">WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)</div>
     ${renderWorkOverview(p)}
 

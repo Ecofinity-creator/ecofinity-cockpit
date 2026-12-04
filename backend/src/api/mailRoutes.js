@@ -67,7 +67,18 @@ function buildMailRouter({ mailService, allowedOrigins }) {
     const { projectId } = req.params;
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
     const typeKeys = String(req.query.types || '').split(',').filter((k) => T.TYPE_KEYS.includes(k));
-    res.json(await mailService.preview(projectId, String(req.query.phase || ''), typeKeys));
+    const prev = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.prev || '')) ? String(req.query.prev) : null;
+    res.json(await mailService.preview(projectId, String(req.query.phase || ''), typeKeys, { prev }));
+  }));
+
+  /** Losse klantmail (bv. na het invullen/wijzigen van de leverdatum), tekst zoals in de popup goedgekeurd. */
+  router.post('/send/:projectId', wrap(async (req, res) => {
+    const { projectId } = req.params;
+    if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
+    const b = req.body || {};
+    const phaseCode = String(b.phaseCode || '');
+    if (!['lev', 'levw'].includes(phaseCode)) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
+    res.json(await mailService.send(projectId, { phaseCode, to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) }));
   }));
 
   router.get('/log/:projectId', wrap(async (req, res) => {
