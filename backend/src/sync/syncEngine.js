@@ -1,4 +1,4 @@
-const { deriveCurrentProjectPhase, resolvePhaseCode, isBillingGroup } = require('../phases/phaseModel');
+const { PHASES, deriveCurrentProjectPhase, resolvePhaseCode, isBillingGroup, billingPhaseCode } = require('../phases/phaseModel');
 
 
 function sleep(ms) {
@@ -260,13 +260,14 @@ class SyncEngine {
     let unknownPhase = null;
     let explicitActiveCode = null;
     let ignoredGroups = 0;
+    const billingGroups = [];
 
     for (const phase of project.phases) {
       const code = resolvePhaseCode(phase.title, aliases);
       if (!code) {
         // Facturatieschijven in het project (bv. "70% na plaatsing en opstart", "10% na oplevering")
         // zijn geen fasen: niet als onbekende fase melden.
-        if (isBillingGroup(phase.title)) { ignoredGroups += 1; continue; }
+        if (isBillingGroup(phase.title)) { ignoredGroups += 1; billingGroups.push(phase); continue; }
         unknownPhase = { label: phase.title };
         continue;
       }
@@ -300,13 +301,56 @@ class SyncEngine {
     }
     // Project met ENKEL facturatieschijven (bv. "30% bij bestelling" + "70% na plaatsing") en geen
     // Ecofinity-fasen: niet in de fasestroom plaatsen (anders belandt het onterecht in "Bij bestelling").
-    if (!hasKnownPhases && !unknownPhase && ignoredGroups > 0) {
+    // Wel als de schijven herkenbaar zijn ("bij bestelling" / "na uitvoering"): dan gelden ze als
+    // Bij bestelling en Uitvoering afgewerkt, en volgt het project de gewone doorloop.
+    const billingHistory = {};
+    if (!hasKnownPhases && !unknownPhase) {
+      for (const phase of billingGroups) {
+        const code = billingPhaseCode(phase.title);
+        if (!code || billingHistory[code]) continue;
+        billingHistory[code] = {
+          done: phase.closed,
+          completedAt: phase.closed && statusSource !== 'legacy' ? phase.plannedEndsOn : null,
+          plannedEndsOn: phase.plannedEndsOn,
+          startedOn: phase.startedOn || null,
+          timeEstimated: phase.timeEstimated,
+          timeRegistered: phase.timeRegistered,
+          rawTitle: phase.title,
+        };
+      }
+    }
+    let cockpitManaged = false;
+    if (Object.keys(billingHistory).length) {
+      // De fasen worden in de cockpit beheerd: alle 7 fasen, tussenliggende fasen worden in de cockpit
+      // op klaar gezet. Een later afgewerkte fase (schijf in Teamleader of in de cockpit) betekent dat
+      // alle vorige fasen ook klaar zijn.
+      cockpitManaged = true;
+      const local = (this.projectsRepo.getLocalPhasesDone && await this.projectsRepo.getLocalPhasesDone(project.id)) || {};
+      const main = PHASES.filter((ph) => !ph.optional);
+      let lastDone = -1;
+      main.forEach((ph, i) => {
+        if ((billingHistory[ph.code] && billingHistory[ph.code].done) || local[ph.code]) lastDone = i;
+      });
+      main.forEach((ph, i) => {
+        const b = billingHistory[ph.code] || {};
+        const done = i <= lastDone;
+        phaseHistory[ph.code] = {
+          done,
+          completedAt: done ? (local[ph.code] || b.completedAt || null) : null,
+          plannedEndsOn: b.plannedEndsOn || null,
+          startedOn: b.startedOn || null,
+          timeEstimated: b.timeEstimated,
+          timeRegistered: b.timeRegistered,
+        };
+      });
+      derived = deriveCurrentProjectPhase({ hasLinkedProject: true, phaseHistory, teamleaderActivePhaseCode: null });
+    } else if (!hasKnownPhases && !unknownPhase && ignoredGroups > 0) {
       derived = {
         currentPhaseCode: null, closed: false, inconsistent: false, unknown: false,
         dataIssue: 'Dit project heeft in Teamleader enkel facturatieschijven, geen Ecofinity-fasen.',
       };
     }
-    if (statusSource === 'dates' && !derived.closed && derived.currentPhaseCode) {
+    if (!cockpitManaged && statusSource === 'dates' && !derived.closed && derived.currentPhaseCode) {
       derived = {
         ...derived,
         dataIssue: derived.dataIssue || 'Fasestatus niet gevonden in Teamleader (oude projectmodule) — fase geschat op basis van de fasedatums.',
@@ -334,6 +378,7 @@ class SyncEngine {
       closed: derived.closed,
       dataIssue: derived.dataIssue,
       legacyProjectId,
+      cockpitManaged,
       syncedAt: new Date().toISOString(),
     });
     return derived;

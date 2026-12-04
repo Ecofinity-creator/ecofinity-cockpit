@@ -20,6 +20,7 @@ class ProjectsRepo {
     closed,
     dataIssue,
     legacyProjectId = null,
+    cockpitManaged = false,
   }) {
     const client = await this.pool.connect();
     try {
@@ -28,8 +29,8 @@ class ProjectsRepo {
       await client.query(`UPDATE deals SET has_linked_project = TRUE WHERE deal_id = $1`, [dealId]);
 
       await client.query(
-        `INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, data_issue, unknown_phase_label, legacy_project_id, synced_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())
+        `INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, data_issue, unknown_phase_label, legacy_project_id, cockpit_managed, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
          ON CONFLICT (project_id) DO UPDATE SET
            deal_id = EXCLUDED.deal_id,
            project_title = EXCLUDED.project_title,
@@ -42,8 +43,9 @@ class ProjectsRepo {
            data_issue = EXCLUDED.data_issue,
            unknown_phase_label = EXCLUDED.unknown_phase_label,
            legacy_project_id = COALESCE(EXCLUDED.legacy_project_id, projects.legacy_project_id),
+           cockpit_managed = EXCLUDED.cockpit_managed,
            synced_at = now()`,
-        [projectId, dealId, projectTitle, currentPhaseCode, closed, dataIssue, unknownPhaseLabel, legacyProjectId]
+        [projectId, dealId, projectTitle, currentPhaseCode, closed, dataIssue, unknownPhaseLabel, legacyProjectId, !!cockpitManaged]
       );
 
       for (const phase of PHASES) {
@@ -126,6 +128,20 @@ class ProjectsRepo {
       reason,
       note,
     ]);
+  }
+
+  /** Fasen die in de cockpit op klaar gezet werden (projecten met cockpit-beheerde fasen). */
+  async getLocalPhasesDone(projectId) {
+    const res = await this.pool.query(`SELECT phase_code, done_at FROM local_phase_done WHERE project_id = $1`, [projectId]);
+    const out = {};
+    for (const r of res.rows) out[r.phase_code] = r.done_at;
+    return out;
+  }
+
+  async setLocalPhaseDone(projectId, phaseCode, author) {
+    await this.pool.query(
+      `INSERT INTO local_phase_done (project_id, phase_code, author) VALUES ($1,$2,$3) ON CONFLICT (project_id, phase_code) DO NOTHING`,
+      [projectId, phaseCode, author || null]);
   }
 
   async getProjectRow(projectId) {

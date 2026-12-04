@@ -72,6 +72,20 @@ function isBillingGroup(title) {
     || /^\s*materialen geleverd\s*$/i.test(t);
 }
 
+/**
+ * Projecten die in Teamleader ENKEL facturatieschijven hebben (bv. "30% bij bestelling" +
+ * "70% na uitvoering"): die schijven lezen als de gewone doorloop.
+ *  - schijf met "bij bestelling"                          -> 01 Bij bestelling
+ *  - schijf met "na uitvoering" / "na plaatsing" (+ opstart) -> 06 Uitvoering afgewerkt
+ * Andere schijven -> null (genegeerd).
+ */
+function billingPhaseCode(title) {
+  const t = normalizeLabel(title);
+  if (/\bbij bestelling\b/.test(t)) return '01';
+  if (/\bna (de )?(uitvoering|plaatsing|installatie)\b/.test(t)) return '06';
+  return null;
+}
+
 function resolvePhaseCode(rawLabel, configuredAliases = []) {
   // facturatieschijven nooit als fase gebruiken, ook niet als ze ooit gekoppeld werden
   if (isBillingGroup(rawLabel)) return null;
@@ -127,7 +141,8 @@ function deriveCurrentProjectPhase(input) {
 
   const history = input.phaseHistory || {};
   // Optionele fasen tellen enkel mee als het project ze effectief heeft.
-  const phases = phasesFor(history);
+  // onlyPresentPhases: enkel de fasen die het project heeft (projecten met enkel facturatieschijven)
+  const phases = input.onlyPresentPhases ? PHASES.filter((ph) => history[ph.code]) : phasesFor(history);
   const seqIdx = phases.findIndex((ph) => !(history[ph.code] && history[ph.code].done));
 
   if (seqIdx === -1) {
@@ -158,4 +173,4 @@ function deriveCurrentProjectPhase(input) {
   return { currentPhaseCode: seqCode, closed: false, inconsistent: false, dataIssue: null, unknown: false };
 }
 
-module.exports = { PHASES, COCKPIT_PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase, isBillingGroup };
+module.exports = { PHASES, COCKPIT_PHASES, phasesFor, phaseByCode, phaseIndex, normalizeLabel, resolvePhaseCode, deriveCurrentProjectPhase, isBillingGroup, billingPhaseCode };
