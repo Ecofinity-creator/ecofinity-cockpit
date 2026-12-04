@@ -6,9 +6,10 @@ services:
     rootDir: backend
     buildCommand: npm install
     startCommand: node --max-old-space-size=384 src/server.js
+    # Let op: wijzigingen in dit bestand worden door Render automatisch toegepast (Blueprint).
     healthCheckPath: /health
     envVars:
       - key: MOCK_MODE
-        value: "true"
+        value: "false"
       - key: POLL_INTERVAL_MINUTES
         value: "15"
