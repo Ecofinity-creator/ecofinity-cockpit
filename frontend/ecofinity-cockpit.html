@@ -4138,8 +4138,18 @@ async function loadQuotes(refresh){
     }
     if(!quotes.bulkInfo) quotes.bulkInfo = 'Geen reactie op offerte — afgesloten via cockpit-opvolging';
     loadQuoteStats();
+    quotes.retries = 0;
   }catch(err){
-    quotes.error = err.message;
+    // netwerkfout (server even onbereikbaar, bv. bij een herstart): de lijst blijft staan, automatisch opnieuw proberen
+    const network = /failed to fetch|networkerror|load failed/i.test(err.message);
+    if(network && (quotes.retries||0) < 3){
+      quotes.retries = (quotes.retries||0) + 1;
+      clearTimeout(quotes._pollTimer);
+      quotes._pollTimer = setTimeout(()=>loadQuotes(refresh), 15000);
+      quotes.error = quotes.loaded ? null : 'De server is even niet bereikbaar (herstart?). Automatisch opnieuw proberen…';
+    }else{
+      quotes.error = network ? 'De server is niet bereikbaar. Probeer het over een minuutje opnieuw met "Vernieuwen uit Teamleader".' : err.message;
+    }
   }
   quotes.loading = false;
   if(state.view==='quotes' || state.view==='dashboard') render(); else renderNav();
