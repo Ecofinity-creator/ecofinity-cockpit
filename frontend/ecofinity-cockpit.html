@@ -2858,6 +2858,12 @@ function bindLinks(main){
    VIEW: MATERIAAL & LEVERANCIERS — waar bestellen we wat
    ============================================================ */
 const mat = {data:null, error:null, loading:false, tab:'items', q:'', form:null, sform:null, imp:null, retries:0};
+/* Niet-bewaard materiaal bijhouden in de browser, zodat een herlaadbeurt (bv. na een update) niets wist. */
+const MAT_DRAFT_KEY = 'ecofinity_mat_draft';
+function matDraftSave(){ try{ if(mat.form && (mat.form.name || mat.form.grp_new || mat.form.url)) localStorage.setItem(MAT_DRAFT_KEY, JSON.stringify({...mat.form, busy:false, error:null, savedAt:Date.now()})); }catch(e){} }
+function matDraftClear(){ try{ localStorage.removeItem(MAT_DRAFT_KEY); }catch(e){} }
+function matDraftGet(){ try{ const d = JSON.parse(localStorage.getItem(MAT_DRAFT_KEY)||'null'); return d && Date.now() - (d.savedAt||0) < 14*864e5 ? d : null; }catch(e){ return null; } }
+window.addEventListener('beforeunload', e=>{ if(mat.form && mat.form.name && !mat.form.busy){ e.preventDefault(); e.returnValue = ''; } });
 const MAT_DEMO = {
   suppliers:[
     {id:1, name:'Voorbeeld groothandel', kind:'groothandel', webshop_url:'https://www.example.com', customer_number:'12345', contact_name:'Jan', phone:'055 00 00 00', email:'jan@example.com', note:null},
@@ -2929,6 +2935,7 @@ function viewMaterials(){
       <input id="matSearch" value="${esc(mat.q)}" placeholder="Zoek materiaal, merk of leverancier…" style="flex:1; min-width:220px; max-width:420px; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong);">
       <button class="q-btn" data-matnew>+ Materiaal toevoegen</button>
     </div>
+    ${!f && matDraftGet() ? `<div class="warnbox" style="margin-bottom:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">Er is nog een <b>niet bewaard</b> materiaal: "${esc(matDraftGet().name||'zonder naam')}". <button class="pill-btn" data-matdraft>Verder invullen</button> <button class="pill-btn" data-matdraftdrop>Weggooien</button></div>` : ''}
     ${f ? `<form class="panel mailbox" id="matForm" style="margin-bottom:18px;">
       <h3 style="margin-top:0;">${f.id ? 'Materiaal bewerken' : 'Nieuw materiaal'}</h3>
       ${!D.suppliers.length ? '<div class="sub" style="margin-bottom:10px;">Nog geen leveranciers: kies "+ Nieuwe leverancier…" om er meteen een toe te voegen. Webshop, klantnummer en contact vul je later aan bij het tabblad "Leveranciers & groothandels".</div>' : ''}
@@ -3027,10 +3034,12 @@ function bindMaterials(main){
   main.querySelectorAll('[data-linkcopy]').forEach(b=>b.addEventListener('click', ()=>{ try{ navigator.clipboard.writeText(b.getAttribute('data-linkcopy')); b.textContent='✓'; }catch(e){} }));
   // materiaal
   main.querySelectorAll('[data-matnew]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = {}; render(); }));
-  main.querySelectorAll('[data-matcancel]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = null; render(); }));
+  main.querySelectorAll('[data-matcancel]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = null; matDraftClear(); render(); }));
+  main.querySelectorAll('[data-matdraft]').forEach(b=>b.addEventListener('click', ()=>{ const d = matDraftGet(); delete d.savedAt; mat.form = d; render(); }));
+  main.querySelectorAll('[data-matdraftdrop]').forEach(b=>b.addEventListener('click', ()=>{ matDraftClear(); render(); }));
   main.querySelectorAll('[data-matedit]').forEach(b=>b.addEventListener('click', ()=>{ mat.form = {...mat.data.items.find(x=>x.id===Number(b.getAttribute('data-matedit')))}; render(); window.scrollTo(0,0); }));
   main.querySelectorAll('[data-supsel]').forEach(sel=>sel.addEventListener('change', ()=>{
-    const k = sel.getAttribute('data-supsel'); mat.form[k] = sel.value; render();
+    const k = sel.getAttribute('data-supsel'); mat.form[k] = sel.value; matDraftSave(); render();
     if(sel.value==='__new'){ const i = document.querySelector(`#matForm input[name="${k}_new"]`); if(i) i.focus(); }
   }));
   main.querySelectorAll('[data-matcatsel]').forEach(sel=>sel.addEventListener('change', ()=>{
@@ -3052,12 +3061,13 @@ function bindMaterials(main){
         mat.retries = 0; await loadMaterials();
       }
       mat[key] = null;
+      if(kind==='item') matDraftClear();
     }catch(err){ f.error = err.message; f.busy = false; }
     render();
   };
   const form = main.querySelector('#matForm');
   if(form){
-    form.addEventListener('input', ()=>{ const d = Object.fromEntries(new FormData(form).entries()); delete d._grp; Object.assign(mat.form, d); });
+    form.addEventListener('input', ()=>{ const d = Object.fromEntries(new FormData(form).entries()); delete d._grp; Object.assign(mat.form, d); matDraftSave(); });
     form.addEventListener('submit', async e=>{
       e.preventDefault();
       const d = Object.fromEntries(new FormData(form).entries()); delete d._grp;
