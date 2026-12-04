@@ -13,6 +13,9 @@ const MAIL_PHASES = [
   { code: '05', label: 'Uitvoering ingepland' },
   { code: '06', label: 'Uitvoering afgewerkt' },
   { code: '07', label: 'Administratie afgewerkt' },
+  // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
+  { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
+  { code: 'levw', label: 'Leverdatum gewijzigd (Kanban)' },
 ];
 
 /** Typesleutels: specifieke eerst, zodat "lucht-water" voorgaat op "warmtepomp (alle)". */
@@ -25,6 +28,7 @@ const PLACEHOLDERS = [
   { key: 'projecttype', help: 'titel van het project, bv. "Lucht-water warmtepomp"' },
   { key: 'fase', help: 'naam van de nieuwe fase' },
   { key: 'leverdatum', help: 'bevestigde leverdatum (ingevuld op de Kanban)' },
+  { key: 'vorigeleverdatum', help: 'de vorige leverdatum (mail "Leverdatum gewijzigd")' },
   { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
@@ -53,6 +57,21 @@ const DEFAULT_TEMPLATES = {
     body: '{aanspreking},\n\nGoed nieuws: het materiaal voor uw project "{projecttype}" is besteld bij onze leverancier. '
       + 'We wachten nu op de levering.\n\n'
       + 'Zodra we een bevestigde leverdatum hebben en alles bij ons binnen is, nemen we contact met u op om de uitvoering in te plannen.' + SIGNATURE,
+  },
+  lev: {
+    subject: 'Voorziene leverdatum van uw materiaal – {projecttype}',
+    body: '{aanspreking},\n\nGraag houden we u op de hoogte over uw project "{projecttype}". '
+      + 'Onze leverancier heeft {leverdatum} opgegeven als voorziene leverdatum van het materiaal.\n\n'
+      + 'Dit is een datum van de leverancier; wij hebben er zelf helaas geen invloed op. '
+      + 'Zodra alles bij ons binnen is, nemen we contact met u op om de uitvoering in te plannen. '
+      + 'Wijzigt de leverdatum nog, dan laten we het u weten.' + SIGNATURE,
+  },
+  levw: {
+    subject: 'Gewijzigde leverdatum van uw materiaal – {projecttype}',
+    body: '{aanspreking},\n\nOnze leverancier heeft de voorziene leverdatum van het materiaal voor uw project "{projecttype}" gewijzigd. '
+      + 'De nieuwe voorziene leverdatum is {leverdatum} (eerder was dat {vorigeleverdatum}).\n\n'
+      + 'Zodra alles bij ons binnen is, nemen we contact met u op om de uitvoering in te plannen. '
+      + 'Onze excuses voor het eventuele ongemak.' + SIGNATURE,
   },
   '03b': {
     subject: 'Uw materiaal is geleverd – {projecttype}',

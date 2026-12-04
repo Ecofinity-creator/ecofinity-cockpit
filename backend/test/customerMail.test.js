@@ -117,3 +117,15 @@ assert.match(T.toHtml('a <b>\nhttps://g.page/r/x'), /&lt;b&gt;<br><a href="https
   assert.doesNotMatch(T3.DEFAULT_TEMPLATES['07'].body, /Met vriendelijke groeten/);
   console.log('SIGNATURE OK');
 })();
+
+// Leverdatum-mails (Kanban): standaardtekst met (vorige) leverdatum
+{
+  const T2 = require('../src/mail/mailTemplates');
+  const assert5 = require('assert');
+  const lev = T2.resolveTemplate([], 'lev', []);
+  const levw = T2.resolveTemplate([], 'levw', []);
+  assert5.ok(lev && levw && lev.enabled && levw.enabled);
+  const body = T2.render(levw.body, { aanspreking: 'Beste Jan', projecttype: 'Airco', leverdatum: '15 januari 2027', vorigeleverdatum: '7 januari 2027' });
+  assert5.ok(/15 januari 2027/.test(body) && /7 januari 2027/.test(body) && !T2.missingFields(body).length);
+  console.log('DELIVERY MAIL OK');
+}
