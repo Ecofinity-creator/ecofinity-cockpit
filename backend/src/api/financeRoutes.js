@@ -50,6 +50,8 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     return {
       standardStock: Number.isFinite(Number(v.standardStock)) ? Number(v.standardStock) : 100000,
       laborCostPerHour: Number.isFinite(Number(v.laborCostPerHour)) && v.laborCostPerHour !== null ? Number(v.laborCostPerHour) : 30,
+      // medewerkers wier uren niet meetellen (null = nog niet ingesteld -> standaard: Steven en Isabel)
+      excludedUsers: Array.isArray(v.excludedUsers) ? v.excludedUsers : null,
     };
   };
   router.get('/settings', async (req, res) => {
@@ -65,6 +67,10 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
         if (!Number.isFinite(n) || n < 0 || n > 10000000) return res.status(400).json({ error: 'Ongeldig bedrag.' });
         cur.standardStock = Math.round(n);
       }
+      if (body.excludedUsers !== undefined) {
+        if (!Array.isArray(body.excludedUsers) || body.excludedUsers.some((x) => !/^[A-Za-z0-9-]{1,64}$/.test(String(x)))) return res.status(400).json({ error: 'Ongeldige medewerkers.' });
+        cur.excludedUsers = body.excludedUsers.slice(0, 50);
+      }
       if (body.laborCostPerHour !== undefined) {
         const n = parse(body.laborCostPerHour);
         if (!Number.isFinite(n) || n < 0 || n > 500) return res.status(400).json({ error: 'Ongeldige uurkost.' });
@@ -76,13 +82,20 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
 
+  // standaard (nog niets ingesteld): uren van Steven en Isabel tellen niet mee in de nacalculatie
+  const defaultExcluded = async (ex) => {
+    if (Array.isArray(ex)) return ex;
+    const users = timeService ? await timeService.userList() : [];
+    return users.filter((u) => /^(steven|isabel)\b/i.test(u.name)).map((u) => u.id);
+  };
+
   // Marge per project (verkoop − materiaal − uren x interne uurkost)
   router.get('/margins', async (req, res) => {
     try {
       if (!timeService) return res.json({ configured: false, projects: [], unassigned: [] });
       const status = ['open', 'closed', 'all'].includes(req.query.status) ? req.query.status : 'all';
-      const { laborCostPerHour } = await getFs();
-      res.json(await timeService.margins({ status, laborCostPerHour }));
+      const { laborCostPerHour, excludedUsers } = await getFs();
+      res.json(await timeService.margins({ status, laborCostPerHour, excludedUsers: await defaultExcluded(excludedUsers) }));
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
   router.post('/margins/assign', express.json(), async (req, res) => {
@@ -96,7 +109,7 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     try {
       const customerId = String(req.query.customerId || '');
       if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(customerId)) return res.status(400).json({ error: 'Ongeldige klant.' });
-      res.json({ entries: await timeService.entriesFor(customerId) });
+      res.json({ entries: await timeService.entriesFor(customerId, await defaultExcluded((await getFs()).excludedUsers)) });
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
   router.post('/margins/assign-entry', express.json(), async (req, res) => {
