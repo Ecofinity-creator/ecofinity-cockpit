@@ -1969,6 +1969,59 @@ function bindFollowup(main){
 }
 
 /** Projecten die (met de huidige filter) gevonden worden maar geen kolom hebben: geen herkende fase in Teamleader. */
+/* ---------- Cockpit-projecten (automatisch aangemaakt bij een gewonnen deal) ---------- */
+function localProjectBlock(p){
+  if(!p.localOnly) return '';
+  const st = state.localProj && state.localProj.id===p.projectId ? state.localProj : {};
+  const opt = (k,label)=>`<button class="q-btn ${p.billingScheme===k?'':'ghost'}" data-lpscheme="${k}" data-lpid="${esc(p.projectId)}" ${st.busy?'disabled':''}>${label}</button>`;
+  return `<div class="panel" style="margin-bottom:18px; ${p.billingScheme?'':'border-left:4px solid #e08a3c;'}">
+    <h3>Cockpit-project</h3>
+    <div class="sub" style="margin-bottom:8px;">Automatisch aangemaakt toen de deal gewonnen werd. Bestaat enkel in de cockpit (geen Teamleader-project); de fasen zet je hier op klaar.</div>
+    <div style="font-size:13px; margin-bottom:6px;"><b>Facturatieschema</b>: ${p.billingScheme ? `<b>${esc(p.billingScheme)}</b>` : '<span style="color:#b5502b; font-weight:600;">nog te bevestigen</span> — het veld op de deal in Teamleader was leeg of onbekend. Kies het schema vóór de eerste factuur.'}</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">${opt('30/70','30/70 (30% bestelling, 70% na afwerking)')}${opt('30/30/30/10','30/30/30/10 (bestelling · levering · plaatsing · afwerking)')}</div>
+    <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:12.5px;">
+      Geen project nodig voor deze deal? ${st.confirmDelete
+        ? `<button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`
+        : `<button class="q-btn ghost" data-lpaskdelete="${esc(p.projectId)}">Project verwijderen…</button>`}
+      <div class="sub">De deal wordt daarna niet opnieuw automatisch voorzien van een project.</div>
+    </div>
+    ${st.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>` : ''}
+  </div>`;
+}
+async function localProjectPost(projectId, path, body){
+  const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/' + path, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+function bindLocalProject(main){
+  const p = id => PROJECTS.find(x=>x.projectId===id);
+  main.querySelectorAll('[data-lpscheme]').forEach(b=>b.addEventListener('click', async ()=>{
+    const id = b.getAttribute('data-lpid'), scheme = b.getAttribute('data-lpscheme');
+    state.localProj = {id, busy:true}; render();
+    try{
+      if(state.connected) await localProjectPost(id, 'scheme', {scheme, author: (typeof quoteAuthor==='function'?quoteAuthor():null)});
+      const pr = p(id); if(pr) pr.billingScheme = scheme;
+      state.localProj = null;
+    }catch(err){ state.localProj = {id, error: err.message}; }
+    render();
+  }));
+  main.querySelectorAll('[data-lpaskdelete]').forEach(b=>b.addEventListener('click', ()=>{ state.localProj = {id:b.getAttribute('data-lpaskdelete'), confirmDelete:true}; render(); }));
+  main.querySelectorAll('[data-lpcancel]').forEach(b=>b.addEventListener('click', ()=>{ state.localProj = null; render(); }));
+  main.querySelectorAll('[data-lpdelete]').forEach(b=>b.addEventListener('click', async ()=>{
+    const id = b.getAttribute('data-lpdelete');
+    state.localProj = {id, confirmDelete:true, busy:true}; render();
+    try{
+      if(state.connected) await localProjectPost(id, 'no-project', {confirm:true, author: (typeof quoteAuthor==='function'?quoteAuthor():null)});
+      const i = PROJECTS.findIndex(x=>x.projectId===id); if(i>=0) PROJECTS.splice(i,1);
+      state.localProj = null; state.view = 'kanban'; state.selectedId = null;
+    }catch(err){ state.localProj = {id, confirmDelete:true, error: err.message}; }
+    render();
+  }));
+}
+
 function kanbanOffBoard(live){
   const off = live.filter(p=>matchesSearch(p) && !PHASES.some(ph=>ph.code===p.currentPhaseCode));
   if(!off.length) return '';
@@ -2003,7 +2056,7 @@ function viewKanban(){
           <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
+              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
                 <div class="kc-name">${p.customer}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
@@ -3935,12 +3988,13 @@ function viewDetail(){
       <div class="type">${p.type}</div>
       <div class="detail-grid">
         <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${dealTlUrl(p) ? `<a href="${esc(dealTlUrl(p))}" target="teamleader" class="tl-name" data-qtl title="Open deal in Teamleader">${esc(p.dealTitle || p.type || 'deal')} ↗</a>` : esc(p.dealTitle || p.type || 'deal')}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
-        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
+        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.localOnly ? `${esc(p.projectTitle || p.type || 'project')} <span class="sub">(cockpit-project)</span>` : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
+    ${localProjectBlock(p)}
     ${agendaDiagBlock(p)}
     ${p.installation ? `
       <div class="panel" style="margin-bottom:18px;">
@@ -3956,7 +4010,7 @@ function viewDetail(){
     ${followupBlock(p)}
     ${financialBlock(p)}
     ${followupModal()}${fuMailModal()}
-    <div class="section-title">WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)</div>
+    <div class="section-title">${p.localOnly ? 'PROJECTVERLOOP (COCKPIT-PROJECT)' : 'WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)'}</div>
     ${renderWorkOverview(p)}
 
     <div class="section-title">PROJECTVERLOOP</div>
@@ -4736,6 +4790,7 @@ function render(){
   });
   if(state.view==='kanban') bindKanban(main);
   bindFollowup(main);
+  bindLocalProject(main);
   bindWork(main);
   bindMailSettings(main);
   bindFinance(main);

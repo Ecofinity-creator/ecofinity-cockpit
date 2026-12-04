@@ -38,14 +38,28 @@ class FinanceService {
     return { invoicedExcl: round2(invoiced), draftsExcl: round2(drafts), paidExcl: round2(paid), count: list.length, invoices: list };
   }
 
-  async refreshProject(projectId, legacyProjectId) {
+  async refreshProject(projectId, legacyProjectId, dealId = null) {
     const all = [];
+    // cockpit-project (geen Teamleader-project): facturen van de deal + de conceptfacturen die de cockpit maakte
+    const filter = legacyProjectId ? { project_id: legacyProjectId } : { deal_id: dealId };
     for (let page = 1; page <= 5; page += 1) {
       // eslint-disable-next-line no-await-in-loop
-      const res = await this.client.call('invoices.list', { filter: { project_id: legacyProjectId }, page: { size: 100, number: page } });
+      const res = await this.client.call('invoices.list', { filter, page: { size: 100, number: page } });
       const data = res.data || [];
       all.push(...data);
       if (data.length < 100) break;
+    }
+    if (!legacyProjectId) {
+      const have = new Set(all.map((i) => i.id));
+      const ids = (await this.pool.query('SELECT invoice_id FROM cockpit_invoices WHERE project_id = $1 AND invoice_id IS NOT NULL', [projectId])).rows.map((r) => r.invoice_id);
+      for (const id of ids) {
+        if (have.has(id)) continue;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const inv = (await this.client.call('invoices.info', { id })).data;
+          if (inv) all.push(inv);
+        } catch (e) { /* verwijderd in Teamleader */ }
+      }
     }
     const s = FinanceService.summarizeProjectInvoices(all);
     await this.pool.query(
@@ -65,9 +79,9 @@ class FinanceService {
     let done = 0;
     try {
       const todo = (await this.pool.query(`
-        SELECT p.project_id, p.legacy_project_id FROM projects p
+        SELECT p.project_id, p.legacy_project_id, p.deal_id, p.local_only FROM projects p
           LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
-         WHERE NOT p.closed AND p.legacy_project_id IS NOT NULL
+         WHERE NOT p.closed AND (p.legacy_project_id IS NOT NULL OR p.local_only)
            AND (t.project_id IS NULL OR t.fetched_at < now() - make_interval(hours => $2::int)
                 OR (t.error IS NOT NULL AND t.fetched_at < now() - interval '20 minutes'))
          ORDER BY t.fetched_at ASC NULLS FIRST
@@ -75,7 +89,7 @@ class FinanceService {
       for (const r of todo) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          await this.refreshProject(r.project_id, r.legacy_project_id);
+          await this.refreshProject(r.project_id, r.local_only ? null : r.legacy_project_id, r.deal_id);
           done += 1;
         } catch (err) {
           this.lastProjectError = err.message;

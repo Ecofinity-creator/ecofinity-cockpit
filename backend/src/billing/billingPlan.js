@@ -37,6 +37,15 @@ function detectScheme(deal) {
   return DEFAULT_SCHEME;
 }
 
+/** Zoals detectScheme, maar null als het dealveld geen gekend schema bevat (= te bevestigen). */
+function detectSchemeStrict(deal) {
+  for (const cf of (deal && deal.custom_fields) || []) {
+    const v = String(cf && cf.value != null ? cf.value : '').replace(/\s+/g, '');
+    if (SCHEMES[v]) return v;
+  }
+  return null;
+}
+
 function installmentFor(closedPhaseCode, scheme) {
   return (SCHEMES[scheme] || SCHEMES[DEFAULT_SCHEME]).find((i) => i.phase === closedPhaseCode) || null;
 }
@@ -115,7 +124,7 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
     department_id: departmentId,
     ...(paymentTerm && paymentTerm.type ? { payment_term: paymentTerm.days != null ? { type: paymentTerm.type, days: paymentTerm.days } : { type: paymentTerm.type } } : {}),
     invoice_date: invoiceDate,
-    project_id: projectId,
+    ...(projectId ? { project_id: projectId } : {}),
     grouped_lines: [{
       section: { title: sectionTitle },
       line_items: lines.map((l) => ({
@@ -130,4 +139,4 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, round2 };

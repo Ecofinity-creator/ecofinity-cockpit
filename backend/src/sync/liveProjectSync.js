@@ -14,6 +14,7 @@ const RECENT_DEALS_PAGES = 3; // 3 x 100 meest recent aangemaakte gewonnen deals
 class LiveProjectSync {
   constructor({ client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo }) {
     Object.assign(this, { client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo });
+    this.projectsRepo = syncEngine ? syncEngine.projectsRepo : null;
     this._running = false;
     this.lastRun = null; // { startedAt, finishedAt, openProjects, synced, newDeals, closedNow, errors, error }
   }
@@ -53,10 +54,13 @@ class LiveProjectSync {
       stats.phaseFromDates = 0;
       const { pickLegacyProject, mapV2Groups } = require('../teamleader/projectsApi');
       const seenProjectIds = [];
+      // deals met een cockpit-project: hun Teamleader-project wordt genegeerd (nooit twee kaarten)
+      const localDeals = this.projectsRepo && this.projectsRepo.listLocalDealIds ? await this.projectsRepo.listLocalDealIds() : new Set();
 
       for (const p of open) {
         const dealId = p.dealIds[0];
         if (!dealId) { stats.withoutDeal += 1; continue; }
+        if (localDeals.has(dealId)) continue;
         try {
           if (!known.has(dealId)) {
             // eslint-disable-next-line no-await-in-loop
@@ -93,7 +97,7 @@ class LiveProjectSync {
       // 4. niet meer lopend -> afgewerkt (enkel als de lijst volledig binnenkwam, wat hier zo is)
       const closedRes = await this.pool.query(
         `UPDATE projects SET closed = TRUE, current_phase_code = '07', synced_at = now()
-          WHERE closed = FALSE AND NOT (project_id = ANY($1::text[]))
+          WHERE closed = FALSE AND NOT local_only AND NOT (project_id = ANY($1::text[]))
           RETURNING project_id`,
         [seenProjectIds]
       );
@@ -104,6 +108,13 @@ class LiveProjectSync {
         stats.newDeals += await this._upsertRecentWonDeals(known);
       } catch (err) {
         stats.errors.push(`recente deals: ${err.message}`);
+      }
+
+      // 6. gewonnen deals zonder project -> automatisch een cockpit-project
+      try {
+        stats.createdProjects = await this.createMissingProjects();
+      } catch (err) {
+        stats.errors.push(`projecten aanmaken: ${err.message}`);
       }
 
       await this.syncEngine._recomputePriorityRanking();
@@ -122,6 +133,38 @@ class LiveProjectSync {
       console.log('[live-sync] ronde:', JSON.stringify({ ...stats, errors: stats.errors.length }));
     }
     return stats;
+  }
+
+  /**
+   * Gewonnen deals (binnen het venster van "project ontbreekt") zonder project en niet als
+   * "geen project nodig" gemarkeerd -> cockpit-project in fase "Bij bestelling". Het
+   * facturatieschema komt uit het dealveld (30/70 of 30/30/30/10); onbekend = te bevestigen.
+   */
+  async createMissingProjects({ max = 20 } = {}) {
+    if (!this.projectsRepo || !this.projectsRepo.createLocalProject) return 0;
+    const config = require('../config');
+    const { detectSchemeStrict } = require('../billing/billingPlan');
+    const todo = (await this.pool.query(
+      `SELECT d.deal_id, d.title FROM deals d
+        WHERE NOT d.has_linked_project
+          AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id)
+          AND NOT EXISTS (SELECT 1 FROM deal_no_project n WHERE n.deal_id = d.deal_id)
+          AND d.deal_closed_at >= (now() - make_interval(days => $1::int))::date
+        ORDER BY d.deal_closed_at ASC LIMIT $2`, [config.missingProjectWindowDays, max])).rows;
+    let created = 0;
+    for (const r of todo) {
+      // eslint-disable-next-line no-await-in-loop
+      const deal = await this.dealsApi.getDeal(r.deal_id);
+      if (deal.status && deal.status !== 'won') continue;
+      const scheme = detectSchemeStrict(deal);
+      // eslint-disable-next-line no-await-in-loop
+      const projectId = await this.projectsRepo.createLocalProject({ dealId: r.deal_id, title: deal.title || r.title || 'Project', scheme });
+      // eslint-disable-next-line no-await-in-loop
+      await this.syncEngine.saveProjectSnapshot(r.deal_id, { id: projectId, title: deal.title || r.title, phases: [] }, null, { localOnly: true });
+      console.log(`[projecten] cockpit-project aangemaakt voor deal ${r.deal_id} (${deal.title || ''}) · schema ${scheme || 'te bevestigen'}`);
+      created += 1;
+    }
+    return created;
   }
 
   async _upsertRecentWonDeals(known) {

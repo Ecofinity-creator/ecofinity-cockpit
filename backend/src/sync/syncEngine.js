@@ -213,6 +213,14 @@ class SyncEngine {
     };
     await this.dealsRepo.upsertDeal(dealRecord);
 
+    // Cockpit-project (enkel in de cockpit): Teamleader-projecten voor deze deal worden genegeerd.
+    const local = this.projectsRepo.getLocalProjectByDeal ? await this.projectsRepo.getLocalProjectByDeal(deal.id) : null;
+    if (local) {
+      await this.saveProjectSnapshot(deal.id, { id: local.project_id, title: local.project_title, phases: [] }, null, { localOnly: true });
+      await this._recomputePriorityRanking();
+      return;
+    }
+
     // Een deal heeft in Teamleader niet noodzakelijk een directe "project"-relatie in de
     // .info-respons; sommige accounts koppelen dit via een custom field, andere via
     // `projects-v2/projects.list` gefilterd op deal_id. We proberen dat laatste eerst.
@@ -253,7 +261,7 @@ class SyncEngine {
    * Leidt de huidige Ecofinity-fase af uit een genormaliseerd project ({id,title,phases}) en
    * slaat het op. Gedeeld door de per-deal-sync (webhooks) en de live projectsync.
    */
-  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false, statusSource = null, legacyProjectId = null } = {}) {
+  async saveProjectSnapshot(dealId, project, aliases = null, { projectOpen = false, statusSource = null, legacyProjectId = null, localOnly = false } = {}) {
     if (!aliases) aliases = await this.settingsRepo.getPhaseAliases();
 
     const phaseHistory = {};
@@ -320,7 +328,7 @@ class SyncEngine {
       }
     }
     let cockpitManaged = false;
-    if (Object.keys(billingHistory).length) {
+    if (Object.keys(billingHistory).length || localOnly) {
       // De fasen worden in de cockpit beheerd: alle 7 fasen, tussenliggende fasen worden in de cockpit
       // op klaar gezet. Een later afgewerkte fase (schijf in Teamleader of in de cockpit) betekent dat
       // alle vorige fasen ook klaar zijn.

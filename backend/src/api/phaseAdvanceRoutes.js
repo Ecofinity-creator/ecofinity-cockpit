@@ -91,6 +91,42 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
   });
 
   /** Logboek van de faseverschuivingen via de cockpit (datum + wie), voor "afgewerkt op". */
+  /** Cockpit-project: facturatieschema bevestigen (30/70 of 30/30/30/10). */
+  router.options('/:projectId/scheme', writeCors);
+  router.post('/:projectId/scheme', writeCors, express.json(), async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const scheme = String((req.body || {}).scheme || '');
+      const { SCHEMES } = require('../billing/billingPlan');
+      if (!SCHEMES[scheme]) throw fail(400, 'Onbekend facturatieschema.');
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row || !row.local_only) throw fail(404, 'Enkel voor projecten die in de cockpit aangemaakt werden.');
+      const done = (await pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 LIMIT 1', [projectId])).rows.length > 0;
+      if (done && row.billing_scheme && row.billing_scheme !== scheme) throw fail(409, 'Er werd al een factuur gemaakt volgens het huidige schema; het schema kan niet meer gewijzigd worden.');
+      await projectsRepo.setBillingScheme(projectId, scheme);
+      console.log(`[projecten] ${projectId}: facturatieschema ${scheme} (${(req.body || {}).author || 'onbekend'})`);
+      res.json({ ok: true, scheme });
+    } catch (err) { sendErr(res, err); }
+  });
+
+  /** Cockpit-project verwijderen: voor deze gewonnen deal is geen project nodig (niet opnieuw aanmaken). */
+  router.options('/:projectId/no-project', writeCors);
+  router.post('/:projectId/no-project', writeCors, express.json(), async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      if ((req.body || {}).confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row || !row.local_only) throw fail(404, 'Enkel voor projecten die in de cockpit aangemaakt werden.');
+      const invoiced = (await pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 LIMIT 1', [projectId])).rows.length > 0;
+      if (invoiced) throw fail(409, 'Er werd al een factuur gemaakt voor dit project; het kan niet verwijderd worden.');
+      await projectsRepo.deleteLocalProject(projectId, (req.body || {}).author || null);
+      console.log(`[projecten] ${projectId}: verwijderd, geen project nodig (${(req.body || {}).author || 'onbekend'})`);
+      res.json({ ok: true });
+    } catch (err) { sendErr(res, err); }
+  });
+
   router.get('/:projectId/log', writeCors, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
