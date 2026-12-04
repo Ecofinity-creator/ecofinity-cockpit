@@ -3583,7 +3583,7 @@ function yukiSection(year, corr){
     </tbody></table>`;
 }
 /* ---------- Marge per project (verkoop − materiaal − uren x interne uurkost) ---------- */
-const mg = {status:'open', data:null, loading:false, error:null, sort:'orderedOn', dir:-1, q:'', busy:false, rateDraft:null, msg:null};
+const mg = {detail:null, status:'open', data:null, loading:false, error:null, sort:'orderedOn', dir:-1, q:'', busy:false, rateDraft:null, msg:null};
 const MG_DEMO = (()=>{ const rows=[['Familie De Smet','Warmtepomp lucht/water',12400,7100,26,40,false],['Peeters','Zonnepanelen 12 st.',8900,5200,18,16,false],['Janssens','Thuisbatterij',6200,4300,6,6,true],['Claeys','Airco 3 units',7600,4100,31,24,true],['Vermeulen','Laadpaal',1900,950,4,4,false]];
   return {laborCostPerHour:30, projects: rows.map((x,i)=>{ const labor=x[4]*30, cost=x[3]+labor, m=x[2]-cost; return {projectId:'demo'+i, customer:x[0], title:x[1], sale:x[2], material:x[3], hours:x[4], estHours:x[5], labor, cost, margin:m, marginPct:m/x[2], quoteMargin:x[2]-x[3], quoteMarginPct:(x[2]-x[3])/x[2], closed:x[6], orderedOn:'2026-0'+(9-i)+'-1'+i, invoiced: x[6]?x[2]:x[2]*0.3, phaseCode:x[6]?'07':'05'}; }),
     unassigned:[{customerId:'c9', customer:'Familie Maes', entries:3, hours:7.5, firstOn:'2026-11-02', lastOn:'2026-11-12', projects:[{projectId:'m1', title:'Zonnepanelen', orderedOn:'2026-09-01'},{projectId:'m2', title:'Thuisbatterij', orderedOn:'2026-10-01'}]}], lastRun:null}; })();
@@ -3639,11 +3639,21 @@ function viewMargins(){
     </div>
     ${un.length ? `<div class="panel" style="margin:14px 0; border-left:4px solid #e08a3c;">
       <h3>Uren toe te wijzen (${un.length} klant${un.length===1?'':'en'})</h3>
-      <div class="sub" style="margin-bottom:8px;">Deze uren hangen enkel aan de klant, en die klant had op die dagen meerdere lopende projecten. Kies het project; de uren tellen dan mee in de marge.</div>
-      ${un.map(u=>`<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
-        <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
-        <select data-mgassign="${esc(u.customerId)}" style="font-size:13px; padding:4px;"><option value="">— kies project —</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)})</option>`).join('')}</select>
-      </div>`).join('')}
+      <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe.</div>
+      ${d.lastRun && d.lastRun.why ? `<div class="sub" style="margin-bottom:8px;">Laatste ophaling — gekoppeld via: ${Object.entries(d.lastRun.why).filter(([,n])=>n).map(([k,n])=>esc(k)+' '+n).join(' · ')}. Registraties hangen in Teamleader aan: ${Object.entries(d.lastRun.types||{}).map(([k,n])=>esc(k)+' '+n).join(' · ')}.</div>` : ''}
+      ${un.map(u=>{ const det = mg.detail && mg.detail.customerId===u.customerId ? mg.detail : null;
+        const sel = (attr, val) => `<select ${attr} style="font-size:12.5px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}</select>`;
+        return `<div style="padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
+          <button class="pill-btn" data-mgdetail="${esc(u.customerId)}">${det?'Details ▴':'Details ▾'}</button>
+          ${sel(`data-mgassign="${esc(u.customerId)}"`, '— alles naar project —')}
+        </div>
+        ${det ? (det.loading ? '<div class="sub" style="margin:6px 0 0 12px;">Laden…</div>' : det.error ? `<div class="warnbox crit">${esc(det.error)}</div>` : `
+          <table class="ledger" style="margin-top:6px; font-size:12.5px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Omschrijving</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
+          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${esc(e.description||'—')}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
+          </tbody></table>`) : ''}
+      </div>`; }).join('')}
     </div>` : ''}
     <div class="panel" style="padding:0; overflow:auto;"><table class="ledger">
       <thead><tr>${th('customer','Klant / project')}${th('orderedOn','Besteld')}${th('sale','Verkoop',1)}${th('material','Materiaal',1)}${th('hours','Uren',1)}${th('labor','Arbeid',1)}${th('margin','Marge',1)}${th('marginPct','Marge %',1)}${th('quoteMarginPct','Offertemarge',1)}${th('invoiced','Gefactureerd',1)}</tr></thead>
@@ -3687,6 +3697,25 @@ function bindMargins(main){
       else mg.msg = 'Demo-modus: niets opgehaald.';
     }catch(err){ mg.msg = 'Ophalen mislukt: ' + err.message; }
     mg.busy = false; await loadMargins();
+  }));
+  main.querySelectorAll('[data-mgdetail]').forEach(b=>b.addEventListener('click', async ()=>{
+    const c = b.dataset.mgdetail;
+    if(mg.detail && mg.detail.customerId===c){ mg.detail = null; render(); return; }
+    mg.detail = {customerId:c, loading:true}; render();
+    try{
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/entries?customerId=' + encodeURIComponent(c)); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.detail.entries = j.entries; }
+      else mg.detail.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:['afspraak']}];
+    }catch(err){ mg.detail.error = err.message; }
+    mg.detail.loading = false; render();
+  }));
+  main.querySelectorAll('[data-mgentry]').forEach(sel=>sel.addEventListener('change', async ()=>{
+    if(!sel.value) return;
+    try{
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign-entry', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({entryId: sel.dataset.mgentry, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
+      if(mg.detail && mg.detail.entries) mg.detail.entries = mg.detail.entries.filter(e=>e.id!==sel.dataset.mgentry);
+      mg.msg = 'Registratie toegewezen.';
+    }catch(err){ mg.msg = 'Toewijzen mislukt: ' + err.message; }
+    const keep = mg.detail; if(state.connected) await loadMargins(); mg.detail = keep; render();
   }));
   main.querySelectorAll('[data-mgassign]').forEach(sel=>sel.addEventListener('change', async ()=>{
     if(!sel.value) return;
