@@ -821,7 +821,10 @@ const NAV = [
     {key:'interventions', label:'In te plannen interventies'},
     {key:'loans', label:'Uitleningen'},
   ]},
-  {key:'finance', n:'€', label:'Financieel'},
+  {group:'fin', n:'€', label:'Financieel', items:[
+    {key:'finance', label:'Overzicht'},
+    {key:'margins', label:'Marge per project'},
+  ]},
   {group:'docs', n:'▤', label:'Documenten', items:[
     {key:'documents', label:'Klantdossiers'},
     {key:'manuals', label:'Handleidingen'},
@@ -844,7 +847,7 @@ function renderNav(){
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
   const badge = key => key==='quotes' ? quotesBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
-  const visible = item => item.key!=='finance' || canFin();
+  const visible = item => !(item.key==='finance' || item.key==='margins' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
     if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
     const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
@@ -3579,6 +3582,123 @@ function yukiSection(year, corr){
       <tr class="tot"><td>${D.year} tot nu</td><td class="r">${eur0(y.revenue)}</td><td class="r">${eur0(y.gross)}</td><td class="r">${pct(y.grossPct)}</td><td class="r">${eur0(y.ebitda)}</td><td class="r">${pct(y.ebitdaPct)}</td><td class="r">${eur0(y.net)}</td><td class="r"><b>${pct(y.netPct)}</b></td></tr>
     </tbody></table>`;
 }
+/* ---------- Marge per project (verkoop − materiaal − uren x interne uurkost) ---------- */
+const mg = {status:'open', data:null, loading:false, error:null, sort:'orderedOn', dir:-1, q:'', busy:false, rateDraft:null, msg:null};
+const MG_DEMO = (()=>{ const rows=[['Familie De Smet','Warmtepomp lucht/water',12400,7100,26,40,false],['Peeters','Zonnepanelen 12 st.',8900,5200,18,16,false],['Janssens','Thuisbatterij',6200,4300,6,6,true],['Claeys','Airco 3 units',7600,4100,31,24,true],['Vermeulen','Laadpaal',1900,950,4,4,false]];
+  return {laborCostPerHour:30, projects: rows.map((x,i)=>{ const labor=x[4]*30, cost=x[3]+labor, m=x[2]-cost; return {projectId:'demo'+i, customer:x[0], title:x[1], sale:x[2], material:x[3], hours:x[4], estHours:x[5], labor, cost, margin:m, marginPct:m/x[2], quoteMargin:x[2]-x[3], quoteMarginPct:(x[2]-x[3])/x[2], closed:x[6], orderedOn:'2026-0'+(9-i)+'-1'+i, invoiced: x[6]?x[2]:x[2]*0.3, phaseCode:x[6]?'07':'05'}; }),
+    unassigned:[{customerId:'c9', customer:'Familie Maes', entries:3, hours:7.5, firstOn:'2026-11-02', lastOn:'2026-11-12', projects:[{projectId:'m1', title:'Zonnepanelen', orderedOn:'2026-09-01'},{projectId:'m2', title:'Thuisbatterij', orderedOn:'2026-10-01'}]}], lastRun:null}; })();
+async function loadMargins(){
+  mg.loading = true; mg.error = null; if(state.view==='margins') render();
+  try{
+    if(!state.connected){ mg.data = {...MG_DEMO, projects: MG_DEMO.projects.filter(p=>mg.status==='all' || (mg.status==='closed') === !!p.closed)}; }
+    else{
+      const res = await fetch(state.apiBase + '/api/finance/margins?status=' + mg.status);
+      const d = await res.json().catch(()=>({}));
+      if(!res.ok) throw new Error(d.error || ('HTTP '+res.status));
+      mg.data = d;
+    }
+  }catch(err){ mg.error = err.message; }
+  mg.loading = false; if(state.view==='margins') render();
+}
+function viewMargins(){
+  if(!mg.data && !mg.loading && !mg.error) setTimeout(loadMargins, 0);
+  const d = mg.data;
+  const pc = v => v==null ? '—' : (Math.round(v*1000)/10).toLocaleString('nl-BE') + '%';
+  const hrs = v => v==null ? '—' : (Math.round(v*10)/10).toLocaleString('nl-BE') + ' u';
+  const head = `<div class="pagehead"><h1>Marge per project</h1>
+      <div class="desc">Alle bedragen excl. btw. <b>Verkoop</b> en <b>materiaal</b> (kostprijs) komen uit de aanvaarde offerte; <b>arbeid</b> = geregistreerde uren in de Teamleader-app × interne uurkost. Marge = verkoop − materiaal − arbeid. "Offertemarge" = verkoop − materiaal (zonder arbeid), om te vergelijken.</div></div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap; font-size:13px;">
+      ${['open','closed','all'].map(k=>`<button class="pill-btn ${mg.status===k?'on':''}" data-mgstatus="${k}" style="${mg.status===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${{open:'Lopend',closed:'Afgewerkt',all:'Alle'}[k]}</button>`).join('')}
+      <input id="mgSearch" value="${esc(mg.q)}" placeholder="Zoek klant of project…" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); min-width:200px;">
+      <span>Interne uurkost <input id="mgRate" value="${esc(mg.rateDraft!=null ? mg.rateDraft : (d ? d.laborCostPerHour : ''))}" style="width:60px; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong);"> €/u <button class="pill-btn" data-mgrate ${mg.busy?'disabled':''}>Opslaan</button></span>
+      <button class="pill-btn" data-mgrefresh ${mg.busy?'disabled':''}>${mg.busy?'Bezig…':'Uren nu ophalen'}</button>
+      ${d && d.lastRun ? `<span class="sub">uren opgehaald ${fmtDateTime(d.lastRun.at)}${d.lastRun.error?' · ⚠ '+esc(d.lastRun.error):''}</span>` : d && state.connected ? '<span class="sub">uren nog niet opgehaald sinds de herstart (gebeurt elk uur)</span>' : ''}
+    </div>${mg.msg ? `<div class="sub" style="margin-bottom:10px;">${esc(mg.msg)}</div>` : ''}`;
+  if(mg.error && !d) return head + `<div class="warnbox crit">Kon de marges niet laden: ${esc(mg.error)}</div>`;
+  if(!d) return head + '<div class="sub">Laden…</div>';
+  const q = mg.q.trim().toLowerCase();
+  let rows = d.projects.filter(p=>!q || `${p.customer} ${p.title}`.toLowerCase().includes(q));
+  const key = mg.sort, dir = mg.dir;
+  rows = rows.slice().sort((a,b)=>{ const x=a[key], y=b[key]; if(x==null && y==null) return 0; if(x==null) return 1; if(y==null) return -1; return (x>y?1:x<y?-1:0)*dir; });
+  const known = rows.filter(p=>p.sale!=null && p.material!=null);
+  const sum = k => known.reduce((s,p)=>s+(p[k]||0),0);
+  const tSale = sum('sale'), tMargin = sum('margin'), tHours = known.reduce((s,p)=>s+(p.hours||0),0);
+  const kpi = (num, label, sub) => `<div class="kpi"><div class="num">${num}</div><div class="lbl">${label}</div>${sub?`<div class="sub2">${sub}</div>`:''}</div>`;
+  const low = known.filter(p=>p.marginPct!=null && p.marginPct < 0.2).length;
+  const over = known.filter(p=>p.estHours && p.hours > p.estHours*1.15).length;
+  const th = (k,label,align) => `<th data-mgsort="${k}" style="cursor:pointer; ${align?'text-align:right;':''}">${label}${mg.sort===k?(mg.dir>0?' ▲':' ▼'):''}</th>`;
+  const mcol = v => v==null ? '—' : `<span style="color:${v<0.1?'#b5502b':v<0.2?'#c97a1c':'inherit'}; font-weight:600;">${pc(v)}</span>`;
+  const un = d.unassigned || [];
+  return head + `
+    <div class="kpi-grid fin-kpis">
+      ${kpi(eur0(tSale), 'Verkoop', `${known.length} project${known.length===1?'':'en'} met offerte`)}
+      ${kpi(eur0(tMargin), 'Marge na arbeid', tSale ? pc(tMargin/tSale) + ' van de verkoop' : '')}
+      ${kpi(hrs(tHours), 'Geregistreerde uren', eur0(tHours*(d.laborCostPerHour||0)) + ' arbeidskost')}
+      ${kpi(String(low), 'Marge onder 20%', 'na arbeid')}
+      ${kpi(String(over), 'Meer uren dan begroot', '> 15% boven de geschatte tijd')}
+    </div>
+    ${un.length ? `<div class="panel" style="margin:14px 0; border-left:4px solid #e08a3c;">
+      <h3>Uren toe te wijzen (${un.length} klant${un.length===1?'':'en'})</h3>
+      <div class="sub" style="margin-bottom:8px;">Deze uren hangen enkel aan de klant, en die klant had op die dagen meerdere lopende projecten. Kies het project; de uren tellen dan mee in de marge.</div>
+      ${un.map(u=>`<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
+        <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
+        <select data-mgassign="${esc(u.customerId)}" style="font-size:13px; padding:4px;"><option value="">— kies project —</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)})</option>`).join('')}</select>
+      </div>`).join('')}
+    </div>` : ''}
+    <div class="panel" style="padding:0; overflow:auto;"><table class="ledger">
+      <thead><tr>${th('customer','Klant / project')}${th('orderedOn','Besteld')}${th('sale','Verkoop',1)}${th('material','Materiaal',1)}${th('hours','Uren',1)}${th('labor','Arbeid',1)}${th('margin','Marge',1)}${th('marginPct','Marge %',1)}${th('quoteMarginPct','Offertemarge',1)}${th('invoiced','Gefactureerd',1)}</tr></thead>
+      <tbody>${rows.map(p=>`<tr ${PROJECTS.some(x=>x.projectId===p.projectId)?`data-mgopen="${esc(p.projectId)}" style="cursor:pointer;"`:''}>
+        <td><b>${esc(p.customer||'')}</b><div class="sub">${esc(p.title||'')}${p.closed?' · afgewerkt':''}</div></td>
+        <td>${fmt(p.orderedOn)}</td>
+        <td style="text-align:right;">${p.sale==null?(p.noQuote?'<span class="sub">geen offerte</span>':'<span class="sub">nog te laden</span>'):eur0(p.sale)}</td>
+        <td style="text-align:right;">${eur0(p.material)}</td>
+        <td style="text-align:right;">${hrs(p.hours)}${p.estHours?`<div class="sub" style="${p.hours>p.estHours*1.15?'color:#b5502b;':''}">begroot ${hrs(p.estHours)}</div>`:''}</td>
+        <td style="text-align:right;">${eur0(p.labor)}</td>
+        <td style="text-align:right;">${eur0(p.margin)}</td>
+        <td style="text-align:right;">${mcol(p.marginPct)}</td>
+        <td style="text-align:right;" class="sub">${pc(p.quoteMarginPct)}</td>
+        <td style="text-align:right;">${eur0(p.invoiced)}</td>
+      </tr>`).join('') || '<tr><td colspan="10" class="sub">Geen projecten in deze selectie.</td></tr>'}</tbody>
+    </table></div>
+    <div class="sub" style="margin-top:8px;">Uren: tijdsregistraties uit de Teamleader-app, gekoppeld via de deal, het project/de fase, of — als er enkel een klant is — het project dat op die dag liep. Uren vóór de bestelling (bv. bezoek, offerte) tellen niet mee.</div>`;
+}
+function bindMargins(main){
+  if(state.view!=='margins') return;
+  main.querySelectorAll('[data-mgstatus]').forEach(b=>b.addEventListener('click', ()=>{ mg.status = b.dataset.mgstatus; mg.data = null; loadMargins(); }));
+  main.querySelectorAll('[data-mgsort]').forEach(b=>b.addEventListener('click', ()=>{ const k=b.dataset.mgsort; if(mg.sort===k) mg.dir*=-1; else { mg.sort=k; mg.dir = (k==='customer')?1:-1; } render(); }));
+  const sIn = main.querySelector('#mgSearch'); if(sIn) sIn.addEventListener('input', ()=>{ mg.q = sIn.value; render(); const n=document.getElementById('mgSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } });
+  const rIn = main.querySelector('#mgRate'); if(rIn) rIn.addEventListener('input', ()=>{ mg.rateDraft = rIn.value; });
+  main.querySelectorAll('[data-mgopen]').forEach(tr=>tr.addEventListener('click', ()=>{ const pr = PROJECTS.find(x=>x.projectId===tr.dataset.mgopen); if(pr) openProject(pr.id); }));
+  main.querySelectorAll('[data-mgrate]').forEach(b=>b.addEventListener('click', async ()=>{
+    mg.busy = true; mg.msg = null; render();
+    try{
+      if(state.connected){
+        const res = await fetch(state.apiBase + '/api/finance/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({laborCostPerHour: mg.rateDraft})});
+        const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status));
+      }
+      mg.rateDraft = null; mg.msg = 'Uurkost opgeslagen.'; mg.busy = false; await loadMargins(); return;
+    }catch(err){ mg.msg = 'Niet opgeslagen: ' + err.message; }
+    mg.busy = false; render();
+  }));
+  main.querySelectorAll('[data-mgrefresh]').forEach(b=>b.addEventListener('click', async ()=>{
+    mg.busy = true; mg.msg = 'Uren ophalen uit Teamleader… (kan een minuut duren)'; render();
+    try{
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/refresh', {method:'POST'}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = j.error ? '⚠ '+j.error : `${j.entries||0} registraties opgehaald · ${j.assigned||0} aan een project · ${j.unassigned||0} toe te wijzen.`; }
+      else mg.msg = 'Demo-modus: niets opgehaald.';
+    }catch(err){ mg.msg = 'Ophalen mislukt: ' + err.message; }
+    mg.busy = false; await loadMargins();
+  }));
+  main.querySelectorAll('[data-mgassign]').forEach(sel=>sel.addEventListener('change', async ()=>{
+    if(!sel.value) return;
+    mg.busy = true; render();
+    try{
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({customerId: sel.dataset.mgassign, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = `${j.assigned} registratie(s) toegewezen.`; }
+      else { mg.data.unassigned = mg.data.unassigned.filter(u=>u.customerId!==sel.dataset.mgassign); mg.msg = 'Demo: toegewezen.'; }
+    }catch(err){ mg.msg = 'Toewijzen mislukt: ' + err.message; }
+    mg.busy = false; if(state.connected) await loadMargins(); else render();
+  }));
+}
+
 function viewFinance(){
   if(!fin.loaded && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false),0);
   const d = fin.data;
@@ -4790,6 +4910,7 @@ function render(){
       case 'interventions': html = viewWork('interventions'); break;
       case 'loans': html = viewWork('loans'); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
+      case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
       case 'materials': html = viewMaterials(); break;
       case 'documents': html = viewDocs(); break;
@@ -4831,6 +4952,7 @@ function render(){
   bindWork(main);
   bindMailSettings(main);
   bindFinance(main);
+  bindMargins(main);
   bindLinks(main);
   bindMaterials(main);
   bindDocs(main);

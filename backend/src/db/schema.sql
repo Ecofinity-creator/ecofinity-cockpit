@@ -427,3 +427,25 @@ CREATE TABLE IF NOT EXISTS deal_no_project (
 -- Cockpit-project: orderbevestiging (manueel in Teamleader) als afvinkbare herinnering.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS order_confirmation_at TIMESTAMPTZ;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS order_confirmation_by TEXT;
+
+-- Marge per project: geregistreerde uren (Teamleader timeTracking) en de klant van elke deal.
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS customer_id TEXT;
+CREATE TABLE IF NOT EXISTS time_entries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  started_on DATE,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  description TEXT,
+  refs JSONB,
+  customer_id TEXT,
+  project_id TEXT,          -- automatisch bepaald
+  manual_project_id TEXT,   -- manueel toegewezen in de cockpit (heeft voorrang)
+  ambiguous BOOLEAN NOT NULL DEFAULT FALSE, -- klant had meerdere lopende projecten op die dag
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_time_entries_project ON time_entries(project_id);
+CREATE INDEX IF NOT EXISTS idx_time_entries_customer ON time_entries(customer_id);
+CREATE TABLE IF NOT EXISTS time_milestone_projects (
+  milestone_id TEXT PRIMARY KEY,
+  legacy_project_id TEXT
+);

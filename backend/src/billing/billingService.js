@@ -122,7 +122,9 @@ class BillingService {
       const todo = (await this.pool.query(`
         SELECT p.deal_id FROM projects p
           LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
-         WHERE NOT p.closed
+          JOIN deals d ON d.deal_id = p.deal_id
+         -- lopende projecten; afgewerkte (besteld < 18 maanden) één keer, voor de marge per project
+         WHERE (NOT p.closed OR (f.deal_id IS NULL AND d.deal_closed_at >= (now() - interval '18 months')::date))
            AND (f.deal_id IS NULL
                 OR (f.quotation_id IS NOT NULL AND f.fetched_at < now() - interval '7 days')
                 OR (f.error IS NULL AND f.quotation_id IS NULL AND f.fetched_at < now() - interval '12 hours')

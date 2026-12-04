@@ -5,7 +5,7 @@ const cors = require('cors');
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -47,18 +47,55 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
   const getFs = async () => {
     const r = await financeService.pool.query('SELECT value FROM settings WHERE key = $1', [FS_KEY]);
     const v = (r.rows[0] && r.rows[0].value) || {};
-    return { standardStock: Number.isFinite(Number(v.standardStock)) ? Number(v.standardStock) : 100000 };
+    return {
+      standardStock: Number.isFinite(Number(v.standardStock)) ? Number(v.standardStock) : 100000,
+      laborCostPerHour: Number.isFinite(Number(v.laborCostPerHour)) && v.laborCostPerHour !== null ? Number(v.laborCostPerHour) : 30,
+    };
   };
   router.get('/settings', async (req, res) => {
     try { res.json(await getFs()); } catch (err) { res.status(502).json({ error: err.message }); }
   });
   router.post('/settings', express.json(), async (req, res) => {
     try {
-      const n = Number(String((req.body || {}).standardStock).replace(/[^\d.-]/g, ''));
-      if (!Number.isFinite(n) || n < 0 || n > 10000000) return res.status(400).json({ error: 'Ongeldig bedrag.' });
+      const body = req.body || {};
+      const cur = await getFs();
+      const parse = (x) => Number(String(x).replace(',', '.').replace(/[^\d.-]/g, ''));
+      if (body.standardStock !== undefined) {
+        const n = parse(body.standardStock);
+        if (!Number.isFinite(n) || n < 0 || n > 10000000) return res.status(400).json({ error: 'Ongeldig bedrag.' });
+        cur.standardStock = Math.round(n);
+      }
+      if (body.laborCostPerHour !== undefined) {
+        const n = parse(body.laborCostPerHour);
+        if (!Number.isFinite(n) || n < 0 || n > 500) return res.status(400).json({ error: 'Ongeldige uurkost.' });
+        cur.laborCostPerHour = Math.round(n * 100) / 100;
+      }
       await financeService.pool.query(
-        'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [FS_KEY, JSON.stringify({ standardStock: Math.round(n) })]);
+        'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [FS_KEY, JSON.stringify(cur)]);
       res.json(await getFs());
+    } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
+  // Marge per project (verkoop − materiaal − uren x interne uurkost)
+  router.get('/margins', async (req, res) => {
+    try {
+      if (!timeService) return res.json({ configured: false, projects: [], unassigned: [] });
+      const status = ['open', 'closed', 'all'].includes(req.query.status) ? req.query.status : 'all';
+      const { laborCostPerHour } = await getFs();
+      res.json(await timeService.margins({ status, laborCostPerHour }));
+    } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+  router.post('/margins/assign', express.json(), async (req, res) => {
+    try {
+      const { customerId, projectId } = req.body || {};
+      if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(String(customerId || '')) || !/^[A-Za-z0-9-]{1,64}$/.test(String(projectId || ''))) return res.status(400).json({ error: 'Ongeldige gegevens.' });
+      res.json(await timeService.assignCustomer(customerId, projectId));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  });
+  router.post('/margins/refresh', async (req, res) => {
+    try {
+      if (!timeService) return res.json({ skipped: true });
+      res.json(await timeService.run({ force: true }));
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
 
