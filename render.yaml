@@ -13,3 +13,7 @@ services:
         value: "false"
       - key: POLL_INTERVAL_MINUTES
         value: "15"
+      # Beperkt de geheugen-"arena's" van glibc: voorkomt dat het procesgeheugen (rss) oploopt
+      # tot de limiet van 512 MB terwijl Node zelf maar ~30 MB gebruikt (fragmentatie).
+      - key: MALLOC_ARENA_MAX
+        value: "2"
