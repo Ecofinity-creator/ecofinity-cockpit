@@ -37,7 +37,11 @@ class LiveProjectSync {
       // vallen we terug op de datumregel en melden dat per project.
       let legacyByDeal = null;
       try {
-        legacyByDeal = await this.projectsApi.listLegacyProjectsByDeal();
+        // lijst van alle (~1600) oude projecten: 30 min bewaren, scheelt veel Teamleader-calls en CPU per ronde
+        if (!this._legacyCache || Date.now() - this._legacyCache.at > 30 * 60 * 1000) {
+          this._legacyCache = { at: Date.now(), map: await this.projectsApi.listLegacyProjectsByDeal() };
+        }
+        legacyByDeal = this._legacyCache.map;
         stats.legacyProjects = [...legacyByDeal.values()].reduce((n, a) => n + a.length, 0);
       } catch (err) {
         stats.errors.push(`oude projectmodule: ${err.message}`);
