@@ -2908,7 +2908,7 @@ function supSelect(name, value, label){
   const sups = (mat.data && mat.data.suppliers) || [];
   const f = mat.form || {};
   const isNew = value === '__new';
-  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">—</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${/wholesaler/.test(name)?'groothandel':'leverancier'}…</option></select>
+  return `<div><div class="lbl">${label}</div><select name="${name}" data-supsel="${name}" style="width:100%;"><option value="">${name==='wholesaler_id' ? 'Rechtstreeks (geen groothandel)' : '—'}</option>${sups.map(x=>`<option value="${x.id}" ${x.id===Number(value)?'selected':''}>${esc(x.name)}${x.kind!=='leverancier'?' ('+esc(x.kind)+')':''}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ Nieuwe ${/wholesaler/.test(name)?'groothandel':'leverancier'}…</option></select>
     ${isNew ? `<input type="text" name="${name}_new" value="${esc(f[name+'_new']||'')}" placeholder="naam" style="margin-top:6px;" required>` : ''}</div>`;
 }
 function viewMaterials(){
@@ -2946,7 +2946,7 @@ function viewMaterials(){
         <div><div class="lbl">MATERIAALGROEP</div>${matCatSelect('grp', f.grp || groupList[0], groupList, f.newGrp, 'bv. Ventilatie')}</div>
         <div><div class="lbl">MATERIAAL / MERK / TYPE</div><input type="text" name="name" value="${esc(f.name||'')}" required placeholder="bv. Huawei SUN2000 1-fase"></div>
         ${supSelect('supplier_id', f.supplier_id, '★ LEVERANCIER (VOORKEUR)')}
-        ${supSelect('wholesaler_id', f.wholesaler_id, 'GROOTHANDEL <span class="sub">(optioneel)</span>')}
+        ${supSelect('wholesaler_id', f.wholesaler_id, 'GROOTHANDEL <span class="sub">(leeg = rechtstreeks)</span>')}
         <div style="grid-column:1/-1;"><div class="lbl">WEBSHOPLINK <span class="sub">(product of categorie)</span></div><input type="text" name="url" value="${esc(f.url||'')}" placeholder="https://…"></div>
         ${supSelect('alt_supplier_id', f.alt_supplier_id, 'ALTERNATIEVE LEVERANCIER <span class="sub">(optioneel)</span>')}
         ${supSelect('alt_wholesaler_id', f.alt_wholesaler_id, 'ALTERNATIEVE GROOTHANDEL <span class="sub">(optioneel)</span>')}
@@ -2967,7 +2967,7 @@ function viewMaterials(){
         return `<tr>
           <td><b>${esc(i.name)}</b></td>
           <td>${supChip(s1, true)}${s2 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s2.name)}</div>` : ''}</td>
-          <td>${s3 ? supChip(s3) : '<span class="sub">—</span>'}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
+          <td>${s3 ? supChip(s3) : '<span class="sub" title="geen groothandel: rechtstreeks bij de leverancier">Rechtstreeks</span>'}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
           <td style="white-space:nowrap;">${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">↗ bestellen</a>` : (s1 && s1.webshop_url ? `<a href="${esc(s1.webshop_url)}" target="_blank" rel="noopener noreferrer">↗ webshop</a>` : '<span class="sub">—</span>')}
             ${i.alt_url ? `<div><a href="${esc(i.alt_url)}" target="_blank" rel="noopener noreferrer" class="sub">↗ alternatief</a></div>` : ''}</td>
           <td class="sub">${esc(i.lead_time||'')}${i.lead_time && i.note ? '<br>' : ''}${esc(i.note||'')}</td>
