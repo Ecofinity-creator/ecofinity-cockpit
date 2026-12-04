@@ -111,3 +111,14 @@ Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource isabel@ecofin
 ```
 
 Zet daarna in Render `MAIL_WATCH_MAILBOX=steven@ecofinity.eu`. De status staat in Instellingen → Klantmails.
+
+## Cockpit-projecten (automatisch bij een gewonnen deal)
+
+Elke syncronde krijgt een gewonnen deal (binnen `MISSING_PROJECT_WINDOW_DAYS`, standaard 60 dagen) zonder
+project automatisch een **cockpit-project** (`ck-<deal-id>`), dat enkel in de cockpit bestaat. Het start in
+"Bij bestelling"; alle fasen worden in de cockpit op klaar gezet. Een Teamleader-project voor dezelfde deal
+wordt genegeerd. Het facturatieschema komt uit het dealveld (`30/70` of `30/30/30/10`); is dat leeg of
+onbekend, dan staat "Facturatieschema bevestigen" op de Kanban-kaart en projectpagina, en wordt er geen
+factuur gemaakt tot het gekozen is. Conceptfacturen worden zonder Teamleader-project aangemaakt; het
+financieel overzicht gebruikt de facturen van de deal. "Project verwijderen…" op de projectpagina = geen
+project nodig (de deal wordt niet opnieuw voorzien).

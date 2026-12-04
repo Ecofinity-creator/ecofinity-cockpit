@@ -6,8 +6,48 @@ class ProjectsRepo {
   }
 
   async markDealWithoutProject(dealId) {
-    await this.pool.query(`UPDATE deals SET has_linked_project = FALSE WHERE deal_id = $1`, [dealId]);
-    await this.pool.query(`DELETE FROM projects WHERE deal_id = $1`, [dealId]);
+    // een cockpit-project (local_only) blijft altijd bestaan: dat bestaat niet in Teamleader
+    const del = await this.pool.query(`DELETE FROM projects WHERE deal_id = $1 AND NOT local_only`, [dealId]);
+    const local = (await this.pool.query(`SELECT 1 FROM projects WHERE deal_id = $1 AND local_only`, [dealId])).rows.length > 0;
+    if (!local) await this.pool.query(`UPDATE deals SET has_linked_project = FALSE WHERE deal_id = $1`, [dealId]);
+    return del;
+  }
+
+  /** Cockpit-project (enkel in de cockpit) van een deal, of null. */
+  async getLocalProjectByDeal(dealId) {
+    const res = await this.pool.query(`SELECT * FROM projects WHERE deal_id = $1 AND local_only`, [dealId]);
+    return res.rows[0] || null;
+  }
+
+  async listLocalDealIds() {
+    return new Set((await this.pool.query(`SELECT deal_id FROM projects WHERE local_only`)).rows.map((r) => r.deal_id));
+  }
+
+  /** Nieuw cockpit-project (fase 01, nog niets afgewerkt). Geeft het project-ID terug. */
+  async createLocalProject({ dealId, title, scheme }) {
+    const projectId = `ck-${dealId}`;
+    await this.pool.query(
+      `INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, cockpit_managed, local_only, billing_scheme, created_in_cockpit_at, synced_at)
+       VALUES ($1,$2,$3,'01',FALSE,TRUE,TRUE,$4, now(), now())
+       ON CONFLICT DO NOTHING`, [projectId, dealId, title, scheme || null]);
+    await this.pool.query(`UPDATE deals SET has_linked_project = TRUE WHERE deal_id = $1`, [dealId]);
+    return projectId;
+  }
+
+  async setBillingScheme(projectId, scheme) {
+    await this.pool.query(`UPDATE projects SET billing_scheme = $2 WHERE project_id = $1 AND local_only`, [projectId, scheme]);
+  }
+
+  /** Cockpit-project verwijderen ("geen project nodig"): deal niet opnieuw automatisch voorzien. */
+  async deleteLocalProject(projectId, author) {
+    const row = (await this.pool.query(`SELECT deal_id FROM projects WHERE project_id = $1 AND local_only`, [projectId])).rows[0];
+    if (!row) return false;
+    await this.pool.query(`INSERT INTO deal_no_project (deal_id, author) VALUES ($1,$2) ON CONFLICT (deal_id) DO NOTHING`, [row.deal_id, author || null]);
+    await this.pool.query(`DELETE FROM project_phase_history WHERE project_id = $1`, [projectId]);
+    await this.pool.query(`DELETE FROM local_phase_done WHERE project_id = $1`, [projectId]);
+    await this.pool.query(`DELETE FROM projects WHERE project_id = $1`, [projectId]);
+    await this.pool.query(`UPDATE deals SET has_linked_project = FALSE WHERE deal_id = $1`, [row.deal_id]);
+    return true;
   }
 
   async upsertProjectSnapshot({

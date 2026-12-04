@@ -175,7 +175,12 @@ class BillingService {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) return null;
     const { deal, quotation } = await this._dealWithAcceptedQuotation(row.deal_id);
-    const scheme = plan.detectScheme(deal);
+    // cockpit-project: schema staat op het project; nog niet bevestigd -> eerst vragen
+    if (row.local_only && !row.billing_scheme) {
+      return { scheme: null, installment: { key: 'onbekend', label: 'Facturatieschema nog te bevestigen', pct: 0, final: false },
+        lines: [], totalExcl: 0, warnings: [], blocked: 'Bevestig eerst het facturatieschema van dit project (projectpagina).' };
+    }
+    const scheme = row.local_only ? row.billing_scheme : plan.detectScheme(deal);
     const installment = plan.installmentFor(closedPhaseCode, scheme);
     if (!installment) return null;
     const base = { scheme, installment: { key: installment.key, label: installment.label, pct: installment.pct, final: !!installment.final } };
@@ -183,12 +188,13 @@ class BillingService {
     const done = (await this.pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installment.key])).rows.length > 0;
     if (done) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Deze schijf werd al gefactureerd via de cockpit.' };
     if (!quotation) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Geen aanvaarde offerte gevonden bij de deal.' };
-    if (!row.legacy_project_id) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Project niet gevonden in de projectmodule van Teamleader.' };
+    if (!row.legacy_project_id && !row.local_only) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Project niet gevonden in de projectmodule van Teamleader.' };
     const [taxRates, products] = await Promise.all([this._taxRates(), installment.final ? this._products() : Promise.resolve({})]);
     const built = plan.buildInvoiceLines({ quotation, installment, taxRates, products });
     let existingInvoices = [];
     try {
-      const inv = await this.client.call('invoices.list', { filter: { project_id: row.legacy_project_id }, page: { size: 20, number: 1 } });
+      // cockpit-project: facturen van de deal (geen Teamleader-project)
+      const inv = await this.client.call('invoices.list', { filter: row.local_only ? { deal_id: row.deal_id } : { project_id: row.legacy_project_id }, page: { size: 20, number: 1 } });
       existingInvoices = (inv.data || []).map((i) => ({
         number: i.invoice_number || null, status: i.status,
         totalExcl: i.total && i.total.tax_exclusive ? Number(i.total.tax_exclusive.amount) : null,
@@ -245,7 +251,7 @@ class BillingService {
     if (!ins.rows.length) return { created: false, reason: 'Deze schijf werd al gefactureerd via de cockpit.', installment: pv.installment };
     try {
       const body = plan.toDraftBody({
-        customer, departmentId, projectId: row.legacy_project_id, sectionTitle: deal.title || 'Project',
+        customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: deal.title || 'Project',
         lines: pv.lines, paymentTerm,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
@@ -254,7 +260,7 @@ class BillingService {
       await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [ins.rows[0].id, invoiceId]);
       // financieel overzicht: facturen van dit project opnieuw ophalen
       if (this.financeService) {
-        this.financeService.refreshProject(projectId, row.legacy_project_id)
+        this.financeService.refreshProject(projectId, row.legacy_project_id, row.local_only ? row.deal_id : null)
           .catch(() => this.financeService.invalidateProject(projectId).catch(() => {}));
       }
       return { created: true, invoiceId, installment: pv.installment, totalExcl: pv.totalExcl, warnings: pv.warnings };

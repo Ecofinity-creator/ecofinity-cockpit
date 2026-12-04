@@ -410,3 +410,16 @@ CREATE TABLE IF NOT EXISTS mail_address_lookup (
   company_ids TEXT[] NOT NULL DEFAULT '{}',
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Projecten die enkel in de cockpit bestaan (automatisch aangemaakt bij een gewonnen deal, geen
+-- Teamleader-project). Fasen via local_phase_done; facturatieschema op het project (NULL = nog te
+-- bevestigen). Een later Teamleader-project voor dezelfde deal wordt genegeerd.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_only BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS billing_scheme TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS created_in_cockpit_at TIMESTAMPTZ;
+-- Gewonnen deals waarvoor bewust geen project nodig is (niet opnieuw automatisch aanmaken).
+CREATE TABLE IF NOT EXISTS deal_no_project (
+  deal_id TEXT PRIMARY KEY,
+  author TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

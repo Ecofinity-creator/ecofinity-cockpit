@@ -5,6 +5,8 @@
  *   30/70        : '01' 30% bij bestelling, '06' 70% na afwerking
  *   30/30/30/10  : '01' 30% bij bestelling, '04' 30% levering materialen, '05' 30% na plaatsing,
  *                  '06' 10% na afwerking
+ *   100% na plaatsing : '06' alles na afwerking (geen voorschot)
+ *   100% bij ophaling : '03' alles zodra het materiaal binnen is en opgehaald kan worden
  * De laatste schijf krijgt altijd de artikels "Documentatie" en "Onderhoud" (uit de artikeldatabase).
  */
 const SCHEMES = {
@@ -18,7 +20,46 @@ const SCHEMES = {
     { phase: '05', key: 'plaatsing', pct: 0.3, label: '30% na plaatsing' },
     { phase: '06', key: 'afwerking', pct: 0.1, label: 'Saldo 10% na afwerking', final: true },
   ],
+  '100% na plaatsing': [
+    { phase: '06', key: 'afwerking', pct: 1, label: '100% na plaatsing', final: true },
+  ],
+  '100% bij ophaling': [
+    { phase: '03', key: 'ophaling', pct: 1, label: '100% bij ophaling van het materiaal', final: true },
+  ],
 };
+
+/** Waarde uit een dealveld of offertetekst -> schema-sleutel (spaties/hoofdletters maken niet uit). */
+function normalizeScheme(value) {
+  const v = String(value == null ? '' : value).toLowerCase().replace(/\s+/g, ' ').trim();
+  const compact = v.replace(/\s+/g, '');
+  if (compact === '30/70') return '30/70';
+  if (compact === '30/30/30/10') return '30/30/30/10';
+  if (/^(100 ?% ?)?(betaling )?na (de )?(plaatsing|installatie|uitvoering)( zonder voorschot)?$/.test(v)) return '100% na plaatsing';
+  if (/^(100 ?% ?)?(betaling )?(bij|na) (de )?(op|af)haling( van (het )?materiaal)?$/.test(v)) return '100% bij ophaling';
+  return null;
+}
+
+/**
+ * Schema uit de tekst van de aanvaarde offerte (betalingsvoorwaarden). Eén duidelijk schema -> dat
+ * schema; geen of meerdere -> null (= te bevestigen in de cockpit).
+ */
+function detectSchemeFromQuotation(quotation) {
+  const parts = [];
+  const walk = (x, key) => {
+    if (x == null) return;
+    if (typeof x === 'string') { if (!/(^|_)id$/.test(key || '') && x.length < 20000) parts.push(x); return; }
+    if (Array.isArray(x)) { x.forEach((y) => walk(y, key)); return; }
+    if (typeof x === 'object') Object.entries(x).forEach(([k, v]) => walk(v, k));
+  };
+  walk(quotation);
+  const t = parts.join('\n').toLowerCase().replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  const found = new Set();
+  if (/30 ?\/ ?30 ?\/ ?30 ?\/ ?10\b/.test(t) || /30 ?%.{0,160}30 ?%.{0,160}30 ?%.{0,160}10 ?%/.test(t)) found.add('30/30/30/10');
+  else if (/\b30 ?\/ ?70\b/.test(t) || /30 ?%.{0,160}70 ?%/.test(t)) found.add('30/70');
+  if (/(bij|na) (de )?(op|af)haling/.test(t)) found.add('100% bij ophaling');
+  if (/zonder voorschot/.test(t) || /(100 ?%|volledig|integraal|geheel).{0,60}na (de )?(plaatsing|installatie|uitvoering)/.test(t)) found.add('100% na plaatsing');
+  return found.size === 1 ? [...found][0] : null;
+}
 const DEFAULT_SCHEME = '30/70';
 const FINAL_PRODUCTS = ['Documentatie', 'Onderhoud'];
 
@@ -29,12 +70,29 @@ const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
  * Geen of andere waarde -> standaard 30/70.
  */
 function detectScheme(deal) {
+  return detectSchemeStrict(deal) || DEFAULT_SCHEME;
+}
+
+/** Zoals detectScheme, maar null als het dealveld geen gekend schema bevat (= te bevestigen). */
+function detectSchemeStrict(deal) {
   for (const cf of (deal && deal.custom_fields) || []) {
-    const v = String(cf && cf.value != null ? cf.value : '').replace(/\s+/g, '');
-    if (v === '30/30/30/10') return '30/30/30/10';
-    if (v === '30/70') return '30/70';
+    const s = normalizeScheme(cf && cf.value);
+    if (s) return s;
   }
-  return DEFAULT_SCHEME;
+  return null;
+}
+
+/**
+ * Schema voor een nieuw cockpit-project: dealveld en offertetekst. Spreken ze elkaar tegen, of is er
+ * geen van beide -> null (te bevestigen). Geeft { scheme, source, conflict }.
+ */
+function resolveProjectScheme(deal, quotation) {
+  const fromDeal = detectSchemeStrict(deal);
+  const fromQuote = quotation ? detectSchemeFromQuotation(quotation) : null;
+  if (fromDeal && fromQuote && fromDeal !== fromQuote) return { scheme: null, source: null, conflict: `dealveld ${fromDeal}, offerte ${fromQuote}` };
+  if (fromDeal) return { scheme: fromDeal, source: 'deal', conflict: null };
+  if (fromQuote) return { scheme: fromQuote, source: 'offerte', conflict: null };
+  return { scheme: null, source: null, conflict: null };
 }
 
 function installmentFor(closedPhaseCode, scheme) {
@@ -115,7 +173,7 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
     department_id: departmentId,
     ...(paymentTerm && paymentTerm.type ? { payment_term: paymentTerm.days != null ? { type: paymentTerm.type, days: paymentTerm.days } : { type: paymentTerm.type } } : {}),
     invoice_date: invoiceDate,
-    project_id: projectId,
+    ...(projectId ? { project_id: projectId } : {}),
     grouped_lines: [{
       section: { title: sectionTitle },
       line_items: lines.map((l) => ({
@@ -130,4 +188,4 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, round2 };
