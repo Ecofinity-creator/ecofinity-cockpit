@@ -3585,7 +3585,7 @@ function yukiSection(year, corr){
 /* ---------- Marge per project (verkoop − materiaal − uren x interne uurkost) ---------- */
 const mg = {detail:null, status:'open', data:null, loading:false, error:null, sort:'orderedOn', dir:-1, q:'', busy:false, rateDraft:null, msg:null};
 const MG_DEMO = (()=>{ const rows=[['Familie De Smet','Warmtepomp lucht/water',12400,7100,26,40,false],['Peeters','Zonnepanelen 12 st.',8900,5200,18,16,false],['Janssens','Thuisbatterij',6200,4300,6,6,true],['Claeys','Airco 3 units',7600,4100,31,24,true],['Vermeulen','Laadpaal',1900,950,4,4,false]];
-  return {laborCostPerHour:30, projects: rows.map((x,i)=>{ const labor=x[4]*30, cost=x[3]+labor, m=x[2]-cost; return {projectId:'demo'+i, customer:x[0], title:x[1], sale:x[2], material:x[3], hours:x[4], estHours:x[5], labor, cost, margin:m, marginPct:m/x[2], quoteMargin:x[2]-x[3], quoteMarginPct:(x[2]-x[3])/x[2], closed:x[6], orderedOn:'2026-0'+(9-i)+'-1'+i, invoiced: x[6]?x[2]:x[2]*0.3, phaseCode:x[6]?'07':'05'}; }),
+  return {laborCostPerHour:30, users:[{id:'u1',name:'Isabel Menschaert'},{id:'u2',name:'Jeffrey Vanderheyden'},{id:'u3',name:'Matthias Lepez'},{id:'u4',name:'Steven De Guchteneire'}], excludedUsers:['u1','u4'], projects: rows.map((x,i)=>{ const labor=x[4]*30, cost=x[3]+labor, m=x[2]-cost; return {projectId:'demo'+i, customer:x[0], title:x[1], sale:x[2], material:x[3], hours:x[4], estHours:x[5], labor, cost, margin:m, marginPct:m/x[2], quoteMargin:x[2]-x[3], quoteMarginPct:(x[2]-x[3])/x[2], closed:x[6], orderedOn:'2026-0'+(9-i)+'-1'+i, invoiced: x[6]?x[2]:x[2]*0.3, phaseCode:x[6]?'07':'05'}; }),
     unassigned:[{customerId:'c9', customer:'Familie Maes', entries:3, hours:7.5, firstOn:'2026-11-02', lastOn:'2026-11-12', projects:[{projectId:'m1', title:'Zonnepanelen', orderedOn:'2026-09-01'},{projectId:'m2', title:'Thuisbatterij', orderedOn:'2026-10-01'}]}], lastRun:null}; })();
 async function loadMargins(){
   mg.loading = true; mg.error = null; if(state.view==='margins') render();
@@ -3613,7 +3613,11 @@ function viewMargins(){
       <span>Interne uurkost <input id="mgRate" value="${esc(mg.rateDraft!=null ? mg.rateDraft : (d ? d.laborCostPerHour : ''))}" style="width:60px; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong);"> €/u <button class="pill-btn" data-mgrate ${mg.busy?'disabled':''}>Opslaan</button></span>
       <button class="pill-btn" data-mgrefresh ${mg.busy?'disabled':''}>${mg.busy?'Bezig…':'Uren nu ophalen'}</button>
       ${d && d.lastRun ? `<span class="sub">uren opgehaald ${fmtDateTime(d.lastRun.at)} · ${d.lastRun.entries||0} registraties, ${d.lastRun.assigned||0} aan een project${d.lastRun.error?' · ⚠ '+esc(d.lastRun.error):''}</span>` : d && state.connected ? '<span class="sub">uren nog niet opgehaald sinds de herstart (gebeurt elk uur)</span>' : ''}
-    </div>${mg.msg ? `<div class="sub" style="margin-bottom:10px;">${esc(mg.msg)}</div>` : ''}`;
+    </div>
+    ${d && (d.users||[]).length ? `<details style="margin-bottom:12px; font-size:13px;" ${mg.usersOpen?'open':''} data-mgusers>
+      <summary style="cursor:pointer;">Uren niet meetellen van: <b>${(d.excludedUsers||[]).map(id=>esc((d.users.find(u=>u.id===id)||{}).name||'?')).join(', ') || 'niemand'}</b> <span class="sub">(bv. verkoop/administratie — klik om te wijzigen)</span></summary>
+      <div style="display:flex; flex-wrap:wrap; gap:6px 16px; margin:8px 0 0 14px;">${d.users.map(u=>`<label style="cursor:pointer;"><input type="checkbox" data-mgexcl="${esc(u.id)}" ${(d.excludedUsers||[]).includes(u.id)?'checked':''} ${mg.busy?'disabled':''}> ${esc(u.name)}</label>`).join('')}</div>
+    </details>` : ''}${mg.msg ? `<div class="sub" style="margin-bottom:10px;">${esc(mg.msg)}</div>` : ''}`;
   if(mg.error && !d) return head + `<div class="warnbox crit">Kon de marges niet laden: ${esc(mg.error)}</div>`;
   if(!d) return head + '<div class="sub">Laden…</div>';
   const q = mg.q.trim().toLowerCase();
@@ -3697,6 +3701,17 @@ function bindMargins(main){
       else mg.msg = 'Demo-modus: niets opgehaald.';
     }catch(err){ mg.msg = 'Ophalen mislukt: ' + err.message; }
     mg.busy = false; await loadMargins();
+  }));
+  main.querySelectorAll('[data-mgusers]').forEach(el=>el.addEventListener('toggle', ()=>{ mg.usersOpen = el.open; }));
+  main.querySelectorAll('[data-mgexcl]').forEach(cb=>cb.addEventListener('change', async ()=>{
+    const ids = [...main.querySelectorAll('[data-mgexcl]')].filter(x=>x.checked).map(x=>x.dataset.mgexcl);
+    mg.busy = true; mg.usersOpen = true; render();
+    try{
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({excludedUsers: ids})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
+      else mg.data.excludedUsers = ids;
+      mg.msg = 'Opgeslagen.';
+    }catch(err){ mg.msg = 'Niet opgeslagen: ' + err.message; }
+    mg.busy = false; if(state.connected){ const det = mg.detail; await loadMargins(); mg.detail = null; render(); } else render();
   }));
   main.querySelectorAll('[data-mgdetail]').forEach(b=>b.addEventListener('click', async ()=>{
     const c = b.dataset.mgdetail;

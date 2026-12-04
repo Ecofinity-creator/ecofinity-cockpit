@@ -171,20 +171,20 @@ class TimeTrackingService {
  * Marge per project: verkoop (aanvaarde offerte) − materiaal (kostprijs offerte) − arbeid
  * (geregistreerde uren x interne uurkost). status: 'open' | 'closed' | 'all'.
  */
-TimeTrackingService.prototype.margins = async function margins({ status = 'all', laborCostPerHour = 30 } = {}) {
+TimeTrackingService.prototype.margins = async function margins({ status = 'all', laborCostPerHour = 30, excludedUsers = [] } = {}) {
   const rows = (await this.pool.query(`
     SELECT p.project_id, p.deal_id, p.project_title, p.current_phase_code, p.closed, p.local_only,
            d.customer, d.title AS deal_title, d.deal_closed_at::text AS deal_closed_at, d.web_url AS deal_web_url,
            f.total_excl, f.purchase_price, f.quotation_id,
            t.invoiced_excl, t.drafts_excl,
            (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done,
-           COALESCE((SELECT sum(e.duration_seconds) FROM time_entries e WHERE COALESCE(e.manual_project_id, e.project_id) = p.project_id), 0) AS seconds,
+           COALESCE((SELECT sum(e.duration_seconds) FROM time_entries e WHERE COALESCE(e.manual_project_id, e.project_id) = p.project_id AND NOT (COALESCE(e.user_id, '') = ANY($2::text[]))), 0) AS seconds,
            (SELECT sum(h.time_estimated_seconds) FROM project_phase_history h WHERE h.project_id = p.project_id) AS est_seconds
       FROM projects p JOIN deals d ON d.deal_id = p.deal_id
       LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
       LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
      WHERE ($1::text = 'all' OR ($1::text = 'open' AND NOT p.closed) OR ($1::text = 'closed' AND p.closed))
-     ORDER BY d.deal_closed_at DESC`, [status])).rows;
+     ORDER BY d.deal_closed_at DESC`, [status, excludedUsers])).rows;
   const num = (x) => (x == null ? null : Number(x));
   const projects = rows.map((r) => {
     const sale = num(r.total_excl);
@@ -210,8 +210,8 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
     SELECT e.customer_id, min(e.started_on)::text AS first_on, max(e.started_on)::text AS last_on, sum(e.duration_seconds) AS seconds, count(*) AS n,
            array_agg(e.id) AS ids
       FROM time_entries e
-     WHERE e.project_id IS NULL AND e.manual_project_id IS NULL AND e.ambiguous
-     GROUP BY e.customer_id ORDER BY max(e.started_on) DESC LIMIT 100`)).rows;
+     WHERE e.project_id IS NULL AND e.manual_project_id IS NULL AND e.ambiguous AND NOT (COALESCE(e.user_id, '') = ANY($1::text[]))
+     GROUP BY e.customer_id ORDER BY max(e.started_on) DESC LIMIT 100`, [excludedUsers])).rows;
   const custProjects = (await this.pool.query(`
     SELECT d.customer_id, d.customer, p.project_id, COALESCE(p.project_title, d.title) AS title, d.deal_closed_at::text AS deal_closed_at, p.closed
       FROM deals d JOIN projects p ON p.deal_id = d.deal_id WHERE d.customer_id = ANY($1::text[])
@@ -224,7 +224,7 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
       projects: options.map((o) => ({ projectId: o.project_id, title: o.title, orderedOn: o.deal_closed_at, closed: o.closed })),
     };
   });
-  return { laborCostPerHour, projects, unassigned, lastRun: this.lastRun };
+  return { laborCostPerHour, excludedUsers, users: await this.userList(), projects, unassigned, lastRun: this.lastRun };
 };
 
 /** Uren van een klant (nog niet toegewezen) manueel aan een project hangen. */
@@ -238,20 +238,13 @@ TimeTrackingService.prototype.assignCustomer = async function assignCustomer(cus
 };
 
 /** Detail van de toe te wijzen registraties van één klant (datum, medewerker, omschrijving, koppelingen). */
-TimeTrackingService.prototype.entriesFor = async function entriesFor(customerId) {
+TimeTrackingService.prototype.entriesFor = async function entriesFor(customerId, excludedUsers = []) {
   const rows = (await this.pool.query(
     `SELECT id, user_id, started_on::text AS started_on, duration_seconds, description, refs
        FROM time_entries WHERE customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous
-      ORDER BY started_on DESC LIMIT 300`, [customerId])).rows;
-  // namen van medewerkers (1 uur gecachet)
-  if (!this._users || Date.now() - this._users.at > 3600000) {
-    const map = new Map();
-    try {
-      const users = await this.client.listAll('users', { maxPages: 5 });
-      for (const u of users) map.set(u.id, [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email || u.id);
-    } catch (e) { /* namen zijn een extraatje */ }
-    this._users = { at: Date.now(), map };
-  }
+        AND NOT (COALESCE(user_id, '') = ANY($2::text[]))
+      ORDER BY started_on DESC LIMIT 300`, [customerId, excludedUsers])).rows;
+  await this.userList();
   const dealIds = [...new Set(rows.flatMap((r) => (r.refs || []).filter((x) => x.type === 'deal').map((x) => x.id)))];
   const deals = new Map((await this.pool.query('SELECT deal_id, title FROM deals WHERE deal_id = ANY($1::text[])', [dealIds])).rows.map((d) => [d.deal_id, d.title]));
   const label = { contact: 'klant', company: 'bedrijf', deal: 'deal', milestone: 'fase (oud project)', nextgenProject: 'project', project: 'project', event: 'afspraak', todo: 'taak', ticket: 'ticket', call: 'telefoon', meeting: 'vergadering' };
@@ -261,6 +254,19 @@ TimeTrackingService.prototype.entriesFor = async function entriesFor(customerId)
     links: (r.refs || []).filter((x) => x.type !== 'contact' && x.type !== 'company')
       .map((x) => `${label[x.type] || x.type}${x.type === 'deal' ? `: ${deals.get(x.id) || 'onbekende deal (niet gewonnen of zonder project)'}` : ''}`),
   }));
+};
+
+/** Medewerkers (users.list), 1 uur gecachet: [{ id, name }]. */
+TimeTrackingService.prototype.userList = async function userList() {
+  if (!this._users || Date.now() - this._users.at > 3600000) {
+    const map = new Map();
+    try {
+      const users = await this.client.listAll('users', { maxPages: 5 });
+      for (const u of users) map.set(u.id, [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email || u.id);
+    } catch (e) { /* namen zijn een extraatje */ }
+    this._users = { at: Date.now(), map };
+  }
+  return [...this._users.map].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 };
 
 /** Eén registratie manueel aan een project hangen. */
