@@ -1994,6 +1994,14 @@ function localProjectBlock(p){
     <div class="sub" style="margin-bottom:8px;">Automatisch aangemaakt toen de deal gewonnen werd. Bestaat enkel in de cockpit (geen Teamleader-project); de fasen zet je hier op klaar.</div>
     <div style="font-size:13px; margin-bottom:6px;"><b>Facturatieschema</b>: ${p.billingScheme ? `<b>${esc(p.billingScheme)}</b>` : '<span style="color:#b5502b; font-weight:600;">nog te bevestigen</span> — niet (eenduidig) gevonden in het dealveld of de offerte. Kies het schema vóór de eerste factuur.'}</div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">${opt('30/70','30/70 (30% bestelling, 70% na afwerking)')}${opt('30/30/30/10','30/30/30/10 (bestelling · levering · plaatsing · afwerking)')}${opt('100% na plaatsing','100% na plaatsing (geen voorschot)')}${opt('100% bij ophaling','100% bij ophaling materiaal')}</div>
+    <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:13px;">
+      ${(()=>{ const oc = p.orderConfirmation || {};
+        return `<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
+          <input type="checkbox" data-lpoc="${esc(p.projectId)}" ${oc.done?'checked':''} ${st.busy?'disabled':''} style="margin-top:3px;">
+          <span><b>📄 Orderbevestiging gemaakt in Teamleader</b>${oc.done ? ` <span class="sub">— ${fmtDateTime(oc.at)}${oc.by?' · '+esc(oc.by):''}</span>` : ''}<br>
+          <span class="sub">Maak ze op de deal (Acties → Orderbevestiging)${p.dealWebUrl ? ` · <a href="${esc(p.dealWebUrl)}" target="teamleader" data-qtl>deal openen in Teamleader ↗</a>` : ''}, en vink hier af.</span></span>
+        </label>`; })()}
+    </div>
     <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:12.5px;">
       Geen project nodig voor deze deal? ${st.confirmDelete
         ? `<button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`
@@ -2019,6 +2027,18 @@ function bindLocalProject(main){
     try{
       if(state.connected) await localProjectPost(id, 'scheme', {scheme, author: (typeof quoteAuthor==='function'?quoteAuthor():null)});
       const pr = p(id); if(pr) pr.billingScheme = scheme;
+      state.localProj = null;
+    }catch(err){ state.localProj = {id, error: err.message}; }
+    render();
+  }));
+  main.querySelectorAll('[data-lpoc]').forEach(b=>b.addEventListener('change', async ()=>{
+    const id = b.getAttribute('data-lpoc'), done = b.checked;
+    state.localProj = {id, busy:true}; render();
+    try{
+      let at = new Date().toISOString();
+      const author = (typeof quoteAuthor==='function'?quoteAuthor():null);
+      if(state.connected){ const d = await localProjectPost(id, 'order-confirmation', {done, author}); at = d.at; }
+      const pr = p(id); if(pr) pr.orderConfirmation = {done, at: done ? at : null, by: done ? author : null};
       state.localProj = null;
     }catch(err){ state.localProj = {id, error: err.message}; }
     render();
@@ -2071,7 +2091,7 @@ function viewKanban(){
           <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
+              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
                 <div class="kc-name">${p.customer}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>

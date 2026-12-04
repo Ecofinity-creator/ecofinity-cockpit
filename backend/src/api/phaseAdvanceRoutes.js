@@ -110,6 +110,22 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     } catch (err) { sendErr(res, err); }
   });
 
+  /** Cockpit-project: orderbevestiging (gemaakt in Teamleader) afvinken of terug openzetten. */
+  router.options('/:projectId/order-confirmation', writeCors);
+  router.post('/:projectId/order-confirmation', writeCors, express.json(), async (req, res) => {
+    try {
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const done = (req.body || {}).done === true;
+      const author = String((req.body || {}).author || '').slice(0, 80) || null;
+      const r = await pool.query(
+        `UPDATE projects SET order_confirmation_at = CASE WHEN $2 THEN now() END, order_confirmation_by = CASE WHEN $2 THEN $3 END
+          WHERE project_id = $1 AND local_only RETURNING order_confirmation_at`, [projectId, done, author]);
+      if (!r.rowCount) throw fail(404, 'Enkel voor projecten die in de cockpit aangemaakt werden.');
+      res.json({ ok: true, done, at: r.rows[0].order_confirmation_at });
+    } catch (err) { sendErr(res, err); }
+  });
+
   /** Cockpit-project verwijderen: voor deze gewonnen deal is geen project nodig (niet opnieuw aanmaken). */
   router.options('/:projectId/no-project', writeCors);
   router.post('/:projectId/no-project', writeCors, express.json(), async (req, res) => {

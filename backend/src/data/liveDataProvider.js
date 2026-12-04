@@ -201,6 +201,7 @@ class LiveDataProvider {
       cockpitManaged: !!project.cockpit_managed,
       localOnly: !!project.local_only,
       billingScheme: project.local_only ? (project.billing_scheme || null) : null,
+      orderConfirmation: project.local_only ? { done: !!project.order_confirmation_at, at: project.order_confirmation_at || null, by: project.order_confirmation_by || null } : null,
       dataIssue: project.data_issue,
       unknownPhaseLabel: project.unknown_phase_label,
     };
