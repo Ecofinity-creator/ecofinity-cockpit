@@ -833,7 +833,9 @@ const NAV = [
 // schermen die niet in het menu staan, maar bij een groep horen (voor de markering)
 const NAV_EXTRA = {detail:'projects'};
 const navOpen = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecofinity_nav_open')||'[]')); }catch(e){ return new Set(); } })();
-function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); }catch(e){} }
+// groepen die bewust dichtgeklapt werden (ook als je erin zit)
+const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecofinity_nav_closed')||'[]')); }catch(e){ return new Set(); } })();
+function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
@@ -846,7 +848,7 @@ function renderNav(){
   nav.innerHTML = NAV.filter(visible).map(item=>{
     if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
     const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
-    const open = inside || navOpen.has(item.group);
+    const open = !navClosed.has(item.group) && (inside || navOpen.has(item.group));
     const sum = item.items.reduce((a,x)=>a+count(x.key), 0);
     return `<button class="navbtn grp ${inside?'inside':''}" data-navgroup="${item.group}"><span class="n">${item.n}</span> ${item.label}
         <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono" style="margin-left:6px; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${sum}</span>` : ''}</button>
@@ -858,14 +860,14 @@ function renderNav(){
   nav.querySelectorAll('[data-navgroup]').forEach(btn=>{
     btn.addEventListener('click', e=>{
       const g = btn.dataset.navgroup; const grp = NAV.find(x=>x.group===g);
-      const inside = grp.items.some(x=>x.key===state.view);
+      const inside = grp.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===g;
+      const isOpen = !navClosed.has(g) && (inside || navOpen.has(g));
       if(e.target.closest('[data-navcaret]') || inside){
-        // pijltje (of klik op de groep waar je al zit): enkel open/dicht
-        if(navOpen.has(g)) navOpen.delete(g); else navOpen.add(g);
-        if(inside && !navOpen.has(g)){ /* actieve groep blijft zichtbaar */ }
+        // pijltje (of klik op de groep waar je al zit): enkel open/dicht — ook de groep waar je in zit
+        if(isOpen){ navClosed.add(g); navOpen.delete(g); } else { navClosed.delete(g); navOpen.add(g); }
         saveNavOpen(); renderNav(); return;
       }
-      navOpen.add(g); saveNavOpen();
+      navClosed.delete(g); navOpen.add(g); saveNavOpen();
       state.view = grp.items[0].key; state.filter = null; render();
     });
   });
