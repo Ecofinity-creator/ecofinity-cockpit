@@ -3612,7 +3612,7 @@ function viewMargins(){
       <input id="mgSearch" value="${esc(mg.q)}" placeholder="Zoek klant of project…" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); min-width:200px;">
       <span>Interne uurkost <input id="mgRate" value="${esc(mg.rateDraft!=null ? mg.rateDraft : (d ? d.laborCostPerHour : ''))}" style="width:60px; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong);"> €/u <button class="pill-btn" data-mgrate ${mg.busy?'disabled':''}>Opslaan</button></span>
       <button class="pill-btn" data-mgrefresh ${mg.busy?'disabled':''}>${mg.busy?'Bezig…':'Uren nu ophalen'}</button>
-      ${d && d.lastRun ? `<span class="sub">uren opgehaald ${fmtDateTime(d.lastRun.at)}${d.lastRun.error?' · ⚠ '+esc(d.lastRun.error):''}</span>` : d && state.connected ? '<span class="sub">uren nog niet opgehaald sinds de herstart (gebeurt elk uur)</span>' : ''}
+      ${d && d.lastRun ? `<span class="sub">uren opgehaald ${fmtDateTime(d.lastRun.at)} · ${d.lastRun.entries||0} registraties, ${d.lastRun.assigned||0} aan een project${d.lastRun.error?' · ⚠ '+esc(d.lastRun.error):''}</span>` : d && state.connected ? '<span class="sub">uren nog niet opgehaald sinds de herstart (gebeurt elk uur)</span>' : ''}
     </div>${mg.msg ? `<div class="sub" style="margin-bottom:10px;">${esc(mg.msg)}</div>` : ''}`;
   if(mg.error && !d) return head + `<div class="warnbox crit">Kon de marges niet laden: ${esc(mg.error)}</div>`;
   if(!d) return head + '<div class="sub">Laden…</div>';
@@ -3683,7 +3683,7 @@ function bindMargins(main){
   main.querySelectorAll('[data-mgrefresh]').forEach(b=>b.addEventListener('click', async ()=>{
     mg.busy = true; mg.msg = 'Uren ophalen uit Teamleader… (kan een minuut duren)'; render();
     try{
-      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/refresh', {method:'POST'}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = j.error ? '⚠ '+j.error : `${j.entries||0} registraties opgehaald · ${j.assigned||0} aan een project · ${j.unassigned||0} toe te wijzen.`; }
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/refresh', {method:'POST'}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = (j.error ? '⚠ '+j.error+' · ' : '') + `${j.entries||0} registraties opgehaald · ${j.assigned||0} aan een project · ${j.unassigned||0} toe te wijzen.` + (j.why ? ' Koppeling: ' + Object.entries(j.why).filter(([,n])=>n).map(([k,n])=>k+' '+n).join(', ') + '.' : '') + (j.types ? ' Gekoppeld aan: ' + Object.entries(j.types).map(([k,n])=>k+' '+n).join(', ') + '.' : ''); }
       else mg.msg = 'Demo-modus: niets opgehaald.';
     }catch(err){ mg.msg = 'Ophalen mislukt: ' + err.message; }
     mg.busy = false; await loadMargins();
