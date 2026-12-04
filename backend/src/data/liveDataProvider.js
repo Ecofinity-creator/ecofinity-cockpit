@@ -198,6 +198,7 @@ class LiveDataProvider {
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,
       cockpitPhase: cockpitOnly ? { code: project.cockpit_phase_code, base: cp.base, since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null } : null,
       closed: project.closed,
+      cockpitManaged: !!project.cockpit_managed,
       dataIssue: project.data_issue,
       unknownPhaseLabel: project.unknown_phase_label,
     };

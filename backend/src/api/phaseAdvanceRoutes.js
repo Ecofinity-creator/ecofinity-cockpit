@@ -207,6 +207,30 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if (!PHASES.some((p) => p.code === from)) throw fail(400, 'Ongeldige fase.');
       const author = typeof body.author === 'string' ? body.author.trim().slice(0, 80) || null : null;
 
+      // Project met cockpit-beheerde fasen (in Teamleader enkel facturatieschijven): fase in de cockpit
+      // op klaar zetten, niets naar de projectmodule van Teamleader.
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (row && row.cockpit_managed) {
+        if (row.closed) throw fail(409, 'Dit project is al afgewerkt.');
+        if (row.current_phase_code !== from) throw fail(409, `De fase is intussen gewijzigd (nu: "${(phaseByCode(row.current_phase_code) || {}).label || '?'}"). Er werd niets aangepast.`);
+        await projectsRepo.setLocalPhaseDone(projectId, from, author);
+        await pool.query(
+          `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
+          [projectId, 'cockpit:close', from, author]);
+        console.log(`[fase] ${projectId}: fase ${from} op klaar gezet in de cockpit (${author || 'onbekend'})`);
+        let invoice = null;
+        if (body.invoice === true && billing) {
+          try { invoice = await billing.createDraft(projectId, from, author); } catch (err) { invoice = { created: false, error: err.message }; console.error('[factuur] aanmaken mislukt:', err.message); }
+        }
+        const mail = await sendCustomerMail(projectId, body.mail, author);
+        try {
+          const legacy = await projectsRepo.getLegacyProjectId(projectId);
+          if (legacy) await syncEngine.syncByLegacyProjectId(legacy); else await syncEngine.syncOneDeal(row.deal_id);
+        } catch (err) { console.error('[fase] herberekenen mislukt:', err.message); }
+        const after = await projectsRepo.getProjectRow(projectId);
+        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: after ? after.current_phase_code : null, closed: after ? after.closed : null, deal: null, invoice, mail });
+      }
+
       const legacyId = await projectsRepo.getLegacyProjectId(projectId);
       if (!legacyId) throw fail(409, 'Dit project werd (nog) niet teruggevonden in de projectmodule van Teamleader. Zet de fase in Teamleader zelf op klaar.');
 

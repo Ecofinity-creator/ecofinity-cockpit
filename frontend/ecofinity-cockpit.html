@@ -1557,13 +1557,14 @@ function kanbanModal(){
   const fromL = phaseByCode(a.from).label, toL = phaseByCode(a.to).label;
   return `<div class="modal-back" data-kcancel>
     <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
-      <h3>${a.mode==='overlay-set' || a.mode==='overlay-clear' ? 'Fase wijzigen in de cockpit?' : 'Fase op klaar zetten in Teamleader?'}</h3>
+      <h3>${a.mode==='overlay-set' || a.mode==='overlay-clear' ? 'Fase wijzigen in de cockpit?' : p && p.cockpitManaged ? 'Fase op klaar zetten in de cockpit?' : 'Fase op klaar zetten in Teamleader?'}</h3>
       <div style="font-size:13px; line-height:1.5;">
         <b>${esc(p ? p.customer : '')}</b> · ${esc(p ? (p.projectTitle || p.type || '') : '')}<br>
         ${a.mode==='overlay-set' ? `Het project gaat in de cockpit naar <b>"${esc(toL)}"</b>${a.to==='03b' ? ' en verdwijnt tijdelijk uit de planningswachtrij' : ''}.<br>In Teamleader verandert er <b>niets</b> (blijft "${esc(phaseByCode(OVERLAY_BASE[a.to]).label)}").`
         : a.mode==='overlay-clear' ? `Het project gaat in de cockpit terug naar <b>"${esc(toL)}"</b> en komt weer in de planningswachtrij.<br>In Teamleader verandert er <b>niets</b>.`
+        : p && p.cockpitManaged ? `Fase <b>"${esc(fromL)}"</b> wordt in de cockpit op <b>klaar</b> gezet en het project schuift naar <b>"${esc(toL)}"</b>.<br>Dit project heeft in Teamleader enkel facturatieschijven: daar verandert er <b>niets</b>.`
         : `Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>Het project schuift daarmee naar <b>"${esc(toL)}"</b>${a.mode==='advance+overlay' ? ' (enkel in de cockpit; in Teamleader wordt dat "Uitvoering in te plannen")' : ''}.`}
-        ${DEAL_PHASE_ON_CLOSE[a.from] && a.mode!=='overlay-set' && a.mode!=='overlay-clear' ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
+        ${DEAL_PHASE_ON_CLOSE[a.from] && !(p && p.cockpitManaged) && a.mode!=='overlay-set' && a.mode!=='overlay-clear' ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
         ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
       </div>
       ${invoicePreviewBlock(a)}

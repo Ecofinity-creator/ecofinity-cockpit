@@ -385,3 +385,14 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_at TIMESTAMPTZ;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_by TEXT;
 UPDATE interventions SET done_at = updated_at, done_by = updated_by
   WHERE status IN ('afgewerkt','geannuleerd') AND done_at IS NULL;
+
+-- Projecten waarvan de fasen in de cockpit beheerd worden (in Teamleader enkel facturatieschijven):
+-- welke fasen in de cockpit op klaar gezet werden.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_managed BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS local_phase_done (
+  project_id TEXT NOT NULL,
+  phase_code TEXT NOT NULL,
+  done_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  author TEXT,
+  PRIMARY KEY (project_id, phase_code)
+);
