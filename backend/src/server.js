@@ -406,7 +406,7 @@ async function main() {
       // geheugengebruik in de logs, om een lek of een piek terug te vinden (Render-limiet: 512 MB)
       const m = process.memoryUsage();
       memPeak = Math.max(memPeak, m.rss);
-      console.log(`[geheugen] rss ${Math.round(m.rss / 1048576)} MB · heap ${Math.round(m.heapUsed / 1048576)}/${Math.round(m.heapTotal / 1048576)} MB · extern ${Math.round(m.external / 1048576)} MB · piek ${Math.round(memPeak / 1048576)} MB · ronde ${source}`);
+      console.log(`[geheugen] rss ${Math.round(m.rss / 1048576)} MB · heap ${Math.round(m.heapUsed / 1048576)}/${Math.round(m.heapTotal / 1048576)} MB · extern ${Math.round(m.external / 1048576)} MB (buffers ${Math.round((m.arrayBuffers || 0) / 1048576)}) · arena ${process.env.MALLOC_ARENA_MAX || 'standaard'} · piek ${Math.round(memPeak / 1048576)} MB · ronde ${source}`);
       liveSync.run().catch((err) => console.error(`[${source}] live projectsync mislukt:`, err.message));
       quoteService.snapshotIfDue().catch((err) => console.warn(`[${source}] scorebord-snapshot mislukt:`, err.message));
       if (!chainRunning) {
