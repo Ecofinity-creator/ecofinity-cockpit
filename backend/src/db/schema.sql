@@ -423,3 +423,7 @@ CREATE TABLE IF NOT EXISTS deal_no_project (
   author TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Cockpit-project: orderbevestiging (manueel in Teamleader) als afvinkbare herinnering.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS order_confirmation_at TIMESTAMPTZ;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS order_confirmation_by TEXT;
