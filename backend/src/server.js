@@ -420,11 +420,13 @@ async function main() {
           .catch((err) => console.warn(`[${source}] financiële stand bewaren mislukt:`, err.message))
           .then(() => documents.ensureFoldersBatch(10))
           .catch((err) => console.warn(`[${source}] documentmappen aanmaken mislukt:`, err.message))
-          .finally(() => { chainRunning = false; });
+          .finally(() => { chainRunning = false; require('./memlog').memlog('keten einde (dealwaarden/financieel/mappen)'); });
       }
       // Projectfacturen en agenda los van de keten (hebben elk hun eigen bewaking tegen dubbel lopen).
-      financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message));
-      installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message));
+      financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
+        .finally(() => require('./memlog').memlog('projectfacturen einde'));
+      installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
+        .finally(() => require('./memlog').memlog('agenda einde'));
     };
     setInterval(() => runRound('planner'), 5 * 60 * 1000);
     setTimeout(() => runRound('planner'), 60 * 1000);
@@ -479,6 +481,7 @@ async function main() {
 
   app.listen(config.port, () => {
     console.log(`Ecofinity cockpit-backend luistert op http://localhost:${config.port}`);
+    require('./memlog').memlog('na opstarten');
     if (config.mockMode) {
       console.log(`Probeer: curl http://localhost:${config.port}/api/cockpit-data`);
     } else {
