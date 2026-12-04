@@ -5,6 +5,12 @@ const buildCockpitRouter = require('./api/cockpitRoutes');
 
 async function main() {
   const app = express();
+  // diagnose geheugen: lopende aanvragen bijhouden (pad zonder ID's)
+  app.use((req, res, next) => {
+    const done = require('./memlog').track(`${req.method} ${req.path.replace(/\/[A-Za-z0-9-]{16,}/g, '/:id').slice(0, 60)}`);
+    res.on('finish', done); res.on('close', done);
+    next();
+  });
   app.use(express.json());
   // De cockpit-frontend is een standalone HTML-artifact dat vanaf eender welke origin
   // (file://, een preview-sandbox, of straks jullie eigen hosting) kan draaien. Omdat dit
@@ -132,7 +138,7 @@ async function main() {
     // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde). Na `client` (anders crasht de start).
     const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
     // eerste ronde kort na het opstarten (niet wachten op de eerstvolgende cron-aanroep)
-    setTimeout(() => installations.run().catch((err) => console.warn('[agenda] eerste ronde mislukt:', err.message)), 30000);
+    setTimeout(() => { const d = require('./memlog').track('agenda (eerste)'); installations.run().catch((err) => console.warn('[agenda] eerste ronde mislukt:', err.message)).finally(d); }, 30000);
     // Diagnose agenda-koppeling (enkel lezen; supervisors/beheerders) + ronde nu starten.
     app.get('/api/diagnostics/agenda/:projectId', async (req, res) => {
       if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
@@ -411,6 +417,7 @@ async function main() {
       quoteService.snapshotIfDue().catch((err) => console.warn(`[${source}] scorebord-snapshot mislukt:`, err.message));
       if (!chainRunning) {
         chainRunning = true;
+        const doneChain = require('./memlog').track('keten');
         // offertebedragen (verkoop/kost) van lopende projecten aanvullen, per ronde een beperkt aantal
         billing.fillDealValues()
           .catch((err) => console.warn(`[${source}] dealwaarden ophalen mislukt:`, err.message))
@@ -420,13 +427,15 @@ async function main() {
           .catch((err) => console.warn(`[${source}] financiële stand bewaren mislukt:`, err.message))
           .then(() => documents.ensureFoldersBatch(10))
           .catch((err) => console.warn(`[${source}] documentmappen aanmaken mislukt:`, err.message))
-          .finally(() => { chainRunning = false; require('./memlog').memlog('keten einde (dealwaarden/financieel/mappen)'); });
+          .finally(() => { chainRunning = false; doneChain(); require('./memlog').memlog('keten einde (dealwaarden/financieel/mappen)'); });
       }
       // Projectfacturen en agenda los van de keten (hebben elk hun eigen bewaking tegen dubbel lopen).
+      const doneFin = require('./memlog').track('projectfacturen');
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
-        .finally(() => require('./memlog').memlog('projectfacturen einde'));
+        .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
+      const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
-        .finally(() => require('./memlog').memlog('agenda einde'));
+        .finally(() => { doneAg(); require('./memlog').memlog('agenda einde'); });
     };
     setInterval(() => runRound('planner'), 5 * 60 * 1000);
     setTimeout(() => runRound('planner'), 60 * 1000);
@@ -482,6 +491,7 @@ async function main() {
   app.listen(config.port, () => {
     console.log(`Ecofinity cockpit-backend luistert op http://localhost:${config.port}`);
     require('./memlog').memlog('na opstarten');
+    require('./memlog').startSampler();
     if (config.mockMode) {
       console.log(`Probeer: curl http://localhost:${config.port}/api/cockpit-data`);
     } else {
