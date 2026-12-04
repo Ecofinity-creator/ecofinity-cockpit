@@ -20,8 +20,12 @@ const eventWindow = () => {
   return { ends_after: tlDateTime(now - 60 * 86400000), starts_before: tlDateTime(now + 365 * 86400000) };
 };
 
-const dateIn = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
-const timeIn = (iso) => new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+// Formatters één keer aanmaken: een nieuwe Intl.DateTimeFormat per aanroep (duizenden keren per ronde)
+// liet het procesgeheugen oplopen tot boven de 512 MB van Render (ICU-geheugen buiten de JS-heap).
+const FMT_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
+const FMT_TIME = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+const dateIn = (iso) => FMT_DATE.format(new Date(iso));
+const timeIn = (iso) => FMT_TIME.format(new Date(iso));
 
 /** Welke afspraak hoort bij dit project? (pure functie, getest) */
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();

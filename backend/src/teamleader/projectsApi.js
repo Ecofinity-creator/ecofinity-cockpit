@@ -1,3 +1,5 @@
+// één keer aanmaken (Intl-objecten zijn duur in geheugen)
+const FMT_BE_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' });
 /**
  * Teamleader heeft TWEE projectmodules naast elkaar (sinds juli 2023):
  *   - Legacy Projects: `projects`, `milestones`
@@ -181,7 +183,7 @@ function toSeconds(t) {
 
 /** Vandaag als 'YYYY-MM-DD' in Belgische tijd. */
 function todayBrussels(now = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  return FMT_BE_DATE.format(now);
 }
 
 /**
