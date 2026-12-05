@@ -1,0 +1,149 @@
+const { graphError } = require('../m365/graphClient');
+
+/**
+ * Foto's bij herstellingen en uitleningen. Bestanden staan in SharePoint (zelfde site als de
+ * documenten), in een eigen hoofdmap:
+ *   Werkplaats / Herstellingen / HST-2026-0001 Hilti TE 30
+ *   Werkplaats / Uitleningen  / UIT-0012 Familie Peeters - Bouwdroger
+ * De database bewaart enkel de verwijzing (tabel photos), zodat de cockpit en de app ze snel tonen.
+ */
+const ROOT = 'Werkplaats';
+const KINDS = {
+  herstelling: { folder: 'Herstellingen', table: 'repairs', label: (r) => `${r.ref || `HST-${r.id}`} ${r.brand || ''} ${r.model || ''}`, event: true },
+  uitlening: { folder: 'Uitleningen', table: 'loans', label: (r) => `UIT-${String(r.id).padStart(4, '0')} ${r.customer_name || ''} - ${r.item || ''}` },
+};
+const MAX_BYTES = 4 * 1024 * 1024; // de app/cockpit verkleint vooraf; enkele upload naar Graph
+const TYPES = [
+  { ext: 'jpg', mime: 'image/jpeg', test: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { ext: 'png', mime: 'image/png', test: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  { ext: 'webp', mime: 'image/webp', test: (b) => b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP' },
+];
+
+function safeName(name) {
+  return String(name || '').replace(/["*:<>?/\\|#%\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 100) || 'item';
+}
+
+const fail = (status, message) => graphError(status, message);
+const canManage = (user) => !user || ['admin', 'supervisor'].includes(user.role);
+
+class PhotoService {
+  constructor({ pool, graph, documents }) {
+    this.pool = pool;
+    this.graph = graph;
+    this.documents = documents; // levert drive() en _ensureChild() (zelfde SharePoint-site)
+  }
+
+  get configured() { return !!(this.documents && this.documents.configured); }
+
+  static kind(k) {
+    const def = KINDS[k];
+    if (!def) throw fail(400, 'Onbekend soort item.');
+    return def;
+  }
+
+  static detectType(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+    return TYPES.find((t) => t.test(buf)) || null;
+  }
+
+  async _entity(kind, id) {
+    const def = PhotoService.kind(kind);
+    const n = parseInt(id, 10);
+    if (!(n > 0)) throw fail(400, 'Ongeldig ID.');
+    const r = await this.pool.query(`SELECT * FROM ${def.table} WHERE id = $1`, [n]);
+    if (!r.rows.length) throw fail(404, 'Niet gevonden.');
+    return { def, row: r.rows[0], id: n };
+  }
+
+  async _folder(kind, def, row) {
+    const { driveId } = await this.documents.drive();
+    const known = (await this.pool.query('SELECT folder_id FROM photo_folders WHERE kind = $1 AND entity_id = $2', [kind, row.id])).rows[0];
+    if (known) {
+      try { return { driveId, folderId: (await this.graph.request('GET', `/drives/${driveId}/items/${known.folder_id}?$select=id`)).id }; } catch (e) {
+        if (e.status !== 404) throw e; // map verwijderd in SharePoint -> opnieuw aanmaken
+      }
+    }
+    const libRoot = await this.graph.request('GET', `/drives/${driveId}/root?$select=id`);
+    const root = await this.documents._ensureChild(driveId, libRoot.id, ROOT);
+    const sub = await this.documents._ensureChild(driveId, root.id, def.folder);
+    const folder = await this.documents._ensureChild(driveId, sub.id, safeName(def.label(row)));
+    await this.pool.query(
+      `INSERT INTO photo_folders (kind, entity_id, folder_id) VALUES ($1,$2,$3)
+       ON CONFLICT (kind, entity_id) DO UPDATE SET folder_id = EXCLUDED.folder_id`, [kind, row.id, folder.id]);
+    return { driveId, folderId: folder.id };
+  }
+
+  async list(kind, id) {
+    const { id: n } = await this._entity(kind, id);
+    return (await this.pool.query(
+      'SELECT id, name, size, caption, created_by, created_at FROM photos WHERE kind = $1 AND entity_id = $2 ORDER BY created_at ASC, id ASC', [kind, n])).rows;
+  }
+
+  /** Aantal foto's per item (voor de lijsten). */
+  async counts(kind) {
+    PhotoService.kind(kind);
+    const r = await this.pool.query('SELECT entity_id, count(*)::int AS n FROM photos WHERE kind = $1 GROUP BY entity_id', [kind]);
+    return Object.fromEntries(r.rows.map((x) => [x.entity_id, x.n]));
+  }
+
+  async upload(kind, id, buffer, { caption, user } = {}) {
+    if (!this.configured) throw fail(503, 'Foto\'s opslaan kan pas als de koppeling met SharePoint ingesteld is.');
+    const { def, row } = await this._entity(kind, id);
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw fail(400, 'Lege foto.');
+    if (buffer.length > MAX_BYTES) throw fail(413, 'Foto te groot (max. 4 MB).');
+    const type = PhotoService.detectType(buffer);
+    if (!type) throw fail(400, 'Enkel foto\'s (JPG, PNG of WebP).');
+    const { driveId, folderId } = await this._folder(kind, def, row);
+    const stamp = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Brussels', dateStyle: 'short', timeStyle: 'medium' }).format(new Date()).replace(/[: ]/g, '-');
+    const name = `${stamp}.${type.ext}`;
+    const item = await this.graph.request('PUT',
+      `/drives/${driveId}/items/${folderId}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=rename`,
+      buffer, { raw: true, headers: { 'Content-Type': type.mime } });
+    const author = (user && user.name) || null;
+    const cap = caption ? String(caption).trim().slice(0, 200) || null : null;
+    const ins = await this.pool.query(
+      `INSERT INTO photos (kind, entity_id, drive_item_id, name, size, web_url, caption, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, name, size, caption, created_by, created_at`,
+      [kind, row.id, item.id, item.name || name, buffer.length, item.webUrl || null, cap, author]);
+    if (def.event) {
+      await this.pool.query('INSERT INTO repair_events (repair_id, event, detail, author) VALUES ($1,$2,$3,$4)', [row.id, 'foto toegevoegd', cap, author]);
+    }
+    return ins.rows[0];
+  }
+
+  async _photo(photoId) {
+    const n = parseInt(photoId, 10);
+    if (!(n > 0)) throw fail(400, 'Ongeldige foto.');
+    const r = await this.pool.query('SELECT * FROM photos WHERE id = $1', [n]);
+    if (!r.rows.length) throw fail(404, 'Foto niet gevonden.');
+    return r.rows[0];
+  }
+
+  /** Beeld zelf (miniatuur of groot), via de backend want <img> kan geen Bearer-token meesturen. */
+  async image(photoId, size = 'medium') {
+    const p = await this._photo(photoId);
+    const { driveId } = await this.documents.drive();
+    const path = size === 'original'
+      ? `/drives/${driveId}/items/${p.drive_item_id}/content`
+      : `/drives/${driveId}/items/${p.drive_item_id}/thumbnails/0/${size === 'large' ? 'large' : 'medium'}/content`;
+    const token = await this.graph.token();
+    const res = await this.graph.fetch(`https://graph.microsoft.com/v1.0${path}`, { headers: { Authorization: `Bearer ${token}` }, redirect: 'follow' });
+    if (!res.ok) throw fail(res.status === 404 ? 404 : 502, `Foto ophalen mislukt (${res.status}).`);
+    return { buffer: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || 'image/jpeg' };
+  }
+
+  /** Verwijderen: wie de foto nam, of een supervisor/beheerder. Gaat naar de SharePoint-prullenbak. */
+  async remove(photoId, user) {
+    const p = await this._photo(photoId);
+    if (!canManage(user) && !(user && user.name && user.name === p.created_by)) throw fail(403, 'Enkel wie de foto nam (of een supervisor) kan ze verwijderen.');
+    const { driveId } = await this.documents.drive();
+    try { await this.graph.request('DELETE', `/drives/${driveId}/items/${p.drive_item_id}`); } catch (e) { if (e.status !== 404) throw e; }
+    await this.pool.query('DELETE FROM photos WHERE id = $1', [p.id]);
+    if (p.kind === 'herstelling') {
+      await this.pool.query('INSERT INTO repair_events (repair_id, event, detail, author) VALUES ($1,$2,$3,$4)', [p.entity_id, 'foto verwijderd', p.caption, (user && user.name) || null]);
+    }
+    return { ok: true };
+  }
+}
+
+module.exports = { PhotoService, KINDS, MAX_BYTES };

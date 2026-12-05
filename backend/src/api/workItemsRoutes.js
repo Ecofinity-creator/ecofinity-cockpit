@@ -156,6 +156,13 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
       `SELECT * FROM loans ${all ? '' : 'WHERE returned_on IS NULL'}
        ORDER BY (returned_on IS NULL) DESC, expected_back ASC NULLS LAST, loaned_on ASC LIMIT 500`)).rows;
   }));
+  router.get('/loans/:id', wrap(async (req) => {
+    const id = parseInt(req.params.id, 10);
+    if (!(id > 0)) throw fail(400, 'Ongeldig ID.');
+    const r = await pool.query('SELECT * FROM loans WHERE id = $1', [id]);
+    if (!r.rows.length) throw fail(404, 'Niet gevonden.');
+    return r.rows[0];
+  }));
   router.post('/loans', wrap(async (req) => {
     const b = req.body || {};
     const c = customerFields(b.customer);

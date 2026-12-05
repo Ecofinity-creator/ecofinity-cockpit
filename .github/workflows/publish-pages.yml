@@ -1,12 +1,13 @@
-name: Publiceer cockpit op GitHub Pages
+name: Publiceer cockpit en app op GitHub Pages
 
-# Draait automatisch bij elke push naar main die de cockpit-HTML wijzigt,
+# Draait automatisch bij elke push naar main die de cockpit-HTML of de app wijzigt,
 # en is ook handmatig te starten via het "Run workflow"-knopje.
 on:
   push:
     branches: [ main ]
     paths:
       - 'frontend/ecofinity-cockpit.html'
+      - 'app/**'
       - '.github/workflows/publish-pages.yml'
   workflow_dispatch:
 
@@ -26,10 +27,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Bouw de Pages-site (cockpit als index.html)
+      - name: Node voor de app
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Bouw de app (Vite)
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Bouw de Pages-site (cockpit als index.html, app onder /app/)
         run: |
           mkdir -p _site
           cp frontend/ecofinity-cockpit.html _site/index.html
+          cp -r app/dist _site/app
 
       - name: Upload Pages-artifact
         uses: actions/upload-pages-artifact@v3

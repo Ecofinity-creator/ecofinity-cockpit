@@ -101,6 +101,18 @@ async function main() {
     const graph = new GraphClient({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret });
     const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
     app.use('/api/documents', require('./api/documentRoutes')({ documents }));
+    // QR-code naar de Ecofinity-app (enkel adressen op de eigen hosting, eindigend op /app/).
+    app.get('/api/app/qr', async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      let u;
+      try { u = new URL(String(req.query.url || '')); } catch (e) { return res.status(400).json({ error: 'Ongeldig adres.' }); }
+      if (!config.allowedOrigins.includes(u.origin) || !/\/app\/$/.test(u.pathname)) return res.status(400).json({ error: 'Dit adres hoort niet bij de cockpit.' });
+      try { res.json({ svg: await require('qrcode').toString(u.toString(), { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }), url: u.toString() }); } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+    // Foto's bij herstellingen en uitleningen (cockpit + app), in SharePoint onder "Werkplaats".
+    const { PhotoService } = require('./photos/photoService');
+    const photos = new PhotoService({ pool, graph, documents });
+    app.use('/api/fotos', require('./api/photoRoutes')({ photos, allowedOrigins: config.allowedOrigins }));
     // Handleidingen (toestellen) — zelfde SharePoint-site, eigen hoofdmap, QR-codes naar de cockpit.
     const { MANUAL_DEFAULTS } = require('./documents/documentService');
     const manuals = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '', settingsKey: 'manuals', defaults: MANUAL_DEFAULTS, minEditDepth: 1, label: 'map Handleidingen' });

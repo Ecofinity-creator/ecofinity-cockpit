@@ -1,0 +1,163 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { AuthProvider, useAuth } from './core/auth';
+import { Link, match, navigate, usePath } from './core/router';
+import { Button, Empty, ErrorBox, Field, Input, Page, Spinner } from './core/ui';
+import { QrScanner } from './core/QrScanner';
+import { processQueue, queued, removeQueued, retryQueued, startQueueWorker, subscribeQueue, type QueuedPhoto } from './core/photos';
+import { api } from './core/api';
+import { fmtDateTime } from './core/format';
+import { visibleModules } from './modules';
+import type { AppModule } from './modules/types';
+import type { Repair } from './modules/herstellingen/api';
+
+export default function App() {
+  return <AuthProvider><Shell /></AuthProvider>;
+}
+
+function Shell() {
+  const { user, loading } = useAuth();
+  const path = usePath();
+  useEffect(() => { if (user) startQueueWorker(); }, [user]);
+  if (loading) return <div className="splash"><img src="./icon-192.png" alt="" /><Spinner /></div>;
+  if (!user) return <Login />;
+  const modules = visibleModules(user.role);
+  let content: React.ReactNode = null;
+  if (path === '/') content = <Home modules={modules} />;
+  else if (path === '/scan') content = <Scan />;
+  else if (path === '/wachtrij') content = <QueuePage />;
+  else {
+    for (const m of modules) for (const r of m.routes) {
+      const p = match(r.path, path);
+      if (p && !content) content = r.render(p);
+    }
+  }
+  if (!content) content = <Page title="Niet gevonden" backTo="/"><Empty>Deze pagina bestaat niet (meer). <Link to="/">Naar het begin</Link></Empty></Page>;
+  return (
+    <>
+      <QueueBar />
+      {content}
+      <nav className="tabbar">
+        <Link to="/" className={path === '/' ? 'on' : ''}><span>🏠</span>Start</Link>
+        {modules.slice(0, 3).map((m) => <Link key={m.id} to={m.home} className={path.startsWith(m.home) ? 'on' : ''}><span>{m.icon}</span>{m.label}</Link>)}
+        <Link to="/scan" className={path === '/scan' ? 'on' : ''}><span>⌗</span>Scan</Link>
+      </nav>
+    </>
+  );
+}
+
+function Login() {
+  const { login, error: meError } = useAuth();
+  const [email, setEmail] = useState(''); const [pw, setPw] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null);
+    try { await login(email.trim(), pw); } catch (err) { setError((err as Error).message); setBusy(false); }
+  };
+  return (
+    <div className="login">
+      <img className="login-logo" src="./icon-512.png" alt="Ecofinity" />
+      <h1>Aanmelden</h1>
+      <p className="muted">Met je account van de Ecofinity-cockpit.</p>
+      <form onSubmit={submit} className="form">
+        <Field label="E-mail"><Input type="email" inputMode="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
+        <Field label="Wachtwoord"><Input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>
+        <ErrorBox error={error || meError} />
+        <Button busy={busy} type="submit" className="btn-block">Aanmelden</Button>
+      </form>
+      <p className="muted small">De eerste keer kan het tot een minuut duren als de server nog moet opstarten.</p>
+    </div>
+  );
+}
+
+function Home({ modules }: { modules: AppModule[] }) {
+  const { user, logout } = useAuth();
+  const [badges, setBadges] = useState<Record<string, { count: number; tone: string } | null>>({});
+  useEffect(() => {
+    modules.forEach((m) => { if (m.badge) m.badge().then((b) => setBadges((x) => ({ ...x, [m.id]: b }))).catch(() => {}); });
+  }, [modules]);
+  const hour = new Date().getHours();
+  return (
+    <Page title={`${hour < 12 ? 'Goeiemorgen' : hour < 18 ? 'Goeiemiddag' : 'Goeienavond'}${user ? `, ${user.name.split(' ')[0]}` : ''}`} actions={<button className="linkbtn" onClick={() => { if (confirm('Afmelden?')) void logout(); }}>Afmelden</button>}>
+      <div className="tiles">
+        {modules.map((m) => (
+          <button key={m.id} className="tile" onClick={() => navigate(m.home)}>
+            <span className="tile-icon">{m.icon}</span>
+            <span className="tile-label">{m.label}</span>
+            <span className="tile-desc">{m.description}</span>
+            {badges[m.id] ? <span className={`tile-badge ${badges[m.id]!.tone}`}>{badges[m.id]!.count}</span> : null}
+          </button>
+        ))}
+        <button className="tile" onClick={() => navigate('/scan')}>
+          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel</span>
+        </button>
+      </div>
+      <InstallHint />
+    </Page>
+  );
+}
+
+/** Tip om de app op het beginscherm te zetten (enkel als ze nog in de browser draait). */
+function InstallHint() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone;
+  if (standalone) return null;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  return <div className="hint">📲 <b>Tip:</b> zet de app op je beginscherm — {ios ? 'tik in Safari op Delen (□↑) → "Zet op beginscherm".' : 'open het menu (⋮) van je browser → "App installeren" of "Toevoegen aan startscherm".'}</div>;
+}
+
+function Scan() {
+  const [manual, setManual] = useState('');
+  const [state, setState] = useState<{ busy?: boolean; error?: string; text?: string }>({});
+  const [key, setKey] = useState(0);
+  const lookup = async (raw: string) => {
+    const text = raw.trim().toUpperCase();
+    setState({ busy: true, text });
+    if (!/^HST-\d{4}-\d+$/.test(text)) { setState({ error: `"${raw}" is geen herstellabel (HST-…).`, text }); return; }
+    try {
+      const list = await api<Repair[]>(`/api/herstel/repairs?status=all&q=${encodeURIComponent(text)}`);
+      const hit = list.find((r) => r.ref.toUpperCase() === text);
+      if (hit) navigate(`/herstellingen/${hit.id}`, true); else setState({ error: `Herstelling ${text} niet gevonden.`, text });
+    } catch (e) { setState({ error: (e as Error).message, text }); }
+  };
+  return (
+    <Page title="Label scannen" backTo="/">
+      {state.error || state.busy ? null : <QrScanner key={key} onResult={(t) => void lookup(t)} />}
+      {state.busy ? <Spinner text={`${state.text} opzoeken…`} /> : null}
+      {state.error ? <><ErrorBox error={state.error} /><Button variant="ghost" className="btn-block" onClick={() => { setState({}); setKey(key + 1); }}>Opnieuw scannen</Button></> : null}
+      <form className="form" onSubmit={(e) => { e.preventDefault(); if (manual.trim()) void lookup(manual); }}>
+        <Field label="Of typ de referentie"><Input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="HST-2026-0001" autoCapitalize="characters" /></Field>
+        <Button type="submit" variant="ghost" className="btn-block">Zoeken</Button>
+      </form>
+    </Page>
+  );
+}
+
+/** Balk bovenaan zolang er foto's wachten om geüpload te worden. */
+function QueueBar() {
+  const [items, setItems] = useState<QueuedPhoto[]>([]); const [busy, setBusy] = useState(false);
+  useEffect(() => subscribeQueue((i, b) => { setItems(i); setBusy(b); }), []);
+  if (!items.length) return null;
+  const failed = items.filter((x) => x.error).length;
+  return <Link to="/wachtrij" className={`queuebar ${failed ? 'err' : ''}`}>{failed ? `⚠ ${failed} foto('s) niet opgeslagen` : busy ? `⬆ ${items.length} foto('s) uploaden…` : `⏳ ${items.length} foto('s) wachten op netwerk`} ›</Link>;
+}
+
+function QueuePage() {
+  const [items, setItems] = useState<QueuedPhoto[] | null>(null);
+  useEffect(() => subscribeQueue((i) => setItems(i)), []);
+  useEffect(() => { void queued().then(setItems); }, []);
+  return (
+    <Page title="Wachtrij foto's" backTo="/">
+      {!items ? <Spinner /> : !items.length ? <Empty>Alle foto's zijn opgeslagen. ✓</Empty> : null}
+      {(items || []).map((q) => (
+        <div key={q.id} className="card">
+          <div className="card-top"><b>{q.label}</b><span className="muted small">{fmtDateTime(new Date(q.createdAt).toISOString())}</span></div>
+          {q.error ? <div className="field-hint err">{q.error}</div> : <div className="muted small">Wacht op netwerk ({q.tries} pogingen)</div>}
+          <div className="actions">
+            <Button variant="ghost" onClick={() => void retryQueued(q.id)}>Opnieuw proberen</Button>
+            <Button variant="danger" onClick={() => { if (confirm('Deze foto definitief weggooien?')) void removeQueued(q.id); }}>Weggooien</Button>
+          </div>
+        </div>
+      ))}
+      {items && items.length ? <Button className="btn-block" onClick={() => void processQueue()}>Alles nu uploaden</Button> : null}
+    </Page>
+  );
+}
