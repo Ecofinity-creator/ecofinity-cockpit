@@ -449,3 +449,22 @@ CREATE TABLE IF NOT EXISTS time_milestone_projects (
   milestone_id TEXT PRIMARY KEY,
   legacy_project_id TEXT
 );
+
+-- Uitleningen: herinneringsmail naar de klant als het materiaal niet tijdig terug is.
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS customer_email TEXT;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS reminders_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS reminder_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS last_reminder_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS loan_reminders (
+  id        SERIAL PRIMARY KEY,
+  loan_id   BIGINT NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  to_email  TEXT NOT NULL,
+  subject   TEXT NOT NULL,
+  body      TEXT NOT NULL,
+  status    TEXT NOT NULL,          -- 'sent' | 'failed'
+  error     TEXT,
+  auto      BOOLEAN NOT NULL DEFAULT FALSE,
+  author    TEXT,
+  sent_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_loan_reminders_loan ON loan_reminders(loan_id);

@@ -34,6 +34,7 @@ async function main() {
   let syncEngine = null;
   let quoteService;
   let mailboxWatcher = null;
+  let loanReminders = null;
   let timeService = null;
 
   if (config.mockMode) {
@@ -186,7 +187,6 @@ async function main() {
 
     app.use('/oauth', buildOAuthRouter(tokenStore));
     app.use('/webhooks', buildWebhookRouter(syncEngine));
-    app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins }));
     const buildPhaseAdvanceRouter = require('./api/phaseAdvanceRoutes');
     const financeService = new (require('./billing/financeService'))({ client, pool });
     const billing = new (require('./billing/billingService'))({ client, projectsRepo, pool, financeService });
@@ -204,6 +204,9 @@ async function main() {
     // offerte-opvolging: mails van/aan klanten uit één mailbox meelezen (enkel als MAIL_WATCH_MAILBOX ingesteld is)
     const { MailboxWatcher } = require('./mail/mailboxWatcher');
     mailboxWatcher = new MailboxWatcher({ mailer: mailService.mailer, mailbox: config.mail.watchMailbox, pool, quoteService, client });
+    const { LoanReminderService } = require('./mail/loanReminderService');
+    loanReminders = new LoanReminderService({ pool, client, mailService });
+    app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders }));
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
@@ -441,6 +444,7 @@ async function main() {
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
+      if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
