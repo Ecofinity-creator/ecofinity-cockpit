@@ -2602,7 +2602,6 @@ async function loadApOptions(o){
       o.opts = d;
     }
     if(!o.ap.activityTypeId) o.ap.activityTypeId = o.opts.activityTypeId || '';
-    if(!o.ap.userIds.length) o.ap.userIds = (o.opts.userIds||[]).filter(id=>(o.opts.users||[]).some(u=>u.id===id));
   }catch(err){ o.optsError = err.message; }
   o.optsLoading = false; render();
 }
@@ -2617,16 +2616,17 @@ function apFields(o, withAgenda){
       <span class="sub">tot</span><input type="time" data-apf="end" value="${esc(ap.end||'')}" step="900" ${dis}>
     </div>
     ${withAgenda ? `
-    <label style="display:flex; gap:8px; align-items:center; margin-top:8px; cursor:pointer;"><input type="checkbox" data-apcb="createEvent" ${ap.createEvent?'checked':''} ${dis}> <span>Afspraak in de <b>Teamleader-agenda</b> zetten (gekoppeld aan deal en klant)</span></label>
+    <label style="display:flex; gap:8px; align-items:center; margin-top:8px; cursor:pointer;"><input type="checkbox" data-apcb="createEvent" ${ap.createEvent?'checked':''} ${dis}> <span>Afspraak in de <b>Teamleader-agenda van de gekozen mensen</b> zetten (gekoppeld aan deal en klant)</span></label>
     ${ap.createEvent ? (o.optsLoading ? '<div class="sub" style="margin:4px 0 0 24px;">Agenda-instellingen laden…</div>' : o.optsError ? `<div class="sub" style="margin:4px 0 0 24px; color:#b5502b;">Kon Teamleader-gegevens niet laden (${esc(o.optsError)}).</div>` : op ? `
       <div style="margin:6px 0 0 24px;">
         <span class="sub">Soort afspraak</span> <select data-apf="activityTypeId" ${dis}>${(op.activityTypes||[]).map(t=>`<option value="${esc(t.id)}" ${ap.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
-        <div class="sub" style="margin-top:6px;">Technieker(s):</div>
+        <div style="margin-top:8px;"><b>Inplannen voor</b> <span class="sub">(verplicht — de afspraak komt in hun agenda)</span></div>
         <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}</label>`).join('')}</div>
       </div>` : '') : ''}` : ''}
     <div class="sub" style="margin-top:6px;">Het project staat daarna op <b>"wacht op bevestiging klant"</b> (⏳ op de Kanban). Bevestigt de klant, klik dan op de kaart op ⏳ en vink "bevestigd" aan.</div>
   </div>`;
 }
+function apMissingUsers(o){ return !!(o && o.ap && o.ap.createEvent && !(o.ap.userIds||[]).length); }
 function apMailUrl(projectId, code, ap, p){
   const types = p ? typeKeys(p).join(',') : '';
   let u = state.apiBase + '/api/mail/preview/' + encodeURIComponent(projectId) + '?phase=' + code + '&types=' + encodeURIComponent(types);
@@ -2647,7 +2647,7 @@ function openApDlg(projectId){
   const confirmed = !!(ap && ap.confirmedAt);
   const cur = ap || inst || {};
   state.apDlg = {projectId, mode: confirmed ? 'menu' : 'confirm', busy:false, error:null,
-    ap:{date: cur.date||'', start: cur.start||'08:00', end: cur.end||'16:00', activityTypeId:'', userIds:[], createEvent:true}};
+    ap:{date: cur.date||'', start: cur.start||'08:00', end: cur.end||'16:00', activityTypeId:'', userIds:(ap && ap.userIds)||[], createEvent:true}};
   if(state.apDlg.mode==='confirm') loadApMail(state.apDlg);
   render();
 }
@@ -2704,14 +2704,14 @@ function apModal(){
     <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <h3>Uitvoeringsafspraak</h3>
       <div style="font-size:13px;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle||p.type||'')}<br>
-        Datum: <b>${when}</b> · status: <span class="ap-badge ap-${s.code}">${s.code==='ok'?'✅':s.code==='wait'?'⏳':'❔'} ${esc(s.text)}</span></div>
+        Datum: <b>${when}</b>${ap && ap.users ? ` · voor <b>${esc(ap.users)}</b>` : ''} · status: <span class="ap-badge ap-${s.code}">${s.code==='ok'?'✅':s.code==='wait'?'⏳':'❔'} ${esc(s.text)}</span></div>
       <div class="q-toolbar" style="margin-top:10px;">
         ${s.code!=='ok' ? tab('confirm','✅ Klant heeft bevestigd') : ''}
         ${tab('propose','📅 Andere datum voorstellen')}
         ${s.code==='ok' ? tab('unconfirm','↩ Bevestiging intrekken') : ''}
       </div>
       ${d.mode==='confirm' ? `<div style="font-size:12.5px; margin-top:6px;">De afspraak wordt als <b>bevestigd</b> gemarkeerd (✅ op de Kanban)${ap && state.connected ? ' en in de Teamleader-agenda verdwijnt "(voorstel)" uit de titel' : ''}.</div>${apMailBlock(d)}` : ''}
-      ${d.mode==='propose' ? `${apFields(d, !(ap && ap.proposalCount))}${ap && ap.proposalCount ? '<div class="sub" style="margin-top:6px;">De bestaande afspraak in de Teamleader-agenda wordt verzet naar de nieuwe datum.</div>' : ''}${apMailBlock(d)}` : ''}
+      ${d.mode==='propose' ? `${apFields(d, true)}${ap && ap.proposalCount ? '<div class="sub" style="margin-top:6px;">De bestaande afspraak in de Teamleader-agenda wordt verzet naar de nieuwe datum.</div>' : ''}${apMailBlock(d)}` : ''}
       ${d.mode==='unconfirm' ? '<div style="font-size:12.5px; margin-top:6px;">De bevestiging wordt ingetrokken: de kaart toont weer ⏳ "wacht op bevestiging klant". Er wordt geen mail verstuurd.</div>' : ''}
       ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
       <div class="row">
@@ -2733,6 +2733,7 @@ async function saveApDlg(){
   const d = state.apDlg; if(!d || d.busy) return;
   const p = PROJECTS.find(x=>x.projectId===d.projectId);
   if(d.mode==='propose' && !d.ap.date){ d.error = 'Kies een datum.'; render(); return; }
+  if(d.mode==='propose' && apMissingUsers(d)){ d.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const mp = d.mode==='unconfirm' ? {payload:null} : apMailPayload(d.mail, d.mailOn);
   if(mp.error){ d.error = mp.error; render(); return; }
   d.busy = true; d.error = null; render();
@@ -2750,7 +2751,7 @@ async function saveApDlg(){
       const base = p.appointment || {date:(p.installation||{}).date, start:(p.installation||{}).start, end:(p.installation||{}).end, proposalCount:0};
       p.appointment = d.mode==='confirm' ? {...base, confirmedAt:new Date().toISOString(), confirmedBy:author}
         : d.mode==='unconfirm' ? {...base, confirmedAt:null, confirmedBy:null}
-        : {...base, date:d.ap.date, start:d.ap.start, end:d.ap.end, proposedAt:new Date().toISOString(), proposalCount:(base.proposalCount||0)+1, confirmedAt:null};
+        : {...base, date:d.ap.date, start:d.ap.start, end:d.ap.end, proposedAt:new Date().toISOString(), proposalCount:(base.proposalCount||0)+1, confirmedAt:null, userIds:d.ap.userIds, users:((d.opts&&d.opts.users)||[]).filter(u=>d.ap.userIds.includes(u.id)).map(u=>u.name).join(', ')||null};
     }
     if(p && d.mode==='propose') p.installation = {...(p.installation||{}), date:d.ap.date, start:d.ap.start, end:d.ap.end};
     const mail = !mp.payload ? '' : !state.connected ? ' ✉ (demo: geen mail verstuurd)' : data.mail && data.mail.sent ? ` ✉ Mail verstuurd naar ${data.mail.to.join(', ')}.` : ` ⚠ Mail niet verstuurd: ${(data.mail && data.mail.error) || 'onbekende reden'}.`;
@@ -3003,6 +3004,7 @@ async function confirmKanbanAdvance(){
     mailPayload = {send:true, phaseCode: mailPhaseFor(a), to, subject:a.mail.subject, body:a.mail.body};
   }
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
+  if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
   a.busy = true; a.error = null; render();
   const mailInfo = r => !mailPayload ? '' : !state.connected ? ' ✉ (demo: geen mail verstuurd)'
@@ -3057,7 +3059,8 @@ async function confirmKanbanAdvance(){
       a.apInfo = !apr ? '' : apr.error ? ` ⚠ Datum niet bewaard: ${apr.error}` : apr.event && apr.event.error ? ` 📅 ${fmt(appointmentPayload.date)} voorgesteld, maar ⚠ niet in de Teamleader-agenda gezet: ${apr.event.error}` : ` 📅 ${fmt(appointmentPayload.date)} voorgesteld${apr.event && apr.event.created ? ' en in de Teamleader-agenda gezet' : ''} — wacht op bevestiging klant.`;
     }else{ a.mailInfo = mailInfo(null); a.apInfo = appointmentPayload ? ` 📅 ${fmt(appointmentPayload.date)} voorgesteld (demo).` : ''; }
     if(p && appointmentPayload){
-      p.appointment = {date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end, proposedAt:new Date().toISOString(), proposalCount:1, confirmedAt:null};
+      const names = ((a.opts && a.opts.users) || []).filter(u=>appointmentPayload.userIds.includes(u.id)).map(u=>u.name).join(', ');
+      p.appointment = {date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end, proposedAt:new Date().toISOString(), proposalCount:1, confirmedAt:null, userIds:appointmentPayload.userIds, users:names||null};
       p.installation = {...(p.installation||{}), date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end};
     }
     // 05 -> 06 met "Keuring noodzakelijk": meteen door naar Keuring in te plannen (enkel in de cockpit)
@@ -3515,7 +3518,7 @@ function viewKanban(){
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
-                ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>` : ''}
+                ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
               </div>`).join('')}
           </div>

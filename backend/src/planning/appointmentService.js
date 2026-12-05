@@ -94,6 +94,14 @@ class AppointmentService {
     return { activityTypes: this._lookups.activityTypes, users: this._lookups.users, activityTypeId, userIds: def.userIds };
   }
 
+  /** Namen van Teamleader-gebruikers (uit de gecachete lijst), voor Kanban en projectpagina. */
+  async _userNames(ids) {
+    if (!ids.length) return '';
+    let users = (this._lookups && this._lookups.users) || null;
+    if (!users) { try { users = (await this.options()).users; } catch (e) { users = []; } }
+    return ids.map((id) => (users.find((u) => u.id === id) || {}).name).filter(Boolean).join(', ');
+  }
+
   async get(projectId) {
     const r = await this.pool.query('SELECT * FROM project_appointments WHERE project_id = $1', [projectId]);
     return r.rows[0] || null;
@@ -117,9 +125,14 @@ class AppointmentService {
    */
   async propose(projectId, { date, start, end, activityTypeId, userIds = [], createEvent = true, author = null }) {
     const slot = validateSlot({ date, start, end });
-    const users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 10);
-    const ctx = await this._eventContext(projectId);
     const current = await this.get(projectId);
+    let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 10);
+    // niets gekozen bij een nieuwe datum: dezelfde mensen als bij het vorige voorstel
+    if (!users.length && current && Array.isArray(current.user_ids)) users = current.user_ids;
+    // de afspraak hoort in de agenda van wie de werken uitvoert, niet in die van de Teamleader-koppeling
+    if (createEvent !== false && !users.length) throw fail(400, 'Kies voor wie de uitvoering ingepland wordt (technieker of team).');
+    const ctx = await this._eventContext(projectId);
+    const names = await this._userNames(users);
     let event = null;
     let eventId = current ? current.event_id : null;
     if (createEvent !== false) {
@@ -148,21 +161,22 @@ class AppointmentService {
       await this._saveDefaults({ activityTypeId: activityTypeId || (await this._defaults()).activityTypeId, userIds: users });
     }
     await this.pool.query(
-      `INSERT INTO project_appointments (project_id, install_date, start_time, end_time, event_id, proposed_at, proposed_by, proposal_count, confirmed_at, confirmed_by)
-       VALUES ($1,$2,$3,$4,$5, now(), $6, 1, NULL, NULL)
+      `INSERT INTO project_appointments (project_id, install_date, start_time, end_time, event_id, proposed_at, proposed_by, proposal_count, confirmed_at, confirmed_by, user_ids, user_names)
+       VALUES ($1,$2,$3,$4,$5, now(), $6, 1, NULL, NULL, $7, $8)
        ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
+         user_ids = EXCLUDED.user_ids, user_names = EXCLUDED.user_names,
          end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_appointments.event_id),
          proposed_at = now(), proposed_by = EXCLUDED.proposed_by, proposal_count = project_appointments.proposal_count + 1,
          confirmed_at = NULL, confirmed_by = NULL`,
-      [projectId, slot.date, slot.start, slot.end, eventId, author]);
+      [projectId, slot.date, slot.start, slot.end, eventId, author, users, names || null]);
     // meteen zichtbaar op Kanban/planning; de agendasync bevestigt dit later vanuit Teamleader
     await this.pool.query(
-      `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, synced_at)
-       VALUES ($1,$2,$3,$4,$5,$6, now())
+      `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, team_label, synced_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
        ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
          end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_installations.event_id),
-         event_title = EXCLUDED.event_title, synced_at = now()`,
-      [projectId, slot.date, slot.start, slot.end, eventId, ctx.title + PROPOSAL_TAG]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
+         event_title = EXCLUDED.event_title, team_label = COALESCE(EXCLUDED.team_label, project_installations.team_label), synced_at = now()`,
+      [projectId, slot.date, slot.start, slot.end, eventId, ctx.title + PROPOSAL_TAG, names || null]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
     console.log(`[planning] ${projectId}: voorstel ${slot.date} ${slot.start}-${slot.end} (${author || 'onbekend'})${event && event.error ? ` · agenda: ${event.error}` : ''}`);
     return { ok: true, slot, event };
   }
@@ -208,6 +222,7 @@ function appointmentView(r) {
     date: d(r.install_date), start: t(r.start_time), end: t(r.end_time),
     proposedAt: r.proposed_at || null, proposedBy: r.proposed_by || null, proposalCount: Number(r.proposal_count) || 0,
     confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null,
+    userIds: Array.isArray(r.user_ids) ? r.user_ids : [], users: r.user_names || null,
   };
 }
 
