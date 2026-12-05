@@ -47,6 +47,21 @@ https://<jouw-gebruikersnaam>.github.io/<jouw-repo>/
 Elke volgende push die `frontend/ecofinity-cockpit.html` wijzigt, publiceert automatisch
 een bijgewerkte versie op datzelfde adres.
 
+## De Ecofinity-app (voor medewerkers, op de gsm)
+
+Naast de cockpit is er een mobiele webapp (PWA) in `app/` — Herstellingen en Uitleningen,
+met foto's en het scannen van het QR-label. Ze wordt door dezelfde workflow mee gepubliceerd op:
+```
+https://ecofinity-creator.github.io/ecofinity-cockpit/app/
+```
+- Aanmelden met hetzelfde account als de cockpit (zelfde backend, zelfde rollen).
+- Installeren: link openen op de gsm → iPhone: Delen → "Zet op beginscherm"; Android: menu → "App installeren".
+- Foto's worden op de gsm verkleind en in SharePoint bewaard onder `Werkplaats/Herstellingen/…`
+  en `Werkplaats/Uitleningen/…`. Zonder netwerk wachten ze in de app en gaan ze later vanzelf door.
+- Lokaal ontwikkelen: `cd app && npm install && npm run dev` (zet in de browser
+  `localStorage.ecofinity_cockpit_api_base` op je backend-URL; die moet dan in `ALLOWED_ORIGINS` staan).
+- Nieuwe functie toevoegen: zie `app/README.md`.
+
 ## De backend hosten (zodat de live-koppeling ook vanaf de gepubliceerde link werkt)
 
 De gepubliceerde cockpit-pagina (hierboven) draait standaard in demo-modus, omdat ze vanaf

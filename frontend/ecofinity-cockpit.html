@@ -937,7 +937,7 @@ async function loadWork(kind){
       const res = await fetch(state.apiBase + '/api/werk/' + kind + (work.showAll[kind] ? '?status=all' : ''));
       const data = await res.json().catch(()=>({}));
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
-      work[kind] = data; work.error[kind] = null;
+      work[kind] = data; work.error[kind] = null; if(kind==='loans') loadPhotoCounts('uitlening');
     }
   }catch(err){ work.error[kind] = err.message; if(!work[kind]) work[kind] = []; }
   render();
@@ -1170,6 +1170,7 @@ function viewWork(kind){
           ${!l.returned_on ? `<button class="q-btn" data-wreturn="${l.id}">Teruggebracht</button>` : ''}
           ${!l.returned_on && late ? `<button class="q-btn ghost" data-wremind="${l.id}" title="Herinneringsmail naar de klant">✉ Herinner nu</button>` : ''}
           ${!l.returned_on && !late && l.customer_email ? `<button class="backlink" data-wconfirm="${l.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;" title="Bevestigingsmail (opnieuw) naar de klant">✉ bevestiging</button>` : ''}
+          ${photoBtn('uitlening', l.id)}
           <button class="backlink" data-wedit="${l.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">bewerken</button>
         </td></tr>`;
     }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${showAll?'':'openstaande '}uitleningen.</td></tr>`}
@@ -1184,7 +1185,7 @@ function viewWork(kind){
     ${kind==='loans' && work.notice ? `<div class="warnbox ${work.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(work.notice.text)} <button class="backlink" data-wnoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
     ${kind==='loans' ? loanReminderSettings() : ''}
     ${workForm(kind)}
-    ${kind==='loans' ? returnDialog() + reminderDialog() : ''}
+    ${kind==='loans' ? returnDialog() + reminderDialog() + photoDialog() : ''}
     ${table}`;
 }
 
@@ -1250,7 +1251,7 @@ async function loadRepairs(){
         repApi('/repairs?' + new URLSearchParams({...(rep.showAll?{status:'all'}:{}), ...(rep.q.trim()?{q:rep.q.trim()}:{})})),
         rep.repairers ? Promise.resolve(rep.repairers) : repApi('/repairers'),
         rep.cfg ? Promise.resolve(rep.cfg) : repApi('/config')]);
-      rep.items = items; rep.repairers = repairers; rep.cfg = cfg;
+      rep.items = items; rep.repairers = repairers; rep.cfg = cfg; loadPhotoCounts('herstelling');
       if(!rep.locations) repApi('/locations').then(l=>{ rep.locations = l; render(); }).catch(()=>{});
     }
     rep.error = null;
@@ -1303,11 +1304,12 @@ function viewRepairs(){
           ${r.status==='te_verzenden' ? `<button class="q-btn" data-rmail="${r.id}" data-kind="request">✉ Aanvragen</button>` : ''}
           ${r.status==='bij_hersteller' ? `<button class="q-btn" data-rret="${r.id}">Teruggekomen</button>` : ''}
           ${r.status==='bij_hersteller' && late ? `<button class="q-btn ghost" data-rmail="${r.id}" data-kind="reminder">✉ Rappel</button>` : ''}
+          ${photoBtn('herstelling', r.id)}
           <button class="backlink" data-ropen="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">details</button>
         </td></tr>`;
     }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${rep.showAll?'':'openstaande '}herstellingen${rep.q.trim()?' voor deze zoekterm':''}.</td></tr>`}
     </tbody></table>
-    ${repDetailDialog()}${repMailDialog()}${repReturnDialog()}`;
+    ${repDetailDialog()}${repMailDialog()}${repReturnDialog()}${photoDialog()}`;
 }
 const repLocLabel = name => { const l = (rep.locations||[]).find(x=>x.name===name); return l && l.note ? `${l.name} (${l.note})` : name; };
 function repLocSelect(id, selected){
@@ -1390,6 +1392,7 @@ function repDetailDialog(){
     <div>${repLbl('LOCATIE (TERUG NAAR)')}${repLocSelect('rdLoc', r.location)}</div>
     ${repCanManage() && r.repairer_name && (r.repairer_email || r.repairer_phone) ? `<div class="sub" style="margin-top:4px;">${[r.repairer_contact, r.repairer_email, r.repairer_phone, r.repairer_address].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
     <div style="display:flex; justify-content:flex-end; margin-top:8px;"><button class="q-btn ghost" data-rdsave ${dd.busy?'disabled':''}>Opslaan</button></div>` : ''}
+    <div style="margin-top:10px;"><button class="q-btn ghost" data-phopen="herstelling:${r.id}">📷 Foto's${photoCount('herstelling', r.id) ? ' ('+photoCount('herstelling', r.id)+')' : ''}</button></div>
     <div class="k" style="margin:14px 0 4px;">HISTORIEK</div>
     <div style="font-size:12.5px; line-height:1.6; max-height:220px; overflow:auto;">${(r.events||[]).map(e=>`<div><span class="mono" style="color:var(--ink-soft);">${new Date(e.at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}</span> · <b>${esc(e.event)}</b>${e.detail?` — ${esc(e.detail)}`:''}${e.author?` <span class="sub">(${esc(e.author)})</span>`:''}</div>`).join('') || '<span class="sub">—</span>'}</div>`;
   return `<div class="modal-back" data-rdclose>
@@ -1687,6 +1690,87 @@ function bindRepairs(main){
   on('[data-rlcancel]', ()=>{ rep.settings.locEdit = null; rep.settings.locError = null; render(); });
   on('[data-rlsave]', repSaveLocation);
   on('[data-rcdefault]', ()=>{ const d = rep.cfg && rep.cfg.defaults; if(!d || !d.requestSubject) return; rep.cfg.config = {...rep.cfg.config, requestSubject:d.requestSubject, requestBody:d.requestBody, reminderSubject:d.reminderSubject, reminderBody:d.reminderBody}; rep.settings.saved = false; render(); });
+}
+
+/* ---------- Foto's (herstellingen & uitleningen; opgeslagen in SharePoint via /api/fotos) ---------- */
+const pho = { counts:{}, dlg:null, urls:{}, ready:{} };
+async function loadPhotoCounts(kind){
+  if(!state.connected) return;
+  try{ const r = await fetch(state.apiBase + '/api/fotos/' + kind + '/counts'); if(r.ok){ pho.counts[kind] = await r.json(); render(); } }catch(e){}
+}
+const photoCount = (kind, id) => ((pho.counts[kind]||{})[id]) || 0;
+function photoBtn(kind, id){
+  const n = photoCount(kind, id);
+  return `<button class="backlink" data-phopen="${kind}:${id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;" title="Foto's">📷${n ? ' '+n : ''}</button>`;
+}
+async function photoUrl(id, size){
+  const key = id + ':' + size;
+  if(!pho.urls[key]) pho.urls[key] = fetch(state.apiBase + '/api/fotos/foto/' + id + '?size=' + size).then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.blob(); }).then(b=>URL.createObjectURL(b));
+  pho.urls[key].catch(()=>{ delete pho.urls[key]; });
+  return pho.urls[key];
+}
+async function openPhotos(kind, id, title){
+  pho.dlg = {kind, id, title, list:null, error:null}; render();
+  if(!state.connected){ pho.dlg.list = []; pho.dlg.error = "Demo-modus: foto's zijn enkel live beschikbaar."; render(); return; }
+  try{
+    const r = await fetch(state.apiBase + '/api/fotos/' + kind + '/' + id); const d = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+    pho.dlg.list = d; render();
+    d.forEach(p => photoUrl(p.id, 'medium').then(u=>{ pho.ready[p.id] = u; if(pho.dlg) render(); }).catch(()=>{}));
+  }catch(err){ pho.dlg.error = err.message; pho.dlg.list = []; render(); }
+}
+function photoDialog(){
+  const d = pho.dlg; if(!d) return '';
+  return `<div class="modal-back" data-phclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:760px; width:100%;">
+      <h3>Foto's — ${esc(d.title||'')}</h3>
+      ${d.list===null ? '<div class="sub">Laden…</div>' : ''}
+      ${d.error ? `<div class="warnbox crit">${esc(d.error)}</div>` : ''}
+      <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin:8px 0;">
+        ${(d.list||[]).map(p=>`<div><a href="#" data-phbig="${p.id}"><img data-phimg="${p.id}" ${pho.ready[p.id] ? `src="${pho.ready[p.id]}"` : ''} alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#eef0eb;"></a>
+          <div class="sub" style="font-size:11.5px;">${p.caption?esc(p.caption)+' · ':''}${new Date(p.created_at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}${p.created_by?' · '+esc(p.created_by):''}</div></div>`).join('')}
+      </div>
+      ${d.list && !d.list.length && !d.error ? '<div class="sub">Nog geen foto\'s. Medewerkers voegen ze toe via de app.</div>' : ''}
+      <div class="row">
+        ${state.connected ? `<label class="q-btn ghost" style="cursor:pointer; margin-right:auto;">+ Foto toevoegen<input type="file" accept="image/*" multiple data-phadd style="display:none;"></label>` : ''}
+        ${d.busy ? '<span class="sub">Uploaden…</span>' : ''}
+        <button class="q-btn" data-phclose>Sluiten</button>
+      </div>
+    </div>
+  </div>`;
+}
+/** Verkleinen (max. 1600 px, JPEG) zoals de app, dan uploaden. */
+async function phResize(file){
+  const bmp = await createImageBitmap(file, {imageOrientation:'from-image'});
+  const s = Math.min(1, 1600/Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width*s); c.height = Math.round(bmp.height*s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((ok, ko)=>c.toBlob(b=>b?ok(b):ko(new Error('Foto verwerken mislukt.')), 'image/jpeg', 0.8));
+}
+function bindPhotos(main){
+  main.querySelectorAll('[data-phopen]').forEach(b=>b.addEventListener('click', e=>{
+    e.preventDefault(); const [kind, id] = b.dataset.phopen.split(':');
+    const row = kind==='herstelling' ? (rep.items||[]).find(x=>String(x.id)===id) : (work.loans||[]).find(x=>String(x.id)===id);
+    rep.detail = null;
+    openPhotos(kind, id, row ? (kind==='herstelling' ? row.ref + ' ' + row.brand : row.customer_name + ' – ' + row.item) : '');
+  }));
+  main.querySelectorAll('[data-phclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; pho.dlg = null; render(); }));
+  main.querySelectorAll('[data-phbig]').forEach(a=>a.addEventListener('click', async e=>{
+    e.preventDefault(); const w = window.open('', '_blank');
+    try{ const u = await photoUrl(a.dataset.phbig, 'large'); if(w) w.location.href = u; }catch(err){ if(w) w.close(); }
+  }));
+  main.querySelectorAll('[data-phadd]').forEach(inp=>inp.addEventListener('change', async ()=>{
+    const d = pho.dlg; if(!d || !inp.files.length) return;
+    d.busy = true; d.error = null; render();
+    try{
+      for(const f of [...inp.files].slice(0,10)){
+        const blob = await phResize(f);
+        const r = await fetch(state.apiBase + '/api/fotos/' + d.kind + '/' + d.id, {method:'POST', headers:{'Content-Type':'image/jpeg'}, body: blob});
+        const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      }
+      d.busy = false; await openPhotos(d.kind, d.id, d.title); loadPhotoCounts(d.kind);
+    }catch(err){ d.busy = false; d.error = err.message; render(); }
+  }));
 }
 
 /* ---------- Herinneringsmails uitleningen ---------- */
@@ -5649,6 +5733,7 @@ function render(){
   bindLocalProject(main);
   bindWork(main);
   bindRepairs(main);
+  if(state.view==='repairs' || state.view==='loans') bindPhotos(main);
   bindMailSettings(main);
   bindFinance(main);
   bindMargins(main);

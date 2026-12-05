@@ -529,3 +529,24 @@ CREATE TABLE IF NOT EXISTS repair_locations (
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Foto's bij herstellingen en uitleningen (bestanden in SharePoint, hier enkel de verwijzing).
+CREATE TABLE IF NOT EXISTS photo_folders (
+  kind      TEXT NOT NULL,           -- 'herstelling' | 'uitlening'
+  entity_id INTEGER NOT NULL,
+  folder_id TEXT NOT NULL,
+  PRIMARY KEY (kind, entity_id)
+);
+CREATE TABLE IF NOT EXISTS photos (
+  id            SERIAL PRIMARY KEY,
+  kind          TEXT NOT NULL,
+  entity_id     INTEGER NOT NULL,
+  drive_item_id TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  size          INTEGER,
+  web_url       TEXT,
+  caption       TEXT,
+  created_by    TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_photos_entity ON photos(kind, entity_id);

@@ -101,6 +101,10 @@ async function main() {
     const graph = new GraphClient({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret });
     const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
     app.use('/api/documents', require('./api/documentRoutes')({ documents }));
+    // Foto's bij herstellingen en uitleningen (cockpit + app), in SharePoint onder "Werkplaats".
+    const { PhotoService } = require('./photos/photoService');
+    const photos = new PhotoService({ pool, graph, documents });
+    app.use('/api/fotos', require('./api/photoRoutes')({ photos, allowedOrigins: config.allowedOrigins }));
     // Handleidingen (toestellen) — zelfde SharePoint-site, eigen hoofdmap, QR-codes naar de cockpit.
     const { MANUAL_DEFAULTS } = require('./documents/documentService');
     const manuals = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '', settingsKey: 'manuals', defaults: MANUAL_DEFAULTS, minEditDepth: 1, label: 'map Handleidingen' });
