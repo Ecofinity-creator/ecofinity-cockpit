@@ -621,3 +621,9 @@ CREATE TABLE IF NOT EXISTS mail_folder_moves (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   moved_at    TIMESTAMPTZ
 );
+
+-- Antwoord van de klant op het voorstel (gelezen uit info@): automatisch bevestigd of na te kijken.
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_at TIMESTAMPTZ;
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_from TEXT;
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_text TEXT;
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_status TEXT;

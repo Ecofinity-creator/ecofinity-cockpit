@@ -204,6 +204,9 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .fu-chip.ap-wait{border:1px solid #E8A33D; background:#FFF6E8; color:#8a4b0f;}
 .fu-chip.ap-ok{border:1px solid #5E9E3A; background:#EAF5E2; color:#2f6417;}
 .fu-chip.ap-none{color:var(--ink-soft);}
+.fu-chip.ap-reply{border:1px solid #c0562e; background:#FCEFE9; color:#8a2f12;}
+.ap-badge.ap-reply{background:#FCEFE9; color:#8a2f12;}
+.ap-reply-box{margin-top:10px; border-left:3px solid #c0562e; background:#FBF6F3; padding:8px 10px; font-size:12.5px; white-space:pre-wrap;}
 .kcard.ap-ok{border-left-color:#3f8f1f !important; box-shadow:inset 0 0 0 1px #cfe8bf;}
 .ap-badge{display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600;}
 .ap-badge.ap-ok{background:#EAF5E2; color:#2f6417;} .ap-badge.ap-wait{background:#FFF6E8; color:#8a4b0f;} .ap-badge.ap-none{background:#eef2f6; color:var(--ink-soft);}
@@ -2580,7 +2583,8 @@ function invoicePreviewBlock(a){
 const isPlanStep = a => !!a && a.mode==='advance' && a.from==='04' && a.to==='05';
 function apStatus(p){
   const ap = p.appointment;
-  if(ap && ap.confirmedAt) return {code:'ok', text:'bevestigd door klant'};
+  if(ap && ap.confirmedAt) return {code:'ok', text: ap.confirmedBy==='klant via mail' ? 'bevestigd door klant (mail)' : 'bevestigd door klant'};
+  if(ap && ap.reply && ap.reply.review) return {code:'reply', text:'klant antwoordde — nakijken'};
   if(ap) return {code:'wait', text:'wacht op bevestiging klant'+(ap.proposalCount>1?` (voorstel ${ap.proposalCount})`:'')};
   return {code:'none', text:'bevestiging klant?'};
 }
@@ -2589,7 +2593,8 @@ function apChip(p){
   const title = s.code==='ok' ? `Bevestigd${ap.confirmedBy?' door '+ap.confirmedBy:''} op ${new Date(ap.confirmedAt).toLocaleDateString('nl-BE')}. Klik om te wijzigen.`
     : s.code==='wait' ? `Voorstel verstuurd${ap.proposedAt?' op '+new Date(ap.proposedAt).toLocaleDateString('nl-BE'):''}. Klik als de klant bevestigd heeft of voor een andere datum.`
     : 'Klik om de bevestiging van de klant te registreren';
-  return `<button class="fu-chip ap-${s.code}" data-ap="${esc(p.projectId)}" title="${esc(title)}">${s.code==='ok'?'✅':s.code==='wait'?'⏳':'❔'} <b>${esc(s.text)}</b></button>`;
+  const t2 = s.code==='reply' ? `Antwoord van ${ap.reply.from||'de klant'}: "${String(ap.reply.text||'').slice(0,200)}" — klik om te bevestigen of een andere datum voor te stellen.` : title;
+  return `<button class="fu-chip ap-${s.code}" data-ap="${esc(p.projectId)}" title="${esc(t2)}">${s.code==='ok'?'✅':s.code==='wait'?'⏳':s.code==='reply'?'✉':'❔'} <b>${esc(s.text)}</b></button>`;
 }
 async function loadApOptions(o){
   if(o.opts || o.optsLoading) return;
@@ -2704,7 +2709,8 @@ function apModal(){
     <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <h3>Uitvoeringsafspraak</h3>
       <div style="font-size:13px;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle||p.type||'')}<br>
-        Datum: <b>${when}</b>${ap && ap.users ? ` · voor <b>${esc(ap.users)}</b>` : ''} · status: <span class="ap-badge ap-${s.code}">${s.code==='ok'?'✅':s.code==='wait'?'⏳':'❔'} ${esc(s.text)}</span></div>
+        Datum: <b>${when}</b>${ap && ap.users ? ` · voor <b>${esc(ap.users)}</b>` : ''} · status: <span class="ap-badge ap-${s.code}">${s.code==='ok'?'✅':s.code==='wait'?'⏳':s.code==='reply'?'✉':'❔'} ${esc(s.text)}</span></div>
+      ${ap && ap.reply ? `<div class="ap-reply-box"><div class="sub" style="white-space:normal; margin-bottom:4px;">✉ Antwoord van <b>${esc(ap.reply.from||'klant')}</b> op ${fmtDateTime(ap.reply.at)}${ap.reply.review ? ` — <b>nakijken</b>: ${esc(String(ap.reply.status||'').replace(/^review:\s*/,''))}` : ' — automatisch bevestigd'} · staat als notitie bij de deal in Teamleader</div>${esc(ap.reply.text||'')}</div>` : ''}
       <div class="q-toolbar" style="margin-top:10px;">
         ${s.code!=='ok' ? tab('confirm','✅ Klant heeft bevestigd') : ''}
         ${tab('propose','📅 Andere datum voorstellen')}
@@ -5338,6 +5344,13 @@ function mailSettingsSection(){
         <div class="sub" style="margin-top:4px;">Mails van of aan een klant met een open offerte komen als notitie bij alle open deals van die klant (ook in Teamleader), tellen als "Bereikt" en zetten de volgende opvolging op mail-datum + 5 dagen. Andere mails worden niet bewaard.</div>
         ${w.mailbox ? `<div class="sub" style="margin-top:4px;">${r ? `Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.matched} van/aan klanten (${r.deals} deals, ${r.shifted} opvolgdatums verschoven).` : 'Nog geen ronde gelopen sinds de herstart.'}</div>` : ''}
         ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}</div>` : ''}
+      </div>`; })()}
+    ${(()=>{ const w = d.replyWatch; if(!w) return ''; const r = w.lastRun;
+      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+        <b>Bevestiging uitvoeringsdatum uit de infobox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit'}.
+        <div class="sub" style="margin-top:4px;">Antwoordt een klant op het voorstel van uitvoeringsdatum, dan komt zijn mail als notitie bij de deal in Teamleader. Is het een duidelijk akkoord, dan staat de afspraak meteen op ✅ bevestigd en vertrekt de bevestigingsmail; anders toont de kaart ✉ "nakijken".</div>
+        ${r ? `<div class="sub" style="margin-top:4px;">Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.replies} antwoord${r.replies===1?'':'en'} op een voorstel (${r.confirmed} bevestigd, ${r.review} na te kijken).</div>` : (w.mailbox ? '<div class="sub" style="margin-top:4px;">Nog geen ronde gelopen sinds de herstart.</div>' : '')}
+        ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|toegang|denied|Access/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het leesrecht op deze mailbox (zie README).</b>' : ''}</div>` : ''}
       </div>`; })()}
     ${mailFoldersPanel()}
     <div class="panel" style="margin-bottom:14px; font-size:12px;">

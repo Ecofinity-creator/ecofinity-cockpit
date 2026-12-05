@@ -127,6 +127,24 @@ Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource isabel@ecofin
 
 Zet daarna in Render `MAIL_WATCH_MAILBOX=steven@ecofinity.eu`. De status staat in Instellingen → Klantmails.
 
+## Bevestiging van de uitvoeringsdatum uit de infobox
+
+Antwoorden op de mail "Voorstel uitvoeringsdatum" komen binnen in `info@ecofinity.eu` (instelbaar met
+`MAIL_REPLY_MAILBOX`, `off` = niet lezen). Elke ronde (5 min) bekijkt de cockpit enkel de nieuwe mails in
+Postvak IN. Komt een mail van een adres waarnaar een voorstel ging (project nog op "Uitvoering ingepland",
+niet bevestigd) en is het een antwoord (RE:/Antw:) of staat "uitvoeringsdatum" in het onderwerp, dan:
+- komt de mail als notitie bij de deal in Teamleader (de mail zelf blijft in de mailbox staan);
+- duidelijk akkoord ("ok", "akkoord", "past", "prima"… zonder voorbehoud of vraag) → afspraak bevestigd en
+  bevestigingsmail verstuurd;
+- anders → de Kanbankaart toont ✉ "klant antwoordde — nakijken" met de tekst.
+
+**Leesrecht op info@** (zelfde aanpak als hierboven):
+
+```powershell
+New-ManagementScope -Name "Cockpit - infobox" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'info@ecofinity.eu'"
+New-ManagementRoleAssignment -App <client-ID> -Role "Application Mail.Read" -CustomResourceScope "Cockpit - infobox"
+```
+
 ## Klantmappen in de gedeelde mailbox (Offertes → Lopende projecten)
 
 In `shared@ecofinity.eu` (instelbaar met `MAIL_FOLDERS_MAILBOX`, `off` = niet gebruiken) zoekt de cockpit

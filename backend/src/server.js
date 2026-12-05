@@ -35,6 +35,7 @@ async function main() {
   let quoteService;
   let mailboxWatcher = null;
   let folderMover = null;
+  let replyWatcher = null;
   let loanReminders = null;
   let repairService = null;
   let timeService = null;
@@ -230,12 +231,15 @@ async function main() {
     // klantmappen in de gedeelde mailbox mee laten verhuizen met de deal (Offertes -> Lopende projecten)
     const { FolderMover } = require('./mail/folderMover');
     folderMover = new FolderMover({ graph, pool, mailbox: config.mail.foldersMailbox });
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover }));
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher }));
+    const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo });
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
-      billing, mailService,
-      appointments: new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo }),
+      billing, mailService, appointments,
     }));
+    // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
+    const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
+    replyWatcher = new AppointmentReplyWatcher({ mailer: mailService.mailer, mailbox: config.mail.replyMailbox, pool, appointments, mailService, notes: new QuotesApi(client) });
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
       try {
@@ -471,6 +475,7 @@ async function main() {
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
+      if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))

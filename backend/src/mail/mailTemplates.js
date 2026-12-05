@@ -112,6 +112,21 @@ const DEFAULT_TEMPLATES = {
   },
 };
 
+/** Typesleutels uit project-/dealtitel (zelfde regels als de typefilter in de cockpit). */
+const TYPE_RULES = [
+  ['pv', /zonnepan|omvormer|\bpv\b/], ['bat', /batt?t?erij|zoutbatterij/], ['laad', /laadpunt|laadpaal|laadkabel|laadstation/],
+  ['wp', /warmtepomp(?!boiler)|lucht\s*[-\/]?\s*(lucht|water)|airco|monoblock|geotherm/],
+  ['wplw', /lucht\s*[-\/]?\s*water|water\s*[-\/]?\s*lucht|geotherm/], ['wpll', /lucht\s*[-\/]?\s*lucht|airco|monoblock|koeling/],
+  ['boiler', /boiler/], ['verw', /vloerverwarm|radiator|verwarming|thermostaat|buffervat|\bcv\b/], ['vent', /ventilat|renson|zehnder/],
+  ['sanitair', /sanit|regenwater|waterverzacht|ontharder|water station|kraan|circulatiepomp|buitenkra/],
+  ['elek', /elektric|400\s*v|verlichting/], ['net', /camera|videofoon|hikvision|wifi|netwerk|mesh/],
+];
+function typeKeysFor(...texts) {
+  const t = texts.filter(Boolean).join(' ').toLowerCase();
+  const keys = TYPE_RULES.filter(([, re]) => re.test(t)).map(([k]) => k);
+  return keys.length ? keys : ['overig'];
+}
+
 /** Welke tekst geldt? templates: [{ phase_code, type_key ('' = basis), enabled, subject, body }] */
 function resolveTemplate(templates, phaseCode, typeKeys = []) {
   const rows = (templates || []).filter((t) => t.phase_code === phaseCode);
@@ -173,4 +188,4 @@ function toHtml(text, signature = '') {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${linked.replace(/\n/g, '<br>')}</div>${signature || ''}`;
 }
 
-module.exports = { MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml, stripSignature };
+module.exports = { typeKeysFor, MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml, stripSignature };
