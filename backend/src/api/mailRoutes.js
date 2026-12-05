@@ -107,6 +107,20 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     res.json(await mover().skip(b.dealId));
   }));
 
+  /* ---- eenmalig archiveren: Lopende projecten -> Projectarchief A-M / N-Z (plan, dan uitvoeren) ---- */
+  let archiver = null;
+  const arch = () => {
+    if (!archiver) { const { MailArchiver } = require('../mail/mailArchiver'); archiver = new MailArchiver({ mover: mover(), pool: mailService.pool }); }
+    return archiver;
+  };
+  router.get('/folders/archive', wrap(async (req, res) => { res.json(await arch().getPlan()); }));
+  router.post('/folders/archive/plan', wrap(async (req, res) => { adminOnly(req); res.json(await arch().plan((req.user && req.user.name) || author(req.body || {}))); }));
+  router.post('/folders/archive/run', wrap(async (req, res) => {
+    adminOnly(req);
+    if ((req.body || {}).confirm !== true) return res.status(400).json({ error: 'Bevestiging ontbreekt.' });
+    res.json(await arch().execute((req.user && req.user.name) || author(req.body || {})));
+  }));
+
   router.get('/log/:projectId', wrap(async (req, res) => {
     const { projectId } = req.params;
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });

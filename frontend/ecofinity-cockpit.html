@@ -2898,6 +2898,62 @@ function bindMailFolders(main){
   }));
 }
 
+/* ---------- Eenmalig archiveren: Lopende projecten -> Projectarchief A-M / N-Z ---------- */
+const mailArchive = {loaded:false, loading:false, data:null, error:null, busy:false, msg:null, show:{}};
+async function loadMailArchive(){
+  if(mailArchive.loading || !state.connected) return;
+  mailArchive.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/mail/folders/archive'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); mailArchive.data = d; mailArchive.error = null; }
+  catch(err){ mailArchive.error = err.message; }
+  mailArchive.loading = false; mailArchive.loaded = true; render();
+  if(mailArchive.data && mailArchive.data.running) setTimeout(()=>{ mailArchive.loaded = false; loadMailArchive(); }, 3000);
+}
+function mailArchivePanel(){
+  if(!state.connected) return '';
+  if(!mailArchive.loaded && !mailArchive.loading) setTimeout(loadMailArchive, 0);
+  const plan = mailArchive.data && mailArchive.data.plan;
+  const running = mailArchive.data && mailArchive.data.running;
+  const items = plan ? plan.items || [] : [];
+  const g = a => items.filter(i=>i.action===a);
+  const moves = g('move'), review = g('review'), run = g('running'), none = g('nocustomer');
+  const done = moves.filter(i=>i.done).length, failed = moves.filter(i=>i.error);
+  const tbl = (list, cols) => `<table class="ledger" style="margin-top:6px;"><tbody>${list.map(cols).join('')}</tbody></table>`;
+  const sec = (key, title, list, cols, open) => list.length ? `<div style="margin-top:10px;"><b>${title} (${list.length})</b> <button class="pill-btn" data-arshow="${key}">${(mailArchive.show[key] ?? open) ? 'Verbergen' : 'Tonen'}</button>${(mailArchive.show[key] ?? open) ? tbl(list, cols) : ''}</div>` : '';
+  const stale = plan && Date.now() - Date.parse(plan.createdAt) > 24*3600e3;
+  return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <b>Afgewerkte projecten archiveren</b> <span class="sub">Lopende projecten → Projectarchief A-M / N-Z (in dezelfde mailbox)</span>
+      <button class="pill-btn" style="margin-left:auto;" data-arplan ${mailArchive.busy||running?'disabled':''}>${mailArchive.busy && !running ? 'Bezig…' : plan ? 'Plan opnieuw maken' : 'Plan maken'}</button>
+    </div>
+    <div class="sub" style="margin-top:4px;">Enkel klanten waarvan <b>alle</b> projecten afgewerkt zijn. De klantmap gaat volledig (met submappen) naar het archief volgens de eerste letter van de mapnaam. Staat de klant al in het archief, dan komt de map eronder als submap "projecttitel jaar". Er wordt niets verplaatst tot je op <b>Uitvoeren</b> klikt; twijfelgevallen worden nooit uitgevoerd.</div>
+    ${mailArchive.error ? `<div class="warnbox" style="margin-top:6px;">${esc(mailArchive.error)}</div>` : ''}
+    ${mailArchive.msg ? `<div class="q-msg ${mailArchive.msg.ok?'ok':'err'}" style="margin-top:6px;">${esc(mailArchive.msg.text)}</div>` : ''}
+    ${plan ? `<div class="sub" style="margin-top:6px;">Plan van ${fmtDateTime(plan.createdAt)}${plan.createdBy?' ('+esc(plan.createdBy)+')':''}: <b>${moves.length}</b> te verplaatsen · ${review.length} twijfel · ${run.length} nog lopend · ${none.length} zonder klant.${plan.executedAt ? ` Uitgevoerd ${fmtDateTime(plan.executedAt)}: ${done} verplaatst${failed.length?`, ${failed.length} mislukt`:''}${running?' — <b>bezig…</b>':''}.` : ''}</div>
+      ${moves.length && !plan.executedAt ? `<div style="margin-top:8px;"><button class="q-btn" data-arrun ${mailArchive.busy||running||stale?'disabled':''}>Uitvoeren: ${moves.length} map${moves.length===1?'':'pen'} verplaatsen</button>${stale?' <span class="sub">plan is ouder dan een dag — maak een nieuw plan</span>':''}</div>` : ''}
+      ${sec('move','Te verplaatsen', moves, i=>`<tr><td><b>${esc(i.folder)}</b></td><td class="sub">→ ${esc(i.target)}</td><td class="sub">${i.done?'✓ verplaatst':i.error?`<span style="color:#b5502b;">⚠ ${esc(i.error)}</span>`:''}</td></tr>`, true)}
+      ${sec('review','Twijfel — niet uitgevoerd, graag zelf nakijken', review, i=>`<tr><td><b>${esc(i.folder)}</b></td><td class="sub">${esc(i.reason)}</td></tr>`, true)}
+      ${sec('running','Nog lopend — blijft staan', run, i=>`<tr><td><b>${esc(i.folder)}</b></td><td class="sub">${esc(i.reason)}</td></tr>`, false)}
+      ${sec('none','Geen klant gevonden in de cockpit — blijft staan', none, i=>`<tr><td><b>${esc(i.folder)}</b></td><td class="sub">${esc(i.reason)}</td></tr>`, false)}` : ''}
+  </div>`;
+}
+function bindMailArchive(main){
+  main.querySelectorAll('[data-arshow]').forEach(el=>el.addEventListener('click', ()=>{ const k = el.getAttribute('data-arshow'); const cur = mailArchive.show[k] ?? (k==='move'||k==='review'); mailArchive.show[k] = !cur; render(); }));
+  main.querySelectorAll('[data-arplan]').forEach(el=>el.addEventListener('click', async ()=>{
+    mailArchive.busy = true; mailArchive.msg = null; render();
+    try{ const r = await mailFoldersPost('/archive/plan'); mailArchive.data = r; }
+    catch(err){ mailArchive.msg = {ok:false, text:err.message}; }
+    mailArchive.busy = false; render();
+  }));
+  main.querySelectorAll('[data-arrun]').forEach(el=>el.addEventListener('click', async ()=>{
+    const n = ((mailArchive.data.plan||{}).items||[]).filter(i=>i.action==='move').length;
+    if(!confirm(`${n} klantmap(pen) verplaatsen van Lopende projecten naar Projectarchief A-M / N-Z?\n\nTwijfelgevallen worden niet verplaatst.`)) return;
+    mailArchive.busy = true; render();
+    try{ const r = await mailFoldersPost('/archive/run', {confirm:true}); mailArchive.msg = {ok:true, text:`Gestart: ${r.count} mappen worden verplaatst.`}; }
+    catch(err){ mailArchive.msg = {ok:false, text:err.message}; }
+    mailArchive.busy = false; mailArchive.loaded = false; loadMailArchive();
+  }));
+}
+
 /* ---------- Klantmail bij de faseovergang (vinkje standaard aan) ---------- */
 function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : isPlanStep(a) ? '05v' : a.to; }
 async function loadMailPreview(a){
@@ -5353,6 +5409,7 @@ function mailSettingsSection(){
         ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|toegang|denied|Access/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het leesrecht op deze mailbox (zie README).</b>' : ''}</div>` : ''}
       </div>`; })()}
     ${mailFoldersPanel()}
+    ${mailArchivePanel()}
     <div class="panel" style="margin-bottom:14px; font-size:12px;">
       <b>Invulvelden</b> — worden automatisch ingevuld; ontbreekt een waarde, dan vraagt de popup om ze aan te vullen:<br>
       ${d.placeholders.map(ph=>`<span class="mono">{${esc(ph.key)}}</span> <span class="sub">${esc(ph.help)}</span>`).join(' · ')}
@@ -6503,6 +6560,7 @@ function render(){
   bindFollowup(main);
   bindAppointment(main);
   bindMailFolders(main);
+  bindMailArchive(main);
   bindLocalProject(main);
   bindWork(main);
   bindRepairs(main);
