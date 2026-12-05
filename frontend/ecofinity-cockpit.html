@@ -857,7 +857,8 @@ function renderNav(){
     return `<button class="navbtn grp ${inside?'inside':''}" data-navgroup="${item.group}"><span class="n">${item.n}</span> ${item.label}
         <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono" style="margin-left:6px; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${sum}</span>` : ''}</button>
       ${open ? item.items.filter(visible).map(x=>`<button class="navbtn sub ${state.view===x.key?'active':''}" data-nav="${x.key}">${x.label}${badge(x.key)}</button>`).join('') : ''}`;
-  }).join('');
+  }).join('') + `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n">📱</span> App op je gsm</button>`;
+  nav.querySelectorAll('[data-appqr]').forEach(b=>b.addEventListener('click', showAppQr));
   nav.querySelectorAll('[data-nav]').forEach(btn=>{
     btn.addEventListener('click', ()=>{ state.view=btn.dataset.nav; state.filter=null; render(); });
   });
@@ -1690,6 +1691,59 @@ function bindRepairs(main){
   on('[data-rlcancel]', ()=>{ rep.settings.locEdit = null; rep.settings.locError = null; render(); });
   on('[data-rlsave]', repSaveLocation);
   on('[data-rcdefault]', ()=>{ const d = rep.cfg && rep.cfg.defaults; if(!d || !d.requestSubject) return; rep.cfg.config = {...rep.cfg.config, requestSubject:d.requestSubject, requestBody:d.requestBody, reminderSubject:d.reminderSubject, reminderBody:d.reminderBody}; rep.settings.saved = false; render(); });
+}
+
+/* ---------- QR-code om de Ecofinity-app te installeren ---------- */
+/** Adres van de app: map "app/" naast de cockpit (GitHub Pages: …/ecofinity-cockpit/app/). */
+function appUrl(){
+  const u = new URL(location.href); u.hash = ''; u.search = '';
+  u.pathname = u.pathname.replace(/[^/]*$/, '') + 'app/';
+  return u.toString();
+}
+async function showAppQr(){
+  let box = document.getElementById('appQrModal');
+  if(!box){ box = document.createElement('div'); box.id = 'appQrModal'; document.body.appendChild(box); }
+  const url = appUrl();
+  const draw = (qr, err) => {
+    box.innerHTML = `<div class="modal-back" data-aqclose>
+      <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:520px; width:100%; text-align:center;">
+        <h3>Ecofinity-app op je gsm</h3>
+        <div style="font-size:13px; margin-bottom:10px;">Scan deze QR-code met de camera van je gsm.</div>
+        <div id="aqCode" style="width:240px; height:240px; margin:0 auto; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:10px; background:#fff;">${qr ? qr.replace('<svg', '<svg width="220" height="220"') : `<span class="sub">${err ? esc(err) : 'QR-code maken…'}</span>`}</div>
+        <div style="margin:10px 0; font-size:12.5px; word-break:break-all;"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>
+        <div style="text-align:left; font-size:13px; line-height:1.55; background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:10px 12px;">
+          <b>Installeren</b><br>
+          1. Scan de code en open de link.<br>
+          2. Meld aan met je cockpit-account.<br>
+          3. iPhone: in Safari op <b>Delen</b> (□↑) → <b>Zet op beginscherm</b>.<br>
+          &nbsp;&nbsp;&nbsp;Android: menu (⋮) → <b>App installeren</b> of <b>Toevoegen aan startscherm</b>.
+        </div>
+        <div class="row">
+          <button class="q-btn ghost" data-aqprint ${qr ? '' : 'disabled'}>Afdrukken</button>
+          <button class="q-btn" data-aqclose>Sluiten</button>
+        </div>
+      </div>
+    </div>`;
+    box.querySelectorAll('[data-aqclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; box.innerHTML = ''; }));
+    box.querySelectorAll('[data-aqprint]').forEach(b=>b.addEventListener('click', ()=>{
+      const w = window.open('', '_blank'); if(!w) return;
+      w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>Ecofinity-app</title>
+        <style>body{font-family:Arial,Helvetica,sans-serif;text-align:center;margin:30px;color:#222}.q svg{width:70mm;height:70mm}h1{font-size:22pt;margin:0 0 4mm}p{font-size:12pt}.u{font-size:10pt;color:#555;word-break:break-all}@media print{.noprint{display:none}}</style></head><body>
+        <div class="noprint" style="margin-bottom:14px;"><button onclick="window.print()">Afdrukken</button></div>
+        <h1>Ecofinity-app</h1><p>Scan met je gsm en meld aan met je cockpit-account.</p><div class="q">${qr}</div>
+        <p>iPhone: Delen → <b>Zet op beginscherm</b> · Android: menu → <b>App installeren</b></p><div class="u">${esc(url)}</div></body></html>`);
+      w.document.close();
+    }));
+  };
+  draw(null, null);
+  const base = state.apiBase || auth.url;
+  if(!base){ draw(null, 'Geen verbinding met de backend: gebruik de link hieronder.'); return; }
+  try{
+    const r = await fetch(base + '/api/app/qr?url=' + encodeURIComponent(url));
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+    draw(d.svg, null);
+  }catch(err){ draw(null, 'QR-code maken mislukt (' + err.message + '). Gebruik de link hieronder.'); }
 }
 
 /* ---------- Foto's (herstellingen & uitleningen; opgeslagen in SharePoint via /api/fotos) ---------- */
