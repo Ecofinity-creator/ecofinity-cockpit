@@ -11,7 +11,7 @@ const INTERVENTION_STATUS = ['open', 'ingepland', 'afgewerkt', 'geannuleerd'];
 const URGENCY = ['normaal', 'dringend'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
+function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const corsMw = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -47,6 +47,12 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
       customer_phone: text(c.phone, 60),
       customer_address: text(c.address, 300),
     };
+  };
+  const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+  const email = (v) => {
+    const e = text(v, 200);
+    if (e && !EMAIL_RE.test(e)) throw fail(400, 'Ongeldig e-mailadres.');
+    return e ? e.toLowerCase() : null;
   };
 
   /** Medewerkers uit Teamleader (users.list, enkel actieve), 1 uur gecachet. */
@@ -157,11 +163,20 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     if (!item) throw fail(400, 'Wat werd uitgeleend?');
     const by = await userRef(b.loanedById, 'uitgeleend door');
     const r = await pool.query(
-      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by, loaned_by_id, loaned_by_name)
-       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10,$11,$12) RETURNING *`,
+      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by, loaned_by_id, loaned_by_name, customer_email, reminders_enabled)
+       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10,$11,$12,$13,$14) RETURNING *`,
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, item,
-        date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b), by.id, by.name]);
-    return r.rows[0];
+        date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b), by.id, by.name,
+        email(b.customer && b.customer.email), b.remindersEnabled !== false]);
+    const loan = r.rows[0];
+    // bevestigingsmail naar de klant; lukt die niet, dan blijft de uitlening toch bewaard
+    if (b.sendConfirmation !== false && loanReminders && loan && loan.customer_email) {
+      try {
+        const res = await loanReminders.sendConfirmation(loan, { author: (req.user && req.user.name) || author(b) });
+        return { ...loan, confirmation: { sent: !!res.sent, to: res.to || null, reason: res.reason || null } };
+      } catch (err) { return { ...loan, confirmation: { sent: false, error: err.message } }; }
+    }
+    return loan;
   }));
   router.post('/loans/:id', wrap(async (req) => {
     const id = parseInt(req.params.id, 10);
@@ -170,9 +185,17 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     const sets = []; const vals = [id];
     const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
     if (b.customer) { const c = customerFields(b.customer); Object.entries(c).forEach(([k, v]) => set(k, v)); }
+    if (b.customer && 'email' in b.customer) set('customer_email', email(b.customer.email));
+    if ('remindersEnabled' in b) set('reminders_enabled', b.remindersEnabled !== false);
     if ('item' in b) { const it = text(b.item, 300); if (!it) throw fail(400, 'Wat werd uitgeleend?'); set('item', it); }
     if ('loanedOn' in b) { const d = date(b.loanedOn, 'uitgeleend op'); if (!d) throw fail(400, 'Uitgeleend op ontbreekt.'); set('loaned_on', d); }
-    if ('expectedBack' in b) set('expected_back', date(b.expectedBack, 'verwacht terug'));
+    if ('expectedBack' in b) {
+      set('expected_back', date(b.expectedBack, 'verwacht terug'));
+      // nieuwe afspraak met de klant: herinneringen opnieuw tellen vanaf de nieuwe datum
+      vals.push(vals[vals.length - 1]); const p = vals.length;
+      sets.push(`reminder_count = CASE WHEN expected_back IS DISTINCT FROM $${p}::date THEN 0 ELSE reminder_count END`);
+      sets.push(`last_reminder_at = CASE WHEN expected_back IS DISTINCT FROM $${p}::date THEN NULL ELSE last_reminder_at END`);
+    }
     if ('returnedOn' in b) set('returned_on', date(b.returnedOn, 'teruggebracht op'));
     if ('loanedById' in b) { const u = await userRef(b.loanedById, 'uitgeleend door'); set('loaned_by_id', u.id); set('loaned_by_name', u.name); }
     if ('receivedById' in b) { const u = await userRef(b.receivedById, 'aangenomen door'); set('received_by_id', u.id); set('received_by_name', u.name); }
@@ -182,6 +205,28 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins }) {
     const r = await pool.query(`UPDATE loans SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, vals);
     if (!r.rows.length) throw fail(404, 'Niet gevonden.');
     return r.rows[0];
+  }));
+
+  // ---------- Herinneringsmails uitleningen ----------
+  const needMail = () => { if (!loanReminders) throw fail(503, 'Mailen is niet beschikbaar.'); return loanReminders; };
+  const loanId = (req) => { const id = parseInt(req.params.id, 10); if (!(id > 0)) throw fail(400, 'Ongeldig ID.'); return id; };
+  const canConfigure = (req) => { if (req.user && !['admin', 'supervisor'].includes(req.user.role)) throw fail(403, 'Enkel voor supervisors en beheerders.'); };
+  router.get('/loan-reminders/config', wrap(async () => {
+    const svc = needMail();
+    const { PLACEHOLDERS, DEFAULTS } = require('../mail/loanReminderService');
+    return { configured: svc.configured, config: await svc.getConfig(), placeholders: PLACEHOLDERS, defaults: DEFAULTS };
+  }));
+  router.post('/loan-reminders/config', wrap(async (req) => { canConfigure(req); return { ok: true, config: await needMail().saveConfig(req.body || {}) }; }));
+  router.get('/loans/:id/reminder', wrap(async (req) => {
+    const id = loanId(req);
+    const svc = needMail();
+    const [preview, log] = await Promise.all([svc.preview(id), svc.listForLoan(id)]);
+    return { ...preview, log };
+  }));
+  router.post('/loans/:id/confirm', wrap(async (req) => needMail().sendConfirmation(loanId(req), { author: (req.user && req.user.name) || author(req.body || {}), force: true })));
+  router.post('/loans/:id/remind', wrap(async (req) => {
+    const b = req.body || {};
+    return needMail().sendNow(loanId(req), { to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) });
   }));
 
   return router;
