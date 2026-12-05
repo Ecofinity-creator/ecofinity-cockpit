@@ -35,6 +35,7 @@ async function main() {
   let quoteService;
   let mailboxWatcher = null;
   let loanReminders = null;
+  let repairService = null;
   let timeService = null;
 
   if (config.mockMode) {
@@ -207,6 +208,9 @@ async function main() {
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders }));
+    const { RepairService } = require('./repairs/repairService');
+    repairService = new RepairService({ pool, mailService });
+    app.use('/api/herstel', require('./api/repairRoutes')({ repairs: repairService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
@@ -444,6 +448,7 @@ async function main() {
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
+      if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');

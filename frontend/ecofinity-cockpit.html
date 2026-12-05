@@ -820,6 +820,7 @@ const NAV = [
   {group:'service', n:'☎', label:'Service', items:[
     {key:'interventions', label:'In te plannen interventies'},
     {key:'loans', label:'Uitleningen'},
+    {key:'repairs', label:'Herstellingen'},
   ]},
   {group:'fin', n:'€', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
@@ -842,10 +843,10 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); loadRepairs(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
-  const badge = key => key==='quotes' ? quotesBadge() : workBadge(key);
+  const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => !(item.key==='finance' || item.key==='margins' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
@@ -1205,6 +1206,437 @@ function returnDialog(){
       </div>
     </div>
   </div>`;
+}
+
+/* ============================================================
+   HERSTELLINGEN (defecte toestellen → hersteller; enkel in de cockpit)
+   ============================================================ */
+const rep = { items:null, repairers:null, cfg:null, error:null, showAll:false, q:'', form:null, detail:null, mailDlg:null, retDlg:null, settings:null, notice:null };
+const REP_STATUS = {gemeld:'Gemeld', te_verzenden:'Te verzenden', bij_hersteller:'Bij hersteller', terug:'Teruggekomen', geannuleerd:'Geannuleerd'};
+const REP_DEMO = (()=>{
+  const add = n => new Date(Date.now()+n*864e5).toISOString();
+  return {
+    repairers:[{id:1, name:'Hilti Service Center', email:'service@voorbeeld-hilti.be', phone:'02 000 00 00', address:'Vilvoorde', active:true},
+               {id:2, name:'Makita Herstelling', email:'repair@voorbeeld-makita.be', phone:null, address:'Asse', active:true}],
+    items:[
+      {id:3, ref:'HST-2026-0003', brand:'Makita', model:'DHR243', serial:'MK-88213', defect:'Accu laadt niet meer op, lader knippert rood.', owner:null, status:'gemeld', reported_by:'Jonas', created_at:add(-1), events:[{event:'ingegeven', author:'Jonas', at:add(-1)}]},
+      {id:2, ref:'HST-2026-0002', brand:'Testo', model:'550s', serial:'61234', defect:'Display blijft zwart.', status:'te_verzenden', repairer_id:2, repairer_name:'Makita Herstelling', repairer_email:'repair@voorbeeld-makita.be', reported_by:'Isabel', created_at:add(-4), assigned_at:add(-3), events:[]},
+      {id:1, ref:'HST-2026-0001', brand:'Hilti', model:'TE 30-A36', serial:'0045123', defect:'Klopfunctie werkt niet meer, maakt raar geluid.', owner:'eigen toestel', status:'bij_hersteller', repairer_id:1, repairer_name:'Hilti Service Center', repairer_email:'service@voorbeeld-hilti.be', repairer_ref:'RMA-778120', reported_by:'Steven', created_at:add(-20), assigned_at:add(-19), sent_at:add(-18), reminder_count:1, last_reminder_at:add(-3), events:[]},
+    ],
+  };
+})();
+const repCanManage = () => !auth.user || auth.user.role!=='user';
+const repDays = d => d ? Math.floor((Date.now() - new Date(d).getTime())/864e5) : null;
+const repDate = d => d ? new Date(d).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'}) : '—';
+const repWho = () => (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
+const repLimit = () => (rep.cfg && rep.cfg.config && rep.cfg.config.reminderAfterDays) || 14;
+async function repApi(path, body){
+  const res = await fetch(state.apiBase + '/api/herstel' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author: repWho()})} : undefined);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+async function loadRepairs(){
+  rep.source = state.connected ? 'live' : 'demo';
+  try{
+    if(!state.connected){
+      rep.repairers = REP_DEMO.repairers;
+      const q = rep.q.trim().toLowerCase();
+      rep.items = REP_DEMO.items.filter(r=>(rep.showAll || ['gemeld','te_verzenden','bij_hersteller'].includes(r.status)) && (!q || [r.ref,r.repairer_ref,r.brand,r.model,r.serial,r.owner,r.repairer_name].some(x=>x && String(x).toLowerCase().includes(q))));
+      rep.cfg = rep.cfg || {configured:false, config:{reminderEnabled:true, reminderAfterDays:14, repeatEveryDays:7, maxReminders:3, requestSubject:'Herstelaanvraag {ref} – {merk} {type}', requestBody:'Beste,\n\n(Demo) …', reminderSubject:'Rappel herstelling {ref} – {merk} {type}', reminderBody:'Beste,\n\n(Demo) …'}, placeholders:[{key:'ref',help:''},{key:'merk',help:''}], defaults:{}};
+    }else{
+      const [items, repairers, cfg] = await Promise.all([
+        repApi('/repairs?' + new URLSearchParams({...(rep.showAll?{status:'all'}:{}), ...(rep.q.trim()?{q:rep.q.trim()}:{})})),
+        rep.repairers ? Promise.resolve(rep.repairers) : repApi('/repairers'),
+        rep.cfg ? Promise.resolve(rep.cfg) : repApi('/config')]);
+      rep.items = items; rep.repairers = repairers; rep.cfg = cfg;
+    }
+    rep.error = null;
+  }catch(err){ rep.error = err.message; if(!rep.items) rep.items = []; }
+  render();
+}
+function repBadge(){
+  if(!rep.items) return '';
+  const toDecide = rep.items.filter(r=>r.status==='gemeld').length;
+  const late = rep.items.filter(r=>r.status==='bij_hersteller' && repDays(r.sent_at) >= repLimit()).length;
+  const n = toDecide + late;
+  return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${late?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${toDecide} te beslissen · ${late} te lang bij hersteller">${n}</span>` : '';
+}
+function repStatusCell(r){
+  const d = repDays(r.sent_at), late = r.status==='bij_hersteller' && d >= repLimit();
+  if(r.status==='gemeld') return `<span class="badge" style="background:var(--amber); color:#fff;">Gemeld</span><div class="sub">hersteller nog kiezen</div>`;
+  if(r.status==='te_verzenden') return `<b>Te verzenden</b><div class="sub">label + aanvraag</div>`;
+  if(r.status==='bij_hersteller') return `<b>Bij hersteller</b><div style="font-size:11.5px; ${late?'color:#c0562e; font-weight:600;':'color:var(--ink-soft);'}">sinds ${repDate(r.sent_at)} · ${d} d.</div>${+r.reminder_count ? `<div class="sub">✉ ${r.reminder_count}× gerappelleerd</div>` : ''}${!r.repairer_email ? '<div class="sub" style="color:#c0562e;">⚠ geen e-mail hersteller → geen rappel</div>' : ''}`;
+  if(r.status==='terug') return `✓ Teruggekomen<div class="sub">${repDate(r.returned_at)}${r.sent_at ? ' · '+Math.max(0, Math.round((new Date(r.returned_at)-new Date(r.sent_at))/864e5))+' d. weg' : ''}</div>`;
+  return `<span class="sub">Geannuleerd</span>`;
+}
+function viewRepairs(){
+  const src = state.connected ? 'live' : 'demo';
+  if(rep.items && rep.source!==src){ rep.items = null; rep.repairers = null; rep.cfg = null; }
+  if(rep.items===null){ setTimeout(loadRepairs, 0); return `<div class="pagehead"><h1>Herstellingen</h1><div class="desc">Laden…</div></div>`; }
+  const rows = rep.items;
+  return `<div class="pagehead"><h1>Herstellingen</h1><div class="desc">Defecte toestellen: ingeven, hersteller kiezen, label afdrukken, herstelling aanvragen en opvolgen tot het toestel terug is. Na ${repLimit()} dagen bij de hersteller gaat er automatisch een rappel.</div></div>
+    ${rep.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(rep.error)}</div>` : ''}
+    ${rep.notice ? `<div class="warnbox ${rep.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(rep.notice.text)} <button class="backlink" data-rnoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
+      ${rep.form ? '' : '<button class="q-btn" data-rnew>+ Nieuwe herstelling</button>'}
+      <input type="search" id="rSearch" value="${esc(rep.q)}" placeholder="Zoek op ref (HST-… of van de hersteller), merk, serienr…" style="width:340px; font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
+      <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-rall ${rep.showAll?'checked':''}> toon ook afgesloten</label>
+      ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
+    </div>
+    ${repCanManage() ? repSettingsPanel() : ''}
+    ${repForm()}
+    <table class="ledger"><thead><tr><th>Ref</th><th>Toestel</th><th>Wat scheelt eraan</th><th>Hersteller</th><th>Status</th><th></th></tr></thead><tbody>
+    ${rows.map(r=>{
+      const late = r.status==='bij_hersteller' && repDays(r.sent_at) >= repLimit();
+      return `<tr style="${late?'background:#FCEFE9;':''}">
+        <td><a href="#" data-ropen="${r.id}" style="font-weight:700; white-space:nowrap;">${esc(r.ref||'')}</a><div class="sub">${repDate(r.created_at)}${r.reported_by?' · '+esc(r.reported_by):''}</div></td>
+        <td style="min-width:160px;"><b>${esc(r.brand)}</b> ${esc(r.model||'')}${r.serial?`<div class="sub">SN ${esc(r.serial)}</div>`:''}${r.owner?`<div class="sub">${esc(r.owner)}</div>`:''}</td>
+        <td style="max-width:300px; white-space:normal;">${esc(r.defect)}</td>
+        <td>${r.repairer_name ? esc(r.repairer_name) : '<span class="sub">—</span>'}${r.repairer_ref?`<div class="sub">ref. ${esc(r.repairer_ref)}</div>`:''}</td>
+        <td>${repStatusCell(r)}</td>
+        <td style="white-space:nowrap;">
+          ${r.status==='gemeld' ? `<button class="q-btn" data-ropen="${r.id}">Hersteller kiezen</button>` : ''}
+          ${['te_verzenden','bij_hersteller'].includes(r.status) ? `<button class="q-btn ghost" data-rprint="${r.id}" title="Label om aan het toestel te hangen">🖨 Label</button>` : ''}
+          ${r.status==='te_verzenden' ? `<button class="q-btn" data-rmail="${r.id}" data-kind="request">✉ Aanvragen</button>` : ''}
+          ${r.status==='bij_hersteller' ? `<button class="q-btn" data-rret="${r.id}">Teruggekomen</button>` : ''}
+          ${r.status==='bij_hersteller' && late ? `<button class="q-btn ghost" data-rmail="${r.id}" data-kind="reminder">✉ Rappel</button>` : ''}
+          <button class="backlink" data-ropen="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">details</button>
+        </td></tr>`;
+    }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${rep.showAll?'':'openstaande '}herstellingen${rep.q.trim()?' voor deze zoekterm':''}.</td></tr>`}
+    </tbody></table>
+    ${repDetailDialog()}${repMailDialog()}${repReturnDialog()}`;
+}
+const repBox = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+const repLbl = t => `<div class="k" style="margin:10px 0 3px;">${t}</div>`;
+function repRepairerSelect(id, selected){
+  const list = (rep.repairers||[]).filter(x=>x.active!==false || x.id===selected);
+  return `<select id="${id}" style="${repBox}"><option value="">— nog niet bepaald —</option>${list.map(x=>`<option value="${x.id}" ${+selected===x.id?'selected':''}>${esc(x.name)}${x.email?'':' (geen e-mail)'}</option>`).join('')}</select>`;
+}
+function repForm(){
+  const f = rep.form; if(!f) return '';
+  const v = f.values;
+  const inp = (id, val, extra='') => `<input type="text" id="${id}" value="${esc(val||'')}" ${extra} style="${repBox}">`;
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:760px;">
+    <h3 style="margin:0 0 8px; font-size:15px;">Nieuwe herstelling</h3>
+    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
+      <div>${repLbl('MERK *')}${inp('rBrand', v.brand, 'maxlength="120" placeholder="bv. Hilti, Makita, Testo"')}</div>
+      <div>${repLbl('TYPE / MODEL')}${inp('rModel', v.model, 'maxlength="120"')}</div>
+      <div>${repLbl('SERIENUMMER')}${inp('rSerial', v.serial, 'maxlength="120"')}</div>
+    </div>
+    ${repLbl('WAT SCHEELT ERAAN? *')}<textarea id="rDefect" rows="3" style="${repBox}" placeholder="Zo concreet mogelijk: wat doet het (niet), sinds wanneer, …">${esc(v.defect||'')}</textarea>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div>${repLbl('VAN WIE IS HET TOESTEL? (OPTIONEEL)')}${inp('rOwner', v.owner, 'maxlength="200" placeholder="eigen toestel, of naam van de klant"')}</div>
+      <div>${repLbl('HERSTELLER (MAG LATER)')}${repRepairerSelect('rRepairer', v.repairerId)}</div>
+    </div>
+    ${repLbl('OPMERKING')}${inp('rNote', v.note, 'maxlength="500"')}
+    ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+      <button class="q-btn ghost" data-rcancel ${f.busy?'disabled':''}>Annuleren</button>
+      <button class="q-btn" data-rsave ${f.busy?'disabled':''}>${f.busy?'Bezig…':'Opslaan'}</button>
+    </div>
+  </div>`;
+}
+async function repSaveForm(){
+  const f = rep.form; if(!f || f.busy) return;
+  const val = id => (document.getElementById(id)||{}).value || '';
+  f.values = {brand:val('rBrand').trim(), model:val('rModel').trim(), serial:val('rSerial').trim(), defect:val('rDefect').trim(), owner:val('rOwner').trim(), repairerId: val('rRepairer') ? +val('rRepairer') : null, note:val('rNote').trim()};
+  if(!f.values.brand || !f.values.defect){ f.error = 'Vul minstens het merk in en wat eraan scheelt.'; render(); return; }
+  f.busy = true; f.error = null; render();
+  try{
+    let created;
+    if(!state.connected){
+      const id = Math.max(0, ...REP_DEMO.items.map(x=>x.id)) + 1, rp = REP_DEMO.repairers.find(x=>x.id===f.values.repairerId);
+      created = {id, ref:'HST-'+new Date().getFullYear()+'-'+String(id).padStart(4,'0'), ...f.values, status: rp?'te_verzenden':'gemeld', repairer_id: rp?rp.id:null, repairer_name: rp?rp.name:null, repairer_email: rp?rp.email:null, reported_by: repWho(), created_at:new Date().toISOString(), events:[{event:'ingegeven', author:repWho(), at:new Date().toISOString()}]};
+      REP_DEMO.items.unshift(created);
+    }else created = await repApi('/repairs', f.values);
+    rep.form = null;
+    rep.notice = {ok:true, text:`✓ Herstelling ${created.ref} ingegeven.${created.repairer_id ? ' Druk het label af en vraag de herstelling aan.' : ''}`};
+    await loadRepairs();
+  }catch(err){ f.busy = false; f.error = err.message; render(); }
+}
+async function repOpen(id){
+  rep.detail = {id, loading:true}; render();
+  try{
+    const d = state.connected ? await repApi('/repairs/' + id) : {...REP_DEMO.items.find(x=>x.id===+id)};
+    rep.detail = {id, data:d};
+  }catch(err){ rep.detail = {id, error:err.message}; }
+  render();
+}
+function repDetailDialog(){
+  const dd = rep.detail; if(!dd) return '';
+  const r = dd.data;
+  const body = dd.loading ? '<div class="sub">Laden…</div>' : !r ? '' : `
+    <div style="font-size:13px; line-height:1.6;">
+      <div><b>${esc(r.brand)} ${esc(r.model||'')}</b>${r.serial?` · SN ${esc(r.serial)}`:''}${r.owner?` · ${esc(r.owner)}`:''}</div>
+      <div style="white-space:pre-wrap; margin:4px 0 8px;">${esc(r.defect)}</div>
+      <div>Status: <b>${esc(REP_STATUS[r.status]||r.status)}</b></div>
+    </div>
+    ${['gemeld','te_verzenden','bij_hersteller'].includes(r.status) || r.status==='terug' ? `
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div>${repLbl('HERSTELLER')}${r.status==='bij_hersteller' || r.status==='terug' ? `<div style="font-size:13px; padding:6px 0;">${esc(r.repairer_name||'—')}</div>` : repRepairerSelect('rdRepairer', r.repairer_id)}</div>
+      <div>${repLbl('REFERENTIE VAN DE HERSTELLER')}<input type="text" id="rdRef" value="${esc(r.repairer_ref||'')}" maxlength="120" placeholder="RMA, ordernummer, …" style="${repBox}"></div>
+    </div>
+    ${repCanManage() && r.repairer_name && (r.repairer_email || r.repairer_phone) ? `<div class="sub" style="margin-top:4px;">${[r.repairer_contact, r.repairer_email, r.repairer_phone, r.repairer_address].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+    <div style="display:flex; justify-content:flex-end; margin-top:8px;"><button class="q-btn ghost" data-rdsave ${dd.busy?'disabled':''}>Opslaan</button></div>` : ''}
+    <div class="k" style="margin:14px 0 4px;">HISTORIEK</div>
+    <div style="font-size:12.5px; line-height:1.6; max-height:220px; overflow:auto;">${(r.events||[]).map(e=>`<div><span class="mono" style="color:var(--ink-soft);">${new Date(e.at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}</span> · <b>${esc(e.event)}</b>${e.detail?` — ${esc(e.detail)}`:''}${e.author?` <span class="sub">(${esc(e.author)})</span>`:''}</div>`).join('') || '<span class="sub">—</span>'}</div>`;
+  return `<div class="modal-back" data-rdclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:680px; width:100%;">
+      <h3>${esc(r ? r.ref : 'Herstelling')}</h3>
+      ${body}
+      ${dd.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(dd.error)}</div>` : ''}
+      <div class="row" style="flex-wrap:wrap;">
+        ${r && ['gemeld','te_verzenden','bij_hersteller'].includes(r.status) ? `<button class="q-btn ghost" data-rdact="cancel" ${dd.busy?'disabled':''} style="margin-right:auto;">Annuleren (niet herstellen)</button>` : ''}
+        ${r && ['terug','geannuleerd'].includes(r.status) ? `<button class="q-btn ghost" data-rdact="reopen" ${dd.busy?'disabled':''} style="margin-right:auto;">Heropenen</button>` : ''}
+        ${r && r.status==='te_verzenden' ? `<button class="q-btn ghost" data-rdact="sent" ${dd.busy?'disabled':''} title="Vertrokken zonder mail vanuit de cockpit">Vertrokken (zonder mail)</button>` : ''}
+        <button class="q-btn" data-rdclose>Sluiten</button>
+      </div>
+    </div>
+  </div>`;
+}
+async function repDemoUpdate(id, body){
+  const r = REP_DEMO.items.find(x=>x.id===+id); if(!r) return;
+  const now = new Date().toISOString(), ev = (event, detail) => (r.events = r.events||[]).push({event, detail, author:repWho(), at:now});
+  if('repairerId' in body){ const rp = REP_DEMO.repairers.find(x=>x.id===body.repairerId); if((rp?rp.id:null)!==(r.repairer_id||null)){ Object.assign(r, {repairer_id: rp?rp.id:null, repairer_name: rp?rp.name:null, repairer_email: rp?rp.email:null}); if(r.status==='gemeld' && rp) r.status='te_verzenden'; ev('hersteller gekozen', rp?rp.name:'(geen)'); } }
+  if('repairerRef' in body && (body.repairerRef||null)!==(r.repairer_ref||null)){ r.repairer_ref = body.repairerRef||null; ev('referentie hersteller', r.repairer_ref||'(gewist)'); }
+  if(body.action==='sent'){ r.status='bij_hersteller'; r.sent_at = body.date ? body.date+'T12:00:00' : now; ev('vertrokken naar hersteller'); }
+  if(body.action==='returned'){ r.status='terug'; r.returned_at = body.date ? body.date+'T12:00:00' : now; r.return_note = body.returnNote; ev('teruggekomen', body.returnNote); }
+  if(body.action==='cancel'){ r.status='geannuleerd'; ev('geannuleerd'); }
+  if(body.action==='reopen'){ r.status = r.sent_at ? 'bij_hersteller' : (r.repairer_id ? 'te_verzenden' : 'gemeld'); ev('heropend'); }
+}
+async function repUpdate(id, body){
+  if(!state.connected){ await repDemoUpdate(id, body); return {...REP_DEMO.items.find(x=>x.id===+id)}; }
+  return repApi('/repairs/' + id, body);
+}
+async function repDetailSave(action){
+  const dd = rep.detail; if(!dd || !dd.data || dd.busy) return;
+  const body = {};
+  const sel = document.getElementById('rdRepairer'), ref = document.getElementById('rdRef');
+  if(sel) body.repairerId = sel.value ? +sel.value : null;
+  if(ref) body.repairerRef = ref.value.trim() || null;
+  if(action){
+    if(action==='cancel'){ const reason = prompt('Waarom wordt deze herstelling geannuleerd? (bv. niet meer te herstellen, vervangen)'); if(reason===null) return; body.reason = reason; }
+    if(action==='sent' && !confirm('Toestel als vertrokken naar de hersteller markeren (vandaag), zonder mail vanuit de cockpit?')) return;
+    body.action = action;
+  }
+  dd.busy = true; dd.error = null; render();
+  try{ dd.data = await repUpdate(dd.id, body); dd.busy = false; await loadRepairs(); }
+  catch(err){ dd.busy = false; dd.error = err.message; render(); }
+}
+async function repOpenMail(id, kind){
+  rep.mailDlg = {id, kind, loading:true}; render();
+  try{
+    const r = rep.items.find(x=>x.id===+id);
+    const d = state.connected ? await repApi('/repairs/' + id + '/mail?kind=' + kind)
+      : {configured:false, to: r && r.repairer_email ? [r.repairer_email] : [], subject:(kind==='reminder'?'Rappel herstelling ':'Herstelaanvraag ')+(r?r.ref:''), body:'Beste,\n\n(Demo) Hier komt de tekst uit de instellingen.', repairerName: r && r.repairer_name};
+    rep.mailDlg = {id, kind, ...d, to:(d.to||[]).join(', ')};
+  }catch(err){ rep.mailDlg = {id, kind, error:err.message}; }
+  render();
+}
+function repMailDialog(){
+  const d = rep.mailDlg; if(!d) return '';
+  const r = (rep.items||[]).find(x=>x.id===+d.id);
+  return `<div class="modal-back" data-rmclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:640px; width:100%;">
+      <h3>${d.kind==='reminder' ? 'Rappel naar de hersteller' : 'Herstelling aanvragen'}</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(r?r.ref:'')}</b> — ${esc(r?(r.brand+' '+(r.model||'')):'')} → ${esc(d.repairerName||(r&&r.repairer_name)||'')}</div>
+      ${d.loading ? '<div class="sub">Laden…</div>' : `
+        ${d.configured===false && state.connected ? '<div class="warnbox crit">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).</div>' : ''}
+        <div class="k" style="margin:8px 0 3px;">AAN</div><input type="text" id="rmTo" value="${esc(d.to||'')}" style="${repBox}">
+        ${!d.to ? '<div class="sub" style="color:#c0562e;">Geen e-mailadres gekend voor deze hersteller — vul het hier in, of bewaar het bij de hersteller (⚙ Herstellers & mails).</div>' : ''}
+        <div class="k" style="margin:10px 0 3px;">ONDERWERP</div><input type="text" id="rmSubj" value="${esc(d.subject||'')}" style="${repBox}">
+        <div class="k" style="margin:10px 0 3px;">TEKST <span class="sub">(handtekening met logo komt er automatisch onder)</span></div>
+        <textarea id="rmBody" rows="12" style="${repBox}">${esc(d.body||'')}</textarea>
+        ${d.kind==='request' ? '<div class="sub" style="margin-top:4px;">Na versturen staat de herstelling op "bij hersteller" (vandaag vertrokken). Vergeet het label niet aan het toestel te hangen.</div>' : ''}`}
+      ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-rmclose ${d.busy?'disabled':''}>Annuleren</button>
+        ${d.loading ? '' : `<button class="q-btn" data-rmsend ${d.busy?'disabled':''}>${d.busy?'Versturen…':'Versturen'}</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+async function repSendMail(){
+  const d = rep.mailDlg; if(!d || d.busy) return;
+  const val = id => (document.getElementById(id)||{}).value || '';
+  Object.assign(d, {to:val('rmTo'), subject:val('rmSubj'), body:val('rmBody'), busy:true, error:null}); render();
+  try{
+    if(!state.connected) throw new Error('Demo-modus: er wordt geen mail verstuurd.');
+    const res = await repApi('/repairs/' + d.id + (d.kind==='reminder' ? '/remind' : '/request'), {to:d.to, subject:d.subject, body:d.body});
+    const r = rep.items.find(x=>x.id===+d.id);
+    rep.notice = {ok:true, text:`✓ ${d.kind==='reminder'?'Rappel':'Herstelaanvraag'} voor ${r?r.ref:''} verstuurd naar ${(res.to||[]).join(', ')}.`};
+    rep.mailDlg = null; await loadRepairs();
+  }catch(err){ d.busy = false; d.error = err.message; render(); }
+}
+function repReturnDialog(){
+  const d = rep.retDlg; if(!d) return '';
+  const r = (rep.items||[]).find(x=>x.id===+d.id);
+  return `<div class="modal-back" data-rrclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <h3>Teruggekomen</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(r?r.ref:'')}</b> — ${esc(r?(r.brand+' '+(r.model||'')):'')}${r&&r.repairer_ref?` · ref. hersteller ${esc(r.repairer_ref)}`:''}</div>
+      <div class="k" style="margin:8px 0 3px;">TERUG OP</div><input type="date" id="rrDate" value="${esc(d.date)}" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+      ${r && !r.repairer_ref ? `<div class="k" style="margin:10px 0 3px;">REFERENTIE VAN DE HERSTELLER</div><input type="text" id="rrRef" maxlength="120" style="${repBox}">` : ''}
+      <div class="k" style="margin:10px 0 3px;">WAT WERD ER GEDAAN? (OPTIONEEL)</div><input type="text" id="rrNote" maxlength="500" placeholder="bv. motor vervangen, onder garantie" style="${repBox}">
+      ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-rrclose ${d.busy?'disabled':''}>Annuleren</button>
+        <button class="q-btn" data-rrsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Opslaan'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+async function repSaveReturn(){
+  const d = rep.retDlg; if(!d || d.busy) return;
+  const val = id => (document.getElementById(id)||{}).value || '';
+  if(!val('rrDate')){ d.error = 'Vul de datum in.'; render(); return; }
+  d.busy = true; render();
+  try{
+    const body = {action:'returned', date:val('rrDate'), returnNote:val('rrNote').trim()||null};
+    if(document.getElementById('rrRef') && val('rrRef').trim()) body.repairerRef = val('rrRef').trim();
+    await repUpdate(d.id, body);
+    rep.retDlg = null; await loadRepairs();
+  }catch(err){ d.busy = false; d.error = err.message; render(); }
+}
+/** Label om aan het toestel te hangen (A5, met QR van onze referentie). */
+async function repPrint(id){
+  const r = rep.items.find(x=>x.id===+id); if(!r) return;
+  const w = window.open('', '_blank');
+  if(!w){ rep.notice = {ok:false, text:'Je browser blokkeerde het venster. Sta pop-ups toe voor de cockpit.'}; render(); return; }
+  w.document.write('<p style="font-family:Arial">Label maken…</p>');
+  let svg = '';
+  try{ if(state.connected){ svg = (await repApi('/repairs/' + id + '/qr')).svg; repApi('/repairs/' + id + '/printed', {}).catch(()=>{}); } }catch(e){ svg = ''; }
+  const rp = (rep.repairers||[]).find(x=>x.id===r.repairer_id) || {};
+  const row = (k, v) => v ? `<tr><th>${k}</th><td>${esc(v)}</td></tr>` : '';
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>${esc(r.ref)} – herstelling</title>
+    <style>@page{size:A5;margin:10mm}body{font-family:Arial,Helvetica,sans-serif;color:#222;margin:0}
+    .wrap{border:2px solid #222;padding:6mm;max-width:128mm}
+    .top{display:flex;justify-content:space-between;align-items:flex-start;gap:6mm}
+    .ref{font-size:28pt;font-weight:bold;letter-spacing:.5px}.qr svg{width:30mm;height:30mm}
+    .lbl{font-size:9pt;color:#6BA82E;font-weight:bold;letter-spacing:1px}
+    table{border-collapse:collapse;width:100%;margin-top:4mm;font-size:11pt}th{text-align:left;width:34mm;vertical-align:top;padding:1.5mm 0;color:#555;font-weight:normal}td{padding:1.5mm 0;font-weight:bold}
+    .defect{border-top:1px solid #999;margin-top:3mm;padding-top:3mm;font-size:11pt;white-space:pre-wrap}
+    .foot{margin-top:5mm;font-size:8.5pt;color:#555}
+    @media print{.noprint{display:none}}</style></head><body>
+    <div class="noprint" style="margin:10px 0 14px;"><button onclick="window.print()">Afdrukken</button> <span style="font-size:12px;color:#666;">A5 — aan het toestel vastmaken.</span></div>
+    <div class="wrap">
+      <div class="top"><div><div class="lbl">ECOFINITY · HERSTELLING</div><div class="ref">${esc(r.ref)}</div></div><div class="qr">${svg}</div></div>
+      <table>${row('Merk', r.brand)}${row('Type', r.model)}${row('Serienummer', r.serial)}${row('Eigenaar', r.owner)}${row('Hersteller', r.repairer_name)}${row('Ref. hersteller', r.repairer_ref)}${row('Ingegeven', repDate(r.created_at) + (r.reported_by ? ' door ' + r.reported_by : ''))}</table>
+      <div class="defect"><div style="color:#555;font-size:9pt;margin-bottom:1mm;">WAT SCHEELT ERAAN</div>${esc(r.defect)}</div>
+      <div class="foot">Ecofinity BV · Energy &amp; Building Solutions · info@ecofinity.eu · 055 49 58 65<br>Gelieve onze referentie <b>${esc(r.ref)}</b> te vermelden in alle communicatie over deze herstelling.</div>
+    </div></body></html>`);
+  w.document.close();
+}
+/* ---------- beheer: herstellers + mails ---------- */
+function repSettingsPanel(){
+  const s = rep.settings;
+  const head = `<button class="backlink" data-rsettings style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Herstellers & mails ${s && s.open ? '▴' : '▾'}</button>`;
+  if(!s || !s.open) return `<div>${head}</div>`;
+  const c = (rep.cfg && rep.cfg.config) || {};
+  const box = "font-family:'Open Sans'; font-size:13px; padding:5px 7px; border:1px solid var(--line-strong);";
+  const num = (id, v, min, max) => `<input type="number" id="${id}" value="${esc(v)}" min="${min}" max="${max}" style="${box} width:70px;">`;
+  const all = s.repairersAll || rep.repairers || [];
+  const ed = s.edit;
+  const repRow = x => ed && ed.id===x.id ? repEditRow(ed) : `<tr><td><b>${esc(x.name)}</b>${x.active===false?' <span class="sub">(inactief)</span>':''}</td><td>${esc(x.email||'')}${!x.email?'<span class="sub" style="color:#c0562e;">geen e-mail</span>':''}</td><td>${esc(x.phone||'')}</td><td class="sub">${esc([x.contact, x.address, x.note].filter(Boolean).join(' · '))}</td><td><button class="backlink" data-rpedit="${x.id}" style="margin:0; font-family:inherit; font-size:12px;">bewerken</button></td></tr>`;
+  return `<div>${head}<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:980px;">
+    <div class="k" style="margin:0 0 6px;">HERSTELLERS</div>
+    <table class="ledger" style="font-size:12.5px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Telefoon</th><th>Contact / adres / opmerking</th><th></th></tr></thead><tbody>
+      ${all.map(repRow).join('')}
+      ${ed && !ed.id ? repEditRow(ed) : ''}
+    </tbody></table>
+    ${ed ? '' : '<button class="q-btn ghost" data-rpnew style="margin-top:8px;">+ Hersteller toevoegen</button>'}
+    ${s.repError ? `<div class="warnbox crit" style="margin-top:8px;">${esc(s.repError)}</div>` : ''}
+    <hr style="border:none; border-top:1px solid var(--line); margin:16px 0;">
+    ${rep.cfg && rep.cfg.configured===false && state.connected ? '<div class="warnbox crit" style="margin-bottom:10px;">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).</div>' : ''}
+    <div class="k" style="margin:0 0 6px;">RAPPEL NAAR DE HERSTELLER</div>
+    <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="rcEnabled" ${c.reminderEnabled?'checked':''}> <b>Automatisch rappelleren</b> als een toestel te lang bij de hersteller is</label>
+    <div style="font-size:13px; margin-top:8px; line-height:2.2;">Eerste rappel na ${num('rcAfter', c.reminderAfterDays, 1, 180)} dagen bij de hersteller, daarna om de ${num('rcRepeat', c.repeatEveryDays, 1, 90)} dagen, maximaal ${num('rcMax', c.maxReminders, 0, 10)} keer.
+      <div class="sub" style="line-height:1.4;">Enkel op werkdagen tussen 9 en 18 uur, vanaf info@ecofinity.eu. Kopie (bcc) naar de extra kopie-adressen van de klantmails; niet naar Teamleader.</div></div>
+    <div class="k" style="margin:10px 0 3px;">ONDERWERP RAPPEL</div><input type="text" id="rcRemSubj" value="${esc(c.reminderSubject||'')}" style="${box} width:100%; box-sizing:border-box;">
+    <div class="k" style="margin:10px 0 3px;">TEKST RAPPEL</div><textarea id="rcRemBody" rows="8" style="${box} width:100%; box-sizing:border-box;">${esc(c.reminderBody||'')}</textarea>
+    <div class="k" style="margin:14px 0 3px;">ONDERWERP HERSTELAANVRAAG</div><input type="text" id="rcReqSubj" value="${esc(c.requestSubject||'')}" style="${box} width:100%; box-sizing:border-box;">
+    <div class="k" style="margin:10px 0 3px;">TEKST HERSTELAANVRAAG</div><textarea id="rcReqBody" rows="8" style="${box} width:100%; box-sizing:border-box;">${esc(c.requestBody||'')}</textarea>
+    <div class="sub" style="margin-top:4px;">Invulvelden: ${((rep.cfg&&rep.cfg.placeholders)||[]).map(p=>`<code>{${esc(p.key)}}</code> ${esc(p.help)}`).join(' · ')}</div>
+    ${s.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(s.error)}</div>` : ''}
+    ${s.saved ? '<div class="sub" style="margin-top:8px;">✓ Opgeslagen.</div>' : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+      <button class="q-btn ghost" data-rcdefault ${s.busy?'disabled':''}>Standaardteksten</button>
+      <button class="q-btn" data-rcsave ${s.busy?'disabled':''}>${s.busy?'Bezig…':'Opslaan'}</button>
+    </div>
+  </div></div>`;
+}
+function repEditRow(ed){
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);";
+  const i = (id, v, ph='') => `<input type="text" id="${id}" value="${esc(v||'')}" placeholder="${ph}" style="${box}">`;
+  return `<tr><td>${i('rpName', ed.name, 'naam *')}${ed.id ? `<label class="sub" style="display:flex; gap:4px; align-items:center;"><input type="checkbox" id="rpActive" ${ed.active===false?'':'checked'}> actief</label>` : ''}</td>
+    <td>${i('rpEmail', ed.email, 'e-mail (voor aanvraag/rappel)')}</td><td>${i('rpPhone', ed.phone, 'telefoon')}</td>
+    <td>${i('rpContact', ed.contact, 'contactpersoon')}${i('rpAddress', ed.address, 'adres')}${i('rpNote', ed.note, 'opmerking (bv. enkel Hilti)')}</td>
+    <td style="white-space:nowrap;"><button class="q-btn" data-rpsave>Opslaan</button> <button class="backlink" data-rpcancel style="margin:0; font-family:inherit; font-size:12px;">annuleren</button></td></tr>`;
+}
+async function repToggleSettings(){
+  if(rep.settings && rep.settings.open){ rep.settings.open = false; render(); return; }
+  rep.settings = {open:true}; render();
+  try{
+    if(state.connected){ const [all, cfg] = await Promise.all([repApi('/repairers?all=1'), repApi('/config')]); rep.settings.repairersAll = all; rep.cfg = cfg; }
+    else rep.settings.repairersAll = REP_DEMO.repairers;
+  }catch(err){ rep.settings.error = err.message; }
+  render();
+}
+async function repSaveRepairer(){
+  const s = rep.settings, ed = s && s.edit; if(!ed) return;
+  const val = id => ((document.getElementById(id)||{}).value || '').trim();
+  const body = {name:val('rpName'), email:val('rpEmail'), phone:val('rpPhone'), contact:val('rpContact'), address:val('rpAddress'), note:val('rpNote'), active: document.getElementById('rpActive') ? document.getElementById('rpActive').checked : true};
+  if(!body.name){ s.repError = 'Naam is verplicht.'; render(); return; }
+  try{
+    if(!state.connected){ if(ed.id) Object.assign(REP_DEMO.repairers.find(x=>x.id===ed.id), body); else REP_DEMO.repairers.push({id:Date.now(), ...body}); }
+    else{ await repApi('/repairers' + (ed.id ? '/' + ed.id : ''), body); s.repairersAll = await repApi('/repairers?all=1'); rep.repairers = await repApi('/repairers'); }
+    s.edit = null; s.repError = null;
+  }catch(err){ s.repError = err.message; }
+  render();
+}
+async function repSaveConfig(){
+  const s = rep.settings; if(!s || s.busy) return;
+  const val = id => (document.getElementById(id)||{}).value;
+  const body = {reminderEnabled: !!(document.getElementById('rcEnabled')||{}).checked, reminderAfterDays:+val('rcAfter'), repeatEveryDays:+val('rcRepeat'), maxReminders:+val('rcMax'),
+    reminderSubject:val('rcRemSubj'), reminderBody:val('rcRemBody'), requestSubject:val('rcReqSubj'), requestBody:val('rcReqBody')};
+  rep.cfg.config = {...rep.cfg.config, ...body}; s.busy = true; s.error = null; s.saved = false; render();
+  try{
+    if(!state.connected) throw new Error('Demo-modus: instellingen worden niet bewaard.');
+    rep.cfg.config = (await repApi('/config', body)).config; s.saved = true;
+  }catch(err){ s.error = err.message; }
+  s.busy = false; render();
+}
+let repSearchTimer = null;
+function bindRepairs(main){
+  if(state.view!=='repairs') return;
+  const on = (sel, fn, ev='click') => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  on('[data-rnew]', ()=>{ rep.form = {values:{}}; render(); setTimeout(()=>{ const el = document.getElementById('rBrand'); if(el) el.focus(); }, 0); });
+  on('[data-rcancel]', ()=>{ rep.form = null; render(); });
+  on('[data-rsave]', repSaveForm);
+  on('[data-rnoticeclose]', ()=>{ rep.notice = null; render(); });
+  on('[data-rall]', b=>{ rep.showAll = b.checked; loadRepairs(); }, 'change');
+  const s = main.querySelector('#rSearch');
+  if(s) s.addEventListener('input', ()=>{ rep.q = s.value; clearTimeout(repSearchTimer); repSearchTimer = setTimeout(async ()=>{ await loadRepairs(); const el = document.getElementById('rSearch'); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 350); });
+  on('[data-ropen]', (b, e)=>{ e.preventDefault(); repOpen(b.dataset.ropen); });
+  on('[data-rdclose]', (b, e)=>{ if(e.target!==b) return; rep.detail = null; render(); });
+  on('[data-rdsave]', ()=>repDetailSave(null));
+  on('[data-rdact]', b=>repDetailSave(b.dataset.rdact));
+  on('[data-rprint]', b=>repPrint(b.dataset.rprint));
+  on('[data-rmail]', b=>repOpenMail(b.dataset.rmail, b.dataset.kind));
+  on('[data-rmclose]', (b, e)=>{ if(e.target!==b) return; rep.mailDlg = null; render(); });
+  on('[data-rmsend]', repSendMail);
+  on('[data-rret]', b=>{ rep.retDlg = {id:b.dataset.rret, date:todayIso()}; render(); });
+  on('[data-rrclose]', (b, e)=>{ if(e.target!==b) return; rep.retDlg = null; render(); });
+  on('[data-rrsave]', repSaveReturn);
+  on('[data-rsettings]', repToggleSettings);
+  on('[data-rpnew]', ()=>{ rep.settings.edit = {}; render(); });
+  on('[data-rpedit]', b=>{ rep.settings.edit = {...(rep.settings.repairersAll||[]).find(x=>String(x.id)===b.dataset.rpedit)}; render(); });
+  on('[data-rpcancel]', ()=>{ rep.settings.edit = null; rep.settings.repError = null; render(); });
+  on('[data-rpsave]', repSaveRepairer);
+  on('[data-rcsave]', repSaveConfig);
+  on('[data-rcdefault]', ()=>{ const d = rep.cfg && rep.cfg.defaults; if(!d || !d.requestSubject) return; rep.cfg.config = {...rep.cfg.config, requestSubject:d.requestSubject, requestBody:d.requestBody, reminderSubject:d.reminderSubject, reminderBody:d.reminderBody}; rep.settings.saved = false; render(); });
 }
 
 /* ---------- Herinneringsmails uitleningen ---------- */
@@ -5124,6 +5556,7 @@ function render(){
       case 'quotes': html = viewQuotes(); break;
       case 'interventions': html = viewWork('interventions'); break;
       case 'loans': html = viewWork('loans'); break;
+      case 'repairs': html = viewRepairs(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
@@ -5165,6 +5598,7 @@ function render(){
   bindFollowup(main);
   bindLocalProject(main);
   bindWork(main);
+  bindRepairs(main);
   bindMailSettings(main);
   bindFinance(main);
   bindMargins(main);

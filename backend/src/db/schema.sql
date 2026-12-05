@@ -469,3 +469,52 @@ CREATE TABLE IF NOT EXISTS loan_reminders (
 );
 CREATE INDEX IF NOT EXISTS idx_loan_reminders_loan ON loan_reminders(loan_id);
 ALTER TABLE loan_reminders ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'reminder';  -- 'reminder' | 'confirm'
+
+-- Herstellingen: defecte toestellen die naar een hersteller gaan (enkel in de cockpit).
+CREATE TABLE IF NOT EXISTS repairers (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  email      TEXT,
+  phone      TEXT,
+  address    TEXT,
+  contact    TEXT,
+  note       TEXT,
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS repairs (
+  id               SERIAL PRIMARY KEY,
+  ref              TEXT UNIQUE,                     -- HST-2026-0001 (eigen referentie, op het label)
+  brand            TEXT NOT NULL,
+  model            TEXT,
+  serial           TEXT,
+  defect           TEXT NOT NULL,
+  owner            TEXT,                            -- eigen toestel of van welke klant (optioneel)
+  status           TEXT NOT NULL DEFAULT 'gemeld',  -- gemeld | te_verzenden | bij_hersteller | terug | geannuleerd
+  repairer_id      INTEGER REFERENCES repairers(id),
+  repairer_name    TEXT,
+  repairer_ref     TEXT,                            -- referentie/RMA van de hersteller
+  note             TEXT,
+  return_note      TEXT,
+  reported_by      TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  assigned_at      TIMESTAMPTZ,
+  sent_at          TIMESTAMPTZ,
+  returned_at      TIMESTAMPTZ,
+  cancelled_at     TIMESTAMPTZ,
+  reminder_count   INTEGER NOT NULL DEFAULT 0,
+  last_reminder_at TIMESTAMPTZ,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_repairs_status ON repairs(status);
+CREATE INDEX IF NOT EXISTS idx_repairs_repairer_ref ON repairs(lower(repairer_ref));
+CREATE TABLE IF NOT EXISTS repair_events (
+  id        SERIAL PRIMARY KEY,
+  repair_id INTEGER NOT NULL REFERENCES repairs(id) ON DELETE CASCADE,
+  event     TEXT NOT NULL,
+  detail    TEXT,
+  author    TEXT,
+  at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_repair_events_repair ON repair_events(repair_id);
