@@ -2836,10 +2836,10 @@ function mailFoldersPanel(){
   const by = st => (d.items||[]).filter(i=>i.status===st);
   const row = (i, actions) => `<tr><td><b>${esc(i.customer)}</b><div class="sub">${esc(i.title||'')} · gewonnen ${fmt(String(i.deal_closed_at||'').slice(0,10))}</div></td>
     <td class="sub">${esc(i.folder_path||'')}${i.detail?`<div>${esc(i.detail)}</div>`:''}</td>${actions ? `<td style="white-space:nowrap;">${actions(i)}</td>` : ''}</tr>`;
-  const pickActions = i => mailFolders.source ? `<select data-mfpick="${esc(i.deal_id)}" style="max-width:260px;"><option value="">— kies map —</option>${mailFolders.source.map(f=>`<option value="${esc(f.id)}" ${mailFolders.pick[i.deal_id]===f.id?'selected':''}>${esc(f.path)}</option>`).join('')}</select>
+  const pickActions = i => (i.candidate_id ? `<button class="pill-btn" data-mfmovec="${esc(i.deal_id)}" data-folder="${esc(i.candidate_id)}" data-path="${esc(i.folder_path||'')}" ${mailFolders.busy?'disabled':''} title="Deze map toch verplaatsen">Toch verplaatsen</button> ` : '') + (mailFolders.source ? `<select data-mfpick="${esc(i.deal_id)}" style="max-width:260px;"><option value="">— kies map —</option>${mailFolders.source.map(f=>`<option value="${esc(f.id)}" ${mailFolders.pick[i.deal_id]===f.id?'selected':''}>${esc(f.path)}</option>`).join('')}</select>
       <button class="pill-btn" data-mfmove="${esc(i.deal_id)}" ${mailFolders.busy||!mailFolders.pick[i.deal_id]?'disabled':''}>Verplaats</button>
       <button class="pill-btn" data-mfskip="${esc(i.deal_id)}" ${mailFolders.busy?'disabled':''} title="Geen map nodig">Overslaan</button>`
-    : `<button class="pill-btn" data-mfsource ${mailFolders.sourceLoading?'disabled':''}>${mailFolders.sourceLoading?'Mappen laden…':'Map kiezen…'}</button> <button class="pill-btn" data-mfskip="${esc(i.deal_id)}" ${mailFolders.busy?'disabled':''} title="Geen map nodig">Overslaan</button>`;
+    : `<button class="pill-btn" data-mfsource ${mailFolders.sourceLoading?'disabled':''}>${mailFolders.sourceLoading?'Mappen laden…':'Andere map kiezen…'}</button> <button class="pill-btn" data-mfskip="${esc(i.deal_id)}" ${mailFolders.busy?'disabled':''} title="Geen map nodig / niet verplaatsen">Overslaan</button>`);
   const table = (list, actions) => list.length ? `<table class="ledger" style="margin-top:6px;"><tbody>${list.map(i=>row(i, actions)).join('')}</tbody></table>` : '';
   const preview = by('preview'), moved = by('moved'), amb = by('ambiguous'), err = by('error'), nf = by('notfound');
   return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
@@ -2858,7 +2858,7 @@ function mailFoldersPanel(){
     ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|Access|toegang|denied/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het recht Mail.ReadWrite op deze mailbox (zie README).</b>' : ''}</div>` : ''}
     ${mailFolders.msg ? `<div class="q-msg ${mailFolders.msg.ok?'ok':'err'}" style="margin-top:6px;">${esc(mailFolders.msg.text)}</div>` : ''}
     ${preview.length ? `<div style="margin-top:10px;"><b>${d.mode==='preview'?'Zou verplaatst worden':'Klaar om te verplaatsen'} (${preview.length})</b>${d.mode==='preview' ? ' <span class="sub">— zet de modus op "Aan" als dit klopt</span>' : ''}${table(preview)}</div>` : ''}
-    ${amb.length ? `<div style="margin-top:10px;"><b>Twijfel: meerdere mappen (${amb.length})</b>${table(amb, pickActions)}</div>` : ''}
+    ${amb.length ? `<div style="margin-top:10px;"><b>Twijfel — wordt niet automatisch verplaatst (${amb.length})</b> <span class="sub">meerdere mappen, openstaande offerte bij de klant, of deal al lang gewonnen</span>${table(amb, pickActions)}</div>` : ''}
     ${err.length ? `<div style="margin-top:10px;"><b>Mislukt (${err.length})</b>${table(err, pickActions)}</div>` : ''}
     ${moved.length ? `<div style="margin-top:10px;"><b>Verplaatst (laatste 30 dagen, ${moved.length})</b>${table(moved)}</div>` : ''}
     ${nf.length ? `<div style="margin-top:10px;"><b>Geen map gevonden (${nf.length})</b> <button class="pill-btn" data-mfnf>${mailFolders.showNotFound?'Verbergen':'Tonen'}</button>${mailFolders.showNotFound ? table(nf, pickActions) : ''}</div>` : ''}
@@ -2874,7 +2874,7 @@ function bindMailFolders(main){
   }));
   main.querySelectorAll('[data-mfrun]').forEach(el=>el.addEventListener('click', async ()=>{
     mailFolders.busy = true; render();
-    try{ const st = await mailFoldersPost('/run'); mailFolders.msg = st.skipped ? {ok:false, text:'Niet uitgevoerd: '+st.reason} : {ok:true, text:'Controle klaar.'}; }
+    try{ const st = await mailFoldersPost('/run'); mailFolders.msg = st.skipped ? {ok:false, text:'Niet uitgevoerd: '+st.reason} : st.errors && st.errors.length ? {ok:false, text:'Controle mislukt — zie de melding hierboven.'} : {ok:true, text:'Controle klaar.'}; }
     catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
     mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
   }));
@@ -2887,6 +2887,14 @@ function bindMailFolders(main){
     if(!confirm(`"${f ? f.path : 'deze map'}" (met submappen) verplaatsen naar Lopende projecten?`)) return;
     mailFolders.busy = true; render();
     try{ const r = await mailFoldersPost('/move', {dealId, folderId}); mailFolders.msg = {ok:true, text:`${r.path} verplaatst${r.merged?' (samengevoegd met bestaande map)':''}.`}; mailFolders.source = null; }
+    catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
+    mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
+  }));
+  main.querySelectorAll('[data-mfmovec]').forEach(el=>el.addEventListener('click', async ()=>{
+    const dealId = el.getAttribute('data-mfmovec'), folderId = el.getAttribute('data-folder');
+    if(!confirm(`"${el.getAttribute('data-path')}" (met submappen) toch verplaatsen naar Lopende projecten?`)) return;
+    mailFolders.busy = true; render();
+    try{ const r = await mailFoldersPost('/move', {dealId, folderId}); mailFolders.msg = {ok:true, text:`${r.path} verplaatst${r.merged?' (samengevoegd met bestaande map)':''}.`}; }
     catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
     mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
   }));

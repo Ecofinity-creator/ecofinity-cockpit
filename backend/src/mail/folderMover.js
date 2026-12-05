@@ -19,6 +19,8 @@ const SETTINGS_KEY = 'mail_folders';
 const MIN_INTERVAL_MS = 20 * 60 * 1000;
 const MAX_DEPTH = 3; // Offertes / categorie / klant / (submappen gaan mee met de klantmap)
 const MAX_MOVES_PER_RUN = 25;
+// enkel deals die recent gewonnen zijn automatisch; oudere deals = twijfel (zelf bevestigen)
+const RECENT_DAYS = 30;
 
 const LEGAL = /\b(bv|bvba|nv|vof|comm ?v|cv|cvba|srl|sprl|sa|vzw|bv ?ba|gcv|bva)\b/g;
 
@@ -44,7 +46,13 @@ function findCandidates(folders, customerName) {
 }
 
 class FolderMover {
-  constructor({ graph, pool, mailbox, sourceName = 'Offertes', targetName = 'Lopende projecten' }) {
+  /**
+   * getOpenCustomers: async () => klantnamen met een OPENSTAANDE deal (offerte) in Teamleader.
+   * Heeft een klant nog een openstaande offerte, dan hoort de map onder Offertes mogelijk daarbij
+   * en wordt ze nooit automatisch verplaatst.
+   */
+  constructor({ graph, pool, mailbox, sourceName = 'Offertes', targetName = 'Lopende projecten', getOpenCustomers = null }) {
+    this.getOpenCustomers = getOpenCustomers;
     this.graph = graph;
     this.pool = pool;
     this.mailbox = String(mailbox || '').trim().toLowerCase();
@@ -110,13 +118,14 @@ class FolderMover {
     return flat;
   }
 
-  async _record(dealId, status, folderPath, detail) {
+  async _record(dealId, status, folderPath, detail, candidateId = null) {
     await this.pool.query(
-      `INSERT INTO mail_folder_moves (deal_id, status, folder_path, detail, updated_at, moved_at)
-       VALUES ($1,$2,$3,$4, now(), CASE WHEN $2 = 'moved' THEN now() ELSE NULL END)
+      `INSERT INTO mail_folder_moves (deal_id, status, folder_path, detail, updated_at, moved_at, candidate_id)
+       VALUES ($1,$2,$3,$4, now(), CASE WHEN $2 = 'moved' THEN now() ELSE NULL END, $5)
        ON CONFLICT (deal_id) DO UPDATE SET status = EXCLUDED.status, folder_path = EXCLUDED.folder_path,
-         detail = EXCLUDED.detail, updated_at = now(), moved_at = COALESCE(EXCLUDED.moved_at, mail_folder_moves.moved_at)`,
-      [dealId, status, folderPath || null, detail ? String(detail).slice(0, 1000) : null]);
+         detail = EXCLUDED.detail, updated_at = now(), moved_at = COALESCE(EXCLUDED.moved_at, mail_folder_moves.moved_at),
+         candidate_id = EXCLUDED.candidate_id`,
+      [dealId, status, folderPath || null, detail ? String(detail).slice(0, 1000) : null, candidateId]);
   }
 
   /** Gewonnen deals met een lopend (niet afgewerkt) project, of nog zonder project. */
@@ -183,6 +192,13 @@ class FolderMover {
       const tree = await this._sourceTree(source);
       stats.folders = tree.length;
       const deals = (await this._wonDeals()).filter((d) => !['moved', 'skipped'].includes(d.move_status));
+      // klanten met een openstaande offerte: zonder die lijst niets verplaatsen (veiligheid)
+      if (!this.getOpenCustomers) throw new Error('lijst met openstaande offertes niet beschikbaar');
+      const openNames = (await this.getOpenCustomers()).filter(Boolean);
+      const openKeys = new Set(openNames.map(normName));
+      const openSorted = new Set(openNames.map(sortedKey).filter((k) => k.includes(' ')));
+      const hasOpenQuote = (name) => openKeys.has(normName(name)) || openSorted.has(sortedKey(name));
+      const recentFrom = Date.now() - RECENT_DAYS * 864e5;
       // klanten die al een map in Lopende projecten hebben (bv. tweede deal van dezelfde klant)
       const inTarget = (await this._children(target.id)).map((f) => ({ norm: normName(f.displayName), sorted: sortedKey(f.displayName), path: `${this.targetName}/${f.displayName}` }));
       let moves = 0;
@@ -209,6 +225,22 @@ class FolderMover {
           continue;
         }
         const f = top[0];
+        // twijfel: klant heeft ook een openstaande offerte -> map hoort mogelijk bij die offerte
+        if (hasOpenQuote(d.customer)) {
+          stats.ambiguous += 1;
+          // eslint-disable-next-line no-await-in-loop
+          await this._record(d.deal_id, 'ambiguous', f.path, 'klant heeft ook een openstaande offerte in Teamleader — de map hoort mogelijk bij die offerte', f.id);
+          continue;
+        }
+        // twijfel: deal al lang gewonnen -> map is waarschijnlijk van een latere offerte
+        const won = d.deal_closed_at ? new Date(d.deal_closed_at).getTime() : 0;
+        if (!won || won < recentFrom) {
+          stats.ambiguous += 1;
+          const when = won ? new Date(won).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' }) : 'onbekende datum';
+          // eslint-disable-next-line no-await-in-loop
+          await this._record(d.deal_id, 'ambiguous', f.path, `deal gewonnen op ${when} (meer dan ${RECENT_DAYS} dagen geleden) — zelf bevestigen`, f.id);
+          continue;
+        }
         if (mode === 'preview') {
           stats.wouldMove += 1;
           // eslint-disable-next-line no-await-in-loop
@@ -242,7 +274,7 @@ class FolderMover {
   /** Overzicht voor Instellingen. */
   async overview() {
     const r = await this.pool.query(
-      `SELECT m.deal_id, m.status, m.folder_path, m.detail, m.updated_at, m.moved_at, d.customer, d.title, d.deal_closed_at
+      `SELECT m.deal_id, m.status, m.folder_path, m.detail, m.updated_at, m.moved_at, m.candidate_id, d.customer, d.title, d.deal_closed_at
        FROM mail_folder_moves m JOIN deals d ON d.deal_id = m.deal_id
        LEFT JOIN projects p ON p.deal_id = d.deal_id
        WHERE (m.status = 'moved' AND m.moved_at > now() - interval '30 days')
