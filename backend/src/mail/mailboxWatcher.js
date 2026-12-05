@@ -10,9 +10,13 @@
  *   - en de volgende opvolgdatum wordt mail-datum + 5 dagen (enkel als dat later is dan de huidige).
  * Andere mails worden niet bewaard. Oude mails (van vóór de eerste ronde) worden niet verwerkt.
  *
+ * Daarnaast: Teamleader-meldingen "Je offerte … werd online bekeken door …" (CloudSign) worden aan
+ * de open deal gekoppeld en als "bekeken" bewaard (quote_views) — zonder notitie, telt niet als opvolging.
+ *
  * Toegang: in Exchange Online beperkt tot die ene mailbox (RBAC for Applications, zie README).
  */
 const { addDaysIso } = require('../quotes/quoteHelpers');
+const { isViewSubject, parseViewMail, matchViewToDeal } = require('../quotes/quoteViewMail');
 
 const FOLDERS = [
   { key: 'inbox', direction: 'in' },
@@ -174,26 +178,64 @@ class MailboxWatcher {
     return cleanText(msg.bodyPreview);
   }
 
+  /** Volledige tekst (met links als <https://…>) van een mail; valt terug op het voorbeeld. */
+  async _fullText(msg) {
+    try {
+      const j = await this._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(this.mailbox)}/messages/${encodeURIComponent(msg.id)}?$select=body`);
+      if (j.body && j.body.content) return j.body.content;
+    } catch (e) { /* voorbeeld volstaat meestal */ }
+    return msg.bodyPreview || '';
+  }
+
+  async _handleViewMail(m, open, stats) {
+    const key = `view:${m.internetMessageId || m.id}`;
+    if ((await this.pool.query('SELECT 1 FROM mail_followup_seen WHERE message_key = $1', [key])).rows.length) return;
+    const parsed = parseViewMail({ subject: m.subject, body: await this._fullText(m) });
+    if (!parsed) return;
+    const match = matchViewToDeal(parsed, open.deals, open.included);
+    if (!match.dealId) {
+      stats.viewsUnmatched += 1;
+      console.warn(`[mailbox] offerte bekeken niet gekoppeld ("${parsed.quoteTitle}" door ${parsed.viewer}): ${match.reason}`);
+    } else {
+      await this.quoteService.recordQuoteView(match.dealId, {
+        quoteTitle: parsed.quoteTitle, viewer: parsed.viewer, count: parsed.count,
+        at: m.receivedDateTime || new Date().toISOString(),
+      });
+      stats.views += 1;
+    }
+    await this.pool.query('INSERT INTO mail_followup_seen (message_key, deal_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [key, match.dealId ? [match.dealId] : []]);
+  }
+
   async run() {
     if (!this.configured) return { skipped: true, reason: 'niet ingesteld' };
     if (this._running) return { skipped: true, reason: 'ronde loopt al' };
     this._running = true;
-    const stats = { at: new Date().toISOString(), messages: 0, matched: 0, deals: 0, shifted: 0, errors: [] };
+    const stats = { at: new Date().toISOString(), messages: 0, matched: 0, deals: 0, shifted: 0, views: 0, viewsUnmatched: 0, errors: [] };
     try {
       const batches = [];
+      const viewMails = [];
       for (const f of FOLDERS) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          const msgs = (await this._newMessages(f.key)).filter((m) => !m.isDraft && !isAutomatic(m));
+          const all = (await this._newMessages(f.key)).filter((m) => !m.isDraft);
+          if (f.direction === 'in') viewMails.push(...all.filter((m) => isViewSubject(m.subject)));
+          const msgs = all.filter((m) => !isViewSubject(m.subject) && !isAutomatic(m));
           stats.messages += msgs.length;
           if (msgs.length) batches.push({ f, msgs });
         } catch (e) { stats.errors.push(`${f.key}: ${e.message}`); }
       }
       // open offertes enkel ophalen als er nieuwe mails zijn
       let index = null;
-      if (batches.length) {
-        const { deals, included } = await this.quoteService._getOpenDeals(false);
-        index = indexOpenDeals(deals, included);
+      let open = null;
+      if (batches.length || viewMails.length) {
+        open = await this.quoteService._getOpenDeals(false);
+        index = indexOpenDeals(open.deals, open.included);
+      }
+      for (const m of viewMails) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await this._handleViewMail(m, open, stats);
+        } catch (e) { stats.errors.push(`bekeken-melding: ${e.message}`); }
       }
       for (const { f, msgs } of batches) {
         for (const m of msgs) {
@@ -227,6 +269,7 @@ class MailboxWatcher {
           await this.pool.query('INSERT INTO mail_followup_seen (message_key, deal_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [key, res.dealIds]);
         }
       }
+      if (stats.views || stats.viewsUnmatched) console.log(`[mailbox] ${stats.views} offerte(s) bekeken gekoppeld${stats.viewsUnmatched ? `, ${stats.viewsUnmatched} niet gekoppeld` : ''}`);
       if (stats.matched || stats.errors.length) console.log(`[mailbox] ${this.mailbox}: ${stats.messages} nieuwe mails, ${stats.matched} van/aan klanten met open offerte (${stats.deals} deals, ${stats.shifted} opvolgdatums verschoven)${stats.errors.length ? ` · fouten: ${stats.errors.slice(0, 3).join(' | ')}` : ''}`);
       this.lastRun = stats;
       return stats;
