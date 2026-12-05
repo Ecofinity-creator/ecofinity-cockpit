@@ -821,6 +821,7 @@ const NAV = [
     {key:'interventions', label:'In te plannen interventies'},
     {key:'loans', label:'Uitleningen'},
     {key:'repairs', label:'Herstellingen'},
+    {key:'reorders', label:'Te bestellen'},
   ]},
   {group:'fin', n:'€', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
@@ -843,10 +844,10 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); loadRepairs(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); loadRepairs(); loadReorders(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
-  const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : workBadge(key);
+  const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => !(item.key==='finance' || item.key==='margins' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
@@ -1804,9 +1805,9 @@ async function phResize(file){
 function bindPhotos(main){
   main.querySelectorAll('[data-phopen]').forEach(b=>b.addEventListener('click', e=>{
     e.preventDefault(); const [kind, id] = b.dataset.phopen.split(':');
-    const row = kind==='herstelling' ? (rep.items||[]).find(x=>String(x.id)===id) : (work.loans||[]).find(x=>String(x.id)===id);
+    const row = kind==='herstelling' ? (rep.items||[]).find(x=>String(x.id)===id) : kind==='bestelling' ? (reo.items||[]).find(x=>String(x.id)===id) : (work.loans||[]).find(x=>String(x.id)===id);
     rep.detail = null;
-    openPhotos(kind, id, row ? (kind==='herstelling' ? row.ref + ' ' + row.brand : row.customer_name + ' – ' + row.item) : '');
+    openPhotos(kind, id, row ? (kind==='herstelling' ? row.ref + ' ' + row.brand : kind==='bestelling' ? row.description : row.customer_name + ' – ' + row.item) : '');
   }));
   main.querySelectorAll('[data-phclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; pho.dlg = null; render(); }));
   main.querySelectorAll('[data-phbig]').forEach(a=>a.addEventListener('click', async e=>{
@@ -1825,6 +1826,229 @@ function bindPhotos(main){
       d.busy = false; await openPhotos(d.kind, d.id, d.title); loadPhotoCounts(d.kind);
     }catch(err){ d.busy = false; d.error = err.message; render(); }
   }));
+}
+
+/* ============================================================
+   TE BESTELLEN — verbruiksmateriaal (gemeld via app of cockpit; leverancier uit de materiaallijst)
+   ============================================================ */
+const reo = { items:null, suppliers:null, materials:null, error:null, notice:null, showAll:false, q:'', sel:{}, pick:{}, link:{}, refs:{}, busy:{}, form:null };
+const REO_STATUS = {te_bestellen:'Te bestellen', besteld:'Besteld', ontvangen:'Ontvangen', geannuleerd:'Geannuleerd'};
+const REO_DEMO = (()=>{
+  const ago = n => new Date(Date.now()-n*864e5).toISOString();
+  const suppliers = [{id:1, name:'Würth', kind:'leverancier', webshop_url:'https://eshop.wurth.be', customer_number:'12345'}, {id:2, name:'Cebeo', kind:'groothandel', webshop_url:'https://www.cebeo.be'}];
+  const items = [
+    {id:1, material_item_id:1, description:'Kabelbinders 200 mm', quantity:'2 zakjes', status:'te_bestellen', requested_by:'Jonas', requested_at:ago(1), eff_supplier_id:1, supplier_name:'Würth', supplier_kind:'leverancier', supplier_webshop:'https://eshop.wurth.be', supplier_source:'leverancier', photo_count:1},
+    {id:2, material_item_id:2, description:'Isolatietape zwart', status:'te_bestellen', requested_by:'Pieter', requested_at:ago(2), eff_supplier_id:2, supplier_name:'Cebeo', supplier_kind:'groothandel', supplier_webshop:'https://www.cebeo.be', supplier_source:'groothandel', photo_count:0},
+    {id:3, material_item_id:3, description:'PU-schuim pistool', status:'te_bestellen', requested_by:'Jonas', requested_at:ago(0), eff_supplier_id:null, supplier_name:null, photo_count:1},
+    {id:4, material_item_id:null, description:'Siliconenspray', quantity:'3 bussen', status:'te_bestellen', requested_by:'Tom', requested_at:ago(0), eff_supplier_id:null, supplier_name:null, photo_count:0},
+    {id:5, material_item_id:5, description:'Schroeven 4x40 inox', status:'besteld', order_ref:'WEB-88213', requested_by:'Jonas', requested_at:ago(6), ordered_at:ago(4), ordered_by:'Isabel', eff_supplier_id:1, supplier_name:'Würth', supplier_kind:'leverancier', photo_count:0},
+  ];
+  return {suppliers, items};
+})();
+const reoCanManage = () => !auth.user || auth.user.role!=='user';
+async function reoApi(path, body){
+  const res = await fetch(state.apiBase + '/api/bestel' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author:(typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})} : undefined);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+async function loadReorders(){
+  reo.source = state.connected ? 'live' : 'demo';
+  try{
+    if(!state.connected){
+      const q = reo.q.trim().toLowerCase();
+      reo.suppliers = REO_DEMO.suppliers; reo.materials = [];
+      reo.items = REO_DEMO.items.filter(r => (reo.showAll || ['te_bestellen','besteld'].includes(r.status)) && (!q || [r.description, r.supplier_name, r.order_ref].some(x=>x && x.toLowerCase().includes(q))));
+    }else{
+      const [items, mat] = await Promise.all([
+        reoApi('/requests?' + new URLSearchParams({...(reo.showAll?{status:'all'}:{}), ...(reo.q.trim()?{q:reo.q.trim()}:{})})),
+        fetch(state.apiBase + '/api/materials').then(r=>r.json())]);
+      reo.items = items; reo.suppliers = mat.suppliers || []; reo.materials = mat.items || [];
+      loadPhotoCounts('bestelling');
+    }
+    reo.error = null;
+  }catch(err){ reo.error = err.message; if(!reo.items) reo.items = []; }
+  render();
+}
+function reoBadge(){
+  if(!reo.items) return '';
+  const open = reo.items.filter(r=>r.status==='te_bestellen');
+  const missing = open.filter(r=>!r.eff_supplier_id).length;
+  return open.length ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${missing?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${open.length} te bestellen${missing ? ' · '+missing+' zonder leverancier' : ''}">${open.length}</span>` : '';
+}
+const reoDate = d => d ? new Date(d).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit'}) : '—';
+function reoSupplierSelect(r){
+  const cur = reo.pick[r.id] || '';
+  const opt = kind => (reo.suppliers||[]).filter(s=>s.kind===kind).map(s=>`<option value="${s.id}" ${String(cur)===String(s.id)?'selected':''}>${esc(s.name)}</option>`).join('');
+  return `<select data-rpick="${r.id}" style="font-family:'Open Sans'; font-size:12.5px; padding:5px 6px; border:1px solid var(--line-strong); max-width:220px;">
+    <option value="">— kies leverancier / groothandel —</option>
+    <optgroup label="Groothandels">${opt('groothandel')}</optgroup><optgroup label="Leveranciers">${opt('leverancier')}</optgroup><optgroup label="Fabrikanten">${opt('fabrikant')}</optgroup>
+    <option value="__new">+ Nieuwe leverancier of groothandel…</option></select>`;
+}
+function reoMaterialName(r){
+  return `<b>${esc(r.description)}</b>${r.material_url ? ` <a href="${esc(r.material_url)}" target="_blank" rel="noopener" title="Webshoplink van dit artikel">↗</a>` : ''}
+    ${r.quantity ? `<div class="sub">${esc(r.quantity)}</div>` : ''}${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}
+    ${!r.material_item_id ? '<div class="sub" style="color:var(--amber);">niet in de materiaallijst</div>' : ''}`;
+}
+function viewReorders(){
+  const src = state.connected ? 'live' : 'demo';
+  if(reo.items && reo.source!==src){ reo.items = null; }
+  if(reo.items===null){ setTimeout(loadReorders, 0); return `<div class="pagehead"><h1>Te bestellen</h1><div class="desc">Laden…</div></div>`; }
+  const open = reo.items.filter(r=>r.status==='te_bestellen');
+  const missing = open.filter(r=>!r.eff_supplier_id);
+  const bySup = {};
+  open.filter(r=>r.eff_supplier_id).forEach(r=>{ (bySup[r.eff_supplier_id] = bySup[r.eff_supplier_id] || []).push(r); });
+  const ordered = reo.items.filter(r=>r.status==='besteld');
+  const done = reo.items.filter(r=>['ontvangen','geannuleerd'].includes(r.status));
+  const manage = reoCanManage();
+  const groups = Object.entries(bySup).map(([sid, rows])=>{
+    const s = (reo.suppliers||[]).find(x=>String(x.id)===String(sid)) || {name: rows[0].supplier_name, kind: rows[0].supplier_kind};
+    const selIds = rows.filter(r=>reo.sel[r.id]!==false).map(r=>r.id);
+    return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+        ${s.icon ? `<img src="${esc(s.icon)}" alt="" style="width:20px; height:20px; border-radius:4px;">` : ''}
+        <h3 style="margin:0; font-size:15px;">${esc(s.name||'')}</h3><span class="sub">${esc(s.kind||'')}${s.customer_number ? ' · klantnr. '+esc(s.customer_number) : ''}</span>
+        <span style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+          ${s.webshop_url ? `<a class="q-btn ghost" href="${esc(s.webshop_url)}" target="_blank" rel="noopener" style="text-decoration:none;">🛒 Webshop</a>` : ''}
+          ${s.email ? `<a class="backlink" href="mailto:${esc(s.email)}" style="font-size:12px;">${esc(s.email)}</a>` : ''}${s.phone ? `<span class="sub">${esc(s.phone)}</span>` : ''}
+        </span>
+      </div>
+      <table class="ledger"><thead><tr>${manage?'<th style="width:28px;"></th>':''}<th>Materiaal</th><th>Gemeld</th><th></th></tr></thead><tbody>
+      ${rows.map(r=>`<tr>
+        ${manage ? `<td><input type="checkbox" data-rsel="${r.id}" ${reo.sel[r.id]!==false?'checked':''}></td>` : ''}
+        <td style="white-space:normal;">${reoMaterialName(r)}${r.supplier_source==='gekozen' ? '<div class="sub">leverancier gekozen door kantoor</div>' : ''}</td>
+        <td>${reoDate(r.requested_at)}<div class="sub">${esc(r.requested_by||'')}</div></td>
+        <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)}${manage ? `<button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
+      </tbody></table>
+      ${manage ? `<div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
+        <input type="text" data-rref="${sid}" value="${esc(reo.refs[sid]||'')}" placeholder="bestelnr. / ref. (optioneel)" style="font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong); width:200px;">
+        <button class="q-btn" data-rorder="${sid}" ${selIds.length && !reo.busy[sid] ? '' : 'disabled'}>${reo.busy[sid] ? 'Bezig…' : `✓ ${selIds.length} als besteld markeren`}</button>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="pagehead"><h1>Te bestellen</h1><div class="desc">Verbruiksmateriaal dat op is: gemeld via de app ("laatste genomen") of hier. Per leverancier gegroepeerd; de leverancier komt uit <a href="#" data-gomaterials>Materiaal &amp; leveranciers</a>.</div></div>
+    ${reo.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(reo.error)}</div>` : ''}
+    ${reo.notice ? `<div class="warnbox ${reo.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(reo.notice.text)} <button class="backlink" data-reonoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
+      ${reo.form ? '' : '<button class="q-btn" data-reonew>+ Melden</button>'}
+      <input type="search" id="reoSearch" value="${esc(reo.q)}" placeholder="Zoek materiaal, leverancier of bestelnr." style="width:300px; font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
+      <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-reoall ${reo.showAll?'checked':''}> toon ook ontvangen en geannuleerd</label>
+      ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
+    </div>
+    ${reoForm()}
+    ${missing.length ? `<div style="border:1px solid #e9b8a3; background:#FCEFE9; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+      <h3 style="margin:0 0 4px; font-size:15px; color:#a1401f;">⚠ ${missing.length} zonder leverancier</h3>
+      <div class="sub" style="margin-bottom:8px;">Voor dit materiaal is nog geen leverancier of groothandel gekend. Kies er een${manage ? '' : ' (supervisor of beheerder)'} — met "koppelen" gaat het de volgende keer vanzelf.</div>
+      <table class="ledger"><thead><tr><th>Materiaal</th><th>Gemeld</th><th>Leverancier</th><th></th></tr></thead><tbody>
+      ${missing.map(r=>`<tr>
+        <td style="white-space:normal;">${reoMaterialName(r)}</td>
+        <td>${reoDate(r.requested_at)}<div class="sub">${esc(r.requested_by||'')}</div></td>
+        <td>${manage ? reoSupplierSelect(r) + `<label class="sub" style="display:flex; gap:4px; align-items:center; margin-top:4px;"><input type="checkbox" data-rlink="${r.id}" ${reo.link[r.id]!==false?'checked':''}> ${r.material_item_id ? 'koppelen aan dit materiaal' : 'opnemen in de materiaallijst'}</label>` : '<span class="sub">—</span>'}</td>
+        <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)}${manage ? ` <button class="q-btn" data-rsetsup="${r.id}" ${reo.pick[r.id] && !reo.busy['r'+r.id] ? '' : 'disabled'}>Opslaan</button> <button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 4px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    ${groups || (!missing.length ? '<div class="sub" style="margin:10px 0 18px;">Niets te bestellen. 👍</div>' : '')}
+    ${ordered.length ? `<h3 style="font-size:15px; margin:18px 0 8px;">Besteld — wacht op levering (${ordered.length})</h3>
+      <table class="ledger"><thead><tr><th>Materiaal</th><th>Leverancier</th><th>Besteld</th><th></th></tr></thead><tbody>
+      ${ordered.map(r=>`<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${esc(r.supplier_name||'—')}</td>
+        <td>${reoDate(r.ordered_at)}<div class="sub">${esc(r.ordered_by||'')}${r.order_ref?' · ref. '+esc(r.order_ref):''}</div></td>
+        <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)} <button class="q-btn" data-rrecv="${r.id}">✓ Ontvangen</button></td></tr>`).join('')}
+      </tbody></table>` : ''}
+    ${reo.showAll && done.length ? `<h3 style="font-size:15px; margin:18px 0 8px;">Afgesloten</h3>
+      <table class="ledger"><thead><tr><th>Materiaal</th><th>Leverancier</th><th>Status</th><th></th></tr></thead><tbody>
+      ${done.map(r=>`<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${esc(r.supplier_name||'—')}</td>
+        <td>${REO_STATUS[r.status]}<div class="sub">${reoDate(r.received_at||r.cancelled_at)}${r.received_by||r.cancelled_by?' · '+esc(r.received_by||r.cancelled_by):''}</div></td>
+        <td>${photoBtn('bestelling', r.id)}${manage ? ` <button class="backlink" data-rreopen="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">heropenen</button>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : ''}
+    ${photoDialog()}`;
+}
+function reoForm(){
+  const f = reo.form; if(!f) return '';
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:760px;">
+    <h3 style="margin:0 0 8px; font-size:15px;">Materiaal op de bestellijst zetten</h3>
+    <div class="k" style="margin:8px 0 3px;">MATERIAAL (UIT DE LIJST, OF VRIJ)</div>
+    <input type="text" id="reoDesc" list="reoMatList" value="${esc(f.desc||'')}" placeholder="bv. kabelbinders 200 mm" style="${box}">
+    <datalist id="reoMatList">${(reo.materials||[]).map(m=>`<option value="${esc(m.name)}">${esc(m.grp)}</option>`).join('')}</datalist>
+    <div style="display:grid; grid-template-columns:1fr 2fr; gap:12px;">
+      <div><div class="k" style="margin:10px 0 3px;">HOEVEEL</div><input type="text" id="reoQty" value="${esc(f.qty||'')}" style="${box}"></div>
+      <div><div class="k" style="margin:10px 0 3px;">OPMERKING</div><input type="text" id="reoNote" value="${esc(f.note||'')}" style="${box}"></div>
+    </div>
+    ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+      <button class="q-btn ghost" data-reocancel>Annuleren</button><button class="q-btn" data-reosave ${f.busy?'disabled':''}>${f.busy?'Bezig…':'Op de lijst'}</button>
+    </div></div>`;
+}
+async function reoDo(fn, okText){
+  try{
+    if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+    const r = await fn(); if(okText) reo.notice = {ok:true, text: typeof okText==='function' ? okText(r) : okText};
+    await loadReorders();
+  }catch(err){ reo.notice = {ok:false, text: err.message}; render(); }
+}
+let reoSearchTimer = null;
+function bindReorders(main){
+  if(state.view!=='reorders') return;
+  bindPhotos(main);
+  const on = (sel, fn, ev='click') => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  on('[data-gomaterials]', (b, e)=>{ e.preventDefault(); state.view = 'materials'; render(); });
+  on('[data-reonoticeclose]', ()=>{ reo.notice = null; render(); });
+  on('[data-reoall]', b=>{ reo.showAll = b.checked; loadReorders(); }, 'change');
+  const s = main.querySelector('#reoSearch');
+  if(s) s.addEventListener('input', ()=>{ reo.q = s.value; clearTimeout(reoSearchTimer); reoSearchTimer = setTimeout(async ()=>{ await loadReorders(); const el = document.getElementById('reoSearch'); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 350); });
+  on('[data-rsel]', b=>{ reo.sel[b.dataset.rsel] = b.checked; render(); }, 'change');
+  on('[data-rref]', b=>{ reo.refs[b.dataset.rref] = b.value; }, 'input');
+  on('[data-rlink]', b=>{ reo.link[b.dataset.rlink] = b.checked; }, 'change');
+  on('[data-rpick]', async b=>{
+    const id = b.dataset.rpick;
+    if(b.value !== '__new'){ reo.pick[id] = b.value; render(); return; }
+    const name = (prompt('Naam van de nieuwe leverancier of groothandel:') || '').trim();
+    if(!name){ render(); return; }
+    const kind = confirm(`Is "${name}" een groothandel?\n\nOK = groothandel · Annuleren = leverancier`) ? 'groothandel' : 'leverancier';
+    try{
+      if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+      const r = await fetch(state.apiBase + '/api/materials/suppliers', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, kind})});
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+      reo.suppliers = [...(reo.suppliers||[]), d.supplier]; reo.pick[id] = String(d.supplier.id);
+      reo.notice = {ok:true, text:`✓ ${name} toegevoegd (${kind}). Vul gerust webshop en klantnummer aan in Materiaal & leveranciers.`};
+    }catch(err){ reo.notice = {ok:false, text: err.message}; }
+    render();
+  }, 'change');
+  on('[data-rsetsup]', b=>{
+    const id = b.dataset.rsetsup, r = reo.items.find(x=>String(x.id)===id); if(!r) return;
+    const supplierId = Number(reo.pick[id]), link = reo.link[id]!==false;
+    reo.busy['r'+id] = true; render();
+    reoDo(async ()=>{
+      if(!r.material_item_id && link) return reoApi('/requests/' + id + '/to-materials', {supplierId});
+      return reoApi('/requests/' + id, {supplierId, linkToMaterial: link});
+    }, x=>`✓ ${x.description}: ${x.supplier_name}${link ? (r.material_item_id ? ' (gekoppeld aan het materiaal)' : ' (opgenomen in de materiaallijst)') : ''}.`).finally(()=>{ delete reo.busy['r'+id]; delete reo.pick[id]; });
+  });
+  on('[data-rorder]', b=>{
+    const sid = b.dataset.rorder;
+    const ids = reo.items.filter(r=>r.status==='te_bestellen' && String(r.eff_supplier_id)===sid && reo.sel[r.id]!==false).map(r=>r.id);
+    reo.busy[sid] = true; render();
+    reoDo(()=>reoApi('/requests/ordered', {ids, orderRef: reo.refs[sid] || null}), x=>`✓ ${x.updated} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy[sid]; delete reo.refs[sid]; });
+  });
+  on('[data-rrecv]', b=>reoDo(()=>reoApi('/requests/' + b.dataset.rrecv, {action:'received'}), '✓ Ontvangen.'));
+  on('[data-rreopen]', b=>reoDo(()=>reoApi('/requests/' + b.dataset.rreopen, {action:'reopen'}), '✓ Terug op de lijst.'));
+  on('[data-rcancelreq]', b=>{
+    const reason = prompt('Waarom annuleren? (bv. niet meer nodig, nog voorraad gevonden)'); if(reason===null) return;
+    reoDo(()=>reoApi('/requests/' + b.dataset.rcancelreq, {action:'cancel', reason}), '✓ Geannuleerd.');
+  });
+  on('[data-reonew]', ()=>{ reo.form = {}; if(!reo.materials && state.connected) loadReorders(); render(); setTimeout(()=>{ const el = document.getElementById('reoDesc'); if(el) el.focus(); }, 0); });
+  on('[data-reocancel]', ()=>{ reo.form = null; render(); });
+  on('[data-reosave]', async ()=>{
+    const f = reo.form; const val = id => ((document.getElementById(id)||{}).value||'').trim();
+    Object.assign(f, {desc: val('reoDesc'), qty: val('reoQty'), note: val('reoNote'), error:null});
+    if(!f.desc){ f.error = 'Welk materiaal is op?'; render(); return; }
+    const m = (reo.materials||[]).find(x=>x.name.toLowerCase()===f.desc.toLowerCase());
+    f.busy = true; render();
+    try{
+      if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+      const r = await reoApi('/requests', m ? {materialItemId: m.id, quantity: f.qty||null, note: f.note||null} : {description: f.desc, quantity: f.qty||null, note: f.note||null});
+      reo.form = null; reo.notice = {ok:true, text: r.duplicate ? `"${r.description}" stond al op de lijst (${REO_STATUS[r.status].toLowerCase()}).` : `✓ "${r.description}" staat op de lijst.`};
+      await loadReorders();
+    }catch(err){ f.busy = false; f.error = err.message; render(); }
+  });
 }
 
 /* ---------- Herinneringsmails uitleningen ---------- */
@@ -5745,6 +5969,7 @@ function render(){
       case 'interventions': html = viewWork('interventions'); break;
       case 'loans': html = viewWork('loans'); break;
       case 'repairs': html = viewRepairs(); break;
+      case 'reorders': html = viewReorders(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
@@ -5787,6 +6012,7 @@ function render(){
   bindLocalProject(main);
   bindWork(main);
   bindRepairs(main);
+  bindReorders(main);
   if(state.view==='repairs' || state.view==='loans') bindPhotos(main);
   bindMailSettings(main);
   bindFinance(main);

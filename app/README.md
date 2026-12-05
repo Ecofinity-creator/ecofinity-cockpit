@@ -5,6 +5,7 @@ Mobiele app voor medewerkers, bovenop dezelfde backend als de cockpit.
 - **Stack:** Vite + React + TypeScript, geen UI-bibliotheek. QR via ingebouwde `BarcodeDetector`, anders `jsqr`.
 - **Login:** `/api/auth/login` → token in `localStorage` (zelfde sleutel als de cockpit).
 - **Foto's:** `src/core/photos.ts` — verkleinen (1600 px JPEG), wachtrij in IndexedDB, upload naar `/api/fotos/:soort/:id`.
+- **Modules nu:** Herstellingen, Uitleningen, Bestellen (verbruiksmateriaal).
 - **Hosting:** GitHub Pages onder `/app/` (workflow `.github/workflows/publish-pages.yml`).
 
 ## Een nieuwe functie (module) toevoegen

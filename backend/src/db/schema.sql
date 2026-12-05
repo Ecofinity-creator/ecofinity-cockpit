@@ -550,3 +550,27 @@ CREATE TABLE IF NOT EXISTS photos (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photos_entity ON photos(kind, entity_id);
+
+-- Verbruiksmateriaal: "laatste uit het rek genomen" -> te bestellen. Leverancier volgt uit de
+-- materiaallijst (material_items); supplier_id hier = enkel als kantoor er zelf een koos.
+CREATE TABLE IF NOT EXISTS reorder_requests (
+  id               SERIAL PRIMARY KEY,
+  material_item_id INTEGER REFERENCES material_items(id) ON DELETE SET NULL,
+  description      TEXT NOT NULL,             -- omschrijving zoals gemeld (of naam uit de materiaallijst)
+  quantity         TEXT,
+  note             TEXT,
+  supplier_id      INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  status           TEXT NOT NULL DEFAULT 'te_bestellen',  -- te_bestellen | besteld | ontvangen | geannuleerd
+  order_ref        TEXT,
+  requested_by     TEXT,
+  requested_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ordered_by       TEXT,
+  ordered_at       TIMESTAMPTZ,
+  received_by      TEXT,
+  received_at      TIMESTAMPTZ,
+  cancelled_by     TEXT,
+  cancelled_at     TIMESTAMPTZ,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_reorder_status ON reorder_requests(status);
+CREATE INDEX IF NOT EXISTS idx_reorder_item ON reorder_requests(material_item_id);

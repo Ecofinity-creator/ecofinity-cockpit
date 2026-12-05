@@ -109,6 +109,9 @@ async function main() {
       if (!config.allowedOrigins.includes(u.origin) || !/\/app\/$/.test(u.pathname)) return res.status(400).json({ error: 'Dit adres hoort niet bij de cockpit.' });
       try { res.json({ svg: await require('qrcode').toString(u.toString(), { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }), url: u.toString() }); } catch (e) { res.status(500).json({ error: e.message }); }
     });
+    // Verbruiksmateriaal bijbestellen (app + cockpit), leverancier uit de materiaallijst.
+    const { ReorderService } = require('./reorders/reorderService');
+    app.use('/api/bestel', require('./api/reorderRoutes')({ reorders: new ReorderService({ pool }), allowedOrigins: config.allowedOrigins }));
     // Foto's bij herstellingen en uitleningen (cockpit + app), in SharePoint onder "Werkplaats".
     const { PhotoService } = require('./photos/photoService');
     const photos = new PhotoService({ pool, graph, documents });
