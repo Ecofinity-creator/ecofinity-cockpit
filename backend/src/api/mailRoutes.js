@@ -69,7 +69,11 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null 
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
     const typeKeys = String(req.query.types || '').split(',').filter((k) => T.TYPE_KEYS.includes(k));
     const prev = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.prev || '')) ? String(req.query.prev) : null;
-    res.json(await mailService.preview(projectId, String(req.query.phase || ''), typeKeys, { prev }));
+    const okDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+    const okTime = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : null);
+    res.json(await mailService.preview(projectId, String(req.query.phase || ''), typeKeys, {
+      prev, installDate: okDate(req.query.date), start: okTime(req.query.start), end: okTime(req.query.end),
+    }));
   }));
 
   /** Losse klantmail (bv. na het invullen/wijzigen van de leverdatum), tekst zoals in de popup goedgekeurd. */

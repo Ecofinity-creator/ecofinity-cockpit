@@ -10,7 +10,10 @@
 const MAIL_PHASES = [
   { code: '03', label: 'Materialen in afwachting van levering' },
   { code: '03b', label: 'Geleverd, wachten op OK' },
-  { code: '05', label: 'Uitvoering ingepland' },
+  // voorstel bij het op klaar zetten van "Uitvoering in te plannen" (vraag of de datum past)
+  { code: '05v', label: 'Voorstel uitvoeringsdatum (vraag aan klant)' },
+  // bevestiging nadat de klant akkoord gaf (vinkje "bevestigd" op de Kanban)
+  { code: '05', label: 'Uitvoering ingepland (bevestiging)' },
   { code: '06', label: 'Uitvoering afgewerkt' },
   { code: '07', label: 'Administratie afgewerkt' },
   // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
@@ -30,6 +33,7 @@ const PLACEHOLDERS = [
   { key: 'leverdatum', help: 'bevestigde leverdatum (ingevuld op de Kanban)' },
   { key: 'vorigeleverdatum', help: 'de vorige leverdatum (mail "Leverdatum gewijzigd")' },
   { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend)' },
+  { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
 ];
@@ -79,10 +83,18 @@ const DEFAULT_TEMPLATES = {
       + 'Voor we de uitvoering kunnen inplannen, wachten we nog op: {wachtenop}.\n\n'
       + 'Laat u ons weten wanneer alles klaar is? Dan zoeken we samen een geschikte datum.' + SIGNATURE,
   },
+  '05v': {
+    subject: 'Voorstel uitvoeringsdatum – {projecttype}',
+    body: '{aanspreking},\n\nGoed nieuws: alles is klaar om uw project "{projecttype}" uit te voeren. '
+      + 'Wij stellen voor om de werken uit te voeren op {uitvoeringsdatum}{uur}.\n\n'
+      + 'Past deze datum voor u? Laat het ons even weten door op deze mail te antwoorden. '
+      + 'Past ze niet, geef dan gerust enkele data door die wel passen, dan zoeken we samen een oplossing.' + SIGNATURE,
+  },
   '05': {
-    subject: 'Uw uitvoering is ingepland – {projecttype}',
-    body: '{aanspreking},\n\nDe uitvoering van uw project "{projecttype}" is ingepland op {uitvoeringsdatum}.\n\n'
-      + 'Past deze datum toch niet? Laat het ons zo snel mogelijk weten, dan zoeken we een andere oplossing.' + SIGNATURE,
+    subject: 'Bevestiging uitvoeringsdatum – {projecttype}',
+    body: '{aanspreking},\n\nBedankt voor uw bevestiging. De uitvoering van uw project "{projecttype}" is definitief ingepland op {uitvoeringsdatum}{uur}.\n\n'
+      + 'Zorg er a.u.b. voor dat onze technici op die dag toegang hebben tot de plaats van de werken. '
+      + 'Komt er toch iets tussen? Laat het ons zo snel mogelijk weten.' + SIGNATURE,
   },
   '06': {
     subject: 'Uw installatie is afgewerkt – {projecttype}',
@@ -114,12 +126,16 @@ function resolveTemplate(templates, phaseCode, typeKeys = []) {
   return { enabled, subject: src.subject, body: src.body, source: override ? `type:${override.type_key}` : (base ? 'basis' : 'standaard') };
 }
 
+/** Velden die leeg mogen blijven (dan verdwijnen ze gewoon uit de tekst). */
+const OPTIONAL_FIELDS = ['uur'];
+
 /** Vul {invulvelden} in. Onbekend of leeg -> "[... invullen]". */
 function render(text, vars) {
   return String(text || '').replace(/\{([a-z]+)\}/gi, (m, key) => {
     const k = key.toLowerCase();
     if (!PLACEHOLDERS.some((p) => p.key === k)) return m;
     const v = vars[k];
+    if ((v == null || v === '') && OPTIONAL_FIELDS.includes(k)) return '';
     return v == null || v === '' ? MISSING(k) : String(v);
   });
 }

@@ -1,0 +1,214 @@
+/**
+ * Uitvoeringsafspraak: voorstel aan de klant -> bevestiging door de klant.
+ *
+ * Flow (Kanban):
+ *  1. "Uitvoering in te plannen" op klaar -> datum/uur kiezen in de popup. De cockpit zet de
+ *     afspraak in de Teamleader-agenda (events.create, gekoppeld aan deal + klant) en mailt de
+ *     klant een VOORSTEL ("past deze datum?"). Project staat op "Uitvoering ingepland", status
+ *     "wacht op bevestiging klant".
+ *  2. Klant akkoord -> op de kaart "bevestigd" aanvinken -> bevestigingsmail; de afspraak in
+ *     Teamleader verliest "(voorstel)" in de titel. Kaart toont ✅.
+ *  3. Klant wil een andere datum -> nieuw voorstel: afspraak in Teamleader verzet (events.update),
+ *     nieuwe voorstelmail, bevestiging terug op "wacht".
+ *
+ * Teamleader: events.create/events.update (title, activity_type_id, starts_at, ends_at, attendees
+ * [{type:'user',id}], links [{type:'deal'|'contact'|'company', id}]). De agendasync
+ * (installationSync) leest de afspraak daarna gewoon mee.
+ */
+const TZ = 'Europe/Brussels';
+const SETTINGS_KEY = 'planning_defaults';
+const LOOKUP_TTL_MS = 60 * 60 * 1000;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const PROPOSAL_TAG = ' (voorstel)';
+
+const FMT_PARTS = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+/** Belgische lokale datum + uur -> UTC in Teamleader-formaat (2026-12-01T07:00:00+00:00). */
+function brusselsToUtc(date, time) {
+  const [y, mo, d] = date.split('-').map(Number);
+  const [h, mi] = time.split(':').map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  // offset van Brussel op dat moment (winter +1, zomer +2)
+  const p = Object.fromEntries(FMT_PARTS.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const asLocal = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  const utc = guess - (asLocal - guess);
+  return new Date(utc).toISOString().replace(/\.\d{3}Z$/, '+00:00');
+}
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+function validateSlot({ date, start, end }) {
+  if (!DATE_RE.test(String(date || ''))) throw fail(400, 'Kies een uitvoeringsdatum.');
+  const s = start ? String(start) : '08:00';
+  const e = end ? String(end) : null;
+  if (!TIME_RE.test(s)) throw fail(400, 'Ongeldig beginuur.');
+  if (e && !TIME_RE.test(e)) throw fail(400, 'Ongeldig einduur.');
+  if (e && e <= s) throw fail(400, 'Het einduur moet na het beginuur liggen.');
+  return { date: String(date), start: s, end: e || '17:00' };
+}
+
+class AppointmentService {
+  constructor({ pool, client, projectsRepo }) {
+    this.pool = pool;
+    this.client = client;
+    this.projectsRepo = projectsRepo;
+    this._lookups = null;
+  }
+
+  async _defaults() {
+    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [SETTINGS_KEY]).catch(() => ({ rows: [] }));
+    const v = (r.rows[0] && r.rows[0].value) || {};
+    return { activityTypeId: v.activityTypeId || null, userIds: Array.isArray(v.userIds) ? v.userIds : [] };
+  }
+
+  async _saveDefaults(d) {
+    await this.pool.query(
+      'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+      [SETTINGS_KEY, JSON.stringify(d)]);
+  }
+
+  /** Activiteitstypes + gebruikers voor de popup (1 uur gecachet) en de laatst gebruikte keuze. */
+  async options() {
+    if (!this._lookups || Date.now() - this._lookups.at > LOOKUP_TTL_MS) {
+      const [types, users] = await Promise.all([
+        this.client.listAll('activityTypes').catch((e) => { console.warn('[planning] activiteitstypes:', e.message); return []; }),
+        this.client.listAll('users').catch((e) => { console.warn('[planning] gebruikers:', e.message); return []; }),
+      ]);
+      this._lookups = {
+        at: Date.now(),
+        activityTypes: types.map((t) => ({ id: t.id, name: t.name || t.id })),
+        users: users.filter((u) => !u.status || u.status === 'active')
+          .map((u) => ({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email || u.id }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'nl')),
+      };
+    }
+    const def = await this._defaults();
+    let activityTypeId = def.activityTypeId && this._lookups.activityTypes.some((t) => t.id === def.activityTypeId) ? def.activityTypeId : null;
+    if (!activityTypeId) {
+      const guess = this._lookups.activityTypes.find((t) => /uitvoer|install|plaats|werf|montage/i.test(t.name))
+        || this._lookups.activityTypes.find((t) => /afspraak|meeting|vergader/i.test(t.name))
+        || this._lookups.activityTypes[0];
+      activityTypeId = guess ? guess.id : null;
+    }
+    return { activityTypes: this._lookups.activityTypes, users: this._lookups.users, activityTypeId, userIds: def.userIds };
+  }
+
+  async get(projectId) {
+    const r = await this.pool.query('SELECT * FROM project_appointments WHERE project_id = $1', [projectId]);
+    return r.rows[0] || null;
+  }
+
+  async _eventContext(projectId) {
+    const row = await this.projectsRepo.getProjectRow(projectId);
+    if (!row) throw fail(404, 'Project niet gevonden.');
+    const deal = (await this.pool.query('SELECT customer, title, customer_tl_id, customer_tl_type FROM deals WHERE deal_id = $1', [row.deal_id])).rows[0] || {};
+    const links = [];
+    if (row.deal_id) links.push({ type: 'deal', id: row.deal_id });
+    if (deal.customer_tl_id && ['contact', 'company'].includes(deal.customer_tl_type)) links.push({ type: deal.customer_tl_type, id: deal.customer_tl_id });
+    const title = `Uitvoering ${deal.customer || ''} – ${row.project_title || deal.title || ''}`.replace(/\s+/g, ' ').trim().slice(0, 180);
+    return { row, links, title };
+  }
+
+  /**
+   * Voorstel (eerste keer of nieuwe datum). Zet/verzet de afspraak in Teamleader (tenzij
+   * createEvent === false) en zet de bevestiging terug op "wacht". Een agendafout houdt het
+   * voorstel niet tegen; ze wordt teruggegeven.
+   */
+  async propose(projectId, { date, start, end, activityTypeId, userIds = [], createEvent = true, author = null }) {
+    const slot = validateSlot({ date, start, end });
+    const users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 10);
+    const ctx = await this._eventContext(projectId);
+    const current = await this.get(projectId);
+    let event = null;
+    let eventId = current ? current.event_id : null;
+    if (createEvent !== false) {
+      const body = {
+        title: ctx.title + PROPOSAL_TAG,
+        description: 'Datum voorgesteld aan de klant via de Ecofinity-cockpit — wacht op bevestiging.',
+        starts_at: brusselsToUtc(slot.date, slot.start),
+        ends_at: brusselsToUtc(slot.date, slot.end),
+        attendees: users.map((id) => ({ type: 'user', id })),
+        links: ctx.links,
+      };
+      try {
+        if (eventId) {
+          await this.client.call('events.update', { id: eventId, ...body });
+          event = { updated: true, id: eventId };
+        } else {
+          if (!activityTypeId) throw new Error('geen activiteitstype gekozen');
+          const r = await this.client.call('events.create', { ...body, activity_type_id: String(activityTypeId) });
+          eventId = (r && r.data && r.data.id) || null;
+          event = { created: true, id: eventId };
+        }
+      } catch (err) {
+        console.error('[planning] afspraak in Teamleader mislukt:', err.message);
+        event = { error: err.message };
+      }
+      await this._saveDefaults({ activityTypeId: activityTypeId || (await this._defaults()).activityTypeId, userIds: users });
+    }
+    await this.pool.query(
+      `INSERT INTO project_appointments (project_id, install_date, start_time, end_time, event_id, proposed_at, proposed_by, proposal_count, confirmed_at, confirmed_by)
+       VALUES ($1,$2,$3,$4,$5, now(), $6, 1, NULL, NULL)
+       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
+         end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_appointments.event_id),
+         proposed_at = now(), proposed_by = EXCLUDED.proposed_by, proposal_count = project_appointments.proposal_count + 1,
+         confirmed_at = NULL, confirmed_by = NULL`,
+      [projectId, slot.date, slot.start, slot.end, eventId, author]);
+    // meteen zichtbaar op Kanban/planning; de agendasync bevestigt dit later vanuit Teamleader
+    await this.pool.query(
+      `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, synced_at)
+       VALUES ($1,$2,$3,$4,$5,$6, now())
+       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
+         end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_installations.event_id),
+         event_title = EXCLUDED.event_title, synced_at = now()`,
+      [projectId, slot.date, slot.start, slot.end, eventId, ctx.title + PROPOSAL_TAG]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
+    console.log(`[planning] ${projectId}: voorstel ${slot.date} ${slot.start}-${slot.end} (${author || 'onbekend'})${event && event.error ? ` · agenda: ${event.error}` : ''}`);
+    return { ok: true, slot, event };
+  }
+
+  /** Klant heeft bevestigd (of bevestiging intrekken). */
+  async setConfirmed(projectId, { confirmed = true, author = null }) {
+    const row = await this.projectsRepo.getProjectRow(projectId);
+    if (!row) throw fail(404, 'Project niet gevonden.');
+    let ap = await this.get(projectId);
+    if (!ap) {
+      // ouder project (ingepland vóór deze functie): afspraak uit de agendasync overnemen
+      const inst = (await this.pool.query('SELECT install_date, start_time, end_time, event_id FROM project_installations WHERE project_id = $1', [projectId])).rows[0];
+      if (!inst || !inst.install_date) throw fail(409, 'Er is nog geen uitvoeringsdatum voor dit project.');
+      await this.pool.query(
+        `INSERT INTO project_appointments (project_id, install_date, start_time, end_time, event_id, proposed_at, proposed_by, proposal_count)
+         VALUES ($1,$2,$3,$4,$5, NULL, NULL, 0) ON CONFLICT (project_id) DO NOTHING`,
+        [projectId, inst.install_date, inst.start_time, inst.end_time, inst.event_id || null]);
+      ap = await this.get(projectId);
+    }
+    await this.pool.query(
+      'UPDATE project_appointments SET confirmed_at = $2, confirmed_by = $3 WHERE project_id = $1',
+      [projectId, confirmed ? new Date().toISOString() : null, confirmed ? author : null]);
+    // titel in Teamleader: "(voorstel)" weg na bevestiging, terug bij intrekken
+    let event = null;
+    if (ap.event_id) {
+      try {
+        const ctx = await this._eventContext(projectId);
+        await this.client.call('events.update', { id: ap.event_id, title: ctx.title + (confirmed ? '' : PROPOSAL_TAG) });
+        event = { updated: true };
+      } catch (err) { event = { error: err.message }; console.warn('[planning] titel afspraak bijwerken:', err.message); }
+    }
+    console.log(`[planning] ${projectId}: ${confirmed ? 'bevestigd door klant' : 'bevestiging ingetrokken'} (${author || 'onbekend'})`);
+    return { ok: true, confirmed, event };
+  }
+}
+
+/** Voor de projectweergave. */
+function appointmentView(r) {
+  if (!r) return null;
+  const d = (x) => (x ? (x instanceof Date ? x.toISOString().slice(0, 10) : String(x).slice(0, 10)) : null);
+  const t = (x) => (x ? String(x).slice(0, 5) : null);
+  return {
+    date: d(r.install_date), start: t(r.start_time), end: t(r.end_time),
+    proposedAt: r.proposed_at || null, proposedBy: r.proposed_by || null, proposalCount: Number(r.proposal_count) || 0,
+    confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null,
+  };
+}
+
+module.exports = { AppointmentService, brusselsToUtc, validateSlot, appointmentView };

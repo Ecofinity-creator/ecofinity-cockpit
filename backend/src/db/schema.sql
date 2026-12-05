@@ -578,3 +578,18 @@ CREATE INDEX IF NOT EXISTS idx_reorder_item ON reorder_requests(material_item_id
 -- Artikelnummer bij de leverancier en bij de groothandel (bv. "Ref Cebeo"), voor snel/elektronisch bestellen.
 ALTER TABLE material_items ADD COLUMN IF NOT EXISTS supplier_ref TEXT;
 ALTER TABLE material_items ADD COLUMN IF NOT EXISTS wholesaler_ref TEXT;
+
+-- Uitvoeringsafspraak: voorstel aan de klant (datum/uur, afspraak in de Teamleader-agenda) en
+-- bevestiging door de klant (vinkje op de Kanban -> bevestigingsmail).
+CREATE TABLE IF NOT EXISTS project_appointments (
+  project_id     TEXT PRIMARY KEY,
+  install_date   DATE NOT NULL,
+  start_time     TIME,
+  end_time       TIME,
+  event_id       TEXT,
+  proposed_at    TIMESTAMPTZ,
+  proposed_by    TEXT,
+  proposal_count INT NOT NULL DEFAULT 1,
+  confirmed_at   TIMESTAMPTZ,
+  confirmed_by   TEXT
+);

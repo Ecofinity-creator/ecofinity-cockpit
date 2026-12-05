@@ -45,7 +45,7 @@ async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService, appointments = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -66,6 +66,20 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     } catch (err) {
       console.error('[mail] versturen mislukt:', err.message);
       return { sent: false, error: err.message };
+    }
+  };
+
+  /**
+   * "Uitvoering in te plannen" op klaar met een voorgestelde datum: afspraak in de Teamleader-agenda
+   * + status "wacht op bevestiging klant". Fout hier draait de fasewijziging niet terug.
+   */
+  const proposeAfterClose = async (projectId, closedCode, appointment, author) => {
+    if (closedCode !== '04' || !appointment || !appointments) return null;
+    try {
+      return await appointments.propose(projectId, { ...appointment, author });
+    } catch (err) {
+      console.error('[planning] voorstel mislukt:', err.message);
+      return { ok: false, error: err.message };
     }
   };
 
@@ -211,6 +225,49 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     } catch (err) { sendErr(res, err); }
   });
 
+  /** Activiteitstypes + medewerkers voor de planningspopup (laatst gebruikte keuze voorgeselecteerd). */
+  router.get('/:projectId/appointment-options', writeCors, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!appointments) throw fail(503, 'Plannen is niet beschikbaar.');
+      res.json(await appointments.options());
+    } catch (err) { sendErr(res, err); }
+  });
+
+  /**
+   * Uitvoeringsafspraak op een project dat al op "Uitvoering ingepland" staat:
+   *  - action 'confirm'   klant akkoord -> bevestigingsmail (fase 05)
+   *  - action 'unconfirm' bevestiging intrekken (geen mail)
+   *  - action 'propose'   andere datum voorstellen -> afspraak verzetten + voorstelmail (05v)
+   */
+  router.options('/:projectId/appointment', writeCors);
+  router.post('/:projectId/appointment', writeCors, express.json(), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Enkel vanuit de cockpit.');
+      if (!appointments) throw fail(503, 'Plannen is niet beschikbaar.');
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const b = req.body || {};
+      if (b.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+      const author = typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null;
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row) throw fail(404, 'Project niet gevonden.');
+      if (row.current_phase_code !== '05' || row.closed) throw fail(409, 'Dit kan enkel voor projecten op "Uitvoering ingepland".');
+      let result;
+      let mail = null;
+      if (b.action === 'confirm' || b.action === 'unconfirm') {
+        result = await appointments.setConfirmed(projectId, { confirmed: b.action === 'confirm', author });
+        if (b.action === 'confirm') mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05' }, author);
+      } else if (b.action === 'propose') {
+        result = await appointments.propose(projectId, { ...(b.appointment || {}), author });
+        mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05v' }, author);
+      } else throw fail(400, 'Ongeldige actie.');
+      const ap = await appointments.get(projectId);
+      res.json({ ok: true, result, mail, appointment: require('../planning/appointmentService').appointmentView(ap) });
+    } catch (err) { sendErr(res, err); }
+  });
+
   router.options('/:projectId/cockpit-phase', writeCors);
   router.post('/:projectId/cockpit-phase', writeCors, express.json(), async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -274,13 +331,14 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         if (body.invoice === true && billing) {
           try { invoice = await billing.createDraft(projectId, from, author); } catch (err) { invoice = { created: false, error: err.message }; console.error('[factuur] aanmaken mislukt:', err.message); }
         }
+        const appointment = await proposeAfterClose(projectId, from, body.appointment, author);
         const mail = await sendCustomerMail(projectId, body.mail, author);
         try {
           const legacy = await projectsRepo.getLegacyProjectId(projectId);
           if (legacy) await syncEngine.syncByLegacyProjectId(legacy); else await syncEngine.syncOneDeal(row.deal_id);
         } catch (err) { console.error('[fase] herberekenen mislukt:', err.message); }
         const after = await projectsRepo.getProjectRow(projectId);
-        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: after ? after.current_phase_code : null, closed: after ? after.closed : null, deal: null, invoice, mail });
+        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: after ? after.current_phase_code : null, closed: after ? after.closed : null, deal: null, invoice, mail, appointment });
       }
 
       const legacyId = await projectsRepo.getLegacyProjectId(projectId);
@@ -327,10 +385,11 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         }
       }
 
+      const appointment = await proposeAfterClose(projectId, current.code, body.appointment, author);
       const mail = await sendCustomerMail(projectId, body.mail, author);
 
       const derived = await syncEngine.syncByLegacyProjectId(legacyId);
-      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal, invoice, mail });
+      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal, invoice, mail, appointment });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);

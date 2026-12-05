@@ -1,4 +1,5 @@
 const { PHASES, COCKPIT_PHASES } = require('../phases/phaseModel');
+const { appointmentView } = require('../planning/appointmentService');
 
 /**
  * Leest exact hetzelfde "ProjectView"-contract als MockDataProvider, maar dan vanuit de
@@ -23,6 +24,8 @@ class LiveDataProvider {
       this.pool.query(`SELECT * FROM project_installations`),
       this.pool.query(`SELECT deal_id, quotation_id, total_excl, purchase_price, error FROM deal_financials`).catch(() => ({ rows: [] })),
     ]);
+    const apRes = await this.pool.query(`SELECT * FROM project_appointments`).catch(() => ({ rows: [] }));
+    this._apByProject = new Map(apRes.rows.map((a) => [a.project_id, a]));
     // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
     // rij met enkel een fout (nooit gelukt) = nog niet gekend -> niet opnemen (costPending)
     this._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
@@ -91,10 +94,12 @@ class LiveDataProvider {
     let phasesByProject = new Map();
     let installByProject = new Map();
     if (project) {
-      const [phaseRes, installRes] = await Promise.all([
+      const [phaseRes, installRes, apRes] = await Promise.all([
         this.pool.query(`SELECT * FROM project_phase_history WHERE project_id = $1 ORDER BY phase_code ASC`, [project.project_id]),
         this.pool.query(`SELECT * FROM project_installations WHERE project_id = $1`, [project.project_id]),
+        this.pool.query(`SELECT * FROM project_appointments WHERE project_id = $1`, [project.project_id]).catch(() => ({ rows: [] })),
       ]);
+      this._apByProject = new Map([...(this._apByProject || new Map()), ...apRes.rows.map((a) => [a.project_id, a])]);
       phasesByProject = new Map([[project.project_id, phaseRes.rows]]);
       installByProject = new Map(installRes.rows.map((i) => [i.project_id, i]));
     }
@@ -193,6 +198,7 @@ class LiveDataProvider {
       installation: install
         ? { date: toDateStr(install.install_date), start: install.start_time ? String(install.start_time).slice(0, 5) : null, end: install.end_time ? String(install.end_time).slice(0, 5) : null, team: install.team_label, title: install.event_title || null }
         : null,
+      appointment: appointmentView(this._apByProject ? this._apByProject.get(project.project_id) : null),
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,

@@ -230,6 +230,7 @@ async function main() {
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService,
+      appointments: new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo }),
     }));
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
