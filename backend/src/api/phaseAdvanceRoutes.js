@@ -315,6 +315,11 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       const from = String(body.fromPhaseCode || '');
       if (!PHASES.some((p) => p.code === from)) throw fail(400, 'Ongeldige fase.');
       const author = typeof body.author === 'string' ? body.author.trim().slice(0, 80) || null : null;
+      // voorstel uitvoeringsdatum: controleren VOOR er iets naar Teamleader gaat
+      if (from === '04' && body.appointment && body.appointment.createEvent !== false
+        && !(Array.isArray(body.appointment.userIds) && body.appointment.userIds.length)) {
+        throw fail(400, 'Kies voor wie de uitvoering ingepland wordt (technieker of team).');
+      }
 
       // Project met cockpit-beheerde fasen (in Teamleader enkel facturatieschijven): fase in de cockpit
       // op klaar zetten, niets naar de projectmodule van Teamleader.

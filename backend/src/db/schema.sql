@@ -606,3 +606,7 @@ CREATE TABLE IF NOT EXISTS project_appointments (
   confirmed_at   TIMESTAMPTZ,
   confirmed_by   TEXT
 );
+
+-- Voor wie de uitvoering ingepland is (Teamleader-gebruikers = deelnemers van de agenda-afspraak).
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS user_ids TEXT[];
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS user_names TEXT;
