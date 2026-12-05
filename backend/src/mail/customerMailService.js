@@ -107,8 +107,13 @@ class CustomerMailService {
     const [rcpt, settings, inst] = await Promise.all([
       this._recipient(row.deal_id),
       this.getSettings(),
-      this.pool.query('SELECT install_date FROM project_installations WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] })),
+      this.pool.query('SELECT install_date, start_time, end_time FROM project_installations WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] })),
     ]);
+    const ap = (await this.pool.query('SELECT install_date, start_time, end_time FROM project_appointments WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] }))).rows[0];
+    // uitvoeringsdatum: uit de popup (voorstel) > afspraak via de cockpit > agenda Teamleader
+    const slot = extra.installDate ? { install_date: extra.installDate, start_time: extra.start, end_time: extra.end } : (ap || inst.rows[0] || null);
+    const hhmm = (t) => (t ? String(t).slice(0, 5).replace(/^0/, '') : null);
+    const uur = slot && slot.start_time ? (slot.end_time ? ` van ${hhmm(slot.start_time)} tot ${hhmm(slot.end_time)}` : ` om ${hhmm(slot.start_time)}`) : '';
     const WAIT = { aannemer: 'de aannemer', klant: 'uw bevestiging dat alles klaar is', andere: null };
     const wachtenop = row.waiting_note ? row.waiting_note : (row.waiting_for ? WAIT[row.waiting_for] : null);
     const phase = T.MAIL_PHASES.find((p) => p.code === phaseCode);
@@ -123,7 +128,8 @@ class CustomerMailService {
         fase: phase ? phase.label : null,
         leverdatum: T.fmtDate(row.delivery_date),
         vorigeleverdatum: T.fmtDate(extra.prev),
-        uitvoeringsdatum: T.fmtDate(inst.rows[0] && inst.rows[0].install_date),
+        uitvoeringsdatum: T.fmtDate(slot && slot.install_date),
+        uur,
         wachtenop,
         reviewlink: settings.reviewUrl || null,
       },
@@ -138,8 +144,8 @@ class CustomerMailService {
     const { emails, vars } = await this._vars(projectId, phaseCode, extra);
     const subject = T.render(tpl.subject, vars);
     const body = T.stripSignature(T.render(tpl.body, vars));
-    // leverdatum-mails mogen meermaals (bij elke wijziging): geen waarschuwing 'al verstuurd'
-    const sent = ['lev', 'levw'].includes(phaseCode) ? null : (await this.pool.query(
+    // leverdatum- en voorstelmails mogen meermaals (bij elke wijziging): geen waarschuwing 'al verstuurd'
+    const sent = ['lev', 'levw', '05v'].includes(phaseCode) ? null : (await this.pool.query(
       'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',
       [projectId, phaseCode, 'sent'])).rows[0] || null;
     return {
