@@ -168,7 +168,15 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, item,
         date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b), by.id, by.name,
         email(b.customer && b.customer.email), b.remindersEnabled !== false]);
-    return r.rows[0];
+    const loan = r.rows[0];
+    // bevestigingsmail naar de klant; lukt die niet, dan blijft de uitlening toch bewaard
+    if (b.sendConfirmation !== false && loanReminders && loan && loan.customer_email) {
+      try {
+        const res = await loanReminders.sendConfirmation(loan, { author: (req.user && req.user.name) || author(b) });
+        return { ...loan, confirmation: { sent: !!res.sent, to: res.to || null, reason: res.reason || null } };
+      } catch (err) { return { ...loan, confirmation: { sent: false, error: err.message } }; }
+    }
+    return loan;
   }));
   router.post('/loans/:id', wrap(async (req) => {
     const id = parseInt(req.params.id, 10);
@@ -215,6 +223,7 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     const [preview, log] = await Promise.all([svc.preview(id), svc.listForLoan(id)]);
     return { ...preview, log };
   }));
+  router.post('/loans/:id/confirm', wrap(async (req) => needMail().sendConfirmation(loanId(req), { author: (req.user && req.user.name) || author(req.body || {}), force: true })));
   router.post('/loans/:id/remind', wrap(async (req) => {
     const b = req.body || {};
     return needMail().sendNow(loanId(req), { to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) });

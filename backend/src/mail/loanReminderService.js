@@ -25,6 +25,12 @@ const DEFAULTS = {
     + 'maar volgens onze gegevens is het nog niet teruggebracht.\n\n'
     + 'Mogen we u vragen om het zo snel mogelijk terug te bezorgen, of ons te laten weten wanneer dat past? '
     + 'Heeft u het intussen al teruggebracht, dan mag u deze mail als niet verzonden beschouwen.\n\nAlvast bedankt!',
+  // bevestigingsmail bij het ingeven van een uitlening
+  confirmEnabled: true,
+  confirmSubject: 'Bevestiging uitlening – {item}',
+  confirmBody: '{aanspreking},\n\nHierbij bevestigen we wat we u uitgeleend hebben:\n\n'
+    + 'Uitgeleend: {item}\nUitgeleend op: {uitgeleendop}\nTerug te bezorgen: {verwachtterug}\n\n'
+    + 'Wilt u het tegen die datum terugbrengen? Lukt dat niet, laat het ons dan gerust even weten.\n\nAlvast bedankt!',
 };
 
 const intIn = (v, min, max, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def; };
@@ -83,6 +89,9 @@ class LoanReminderService {
       maxReminders: intIn(v.maxReminders, 0, 10, DEFAULTS.maxReminders),
       subject: v.subject || DEFAULTS.subject,
       body: v.body || DEFAULTS.body,
+      confirmEnabled: v.confirmEnabled === undefined ? DEFAULTS.confirmEnabled : !!v.confirmEnabled,
+      confirmSubject: v.confirmSubject || DEFAULTS.confirmSubject,
+      confirmBody: v.confirmBody || DEFAULTS.confirmBody,
     };
   }
 
@@ -90,13 +99,17 @@ class LoanReminderService {
     const cur = await this.getConfig();
     const subject = b.subject === undefined ? cur.subject : String(b.subject || '').trim().slice(0, 200);
     const body = b.body === undefined ? cur.body : String(b.body || '').trim().slice(0, 8000);
-    if (!subject || !body) throw Object.assign(new Error('Onderwerp en tekst zijn verplicht.'), { status: 400 });
+    const confirmSubject = b.confirmSubject === undefined ? cur.confirmSubject : String(b.confirmSubject || '').trim().slice(0, 200);
+    const confirmBody = b.confirmBody === undefined ? cur.confirmBody : String(b.confirmBody || '').trim().slice(0, 8000);
+    if (!subject || !body || !confirmSubject || !confirmBody) throw Object.assign(new Error('Onderwerp en tekst zijn verplicht.'), { status: 400 });
     const clean = {
       enabled: b.enabled === undefined ? cur.enabled : !!b.enabled,
       firstAfterDays: intIn(b.firstAfterDays, 0, 60, cur.firstAfterDays),
       repeatEveryDays: intIn(b.repeatEveryDays, 1, 60, cur.repeatEveryDays),
       maxReminders: intIn(b.maxReminders, 0, 10, cur.maxReminders),
       subject, body,
+      confirmEnabled: b.confirmEnabled === undefined ? cur.confirmEnabled : !!b.confirmEnabled,
+      confirmSubject, confirmBody,
     };
     await this.pool.query(
       'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
@@ -121,15 +134,16 @@ class LoanReminderService {
     return 'Beste klant';
   }
 
-  async _compose(loan, cfg, today) {
+  async _compose(loan, cfg, today, kind = 'reminder') {
     const vars = {
       aanspreking: await this._salutation(loan),
       klant: loan.customer_name,
       item: loan.item,
       uitgeleendop: T.fmtDate(isoDay(loan.loaned_on)),
-      verwachtterug: T.fmtDate(isoDay(loan.expected_back)),
+      verwachtterug: T.fmtDate(isoDay(loan.expected_back)) || (kind === 'confirm' ? 'nog af te spreken' : null),
       dagentelaat: loan.expected_back ? String(Math.max(0, daysBetween(isoDay(loan.expected_back), today))) : null,
     };
+    if (kind === 'confirm') return { subject: render(cfg.confirmSubject, vars), body: render(cfg.confirmBody, vars) };
     return { subject: render(cfg.subject, vars), body: render(cfg.body, vars) };
   }
 
@@ -140,7 +154,7 @@ class LoanReminderService {
     return { configured: this.configured, to: loan.customer_email ? [loan.customer_email] : [], subject, body, reminderCount: Number(loan.reminder_count) || 0, lastReminderAt: loan.last_reminder_at };
   }
 
-  async _send(loan, { to, subject, body, auto, author }) {
+  async _send(loan, { to, subject, body, auto, author, kind = 'reminder' }) {
     const recipients = (Array.isArray(to) ? to : String(to || '').split(/[;,]/)).map((s) => String(s).trim()).filter(Boolean);
     if (!recipients.length) throw Object.assign(new Error('Geen e-mailadres voor de klant.'), { status: 400 });
     if (recipients.length > 5 || recipients.some((a) => !EMAIL_RE.test(a))) throw Object.assign(new Error('Ongeldig e-mailadres.'), { status: 400 });
@@ -150,9 +164,9 @@ class LoanReminderService {
     const missing = [...`${s}\n${b}`.matchAll(/\[([a-z]+) invullen\]/g)].map((m) => m[1]);
     if (missing.length) throw Object.assign(new Error(`Vul eerst in: ${[...new Set(missing)].join(', ')}.`), { status: 400 });
     const log = (status, error) => this.pool.query(
-      `INSERT INTO loan_reminders (loan_id, to_email, subject, body, status, error, auto, author)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [loan.id, recipients.join(', '), s, b, status, error, !!auto, author || null]);
+      `INSERT INTO loan_reminders (loan_id, to_email, subject, body, status, error, auto, author, kind)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [loan.id, recipients.join(', '), s, b, status, error, !!auto, author || null, kind]);
     const bcc = CustomerMailService.bccList(await this.mailService.getSettings());
     try {
       await this.mailService.mailer.send({ to: recipients, bcc, subject: s, ...(await this.mailService._compose(b)) });
@@ -161,7 +175,7 @@ class LoanReminderService {
       throw err;
     }
     await log('sent', null);
-    await this.pool.query('UPDATE loans SET reminder_count = reminder_count + 1, last_reminder_at = now() WHERE id = $1', [loan.id]);
+    if (kind === 'reminder') await this.pool.query('UPDATE loans SET reminder_count = reminder_count + 1, last_reminder_at = now() WHERE id = $1', [loan.id]);
     return { sent: true, to: recipients };
   }
 
@@ -170,6 +184,17 @@ class LoanReminderService {
     const loan = await this._loan(id);
     if (loan.returned_on) throw Object.assign(new Error('Deze uitlening is al teruggebracht.'), { status: 400 });
     return this._send(loan, { to, subject, body, auto: false, author });
+  }
+
+  /** Bevestigingsmail bij een nieuwe uitlening (of opnieuw versturen). Geen e-mail of uitgeschakeld -> niets. */
+  async sendConfirmation(loanOrId, { author, force = false } = {}) {
+    const loan = typeof loanOrId === 'object' ? loanOrId : await this._loan(loanOrId);
+    const cfg = await this.getConfig();
+    if (!force && !cfg.confirmEnabled) return { sent: false, reason: 'uitgeschakeld' };
+    if (!loan.customer_email) return { sent: false, reason: 'geen e-mailadres' };
+    if (!this.configured) throw Object.assign(new Error('Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).'), { status: 400 });
+    const { subject, body } = await this._compose(loan, cfg, FMT_BE_DATE.format(new Date()), 'confirm');
+    return this._send(loan, { to: [loan.customer_email], subject, body, auto: false, author, kind: 'confirm' });
   }
 
   /** Automatische ronde: alle uitleningen die een herinnering moeten krijgen. */
@@ -207,7 +232,7 @@ class LoanReminderService {
 
   async listForLoan(id) {
     return (await this.pool.query(
-      'SELECT to_email, subject, status, error, auto, author, sent_at FROM loan_reminders WHERE loan_id = $1 ORDER BY sent_at DESC LIMIT 20', [id])).rows;
+      'SELECT to_email, subject, status, error, auto, author, kind, sent_at FROM loan_reminders WHERE loan_id = $1 ORDER BY sent_at DESC LIMIT 20', [id])).rows;
   }
 }
 

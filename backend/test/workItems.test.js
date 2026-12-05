@@ -42,6 +42,7 @@ const build = require('../src/api/workItemsRoutes');
     r = await req('/loans', { customer: { name: 'Jan', email: 'geen-mail' }, item: 'Ladder' }); assert.equal(r.status, 400);
     r = await req('/loans/1', { expectedBack: '2026-12-20' });
     assert.match(q.at(-1)[0], /reminder_count = CASE WHEN expected_back IS DISTINCT FROM \$3::date/, 'nieuwe datum = herinneringen opnieuw');
+    assert.equal(r.body.confirmation, undefined, 'zonder mailservice geen bevestiging');
     r = await req('/loans/1/reminder'); assert.equal(r.status, 502, 'zonder mailservice'); assert.match(r.body.error, /niet beschikbaar/);
     r = await req('/loans'); assert.match(q.at(-1)[0], /returned_on IS NULL/, 'standaard enkel openstaande');
     console.log('WORK ITEMS TESTS OK');

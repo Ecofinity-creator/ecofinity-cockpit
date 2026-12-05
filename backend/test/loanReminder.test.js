@@ -47,5 +47,14 @@ assert.equal(render('{aanspreking}, {item} {onbekend} {dagentelaat}', { aansprek
   const r2 = await svc.runDue({ now: new Date('2026-12-05T10:00:00Z') });
   assert.equal(r2.skipped, true, 'niet in het weekend');
   await assert.rejects(svc.sendNow(1, { to: 'jan@x.be', subject: 'x', body: '[item invullen]' }), /Vul eerst in/);
+  // bevestigingsmail bij een nieuwe uitlening
+  q.length = 0; sent.length = 0;
+  const c = await svc.sendConfirmation({ ...base, id: 9, expected_back: null }, { author: 'Isabel' });
+  assert.equal(c.sent, true);
+  assert.match(sent[0].subject, /^Bevestiging uitlening – Bouwdroger/);
+  assert.match(sent[0].html, /Uitgeleend op: 20 november 2026/); assert.match(sent[0].html, /Terug te bezorgen: nog af te spreken/);
+  assert.ok(q.some(([s2, p2]) => /INSERT INTO loan_reminders/.test(s2) && p2[8] === 'confirm'), 'gelogd als bevestiging');
+  assert.ok(!q.some(([s2]) => /reminder_count = reminder_count \+ 1/.test(s2)), 'telt niet als herinnering');
+  assert.equal((await svc.sendConfirmation({ ...base, customer_email: null })).sent, false, 'geen e-mail: niets');
   console.log('LOAN REMINDER TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

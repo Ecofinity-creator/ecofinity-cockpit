@@ -468,3 +468,4 @@ CREATE TABLE IF NOT EXISTS loan_reminders (
   sent_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_loan_reminders_loan ON loan_reminders(loan_id);
+ALTER TABLE loan_reminders ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'reminder';  -- 'reminder' | 'confirm'

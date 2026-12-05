@@ -1032,8 +1032,11 @@ function workForm(kind){
         <div>${lbl('VERWACHT TERUG')}${inp('wExpected','date',v.expected_back)}</div>
       </div>
       <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px; align-items:end;">
-        <div>${lbl('E-MAIL KLANT (VOOR HERINNERING)')}${inp('wEmail','email', v.customer_email!=null ? v.customer_email : ((f.customer&&f.customer.email)||''),'maxlength="200" placeholder="naam@voorbeeld.be"')}</div>
-        <label style="font-size:12.5px; display:flex; align-items:center; gap:6px; cursor:pointer; padding-bottom:7px;"><input type="checkbox" id="wRemind" ${v.reminders_enabled===false?'':'checked'}> herinneringsmail als het niet tijdig terug is</label>
+        <div>${lbl('E-MAIL KLANT')}${inp('wEmail','email', v.customer_email!=null ? v.customer_email : ((f.customer&&f.customer.email)||''),'maxlength="200" placeholder="naam@voorbeeld.be"')}</div>
+        <div style="padding-bottom:4px;">
+          ${f.id ? '' : `<label style="font-size:12.5px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wConfirm" ${v.send_confirmation===false?'':'checked'}> bevestigingsmail nu naar de klant</label>`}
+          <label style="font-size:12.5px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wRemind" ${v.reminders_enabled===false?'':'checked'}> herinneringsmail als het niet tijdig terug is</label>
+        </div>
       </div>
       ${f.id ? `<div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
         <div>${lbl('TERUGGEBRACHT OP')}${inp('wReturned','date',v.returned_on)}</div>
@@ -1052,6 +1055,15 @@ function openWorkForm(kind, row){
   work.form = {kind, id: row ? row.id : null, values: row ? {...row, planned_date:isoDay(row.planned_date), loaned_on:isoDay(row.loaned_on), expected_back:isoDay(row.expected_back), returned_on:isoDay(row.returned_on)} : {urgency:'normaal'},
     customer: row ? {name:row.customer_name, type:row.customer_type, id:row.customer_id, phone:row.customer_phone, address:row.customer_address, email:row.customer_email||null} : null};
   work.cust = {q:'', results:null, loading:false, error:null};
+  if(kind==='loans' && !row){
+    const cfg = work.remCfg && work.remCfg.config;
+    if(cfg) work.form.values.send_confirmation = cfg.confirmEnabled;
+    else if(state.connected) workApi('/loan-reminders/config').then(d=>{
+      if(work.form && work.form.kind==='loans' && !work.form.id && d.config && d.config.confirmEnabled===false){
+        const cb = document.getElementById('wConfirm'); if(cb) cb.checked = false; work.form.values.send_confirmation = false;
+      }
+    }).catch(()=>{});
+  }
   render();
   setTimeout(()=>{ const el = document.getElementById(row ? (kind==='interventions'?'wDesc':'wItem') : 'wCustQ'); if(el) el.focus(); }, 0);
 }
@@ -1064,17 +1076,27 @@ async function saveWork(){
   const customer = {type:f.customer.type||null, id:f.customer.id||null, name:f.customer.name, phone:f.customer.phone||null, address:f.customer.address||null};
   const body = f.kind==='interventions'
     ? {customer, description:val('wDesc'), urgency:val('wUrg'), plannedDate:val('wPlanned')||null, note:val('wNote')||null, author, ...(f.id ? {status:val('wStatus')} : {})}
-    : {customer:{...customer, email:(val('wEmail')||'').trim()||null}, remindersEnabled: !!(document.getElementById('wRemind')||{checked:true}).checked, item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
+    : {customer:{...customer, email:(val('wEmail')||'').trim()||null}, remindersEnabled: !!(document.getElementById('wRemind')||{checked:true}).checked,
+       ...(f.id ? {} : {sendConfirmation: !!(document.getElementById('wConfirm')||{checked:false}).checked}), item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
        ...(val('wLoanedBy')!==undefined ? {loanedById: val('wLoanedBy')||null} : {}),
        ...(f.id ? {returnedOn:val('wReturned')||null, ...(val('wReceivedBy')!==undefined ? {receivedById: val('wReceivedBy')||null} : {})} : {})};
   if(f.kind==='interventions' && body.plannedDate && body.status==='open') body.status = 'ingepland';
   if(f.kind==='loans' && f.id && body.returnedOn && !body.receivedById){ f.error = 'Kies wie het teruggebrachte materiaal aangenomen heeft.'; render(); return; }
-  if(f.kind==='loans'){ f.values.customer_email = body.customer.email; f.values.reminders_enabled = body.remindersEnabled; }
+  if(f.kind==='loans'){ f.values.customer_email = body.customer.email; f.values.reminders_enabled = body.remindersEnabled; f.values.send_confirmation = body.sendConfirmation; }
   f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status};
   f.busy = true; f.error = null; render();
   try{
-    await workWrite(f.kind, f.id, body);
+    const saved = await workWrite(f.kind, f.id, body);
     work.form = null;
+    work.notice = null;
+    if(f.kind==='loans' && !f.id && body.sendConfirmation){
+      const c = saved && saved.confirmation;
+      if(!state.connected) work.notice = {ok:true, text:'Demo-modus: er werd geen bevestigingsmail verstuurd.'};
+      else if(!body.customer.email) work.notice = {ok:false, text:'Uitlening bewaard. Geen e-mailadres ingevuld, dus geen bevestigingsmail verstuurd.'};
+      else if(c && c.sent) work.notice = {ok:true, text:'✓ Uitlening bewaard en bevestigingsmail verstuurd naar ' + (c.to||[]).join(', ') + '.'};
+      else if(c && c.error) work.notice = {ok:false, text:'Uitlening bewaard, maar de bevestigingsmail kon niet vertrekken: ' + c.error};
+      else if(c && c.reason) work.notice = {ok:false, text:'Uitlening bewaard, geen bevestigingsmail (' + c.reason + ').'};
+    }
     await loadWork(f.kind);
   }catch(err){ f.busy = false; f.error = err.message; render(); }
 }
@@ -1096,6 +1118,7 @@ async function workWrite(kind, id, body){
   const res = await fetch(state.apiBase + '/api/werk/' + kind + (id ? '/' + id : ''), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
   const data = await res.json().catch(()=>({}));
   if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
 }
 async function quickWork(kind, id, body){
   try{ await workWrite(kind, id, {...body, author:(typeof quoteAuthor==='function' ? quoteAuthor() : null) || null}); await loadWork(kind); }
@@ -1145,6 +1168,7 @@ function viewWork(kind){
         <td style="white-space:nowrap;">
           ${!l.returned_on ? `<button class="q-btn" data-wreturn="${l.id}">Teruggebracht</button>` : ''}
           ${!l.returned_on && late ? `<button class="q-btn ghost" data-wremind="${l.id}" title="Herinneringsmail naar de klant">✉ Herinner nu</button>` : ''}
+          ${!l.returned_on && !late && l.customer_email ? `<button class="backlink" data-wconfirm="${l.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;" title="Bevestigingsmail (opnieuw) naar de klant">✉ bevestiging</button>` : ''}
           <button class="backlink" data-wedit="${l.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">bewerken</button>
         </td></tr>`;
     }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${showAll?'':'openstaande '}uitleningen.</td></tr>`}
@@ -1156,6 +1180,7 @@ function viewWork(kind){
       <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-wall ${showAll?'checked':''}> ${head.toggle}</label>
       ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
     </div>
+    ${kind==='loans' && work.notice ? `<div class="warnbox ${work.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(work.notice.text)} <button class="backlink" data-wnoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
     ${kind==='loans' ? loanReminderSettings() : ''}
     ${workForm(kind)}
     ${kind==='loans' ? returnDialog() + reminderDialog() : ''}
@@ -1223,7 +1248,7 @@ function reminderDialog(){
         <div class="k" style="margin:10px 0 3px;">ONDERWERP</div><input type="text" id="wRemSubj" value="${esc(d.subject||'')}" style="${box}">
         <div class="k" style="margin:10px 0 3px;">TEKST <span class="sub">(handtekening met logo komt er automatisch onder)</span></div>
         <textarea id="wRemBody" rows="10" style="${box}">${esc(d.body||'')}</textarea>
-        ${(d.log||[]).length ? `<div class="k" style="margin:10px 0 3px;">EERDER VERSTUURD</div><div class="sub">${d.log.map(m=>`${new Date(m.sent_at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})} · ${m.auto?'automatisch':esc(m.author||'')} · ${m.status==='sent'?'✓ '+esc(m.to_email):'✗ mislukt: '+esc(m.error||'')}`).join('<br>')}</div>` : ''}`}
+        ${(d.log||[]).length ? `<div class="k" style="margin:10px 0 3px;">EERDER VERSTUURD</div><div class="sub">${d.log.map(m=>`${new Date(m.sent_at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})} · ${m.kind==='confirm'?'bevestiging':'herinnering'} · ${m.auto?'automatisch':esc(m.author||'')} · ${m.status==='sent'?'✓ '+esc(m.to_email):'✗ mislukt: '+esc(m.error||'')}`).join('<br>')}</div>` : ''}`}
       ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
       ${d.done ? `<div class="warnbox" style="margin-top:10px;">✓ Verstuurd.</div>` : ''}
       <div class="row">
@@ -1247,7 +1272,7 @@ async function sendReminder(){
 function loanReminderSettings(){
   if(auth.user && auth.user.role==='user') return '';
   const s = work.remCfg;
-  const head = `<button class="backlink" data-wremcfg style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Herinneringsmails ${s && s.open ? '▴' : '▾'}${s && s.config ? (s.config.enabled ? ' · <span style="color:var(--green,#2e7d4f);">aan</span>' : ' · uit') : ''}</button>`;
+  const head = `<button class="backlink" data-wremcfg style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Klantmails uitleningen ${s && s.open ? '▴' : '▾'}${s && s.config ? (s.config.enabled ? ' · <span style="color:var(--green,#2e7d4f);">aan</span>' : ' · uit') : ''}</button>`;
   if(!s || !s.open) return `<div>${head}</div>`;
   if(s.loading) return `<div>${head}<div class="sub">Laden…</div></div>`;
   const c = s.config || {};
@@ -1255,6 +1280,13 @@ function loanReminderSettings(){
   const num = (id, v, min, max) => `<input type="number" id="${id}" value="${esc(v)}" min="${min}" max="${max}" style="${box} width:70px;">`;
   return `<div>${head}<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:760px;">
     ${s.configured===false ? '<div class="warnbox crit" style="margin-bottom:10px;">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt) — er vertrekt nog niets.</div>' : ''}
+    <div class="k" style="margin:0 0 6px;">BEVESTIGINGSMAIL BIJ EEN NIEUWE UITLENING</div>
+    <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wRcConfEnabled" ${c.confirmEnabled?'checked':''}> <b>Vinkje "bevestigingsmail" standaard aan</b> bij een nieuwe uitlening</label>
+    <div class="k" style="margin:10px 0 3px;">ONDERWERP</div><input type="text" id="wRcConfSubj" value="${esc(c.confirmSubject||'')}" style="${box} width:100%; box-sizing:border-box;">
+    <div class="k" style="margin:10px 0 3px;">TEKST</div><textarea id="wRcConfBody" rows="9" style="${box} width:100%; box-sizing:border-box;">${esc(c.confirmBody||'')}</textarea>
+    <div class="sub" style="margin-top:4px;">Zonder "verwacht terug"-datum staat er "nog af te spreken".</div>
+    <hr style="border:none; border-top:1px solid var(--line); margin:16px 0;">
+    <div class="k" style="margin:0 0 6px;">HERINNERINGSMAIL ALS HET NIET TIJDIG TERUG IS</div>
     <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wRcEnabled" ${c.enabled?'checked':''}> <b>Automatisch een herinnering sturen</b> als uitgeleend materiaal niet tijdig terug is</label>
     <div style="font-size:13px; margin-top:10px; line-height:2.2;">
       Eerste herinnering ${num('wRcFirst', c.firstAfterDays, 0, 60)} dag(en) na "verwacht terug", daarna om de ${num('wRcRepeat', c.repeatEveryDays, 1, 60)} dagen, maximaal ${num('wRcMax', c.maxReminders, 0, 10)} keer.
@@ -1276,7 +1308,7 @@ async function toggleReminderSettings(){
   work.remCfg = {open:true, loading:true}; render();
   try{
     const d = state.connected ? await workApi('/loan-reminders/config')
-      : {configured:false, config:{enabled:true, firstAfterDays:1, repeatEveryDays:7, maxReminders:3, subject:'Herinnering: uitgeleend materiaal – {item}', body:'{aanspreking},\n\n(Demo) …'}, placeholders:[{key:'aanspreking',help:''},{key:'item',help:''}], defaults:{}};
+      : {configured:false, config:{confirmEnabled:true, confirmSubject:'Bevestiging uitlening – {item}', confirmBody:'{aanspreking},\n\n(Demo) …', enabled:true, firstAfterDays:1, repeatEveryDays:7, maxReminders:3, subject:'Herinnering: uitgeleend materiaal – {item}', body:'{aanspreking},\n\n(Demo) …'}, placeholders:[{key:'aanspreking',help:''},{key:'item',help:''}], defaults:{}};
     work.remCfg = {open:true, ...d};
   }catch(err){ work.remCfg = {open:true, error: err.message}; }
   render();
@@ -1284,7 +1316,8 @@ async function toggleReminderSettings(){
 async function saveReminderSettings(){
   const s = work.remCfg; if(!s || s.busy) return;
   const val = id => (document.getElementById(id)||{}).value;
-  const body = {enabled: !!(document.getElementById('wRcEnabled')||{}).checked, firstAfterDays: +val('wRcFirst'), repeatEveryDays: +val('wRcRepeat'), maxReminders: +val('wRcMax'), subject: val('wRcSubj'), body: val('wRcBody')};
+  const body = {enabled: !!(document.getElementById('wRcEnabled')||{}).checked, firstAfterDays: +val('wRcFirst'), repeatEveryDays: +val('wRcRepeat'), maxReminders: +val('wRcMax'), subject: val('wRcSubj'), body: val('wRcBody'),
+    confirmEnabled: !!(document.getElementById('wRcConfEnabled')||{}).checked, confirmSubject: val('wRcConfSubj'), confirmBody: val('wRcConfBody')};
   s.config = {...s.config, ...body}; s.busy = true; s.error = null; s.saved = false; render();
   try{
     if(!state.connected) throw new Error('Demo-modus: instellingen worden niet bewaard.');
@@ -1318,7 +1351,18 @@ function bindWork(main){
   main.querySelectorAll('[data-wremsend]').forEach(b=>b.addEventListener('click', sendReminder));
   main.querySelectorAll('[data-wremcfg]').forEach(b=>b.addEventListener('click', toggleReminderSettings));
   main.querySelectorAll('[data-wrcsave]').forEach(b=>b.addEventListener('click', saveReminderSettings));
-  main.querySelectorAll('[data-wrcdefault]').forEach(b=>b.addEventListener('click', ()=>{ const s = work.remCfg; if(!s || !s.defaults || !s.defaults.subject) return; s.config = {...s.config, subject:s.defaults.subject, body:s.defaults.body}; s.saved = false; render(); }));
+  main.querySelectorAll('[data-wrcdefault]').forEach(b=>b.addEventListener('click', ()=>{ const s = work.remCfg; if(!s || !s.defaults || !s.defaults.subject) return; s.config = {...s.config, subject:s.defaults.subject, body:s.defaults.body, confirmSubject:s.defaults.confirmSubject, confirmBody:s.defaults.confirmBody}; s.saved = false; render(); }));
+  main.querySelectorAll('[data-wnoticeclose]').forEach(b=>b.addEventListener('click', ()=>{ work.notice = null; render(); }));
+  main.querySelectorAll('[data-wconfirm]').forEach(b=>b.addEventListener('click', async ()=>{
+    const l = (work.loans||[]).find(x=>String(x.id)===b.dataset.wconfirm); if(!l) return;
+    if(!confirm('Bevestigingsmail opnieuw sturen naar ' + l.customer_email + '?')) return;
+    try{
+      if(!state.connected) throw new Error('Demo-modus: er wordt geen mail verstuurd.');
+      const r = await workApi('/loans/' + l.id + '/confirm', {author:(typeof quoteAuthor==='function' ? quoteAuthor() : null) || null});
+      work.notice = {ok:true, text:'✓ Bevestigingsmail verstuurd naar ' + (r.to||[]).join(', ') + '.'};
+    }catch(err){ work.notice = {ok:false, text:err.message}; }
+    render();
+  }));
   main.querySelectorAll('[data-wall]').forEach(b=>b.addEventListener('change', ()=>{ work.showAll[kind] = b.checked; loadWork(kind); }));
   main.querySelectorAll('[data-wcancel]').forEach(b=>b.addEventListener('click', ()=>{ work.form = null; render(); }));
   main.querySelectorAll('[data-wsave]').forEach(b=>b.addEventListener('click', saveWork));
