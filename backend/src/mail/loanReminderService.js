@@ -1,4 +1,5 @@
 const T = require('./mailTemplates');
+const { extractContactInfo } = require('../quotes/quoteHelpers');
 const CustomerMailService = require('./customerMailService');
 
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
@@ -123,6 +124,42 @@ class LoanReminderService {
     return r.rows[0];
   }
 
+  /**
+   * Geen e-mailadres bij de uitlening (bv. ingegeven vóór de mailfunctie bestond, of klant later
+   * aangevuld in Teamleader)? Dan opzoeken in Teamleader (contacts.info / companies.info) en bewaren.
+   * Hoogstens één keer per dag per uitlening opnieuw proberen.
+   */
+  async _ensureEmail(loan, { force = false } = {}) {
+    if (loan.customer_email || !loan.customer_id || !this.client || !['contact', 'company'].includes(loan.customer_type)) return loan;
+    if (!force && loan.email_checked_at && Date.now() - new Date(loan.email_checked_at).getTime() < 24 * 3600 * 1000) return loan;
+    let found = null;
+    try {
+      const c = (await this.client.call(loan.customer_type === 'company' ? 'companies.info' : 'contacts.info', { id: loan.customer_id })).data;
+      const info = extractContactInfo(c) || { emails: [] };
+      found = (info.emails || []).map((e) => String(e).trim().toLowerCase()).find((e) => EMAIL_RE.test(e)) || null;
+    } catch (e) {
+      console.warn(`[uitleningen] e-mail opzoeken voor #${loan.id} mislukt:`, e.message);
+      return loan;
+    }
+    await this.pool.query('UPDATE loans SET customer_email = COALESCE(customer_email, $2), email_checked_at = now() WHERE id = $1', [loan.id, found]);
+    if (found) console.log(`[uitleningen] e-mailadres voor #${loan.id} aangevuld uit Teamleader`);
+    return { ...loan, customer_email: loan.customer_email || found, email_checked_at: new Date() };
+  }
+
+  /** Open uitleningen zonder e-mailadres aanvullen (enkele per keer: Teamleader-client is gethrottled). */
+  async fillMissingEmails(limit = 5) {
+    const rows = (await this.pool.query(
+      `SELECT * FROM loans WHERE returned_on IS NULL AND customer_email IS NULL AND customer_id IS NOT NULL
+         AND (email_checked_at IS NULL OR email_checked_at < now() - interval '1 day') ORDER BY loaned_on DESC LIMIT $1`, [limit])).rows;
+    let filled = 0;
+    for (const l of rows) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await this._ensureEmail(l);
+      if (r.customer_email) filled += 1;
+    }
+    return { checked: rows.length, filled };
+  }
+
   /** Aanspreking: voornaam uit Teamleader als de klant daar gekend is, anders "Beste klant". */
   async _salutation(loan) {
     if (loan.customer_type === 'contact' && loan.customer_id && this.client) {
@@ -149,7 +186,8 @@ class LoanReminderService {
 
   /** Voorstel voor de popup "Herinner nu". Verstuurt niets. */
   async preview(id) {
-    const [loan, cfg] = await Promise.all([this._loan(id), this.getConfig()]);
+    const [raw, cfg] = await Promise.all([this._loan(id), this.getConfig()]);
+    const loan = await this._ensureEmail(raw, { force: true });
     const { subject, body } = await this._compose(loan, cfg, FMT_BE_DATE.format(new Date()));
     return { configured: this.configured, to: loan.customer_email ? [loan.customer_email] : [], subject, body, reminderCount: Number(loan.reminder_count) || 0, lastReminderAt: loan.last_reminder_at };
   }
@@ -188,7 +226,7 @@ class LoanReminderService {
 
   /** Bevestigingsmail bij een nieuwe uitlening (of opnieuw versturen). Geen e-mail of uitgeschakeld -> niets. */
   async sendConfirmation(loanOrId, { author, force = false } = {}) {
-    const loan = typeof loanOrId === 'object' ? loanOrId : await this._loan(loanOrId);
+    const loan = await this._ensureEmail(typeof loanOrId === 'object' ? loanOrId : await this._loan(loanOrId), { force: true });
     const cfg = await this.getConfig();
     if (!force && !cfg.confirmEnabled) return { sent: false, reason: 'uitgeschakeld' };
     if (!loan.customer_email) return { sent: false, reason: 'geen e-mailadres' };
@@ -206,6 +244,7 @@ class LoanReminderService {
     try {
       const cfg = await this.getConfig();
       if (!cfg.enabled || cfg.maxReminders === 0) return { sent: 0 };
+      try { await this.fillMissingEmails(5); } catch (e) { errors.push(`e-mail aanvullen: ${e.message}`); }
       const today = FMT_BE_DATE.format(now);
       const rows = (await this.pool.query(
         `SELECT * FROM loans WHERE returned_on IS NULL AND expected_back IS NOT NULL AND reminders_enabled
