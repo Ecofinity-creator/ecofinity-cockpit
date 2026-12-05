@@ -73,6 +73,22 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
   assert.equal(st.pendingOutcomes, 1, 'via cockpit verloren: niet opzoeken'); await wait();
   st = await s2.getStats({ callAfterDays: 3, now });
   assert.equal(st.wonCount, 1); assert.equal(st.wonValue, 12000); assert.equal(st.pendingOutcomes, 0);
+  // cijfers bovenaan: van de 3 opgevolgde klanten beslisten er 2 (1 gewonnen, 1 verloren), 1 staat nog open
+  assert.deepEqual([st.funnel.followed, st.funnel.decided, st.funnel.won, st.funnel.lost, st.funnel.stillOpen, st.funnel.pending], [3, 2, 1, 1, 1, 0]);
+  assert.equal(st.funnel.conversionPct, 50); assert.equal(st.funnel.decidedPct, 67); assert.equal(st.funnel.wonValue, 12000);
+  assert.equal(st.funnel.open.count, 3); assert.equal(st.funnel.open.notFollowed, 2, 'a (enkel niet bereikt) en c');
+  // belroutine (zondag 29/11: deze week = vanaf ma 23/11)
+  const f = s2._funnel({ deals: [{ id: 'x', created_at: '2026-07-01', estimated_value: { amount: 9000 } }, { id: 'y', created_at: '2026-09-15' }], openIds: new Set(['x', 'y']), firstReal: new Map(), lostViaCockpit: new Set(), outcomes: new Map(), now, logRows: [
+    { deal_id: 'x', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-24T09:00:00+01:00' },
+    { deal_id: 'y', action: 'note', content: '📞 Gebeld — niet bereikt', created_at: '2026-11-24T09:10:00+01:00' },
+    { deal_id: 'x', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-27T14:00:00+01:00' },
+    { deal_id: 'y', action: 'note', content: 'Mail gestuurd', created_at: '2026-11-27T14:00:00+01:00' },
+    { deal_id: 'y', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-18T10:00:00+01:00' },
+  ] });
+  assert.deepEqual(f.calls.thisWeek, { calls: 3, reached: 2, customers: 2, days: ['di', 'vr'] });
+  assert.deepEqual(f.calls.lastWeek, { calls: 1, reached: 1, customers: 1, days: ['wo'] });
+  assert.deepEqual(f.open.age, { lt30: 0, d30to90: 1, gt90: 1 }); assert.equal(f.open.totalValue, 9000);
+  assert.equal(f.conversionPct, null, 'nog niets beslist');
   const hist = await s2.getStatsHistory();
   assert.equal(hist.length, 1, 'één punt per dag (laatste stand)');
   assert.deepEqual([hist[0].due, hist[0].followed, hist[0].followedPct, hist[0].wonValue], [4, 3, 75, 12000]);

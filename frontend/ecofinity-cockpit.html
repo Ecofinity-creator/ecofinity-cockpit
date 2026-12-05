@@ -5746,7 +5746,7 @@ function quoteScoreboard(){
   if(!st) return quotes.statsError ? `<div class="sub" style="margin-bottom:12px;">Scorebord niet beschikbaar: ${esc(quotes.statsError)}</div>` : '';
   const pct = st.followedPct==null ? '—' : st.followedPct+'%';
   const pctFlag = st.followedPct!=null && st.followedPct<50;
-  return `<div class="kpi-grid" style="grid-template-columns:repeat(2,minmax(0,280px)); margin-bottom:16px;">
+  return quoteFunnel(st) + `<div class="kpi-grid" style="grid-template-columns:repeat(2,minmax(0,280px)); margin-bottom:16px;">
     <div class="kpi ${pctFlag?'flag':''}" style="cursor:default;" title="Te volgen: open offertes van ${quoteCfg().callAfterDays}+ dagen + deals die via de cockpit opgevolgd werden en intussen gewonnen/verloren zijn. Opgevolgd: notitie via de cockpit (ook 'klant bestelt niet'), of verloren gezet. Enkel 'niet bereikt' telt niet.">
       <div class="num">${pct}</div>
       <div class="lbl">offertes opgevolgd · ${st.followed} van ${st.due}</div>
@@ -5754,6 +5754,59 @@ function quoteScoreboard(){
     <div class="kpi" style="cursor:default;" title="Deals die na een opvolging via de cockpit gewonnen werden. Waarde = geschatte dealwaarde in Teamleader.">
       <div class="num">${canFin() ? money({amount:st.wonValue, currency:st.currency}) : st.wonCount}</div>
       <div class="lbl">besteld na opvolging · ${st.wonCount} deal${st.wonCount===1?'':'s'}${st.pendingOutcomes?` · ${st.pendingOutcomes} nog na te kijken`:''}</div>
+    </div>
+  </div>`;
+}
+
+/**
+ * "Opvolging in cijfers": open offertes, wat er gebeurde met de opgevolgde klanten (beslist of nog open),
+ * conversie en de belroutine per week. Beantwoordt: hoeveel staan open, hoeveel van de opgevolgde
+ * klanten beslisten al, hoeveel moeten nog verder opgevolgd worden, en bellen we op vaste momenten?
+ */
+function quoteFunnel(st){
+  const f = st.funnel; if(!f) return '';
+  const eur = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v||0);
+  const n = v => new Intl.NumberFormat('nl-BE').format(v||0);
+  const pct = (a,b) => b ? Math.round(a/b*100) : 0;
+  const o = f.open, wk = f.calls.thisWeek, lw = f.calls.lastWeek;
+  const bar = (parts) => `<div style="display:flex; height:12px; border-radius:6px; overflow:hidden; background:var(--line); margin:8px 0 6px;">${parts.filter(p=>p.v).map(p=>`<div title="${esc(p.t)}: ${p.v}" style="width:${p.pct}%; background:${p.c};"></div>`).join('')}</div>`;
+  const tot = f.followed || 0;
+  const days = d => d.length ? d.join(', ') : '—';
+  const dot = c => `<span style="color:${c};">●</span>`;
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px;">
+    <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+      <h3 style="margin:0; font-size:15px;">Opvolging in cijfers</h3>
+      ${st.since ? `<span class="sub">sinds de start van de opvolging via de cockpit (${fmt(String(st.since).slice(0,10))})</span>` : ''}
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px;">
+      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+        <div class="k">OPEN OFFERTES</div>
+        <div style="font-size:26px; font-weight:700; line-height:1.2;">${n(o.count)}</div>
+        <div class="sub">wachten op een beslissing van de klant${canFin() && o.totalValue!=null ? ` · samen ${eur(o.totalValue)}` : ''}</div>
+        ${bar([{v:o.age.lt30, pct:pct(o.age.lt30,o.count), c:'var(--green, #6BA82E)', t:'jonger dan 30 dagen'}, {v:o.age.d30to90, pct:pct(o.age.d30to90,o.count), c:'var(--amber, #E8772E)', t:'30 tot 90 dagen'}, {v:o.age.gt90, pct:pct(o.age.gt90,o.count), c:'#c0562e', t:'ouder dan 90 dagen'}])}
+        <div class="sub" style="font-size:11.5px;">${dot('var(--green, #6BA82E)')} &lt; 30 d: <b>${o.age.lt30}</b> &nbsp;${dot('var(--amber, #E8772E)')} 30–90 d: <b>${o.age.d30to90}</b> &nbsp;${dot('#c0562e')} &gt; 90 d: <b>${o.age.gt90}</b></div>
+        <div class="sub" style="font-size:11.5px; margin-top:4px;">${o.notFollowed} nog nooit (echt) opgevolgd</div>
+      </div>
+      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+        <div class="k">OPGEVOLGDE KLANTEN</div>
+        <div style="font-size:26px; font-weight:700; line-height:1.2;">${n(tot)}</div>
+        <div class="sub">waarvan <b>${f.decided}</b> al beslist (${f.decidedPct==null?'—':f.decidedPct+'%'})</div>
+        ${bar([{v:f.won, pct:pct(f.won,tot), c:'var(--green, #6BA82E)', t:'gewonnen'}, {v:f.lost, pct:pct(f.lost,tot), c:'#9aa39a', t:'verloren'}, {v:f.stillOpen, pct:pct(f.stillOpen,tot), c:'var(--amber, #E8772E)', t:'nog open'}, {v:f.pending, pct:pct(f.pending,tot), c:'#d9ddd5', t:'afloop nog op te zoeken'}])}
+        <div class="sub" style="font-size:11.5px;">${dot('var(--green, #6BA82E)')} gewonnen <b>${f.won}</b> &nbsp;${dot('#9aa39a')} verloren <b>${f.lost}</b> &nbsp;${dot('var(--amber, #E8772E)')} nog open <b>${f.stillOpen}</b>${f.pending?` &nbsp;${dot('#d9ddd5')} afloop nog op te zoeken <b>${f.pending}</b>`:''}</div>
+      </div>
+      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+        <div class="k">CONVERSIE NA OPVOLGING</div>
+        <div style="font-size:26px; font-weight:700; line-height:1.2;">${f.conversionPct==null ? '—' : f.conversionPct+'%'}</div>
+        <div class="sub">${f.decided ? `${f.won} van de ${f.decided} beslissingen is een bestelling` : 'nog geen beslissingen na opvolging'}${canFin() && f.wonValue ? ` · ${eur(f.wonValue)}` : ''}</div>
+        <div class="sub" style="font-size:11.5px; margin-top:6px;">Verloren telt mee als beslist: ook een klant die "nee" zegt is afgehandeld.</div>
+      </div>
+      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+        <div class="k">BELROUTINE</div>
+        <div style="font-size:26px; font-weight:700; line-height:1.2;">${wk.days.length} <span style="font-size:14px; font-weight:600;">beldag${wk.days.length===1?'':'en'} deze week</span></div>
+        <div class="sub">${wk.calls} telefoontje${wk.calls===1?'':'s'} (${wk.reached} bereikt) · ${days(wk.days)}</div>
+        <div class="sub" style="font-size:11.5px; margin-top:6px;">Vorige week: ${lw.days.length} beldag${lw.days.length===1?'':'en'} (${days(lw.days)}) · ${lw.calls} telefoontje${lw.calls===1?'':'s'}, ${lw.reached} bereikt</div>
+        ${wk.days.length<2 ? `<div class="sub" style="font-size:11.5px; margin-top:4px; color:var(--amber-dark, #b4561a);">Doel: 2 vaste belmomenten per week.</div>` : ''}
+      </div>
     </div>
   </div>`;
 }
@@ -5814,7 +5867,10 @@ async function loadQuoteStats(){
       const items = quotes.items, c = quoteCfg();
       const due = items.filter(q=>(q.daysOpen||0)>=c.callAfterDays);
       const followed = due.filter(q=>q.lastFeedback && q.lastFeedback.action==='note' && !/niet bereikt/.test(q.lastFeedback.content||''));
-      quotes.stats = {due:due.length, followed:followed.length, followedPct: due.length?Math.round(followed.length/due.length*100):null, wonCount:0, wonValue:0, currency:'EUR', pendingOutcomes:0};
+      quotes.stats = {due:due.length, followed:followed.length, followedPct: due.length?Math.round(followed.length/due.length*100):null, wonCount:0, wonValue:0, currency:'EUR', pendingOutcomes:0,
+        funnel:{open:{count:items.length, totalValue:items.reduce((t,q)=>t+((q.estimatedValue||{}).amount||0),0), age:{lt30:items.filter(q=>(q.daysOpen||0)<30).length, d30to90:items.filter(q=>(q.daysOpen||0)>=30 && (q.daysOpen||0)<=90).length, gt90:items.filter(q=>(q.daysOpen||0)>90).length}, notFollowed:items.length-followed.length},
+          followed:followed.length+7, decided:7, won:3, lost:4, stillOpen:followed.length, pending:0, wonValue:26500, decidedPct:Math.round(7/(followed.length+7)*100), conversionPct:43,
+          calls:{thisWeek:{calls:14, reached:9, customers:13, days:['di','do']}, lastWeek:{calls:6, reached:4, customers:6, days:['ma']}}}};
     }else{
       const res = await fetch(state.apiBase + '/api/quotes/stats?callAfterDays=' + encodeURIComponent(quoteCfg().callAfterDays));
       const data = await res.json().catch(()=>({}));

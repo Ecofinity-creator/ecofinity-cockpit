@@ -293,6 +293,7 @@ class QuoteFollowupService {
       wonCount += 1;
       wonValue += Number(o.value) || 0;
     }
+    const funnel = this._funnel({ deals, openIds, firstReal, lostViaCockpit, outcomes, logRows, now });
     const day = addDaysIso(now, 0);
     await this.pool.query(
       `INSERT INTO quote_stats_daily (day, call_after_days, due, followed, won_count, won_value, updated_at)
@@ -309,6 +310,66 @@ class QuoteFollowupService {
       currency: 'EUR',
       pendingOutcomes: unresolved.length,
       since: logRows.length ? logRows[0].created_at : null,
+      funnel,
+    };
+  }
+
+  /**
+   * Cijfers voor bovenaan de opvolging:
+   *  - open offertes (aantal, waarde, hoe oud, nog nooit opgevolgd);
+   *  - van alle opgevolgde klanten: hoeveel beslisten al (gewonnen/verloren), hoeveel staan nog open;
+   *  - conversie na opvolging (gewonnen / beslist);
+   *  - belroutine: telefoontjes en beldagen deze en vorige week.
+   */
+  _funnel({ deals, openIds, firstReal, lostViaCockpit, outcomes, logRows, now }) {
+    const age = { lt30: 0, d30to90: 0, gt90: 0 };
+    let totalValue = 0;
+    let notFollowed = 0;
+    for (const d of deals) {
+      const days = d.created_at ? daysBetween(new Date(d.created_at), now) : 0;
+      if (days < 30) age.lt30 += 1; else if (days <= 90) age.d30to90 += 1; else age.gt90 += 1;
+      totalValue += Number((d.estimated_value || {}).amount) || 0;
+      if (!firstReal.has(d.id)) notFollowed += 1;
+    }
+    let won = 0; let lost = 0; let stillOpen = 0; let pending = 0; let wonValue = 0;
+    for (const id of firstReal.keys()) {
+      if (openIds.has(id)) { stillOpen += 1; continue; }
+      if (lostViaCockpit.has(id)) { lost += 1; continue; }
+      const o = outcomes.get(id);
+      if (!o) pending += 1;
+      else if (o.status === 'won') { won += 1; wonValue += Number(o.value) || 0; } else lost += 1;
+    }
+    const decided = won + lost;
+    // belroutine: telefoontjes (bereikt + niet bereikt) per week, maandag als start (Belgische datum)
+    const today = addDaysIso(now, 0);
+    const dow = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 = maandag
+    const thisMon = addDaysIso(now, -dow);
+    const lastMon = addDaysIso(now, -dow - 7);
+    const DAYS = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'];
+    const week = () => ({ calls: 0, reached: 0, days: new Set(), customers: new Set() });
+    const w = { cur: week(), prev: week() };
+    for (const r of logRows) {
+      if (r.action !== 'note' || !/^📞 Gebeld/.test(String(r.content || ''))) continue;
+      const d = addDaysIso(r.created_at, 0);
+      const bucket = d >= thisMon ? w.cur : d >= lastMon ? w.prev : null;
+      if (!bucket) continue;
+      bucket.calls += 1;
+      if (/^📞 Gebeld — bereikt/.test(r.content)) bucket.reached += 1;
+      bucket.days.add(d);
+      bucket.customers.add(r.deal_id);
+    }
+    const out = (b) => ({
+      calls: b.calls, reached: b.reached, customers: b.customers.size,
+      days: [...b.days].sort().map((d) => DAYS[(new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7]),
+    });
+    return {
+      open: { count: deals.length, totalValue: Math.round(totalValue), age, notFollowed },
+      followed: firstReal.size,
+      decided, won, lost, stillOpen, pending,
+      wonValue: Math.round(wonValue),
+      decidedPct: firstReal.size ? Math.round((decided / firstReal.size) * 100) : null,
+      conversionPct: decided ? Math.round((won / decided) * 100) : null,
+      calls: { thisWeek: out(w.cur), lastWeek: out(w.prev) },
     };
   }
 
