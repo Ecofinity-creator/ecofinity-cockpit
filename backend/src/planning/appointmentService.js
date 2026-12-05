@@ -165,6 +165,7 @@ class AppointmentService {
        VALUES ($1,$2,$3,$4,$5, now(), $6, 1, NULL, NULL, $7, $8)
        ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
          user_ids = EXCLUDED.user_ids, user_names = EXCLUDED.user_names,
+         reply_at = NULL, reply_from = NULL, reply_text = NULL, reply_status = NULL,
          end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_appointments.event_id),
          proposed_at = now(), proposed_by = EXCLUDED.proposed_by, proposal_count = project_appointments.proposal_count + 1,
          confirmed_at = NULL, confirmed_by = NULL`,
@@ -223,6 +224,8 @@ function appointmentView(r) {
     proposedAt: r.proposed_at || null, proposedBy: r.proposed_by || null, proposalCount: Number(r.proposal_count) || 0,
     confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null,
     userIds: Array.isArray(r.user_ids) ? r.user_ids : [], users: r.user_names || null,
+    // antwoord van de klant (gelezen uit de infobox)
+    reply: r.reply_at ? { at: r.reply_at, from: r.reply_from || null, text: r.reply_text || '', status: r.reply_status || null, review: /^review/.test(String(r.reply_status || '')) } : null,
   };
 }
 

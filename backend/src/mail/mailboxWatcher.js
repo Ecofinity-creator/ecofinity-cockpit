@@ -109,14 +109,14 @@ class MailboxWatcher {
   }
 
   async _getState(key) {
-    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [`mailwatch:${this.mailbox}:${key}`]);
+    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [`${this.statePrefix || 'mailwatch'}:${this.mailbox}:${key}`]);
     return r.rows[0] ? r.rows[0].value : null;
   }
 
   async _setState(key, value) {
     await this.pool.query(
       `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-      [`mailwatch:${this.mailbox}:${key}`, JSON.stringify(value)]);
+      [`${this.statePrefix || 'mailwatch'}:${this.mailbox}:${key}`, JSON.stringify(value)]);
   }
 
   /** Nieuwe mails in een map sinds de vorige ronde. Eerste keer: enkel het startpunt vastleggen. */
