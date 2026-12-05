@@ -250,10 +250,29 @@ class RepairService {
     return this.get(id);
   }
 
-  /** Eerder gebruikte locaties (suggesties in het formulier). */
-  async locations() {
-    return (await this.pool.query(
-      `SELECT location, count(*) AS n FROM repairs WHERE location IS NOT NULL GROUP BY location ORDER BY max(created_at) DESC LIMIT 50`)).rows.map((r) => r.location);
+  /** Vaste lijst locaties (bestelwagens, magazijn, …). */
+  async listLocations(all = false) {
+    return (await this.pool.query(`SELECT * FROM repair_locations ${all ? '' : 'WHERE active'} ORDER BY sort_order, lower(name)`)).rows;
+  }
+
+  async saveLocation(id, b = {}) {
+    const name = text(b.name, 120); const note = text(b.note, 200);
+    if (!name) throw fail(400, 'Naam van de locatie ontbreekt (bv. de nummerplaat).');
+    try {
+      if (!id) return (await this.pool.query('INSERT INTO repair_locations (name, note, sort_order) VALUES ($1,$2,$3) RETURNING *', [name, note, intIn(b.sortOrder, 0, 9999, 0)])).rows[0];
+      const old = await this.pool.query('SELECT name FROM repair_locations WHERE id = $1', [id]);
+      if (!old.rows.length) throw fail(404, 'Locatie niet gevonden.');
+      const r = (await this.pool.query('UPDATE repair_locations SET name=$2, note=$3, active=$4, sort_order=$5 WHERE id=$1 RETURNING *',
+        [id, name, note, b.active !== false, intIn(b.sortOrder, 0, 9999, 0)])).rows[0];
+      // hernoemd: openstaande herstellingen volgen mee (afgesloten houden hun historiek)
+      if (old.rows[0].name !== name) {
+        await this.pool.query(`UPDATE repairs SET location = $2 WHERE location = $1 AND status IN ('gemeld','te_verzenden','bij_hersteller')`, [old.rows[0].name, name]);
+      }
+      return r;
+    } catch (err) {
+      if (err.code === '23505') throw fail(400, `Locatie "${name}" bestaat al.`);
+      throw err;
+    }
   }
 
   async logPrint(id, author) { await this._event(id, 'label afgedrukt', null, author); }

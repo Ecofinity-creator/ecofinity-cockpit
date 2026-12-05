@@ -520,3 +520,12 @@ CREATE TABLE IF NOT EXISTS repair_events (
 CREATE INDEX IF NOT EXISTS idx_repair_events_repair ON repair_events(repair_id);
 -- Waar het toestel thuishoort (bv. bestelwagen), zodat het na herstelling terug op de juiste plaats komt.
 ALTER TABLE repairs ADD COLUMN IF NOT EXISTS location TEXT;
+-- Vaste lijst locaties (bestelwagens met nummerplaat, magazijn, …), beheerd in de cockpit.
+CREATE TABLE IF NOT EXISTS repair_locations (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,   -- bv. "1-ABC-123"
+  note       TEXT,                   -- bv. "bestelwagen Jonas"
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -1216,12 +1216,13 @@ const REP_STATUS = {gemeld:'Gemeld', te_verzenden:'Te verzenden', bij_hersteller
 const REP_DEMO = (()=>{
   const add = n => new Date(Date.now()+n*864e5).toISOString();
   return {
+    locations:[{id:1, name:'1-ABC-123', note:'bestelwagen Jonas', active:true}, {id:2, name:'1-XYZ-987', note:'bestelwagen Pieter', active:true}, {id:3, name:'Magazijn', note:null, active:true}],
     repairers:[{id:1, name:'Hilti Service Center', email:'service@voorbeeld-hilti.be', phone:'02 000 00 00', address:'Vilvoorde', active:true},
                {id:2, name:'Makita Herstelling', email:'repair@voorbeeld-makita.be', phone:null, address:'Asse', active:true}],
     items:[
-      {id:3, ref:'HST-2026-0003', brand:'Makita', model:'DHR243', serial:'MK-88213', defect:'Accu laadt niet meer op, lader knippert rood.', owner:null, location:'Bestelwagen Jonas', status:'gemeld', reported_by:'Jonas', created_at:add(-1), events:[{event:'ingegeven', author:'Jonas', at:add(-1)}]},
+      {id:3, ref:'HST-2026-0003', brand:'Makita', model:'DHR243', serial:'MK-88213', defect:'Accu laadt niet meer op, lader knippert rood.', owner:null, location:'1-ABC-123', status:'gemeld', reported_by:'Jonas', created_at:add(-1), events:[{event:'ingegeven', author:'Jonas', at:add(-1)}]},
       {id:2, ref:'HST-2026-0002', brand:'Testo', model:'550s', serial:'61234', defect:'Display blijft zwart.', location:'Magazijn', status:'te_verzenden', repairer_id:2, repairer_name:'Makita Herstelling', repairer_email:'repair@voorbeeld-makita.be', reported_by:'Isabel', created_at:add(-4), assigned_at:add(-3), events:[]},
-      {id:1, ref:'HST-2026-0001', brand:'Hilti', model:'TE 30-A36', serial:'0045123', defect:'Klopfunctie werkt niet meer, maakt raar geluid.', owner:'eigen toestel', location:'Bestelwagen 1-ABC-123', status:'bij_hersteller', repairer_id:1, repairer_name:'Hilti Service Center', repairer_email:'service@voorbeeld-hilti.be', repairer_ref:'RMA-778120', reported_by:'Steven', created_at:add(-20), assigned_at:add(-19), sent_at:add(-18), reminder_count:1, last_reminder_at:add(-3), events:[]},
+      {id:1, ref:'HST-2026-0001', brand:'Hilti', model:'TE 30-A36', serial:'0045123', defect:'Klopfunctie werkt niet meer, maakt raar geluid.', owner:'eigen toestel', location:'1-XYZ-987', status:'bij_hersteller', repairer_id:1, repairer_name:'Hilti Service Center', repairer_email:'service@voorbeeld-hilti.be', repairer_ref:'RMA-778120', reported_by:'Steven', created_at:add(-20), assigned_at:add(-19), sent_at:add(-18), reminder_count:1, last_reminder_at:add(-3), events:[]},
     ],
   };
 })();
@@ -1240,7 +1241,7 @@ async function loadRepairs(){
   rep.source = state.connected ? 'live' : 'demo';
   try{
     if(!state.connected){
-      rep.repairers = REP_DEMO.repairers;
+      rep.repairers = REP_DEMO.repairers; rep.locations = REP_DEMO.locations.filter(l=>l.active!==false);
       const q = rep.q.trim().toLowerCase();
       rep.items = REP_DEMO.items.filter(r=>(rep.showAll || ['gemeld','te_verzenden','bij_hersteller'].includes(r.status)) && (!q || [r.ref,r.repairer_ref,r.brand,r.model,r.serial,r.owner,r.repairer_name].some(x=>x && String(x).toLowerCase().includes(q))));
       rep.cfg = rep.cfg || {configured:false, config:{reminderEnabled:true, reminderAfterDays:14, repeatEveryDays:7, maxReminders:3, requestSubject:'Herstelaanvraag {ref} – {merk} {type}', requestBody:'Beste,\n\n(Demo) …', reminderSubject:'Rappel herstelling {ref} – {merk} {type}', reminderBody:'Beste,\n\n(Demo) …'}, placeholders:[{key:'ref',help:''},{key:'merk',help:''}], defaults:{}};
@@ -1250,7 +1251,7 @@ async function loadRepairs(){
         rep.repairers ? Promise.resolve(rep.repairers) : repApi('/repairers'),
         rep.cfg ? Promise.resolve(rep.cfg) : repApi('/config')]);
       rep.items = items; rep.repairers = repairers; rep.cfg = cfg;
-      if(!rep.locations) repApi('/locations').then(l=>{ rep.locations = l; }).catch(()=>{});
+      if(!rep.locations) repApi('/locations').then(l=>{ rep.locations = l; render(); }).catch(()=>{});
     }
     rep.error = null;
   }catch(err){ rep.error = err.message; if(!rep.items) rep.items = []; }
@@ -1292,7 +1293,7 @@ function viewRepairs(){
       const late = r.status==='bij_hersteller' && repDays(r.sent_at) >= repLimit();
       return `<tr style="${late?'background:#FCEFE9;':''}">
         <td><a href="#" data-ropen="${r.id}" style="font-weight:700; white-space:nowrap;">${esc(r.ref||'')}</a><div class="sub">${repDate(r.created_at)}${r.reported_by?' · '+esc(r.reported_by):''}</div></td>
-        <td style="min-width:160px;"><b>${esc(r.brand)}</b> ${esc(r.model||'')}${r.serial?`<div class="sub">SN ${esc(r.serial)}</div>`:''}${r.owner?`<div class="sub">${esc(r.owner)}</div>`:''}${r.location?`<div style="font-size:11.5px; margin-top:2px;">📍 ${esc(r.location)}</div>`:''}</td>
+        <td style="min-width:160px;"><b>${esc(r.brand)}</b> ${esc(r.model||'')}${r.serial?`<div class="sub">SN ${esc(r.serial)}</div>`:''}${r.owner?`<div class="sub">${esc(r.owner)}</div>`:''}${r.location?`<div style="font-size:11.5px; margin-top:2px;">📍 ${esc(repLocLabel(r.location))}</div>`:''}</td>
         <td style="max-width:300px; white-space:normal;">${esc(r.defect)}</td>
         <td>${r.repairer_name ? esc(r.repairer_name) : '<span class="sub">—</span>'}${r.repairer_ref?`<div class="sub">ref. ${esc(r.repairer_ref)}</div>`:''}</td>
         <td>${repStatusCell(r)}</td>
@@ -1308,9 +1309,12 @@ function viewRepairs(){
     </tbody></table>
     ${repDetailDialog()}${repMailDialog()}${repReturnDialog()}`;
 }
-function repLocList(){
-  const set = new Set([...(rep.locations||[]), ...(rep.items||[]).map(r=>r.location).filter(Boolean)]);
-  return `<datalist id="rLocList">${[...set].map(l=>`<option value="${esc(l)}">`).join('')}</datalist>`;
+const repLocLabel = name => { const l = (rep.locations||[]).find(x=>x.name===name); return l && l.note ? `${l.name} (${l.note})` : name; };
+function repLocSelect(id, selected){
+  const list = rep.locations || [];
+  const extra = selected && !list.some(l=>l.name===selected) ? `<option value="${esc(selected)}" selected>${esc(selected)} (niet meer in de lijst)</option>` : '';
+  return `<select id="${id}" style="${repBox}"><option value="">— kies locatie —</option>${extra}${list.map(l=>`<option value="${esc(l.name)}" ${l.name===selected?'selected':''}>${esc(l.name)}${l.note?' — '+esc(l.note):''}</option>`).join('')}</select>
+    ${!list.length ? `<div class="sub">Nog geen locaties ingesteld${repCanManage() ? ' (⚙ Herstellers, locaties & mails)' : ''}.</div>` : ''}`;
 }
 const repBox = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
 const repLbl = t => `<div class="k" style="margin:10px 0 3px;">${t}</div>`;
@@ -1331,7 +1335,7 @@ function repForm(){
     </div>
     ${repLbl('WAT SCHEELT ERAAN? *')}<textarea id="rDefect" rows="3" style="${repBox}" placeholder="Zo concreet mogelijk: wat doet het (niet), sinds wanneer, …">${esc(v.defect||'')}</textarea>
     <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
-      <div>${repLbl('LOCATIE (TERUG NAAR)')}${inp('rLocation', v.location, 'maxlength="120" list="rLocList" placeholder="bv. bestelwagen Jonas, magazijn"')}${repLocList()}</div>
+      <div>${repLbl('LOCATIE (TERUG NAAR)')}${repLocSelect('rLocation', v.location)}</div>
       <div>${repLbl('VAN WIE IS HET TOESTEL? (OPTIONEEL)')}${inp('rOwner', v.owner, 'maxlength="200" placeholder="eigen toestel, of naam van de klant"')}</div>
       <div>${repLbl('HERSTELLER (MAG LATER)')}${repRepairerSelect('rRepairer', v.repairerId)}</div>
     </div>
@@ -1383,7 +1387,7 @@ function repDetailDialog(){
       <div>${repLbl('HERSTELLER')}${r.status==='bij_hersteller' || r.status==='terug' ? `<div style="font-size:13px; padding:6px 0;">${esc(r.repairer_name||'—')}</div>` : repRepairerSelect('rdRepairer', r.repairer_id)}</div>
       <div>${repLbl('REFERENTIE VAN DE HERSTELLER')}<input type="text" id="rdRef" value="${esc(r.repairer_ref||'')}" maxlength="120" placeholder="RMA, ordernummer, …" style="${repBox}"></div>
     </div>
-    <div>${repLbl('LOCATIE (TERUG NAAR)')}<input type="text" id="rdLoc" value="${esc(r.location||'')}" maxlength="120" list="rLocList" placeholder="bv. bestelwagen Jonas, magazijn" style="${repBox}">${repLocList()}</div>
+    <div>${repLbl('LOCATIE (TERUG NAAR)')}${repLocSelect('rdLoc', r.location)}</div>
     ${repCanManage() && r.repairer_name && (r.repairer_email || r.repairer_phone) ? `<div class="sub" style="margin-top:4px;">${[r.repairer_contact, r.repairer_email, r.repairer_phone, r.repairer_address].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
     <div style="display:flex; justify-content:flex-end; margin-top:8px;"><button class="q-btn ghost" data-rdsave ${dd.busy?'disabled':''}>Opslaan</button></div>` : ''}
     <div class="k" style="margin:14px 0 4px;">HISTORIEK</div>
@@ -1485,7 +1489,7 @@ function repReturnDialog(){
     <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <h3>Teruggekomen</h3>
       <div style="font-size:13px; margin-bottom:8px;"><b>${esc(r?r.ref:'')}</b> — ${esc(r?(r.brand+' '+(r.model||'')):'')}${r&&r.repairer_ref?` · ref. hersteller ${esc(r.repairer_ref)}`:''}</div>
-      ${r && r.location ? `<div style="font-size:14px; background:#EEF6E6; border:1px solid #cfe3bb; padding:8px 10px; margin:6px 0 4px;">📍 Terug naar: <b>${esc(r.location)}</b></div>` : `<div class="k" style="margin:8px 0 3px;">LOCATIE (TERUG NAAR)</div><input type="text" id="rrLoc" maxlength="120" list="rLocList" style="${repBox}">${repLocList()}`}
+      ${r && r.location ? `<div style="font-size:14px; background:#EEF6E6; border:1px solid #cfe3bb; padding:8px 10px; margin:6px 0 4px;">📍 Terug naar: <b>${esc(repLocLabel(r.location))}</b></div>` : `<div class="k" style="margin:8px 0 3px;">LOCATIE (TERUG NAAR)</div>${repLocSelect('rrLoc', null)}`}
       <div class="k" style="margin:8px 0 3px;">TERUG OP</div><input type="date" id="rrDate" value="${esc(d.date)}" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
       ${r && !r.repairer_ref ? `<div class="k" style="margin:10px 0 3px;">REFERENTIE VAN DE HERSTELLER</div><input type="text" id="rrRef" maxlength="120" style="${repBox}">` : ''}
       <div class="k" style="margin:10px 0 3px;">WAT WERD ER GEDAAN? (OPTIONEEL)</div><input type="text" id="rrNote" maxlength="500" placeholder="bv. motor vervangen, onder garantie" style="${repBox}">
@@ -1535,7 +1539,7 @@ async function repPrint(id){
     <div class="noprint" style="margin:10px 0 14px;"><button onclick="window.print()">Afdrukken</button> <span style="font-size:12px;color:#666;">A5 — aan het toestel vastmaken.</span></div>
     <div class="wrap">
       <div class="top"><div><div class="lbl">ECOFINITY · HERSTELLING</div><div class="ref">${esc(r.ref)}</div></div><div class="qr">${svg}</div></div>
-      ${r.location ? `<div class="loc">TERUG NAAR: ${esc(r.location)}</div>` : ''}
+      ${r.location ? `<div class="loc">TERUG NAAR: ${esc(repLocLabel(r.location))}</div>` : ''}
       <table>${row('Merk', r.brand)}${row('Type', r.model)}${row('Serienummer', r.serial)}${row('Eigenaar', r.owner)}${row('Hersteller', r.repairer_name)}${row('Ref. hersteller', r.repairer_ref)}${row('Ingegeven', repDate(r.created_at) + (r.reported_by ? ' door ' + r.reported_by : ''))}</table>
       <div class="defect"><div style="color:#555;font-size:9pt;margin-bottom:1mm;">WAT SCHEELT ERAAN</div>${esc(r.defect)}</div>
       <div class="foot">Ecofinity BV · Energy &amp; Building Solutions · info@ecofinity.eu · 055 49 58 65<br>Gelieve onze referentie <b>${esc(r.ref)}</b> te vermelden in alle communicatie over deze herstelling.</div>
@@ -1545,7 +1549,7 @@ async function repPrint(id){
 /* ---------- beheer: herstellers + mails ---------- */
 function repSettingsPanel(){
   const s = rep.settings;
-  const head = `<button class="backlink" data-rsettings style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Herstellers & mails ${s && s.open ? '▴' : '▾'}</button>`;
+  const head = `<button class="backlink" data-rsettings style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Herstellers, locaties & mails ${s && s.open ? '▴' : '▾'}</button>`;
   if(!s || !s.open) return `<div>${head}</div>`;
   const c = (rep.cfg && rep.cfg.config) || {};
   const box = "font-family:'Open Sans'; font-size:13px; padding:5px 7px; border:1px solid var(--line-strong);";
@@ -1561,6 +1565,15 @@ function repSettingsPanel(){
     </tbody></table>
     ${ed ? '' : '<button class="q-btn ghost" data-rpnew style="margin-top:8px;">+ Hersteller toevoegen</button>'}
     ${s.repError ? `<div class="warnbox crit" style="margin-top:8px;">${esc(s.repError)}</div>` : ''}
+    <hr style="border:none; border-top:1px solid var(--line); margin:16px 0;">
+    <div class="k" style="margin:0 0 6px;">LOCATIES <span class="sub">(bestelwagens met nummerplaat, magazijn, … — verschijnen als keuzelijst)</span></div>
+    <table class="ledger" style="font-size:12.5px; max-width:640px;"><thead><tr><th>Naam / nummerplaat</th><th>Omschrijving</th><th>Volgorde</th><th></th></tr></thead><tbody>
+      ${(s.locationsAll||[]).map(l => s.locEdit && s.locEdit.id===l.id ? repLocEditRow(s.locEdit) : `<tr><td><b>${esc(l.name)}</b>${l.active===false?' <span class="sub">(inactief)</span>':''}</td><td>${esc(l.note||'')}</td><td class="sub">${l.sort_order||0}</td><td><button class="backlink" data-rledit="${l.id}" style="margin:0; font-family:inherit; font-size:12px;">bewerken</button></td></tr>`).join('')}
+      ${s.locEdit && !s.locEdit.id ? repLocEditRow(s.locEdit) : ''}
+      ${!(s.locationsAll||[]).length && !s.locEdit ? '<tr><td colspan="4" class="sub">Nog geen locaties.</td></tr>' : ''}
+    </tbody></table>
+    ${s.locEdit ? '' : '<button class="q-btn ghost" data-rlnew style="margin-top:8px;">+ Locatie toevoegen</button>'}
+    ${s.locError ? `<div class="warnbox crit" style="margin-top:8px;">${esc(s.locError)}</div>` : ''}
     <hr style="border:none; border-top:1px solid var(--line); margin:16px 0;">
     ${rep.cfg && rep.cfg.configured===false && state.connected ? '<div class="warnbox crit" style="margin-bottom:10px;">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).</div>' : ''}
     <div class="k" style="margin:0 0 6px;">RAPPEL NAAR DE HERSTELLER</div>
@@ -1580,6 +1593,26 @@ function repSettingsPanel(){
     </div>
   </div></div>`;
 }
+function repLocEditRow(ed){
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);";
+  return `<tr><td><input type="text" id="rlName" value="${esc(ed.name||'')}" maxlength="120" placeholder="bv. 1-ABC-123 *" style="${box}">${ed.id ? `<label class="sub" style="display:flex; gap:4px; align-items:center;"><input type="checkbox" id="rlActive" ${ed.active===false?'':'checked'}> actief</label>` : ''}</td>
+    <td><input type="text" id="rlNote" value="${esc(ed.note||'')}" maxlength="200" placeholder="bv. bestelwagen Jonas" style="${box}"></td>
+    <td><input type="number" id="rlSort" value="${esc(ed.sort_order||0)}" min="0" max="9999" style="${box} width:70px;"></td>
+    <td style="white-space:nowrap;"><button class="q-btn" data-rlsave>Opslaan</button> <button class="backlink" data-rlcancel style="margin:0; font-family:inherit; font-size:12px;">annuleren</button></td></tr>`;
+}
+async function repSaveLocation(){
+  const s = rep.settings, ed = s && s.locEdit; if(!ed) return;
+  const val = id => ((document.getElementById(id)||{}).value || '').trim();
+  const body = {name:val('rlName'), note:val('rlNote'), sortOrder:+val('rlSort')||0, active: document.getElementById('rlActive') ? document.getElementById('rlActive').checked : true};
+  if(!body.name){ s.locError = 'Naam is verplicht (bv. de nummerplaat).'; render(); return; }
+  try{
+    if(!state.connected){ const row = {name:body.name, note:body.note||null, sort_order:body.sortOrder, active:body.active}; if(ed.id) Object.assign(REP_DEMO.locations.find(x=>x.id===ed.id), row); else REP_DEMO.locations.push({id:Date.now(), ...row}); rep.locations = REP_DEMO.locations.filter(l=>l.active!==false); }
+    else{ await repApi('/locations' + (ed.id ? '/' + ed.id : ''), body); s.locationsAll = await repApi('/locations?all=1'); rep.locations = await repApi('/locations'); }
+    s.locEdit = null; s.locError = null;
+    if(state.connected) await loadRepairs();
+  }catch(err){ s.locError = err.message; }
+  render();
+}
 function repEditRow(ed){
   const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);";
   const i = (id, v, ph='') => `<input type="text" id="${id}" value="${esc(v||'')}" placeholder="${ph}" style="${box}">`;
@@ -1592,8 +1625,8 @@ async function repToggleSettings(){
   if(rep.settings && rep.settings.open){ rep.settings.open = false; render(); return; }
   rep.settings = {open:true}; render();
   try{
-    if(state.connected){ const [all, cfg] = await Promise.all([repApi('/repairers?all=1'), repApi('/config')]); rep.settings.repairersAll = all; rep.cfg = cfg; }
-    else rep.settings.repairersAll = REP_DEMO.repairers;
+    if(state.connected){ const [all, cfg, locs] = await Promise.all([repApi('/repairers?all=1'), repApi('/config'), repApi('/locations?all=1')]); rep.settings.repairersAll = all; rep.cfg = cfg; rep.settings.locationsAll = locs; }
+    else{ rep.settings.repairersAll = REP_DEMO.repairers; rep.settings.locationsAll = REP_DEMO.locations; }
   }catch(err){ rep.settings.error = err.message; }
   render();
 }
@@ -1649,6 +1682,10 @@ function bindRepairs(main){
   on('[data-rpcancel]', ()=>{ rep.settings.edit = null; rep.settings.repError = null; render(); });
   on('[data-rpsave]', repSaveRepairer);
   on('[data-rcsave]', repSaveConfig);
+  on('[data-rlnew]', ()=>{ rep.settings.locEdit = {}; render(); setTimeout(()=>{ const el = document.getElementById('rlName'); if(el) el.focus(); }, 0); });
+  on('[data-rledit]', b=>{ rep.settings.locEdit = {...(rep.settings.locationsAll||[]).find(x=>String(x.id)===b.dataset.rledit)}; render(); });
+  on('[data-rlcancel]', ()=>{ rep.settings.locEdit = null; rep.settings.locError = null; render(); });
+  on('[data-rlsave]', repSaveLocation);
   on('[data-rcdefault]', ()=>{ const d = rep.cfg && rep.cfg.defaults; if(!d || !d.requestSubject) return; rep.cfg.config = {...rep.cfg.config, requestSubject:d.requestSubject, requestBody:d.requestBody, reminderSubject:d.reminderSubject, reminderBody:d.reminderBody}; rep.settings.saved = false; render(); });
 }
 
