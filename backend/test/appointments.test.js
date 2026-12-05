@@ -29,7 +29,7 @@ assert.deepStrictEqual(T.missingFields(c), []);
       if (/SELECT \* FROM project_appointments/.test(sql)) return { rows: db.appointments.has(p[0]) ? [db.appointments.get(p[0])] : [] };
       if (/INSERT INTO project_appointments/.test(sql)) {
         const cur = db.appointments.get(p[0]);
-        db.appointments.set(p[0], { project_id: p[0], install_date: p[1], start_time: p[2], end_time: p[3], event_id: p[4] || (cur && cur.event_id), proposal_count: cur ? cur.proposal_count + 1 : 1, confirmed_at: null });
+        db.appointments.set(p[0], { project_id: p[0], install_date: p[1], start_time: p[2], end_time: p[3], event_id: p[4] || (cur && cur.event_id), proposal_count: cur ? cur.proposal_count + 1 : 1, confirmed_at: null, user_ids: p[6], user_names: p[7] });
         return { rows: [] };
       }
       if (/UPDATE project_appointments/.test(sql)) { Object.assign(db.appointments.get(p[0]), { confirmed_at: p[1], confirmed_by: p[2] }); return { rows: [] }; }
@@ -49,6 +49,7 @@ assert.deepStrictEqual(T.missingFields(c), []);
   assert.strictEqual(opt.activityTypeId, 'a2'); // "Uitvoering" herkend
   assert.strictEqual(opt.users[0].name, 'Tom Tech');
 
+  await assert.rejects(svc.propose('p9', { date: '2026-12-10', activityTypeId: 'a2', userIds: [] }), /voor wie/);
   const r1 = await svc.propose('p1', { date: '2026-12-10', start: '08:00', end: '16:00', activityTypeId: 'a2', userIds: ['u1'], author: 'Steven' });
   assert.deepStrictEqual(r1.event, { created: true, id: 'ev1' });
   const create = calls.find((x) => x.ep === 'events.create').body;
@@ -70,6 +71,9 @@ assert.deepStrictEqual(T.missingFields(c), []);
   assert.strictEqual(calls.filter((x) => x.ep === 'events.create').length, 1);
   assert.strictEqual(db.appointments.get('p1').confirmed_at, null);
   assert.strictEqual(db.appointments.get('p1').proposal_count, 2);
+  // zelfde technieker behouden bij een nieuwe datum
+  assert.deepStrictEqual(calls.filter((x) => x.ep === 'events.update')[1].body.attendees, [{ type: 'user', id: 'u1' }]);
+  assert.strictEqual(db.appointments.get('p1').user_names, 'Tom Tech');
 
   const view = appointmentView({ install_date: new Date('2026-12-14T00:00:00Z'), start_time: '09:00:00', end_time: '12:00:00', proposal_count: 2, confirmed_at: null });
   assert.deepStrictEqual([view.date, view.start, view.end, view.confirmedAt], ['2026-12-14', '09:00', '12:00', null]);
