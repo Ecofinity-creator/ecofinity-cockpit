@@ -24,6 +24,7 @@ function fakeMailbox() {
   const anke = add('Anke Verleysen', off, 3); add('Warmtepomp', anke, 4);
   const pv = add('PV', off); add('Davy Lootens', pv, 2);
   add('Jan Peeters', off, 1); add('Jan Peeters', pv, 1); // twijfel
+  const wp = add('Warmtepompen', off); add('Nils De Smet', wp, 1); add('Patrick DEKENS', pv, 1);
   const bart = add('Bart Klinck', off, 2); add('Offerte', bart, 1);
   const bartLop = add('Bart Klinck', lop, 5); add('Offerte', bartLop, 0); // samenvoegen
   const kids = (id) => [...folders.values()].filter((f) => f.parent === id);
@@ -59,23 +60,26 @@ function fakePool(deals) {
       if (/FROM settings/.test(sql)) return { rows: settings.has(p[0]) ? [{ value: settings.get(p[0]) }] : [] };
       if (/INTO settings/.test(sql)) { settings.set(p[0], JSON.parse(p[1])); return { rows: [] }; }
       if (/FROM deals d/.test(sql) && /mail_folder_moves m ON/.test(sql) && /LEFT JOIN mail_folder_moves/.test(sql)) return { rows: deals.map((d) => ({ ...d, move_status: (moves.get(d.deal_id) || {}).status })) };
-      if (/INTO mail_folder_moves/.test(sql)) { moves.set(p[0], { status: p[1], path: p[2], detail: p[3] }); return { rows: [] }; }
+      if (/INTO mail_folder_moves/.test(sql)) { moves.set(p[0], { status: p[1], path: p[2], detail: p[3], candidate: p[4] }); return { rows: [] }; }
       throw new Error('onverwachte query ' + sql);
     },
   };
 }
 
 (async () => {
+  const recent = new Date(Date.now() - 3 * 864e5);
   const deals = [
-    { deal_id: 'd1', customer: 'Verleysen Anke' },
-    { deal_id: 'd2', customer: 'Davy Lootens' },
-    { deal_id: 'd3', customer: 'Jan Peeters' },
-    { deal_id: 'd4', customer: 'Bart Klinck' },
-    { deal_id: 'd5', customer: 'Nieuwe Klant' },
+    { deal_id: 'd1', customer: 'Verleysen Anke', deal_closed_at: recent },
+    { deal_id: 'd2', customer: 'Davy Lootens', deal_closed_at: recent },
+    { deal_id: 'd3', customer: 'Jan Peeters', deal_closed_at: recent },
+    { deal_id: 'd4', customer: 'Bart Klinck', deal_closed_at: recent },
+    { deal_id: 'd5', customer: 'Nieuwe Klant', deal_closed_at: recent },
+    { deal_id: 'd6', customer: 'Nils De Smet', deal_closed_at: new Date('2024-03-02') }, // oud
+    { deal_id: 'd7', customer: 'Patrick Dekens', deal_closed_at: recent }, // openstaande offerte
   ];
   const mb = fakeMailbox();
   const pool = fakePool(deals);
-  const mover = new FolderMover({ graph: mb.graph, pool, mailbox: 'shared@ecofinity.eu' });
+  const mover = new FolderMover({ graph: mb.graph, pool, mailbox: 'shared@ecofinity.eu', getOpenCustomers: async () => ['Dekens Patrick', 'Iemand Anders'] });
 
   // standaard = voorbeeld: niets verplaatst
   let st = await mover.run({ force: true });
@@ -84,6 +88,12 @@ function fakePool(deals) {
   assert.strictEqual(pool.moves.get('d1').status, 'preview');
   assert.strictEqual(pool.moves.get('d3').status, 'ambiguous');
   assert.strictEqual(pool.moves.get('d5').status, 'notfound');
+  // oude deal en klant met openstaande offerte: twijfel, met kandidaat-map voor "Toch verplaatsen"
+  assert.strictEqual(pool.moves.get('d6').status, 'ambiguous');
+  assert.ok(/meer dan 30 dagen/.test(pool.moves.get('d6').detail));
+  assert.ok(pool.moves.get('d6').candidate);
+  assert.strictEqual(pool.moves.get('d7').status, 'ambiguous');
+  assert.ok(/openstaande offerte/.test(pool.moves.get('d7').detail));
   assert.ok(!mb.calls.some((c) => c.startsWith('POST')));
 
   await mover.saveSettings({ mode: 'on' });
@@ -99,6 +109,8 @@ function fakePool(deals) {
   assert.strictEqual(mb.kids(mb.ids.bartLop).find((f) => f.displayName === 'Offerte').messages.length, 1);
   assert.strictEqual(mb.folders.get(mb.ids.bart).parent, 'deleted');
   assert.ok(/samengevoegd/.test(pool.moves.get('d4').detail));
+  // oude deal / openstaande offerte: niet verplaatst
+  assert.ok(!mb.kids(mb.ids.lop).some((f) => ['Nils De Smet', 'Patrick DEKENS'].includes(f.displayName)));
   // twijfel en niet gevonden: onaangeroerd
   assert.strictEqual(pool.moves.get('d3').status, 'ambiguous');
   assert.strictEqual(pool.moves.get('d5').status, 'notfound');

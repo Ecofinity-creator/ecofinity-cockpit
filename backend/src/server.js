@@ -230,7 +230,11 @@ async function main() {
     app.use('/api/herstel', require('./api/repairRoutes')({ repairs: repairService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
     // klantmappen in de gedeelde mailbox mee laten verhuizen met de deal (Offertes -> Lopende projecten)
     const { FolderMover } = require('./mail/folderMover');
-    folderMover = new FolderMover({ graph, pool, mailbox: config.mail.foldersMailbox });
+    const { customerNameOf } = require('./quotes/quoteViewMail');
+    folderMover = new FolderMover({
+      graph, pool, mailbox: config.mail.foldersMailbox,
+      getOpenCustomers: async () => { const { deals, included } = await quoteService._getOpenDeals(false); return deals.map((d) => customerNameOf(d, included)); },
+    });
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher }));
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo });
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
