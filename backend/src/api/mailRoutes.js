@@ -11,7 +11,7 @@ const signaturePreview = (settings) => Sig.signatureHtml(settings.signature, `da
  * Alles enkel vanuit de cockpit-origins (zelfde regel als de andere schrijfacties).
  * Versturen zelf gebeurt samen met de faseovergang (phaseAdvanceRoutes).
  */
-function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null }) {
+function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -84,6 +84,26 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null 
     const phaseCode = String(b.phaseCode || '');
     if (!['lev', 'levw'].includes(phaseCode)) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
     res.json(await mailService.send(projectId, { phaseCode, to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) }));
+  }));
+
+  /* ---- klantmappen in de gedeelde mailbox (Offertes -> Lopende projecten) ---- */
+  const mover = () => { const m = getFolderMover(); if (!m) throw Object.assign(new Error('Mailmappen zijn niet beschikbaar.'), { status: 503 }); return m; };
+  const adminOnly = (req) => { if (req.user && !['admin', 'supervisor'].includes(req.user.role)) throw Object.assign(new Error('Enkel voor supervisors en beheerders.'), { status: 403 }); };
+  router.get('/folders', wrap(async (req, res) => { res.json(await mover().overview()); }));
+  router.get('/folders/source', wrap(async (req, res) => { res.json({ folders: await mover().listSourceFolders() }); }));
+  router.post('/folders/settings', wrap(async (req, res) => { adminOnly(req); res.json(await mover().saveSettings(req.body || {})); }));
+  router.post('/folders/run', wrap(async (req, res) => { adminOnly(req); res.json(await mover().run({ force: true })); }));
+  router.post('/folders/move', wrap(async (req, res) => {
+    adminOnly(req);
+    const b = req.body || {};
+    if (!idOk(String(b.dealId || '')) || typeof b.folderId !== 'string' || b.folderId.length > 400) return res.status(400).json({ error: 'Ongeldige aanvraag.' });
+    res.json(await mover().moveManual(b.dealId, b.folderId));
+  }));
+  router.post('/folders/skip', wrap(async (req, res) => {
+    adminOnly(req);
+    const b = req.body || {};
+    if (!idOk(String(b.dealId || ''))) return res.status(400).json({ error: 'Ongeldige aanvraag.' });
+    res.json(await mover().skip(b.dealId));
   }));
 
   router.get('/log/:projectId', wrap(async (req, res) => {

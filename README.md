@@ -127,6 +127,26 @@ Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource isabel@ecofin
 
 Zet daarna in Render `MAIL_WATCH_MAILBOX=steven@ecofinity.eu`. De status staat in Instellingen → Klantmails.
 
+## Klantmappen in de gedeelde mailbox (Offertes → Lopende projecten)
+
+In `shared@ecofinity.eu` (instelbaar met `MAIL_FOLDERS_MAILBOX`, `off` = niet gebruiken) zoekt de cockpit
+elke 20 minuten voor elke gewonnen deal met een lopend project de klantmap onder **Offertes** (ook in
+submappen zoals PV of Warmtepompen) en verplaatst ze — met alle submappen — naar **Lopende projecten**.
+Koppeling op klantnaam uit Teamleader (zonder accenten/hoofdletters/BV-NV, woordvolgorde maakt niet uit).
+Enkel een eenduidige match wordt verplaatst; twijfel of niets gevonden → Instellingen → Klantmails, waar je
+zelf de map kiest. Bestaat de klant al in Lopende projecten, dan wordt de inhoud samengevoegd en gaat de lege
+offertemap naar Verwijderde items. Standaard staat dit op **Voorbeeld** (niets verplaatsen); zet het in
+Instellingen → Klantmails op **Aan** als het overzicht klopt.
+
+**Recht nodig: Mail.ReadWrite, enkel op de gedeelde mailbox** (zelfde aanpak als hierboven):
+
+```powershell
+Connect-ExchangeOnline
+New-ManagementScope -Name "Cockpit - mailbox Shared" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'shared@ecofinity.eu'"
+New-ManagementRoleAssignment -App <client-ID> -Role "Application Mail.ReadWrite" -CustomResourceScope "Cockpit - mailbox Shared"
+Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource shared@ecofinity.eu   # Application Mail.ReadWrite: InScope = True
+```
+
 ## Cockpit-projecten (automatisch bij een gewonnen deal)
 
 Elke syncronde krijgt een gewonnen deal (binnen `MISSING_PROJECT_WINDOW_DAYS`, standaard 60 dagen) zonder

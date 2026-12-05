@@ -34,6 +34,8 @@ const config = {
     from: process.env.MAIL_FROM || 'info@ecofinity.eu',
     // mailbox die de cockpit meeleest voor de offerte-opvolging (leeg = uit)
     watchMailbox: process.env.MAIL_WATCH_MAILBOX || '',
+    // gedeelde mailbox met de klantmappen (Offertes -> Lopende projecten); 'off' = niet gebruiken
+    foldersMailbox: process.env.MAIL_FOLDERS_MAILBOX === 'off' ? '' : (process.env.MAIL_FOLDERS_MAILBOX || 'shared@ecofinity.eu'),
   },
 
   db: {

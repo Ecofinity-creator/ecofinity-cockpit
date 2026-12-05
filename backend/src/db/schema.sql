@@ -610,3 +610,14 @@ CREATE TABLE IF NOT EXISTS project_appointments (
 -- Voor wie de uitvoering ingepland is (Teamleader-gebruikers = deelnemers van de agenda-afspraak).
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS user_ids TEXT[];
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS user_names TEXT;
+
+-- Mailmap van de klant in de gedeelde mailbox: Offertes -> Lopende projecten bij een gewonnen deal.
+-- status: preview | moved | notfound | ambiguous | error | skipped
+CREATE TABLE IF NOT EXISTS mail_folder_moves (
+  deal_id     TEXT PRIMARY KEY,
+  status      TEXT NOT NULL,
+  folder_path TEXT,
+  detail      TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  moved_at    TIMESTAMPTZ
+);
