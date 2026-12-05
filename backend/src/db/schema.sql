@@ -518,3 +518,5 @@ CREATE TABLE IF NOT EXISTS repair_events (
   at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_repair_events_repair ON repair_events(repair_id);
+-- Waar het toestel thuishoort (bv. bestelwagen), zodat het na herstelling terug op de juiste plaats komt.
+ALTER TABLE repairs ADD COLUMN IF NOT EXISTS location TEXT;

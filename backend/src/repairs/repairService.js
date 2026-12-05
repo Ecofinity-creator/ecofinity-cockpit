@@ -148,7 +148,7 @@ class RepairService {
     if (term) {
       vals.push(`%${term.toLowerCase()}%`);
       where.push(`(lower(r.ref) LIKE $1 OR lower(coalesce(r.repairer_ref,'')) LIKE $1 OR lower(r.brand) LIKE $1 OR lower(coalesce(r.model,'')) LIKE $1
-        OR lower(coalesce(r.serial,'')) LIKE $1 OR lower(coalesce(r.owner,'')) LIKE $1 OR lower(coalesce(r.repairer_name,'')) LIKE $1)`);
+        OR lower(coalesce(r.serial,'')) LIKE $1 OR lower(coalesce(r.owner,'')) LIKE $1 OR lower(coalesce(r.location,'')) LIKE $1 OR lower(coalesce(r.repairer_name,'')) LIKE $1)`);
     }
     return (await this.pool.query(
       `SELECT r.*, rp.email AS repairer_email FROM repairs r LEFT JOIN repairers rp ON rp.id = r.repairer_id
@@ -176,14 +176,14 @@ class RepairService {
     if (!defect) throw fail(400, 'Wat scheelt er aan het toestel?');
     const rp = await this._repairer(b.repairerId);
     const ins = await this.pool.query(
-      `INSERT INTO repairs (brand, model, serial, defect, owner, note, reported_by, status, repairer_id, repairer_name, assigned_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, CASE WHEN $9::int IS NULL THEN NULL ELSE now() END) RETURNING *`,
+      `INSERT INTO repairs (brand, model, serial, defect, owner, note, reported_by, status, repairer_id, repairer_name, assigned_at, location)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, CASE WHEN $9::int IS NULL THEN NULL ELSE now() END, $11) RETURNING *`,
       [brand, text(b.model, 120), text(b.serial, 120), defect, text(b.owner, 200), text(b.note, 500), author || null,
-        rp ? 'te_verzenden' : 'gemeld', rp ? rp.id : null, rp ? rp.name : null]);
+        rp ? 'te_verzenden' : 'gemeld', rp ? rp.id : null, rp ? rp.name : null, text(b.location, 120)]);
     const row = ins.rows[0];
     const ref = refFor(row.id, row.created_at);
     await this.pool.query('UPDATE repairs SET ref = $2 WHERE id = $1', [row.id, ref]);
-    await this._event(row.id, 'ingegeven', `${brand}${row.model ? ` ${row.model}` : ''} – ${defect}`, author);
+    await this._event(row.id, 'ingegeven', `${brand}${row.model ? ` ${row.model}` : ''} – ${defect}${row.location ? ` (locatie: ${row.location})` : ''}`, author);
     if (rp) await this._event(row.id, 'hersteller gekozen', rp.name, author);
     return { ...row, ref };
   }
@@ -193,11 +193,11 @@ class RepairService {
     const cur = await this.get(id);
     const sets = []; const vals = [id]; const events = [];
     const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
-    for (const [key, col, max] of [['brand', 'brand', 120], ['model', 'model', 120], ['serial', 'serial', 120], ['defect', 'defect', 2000], ['owner', 'owner', 200], ['note', 'note', 500]]) {
+    for (const [key, col, max] of [['brand', 'brand', 120], ['model', 'model', 120], ['serial', 'serial', 120], ['defect', 'defect', 2000], ['owner', 'owner', 200], ['note', 'note', 500], ['location', 'location', 120]]) {
       if (key in b) {
         const v = text(b[key], max);
         if ((key === 'brand' || key === 'defect') && !v) throw fail(400, key === 'brand' ? 'Merk ontbreekt.' : 'Wat scheelt er aan het toestel?');
-        if (v !== cur[col]) { set(col, v); if (['brand', 'model', 'serial', 'defect'].includes(key)) events.push(['gewijzigd', `${key}: ${v || '—'}`]); }
+        if (v !== cur[col]) { set(col, v); if (['brand', 'model', 'serial', 'defect'].includes(key)) events.push(['gewijzigd', `${key}: ${v || '—'}`]); if (key === 'location') events.push(['locatie', v || '(gewist)']); }
       }
     }
     if ('repairerId' in b) {
@@ -248,6 +248,12 @@ class RepairService {
     await this.pool.query(`UPDATE repairs SET ${sets.join(', ')} WHERE id = $1`, vals);
     for (const [ev, detail] of events) await this._event(id, ev, detail, author); // eslint-disable-line no-await-in-loop
     return this.get(id);
+  }
+
+  /** Eerder gebruikte locaties (suggesties in het formulier). */
+  async locations() {
+    return (await this.pool.query(
+      `SELECT location, count(*) AS n FROM repairs WHERE location IS NOT NULL GROUP BY location ORDER BY max(created_at) DESC LIMIT 50`)).rows.map((r) => r.location);
   }
 
   async logPrint(id, author) { await this._event(id, 'label afgedrukt', null, author); }

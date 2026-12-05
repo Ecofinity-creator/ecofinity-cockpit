@@ -35,6 +35,7 @@ function buildRepairRouter({ repairs, allowedOrigins, qrcode = null }) {
   router.post('/repairers', wrap(async (req) => { manager(req); return repairs.saveRepairer(null, req.body || {}); }));
   router.post('/repairers/:id', wrap(async (req) => { manager(req); return repairs.saveRepairer(idOf(req), req.body || {}); }));
 
+  router.get('/locations', wrap(() => repairs.locations()));
   router.get('/repairs', wrap((req) => repairs.list({ all: req.query.status === 'all', q: req.query.q })));
   router.post('/repairs', wrap((req) => repairs.create(req.body || {}, who(req))));
   router.get('/repairs/:id', wrap((req) => repairs.get(idOf(req))));
