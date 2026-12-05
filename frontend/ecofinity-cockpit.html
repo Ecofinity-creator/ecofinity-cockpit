@@ -307,6 +307,8 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-chip.active{background:var(--steel); color:#fff; border-color:var(--steel);}
 .q-chip .c{opacity:0.7; margin-left:4px;}
 .q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
+.q-view{display:inline-block; font-size:12px; font-weight:600; padding:1px 7px; border-radius:10px; background:#eef2f6; color:var(--ink-soft); white-space:nowrap;}
+.q-view.hot{background:#fff1e0; color:var(--amber-dark,#b45309);}
 .q-fb{font-size:12px; color:var(--ink-soft); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 tr.clickrow.selected{background:#E8F3DD;}
 .q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(620px,94vw); background:var(--paper-raised); border-left:1px solid var(--line-strong);
@@ -5388,6 +5390,8 @@ function buildDemoQuotes(){
     createdAt: demoIso(-age), daysOpen: age, estimatedValue:{amount:value,currency:'EUR'},
     estimatedClosingDate: follow==null?null:demoIso(follow), followUp: demoFollow(follow),
     phaseName: phase, responsible: resp, webUrl:'https://focus.teamleader.eu/', lastFeedback:null,
+    views: i===0 ? {count:4, lastAt:new Date(Date.now()-3*3600e3).toISOString(), quoteTitle:'Offerte '+title, daysAgo:0, sinceFeedback:true}
+         : i===3 ? {count:11, lastAt:new Date(Date.now()-5*86400e3).toISOString(), quoteTitle:'Offerte '+title, daysAgo:5, sinceFeedback:true} : null,
   }));
 }
 
@@ -5441,6 +5445,18 @@ function money(v){
   if(!v || v.amount==null) return '—';
   try{ return new Intl.NumberFormat('nl-BE',{style:'currency',currency:v.currency||'EUR',maximumFractionDigits:0}).format(v.amount); }
   catch(e){ return v.amount+' '+(v.currency||''); }
+}
+function viewWhen(s){
+  const d=new Date(s); if(isNaN(d)) return '—';
+  const t=d.toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'});
+  const day=x=>{const y=new Date(x); y.setHours(0,0,0,0); return y.getTime();};
+  const diff=Math.round((day(new Date())-day(d))/86400000);
+  return diff===0?'vandaag '+t : diff===1?'gisteren '+t : diff<7?diff+'d geleden' : fmt(d.toISOString().slice(0,10));
+}
+function quoteViewBadge(v){
+  if(!v) return '<span class="sub">—</span>';
+  const hot = v.daysAgo<=2;
+  return `<span class="q-view ${hot?'hot':''}" title="${esc((v.quoteTitle||'Offerte')+' — '+v.count+'× online bekeken, laatst '+fmtDateTime(v.lastAt))}">👁 ${v.count}×</span><div class="sub">${viewWhen(v.lastAt)}${v.sinceFeedback?' · <b>na laatste contact</b>':''}</div>`;
 }
 function fmtDateTime(s){ if(!s) return '—'; const d=new Date(s); return isNaN(d)?'—':d.toLocaleString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
 const FOLLOW_BADGE = {late:'late', today:'due', soon:'warn', later:'ok', none:'hold'};
@@ -5634,6 +5650,7 @@ const QUOTE_FILTERS = [
   {key:'today', label:'Vandaag opvolgen', test:q=>q.followUp.code==='today'},
   {key:'week', label:'Deze week', test:q=>q.followUp.code==='soon'},
   {key:'nodate', label:'Geen opvolgdatum', test:q=>q.followUp.code==='none'},
+  {key:'viewed', label:'👁 Recent bekeken', test:q=>!!q.views && q.views.daysAgo<=7},
   {key:'stale', label:'Geen feedback > 14d', test:q=>!q.lastFeedback || q.lastFeedback.daysAgo>14},
   {key:'close', label:'Kandidaten afsluiten', test:isCloseCandidate},
 ];
@@ -5646,6 +5663,7 @@ const QUOTE_COLUMNS = [
   {key:'phase', label:'Fase', firstDir:'asc', value:q=>q.phaseName||null},
   {key:'resp', label:'Verantw.', firstDir:'asc', value:q=>q.responsible||null},
   {key:'follow', label:'Volgende opvolging', firstDir:'asc', value:q=>q.estimatedClosingDate||null},
+  {key:'views', label:'Bekeken', firstDir:'desc', value:q=>q.views ? Date.parse(q.views.lastAt) : null},
   {key:'feedback', label:'Laatste feedback', firstDir:'desc', value:q=>q.lastFeedback ? q.lastFeedback.daysAgo : null},
 ];
 function quoteHeader(c){
@@ -5707,6 +5725,7 @@ function viewQuotes(){
       <span class="q-meta">${quotes.refreshing?'<b style="color:var(--amber-dark)">bijwerken uit Teamleader…</b> · ':''}${quotes.fetchedAt?'stand Teamleader '+fmtDateTime(quotes.fetchedAt):''}</span>
     </div>
     ${quotes.filter==='call' ? `<div class="sub" style="margin-bottom:10px;">Open offertes van ${quoteCfg().callAfterDays}+ dagen zonder opvolgdatum in de toekomst. Ze blijven hier staan tot de deal gewonnen of verloren is; na een gesprek verdwijnen ze tot de volgende beldatum. Klik ↗ om de deal in Teamleader te openen.</div>` : ''}
+    ${quotes.filter==='viewed' ? `<div class="sub" style="margin-bottom:10px;">Offertes die de klant de voorbije 7 dagen online bekeek (melding van Teamleader/CloudSign). Een goed moment om te bellen — zeker als hij bekeken werd <b>na het laatste contact</b>.</div>` : ''}
     ${quotes.filter==='close' ? bulkBar(list) : ''}
     ${quotes.msg && !quotes.selectedId ? `<div class="q-msg ${quotes.msg.ok?'ok':'err'}" style="margin-bottom:10px;">${esc(quotes.msg.text)}</div>`:''}
     ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
@@ -5714,8 +5733,8 @@ function viewQuotes(){
     <table class="ledger">
       <thead><tr>${quotes.filter==='close'?`<th style="width:28px;"><input type="checkbox" data-qpickall ${list.length && list.every(q=>quotes.picked.has(q.dealId))?'checked':''} title="Alles selecteren"></th>`:''}${QUOTE_COLUMNS.filter(c=>c.key!=='value' || canFin()).map(quoteHeader).join('')}</tr></thead>
       <tbody>
-        ${!quotes.loaded ? `<tr><td colspan="8" style="color:var(--ink-soft); padding:20px;">${quotes.loading?'Open deals worden uit Teamleader opgehaald… (kan even duren bij veel deals)':'—'}</td></tr>`
-          : list.map(rowQuote).join('') || `<tr><td colspan="8" style="color:var(--ink-soft); padding:20px;">Geen open offertes in deze selectie.</td></tr>`}
+        ${!quotes.loaded ? `<tr><td colspan="9" style="color:var(--ink-soft); padding:20px;">${quotes.loading?'Open deals worden uit Teamleader opgehaald… (kan even duren bij veel deals)':'—'}</td></tr>`
+          : list.map(rowQuote).join('') || `<tr><td colspan="9" style="color:var(--ink-soft); padding:20px;">Geen open offertes in deze selectie.</td></tr>`}
       </tbody>
     </table>
     ${quotes.loaded?`<div class="sub" style="margin-top:8px;">${list.length} deals${canFin() ? ` · totaal geschat ${money({amount:totalValue,currency:'EUR'})}` : ''} · ${quotes.sortKey?'gesorteerd op '+QUOTE_COLUMNS.find(c=>c.key===quotes.sortKey).label.toLowerCase():'standaard: dringendste opvolging eerst'} — klik op een kolomtitel om te sorteren</div>`:''}
@@ -5737,6 +5756,7 @@ function rowQuote(q){
       <td>${esc(q.phaseName||'—')}</td>
       <td>${esc(q.responsible||'—')}</td>
       <td><span class="badge ${FOLLOW_BADGE[q.followUp.code]}">${esc(q.followUp.text)}</span>${q.estimatedClosingDate?`<div class="sub">${fmt(q.estimatedClosingDate)}</div>`:''}</td>
+      <td>${quoteViewBadge(q.views)}</td>
       <td>${fb?`<div class="q-fb" title="${esc(fb.content)}">${esc(fb.content)}</div><div class="sub">${fb.daysAgo===0?'vandaag':fb.daysAgo+'d geleden'}${fb.author?' · '+esc(fb.author):''}</div>`:'<span class="sub">—</span>'}</td>
     </tr>`;
 }
@@ -5940,6 +5960,7 @@ function quoteDrawer(){
     <div class="sub" style="font-size:13px;">${esc(q.title)}${q.reference?' · '+esc(q.reference):''}</div>
     <div class="sub" style="margin-top:4px;">${canFin() ? money(q.estimatedValue)+' · ' : ''}${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}
       ${q.webUrl?` · <a href="${esc(q.webUrl)}" target="teamleader" class="backlink" style="margin:0;">↗ Open in Teamleader</a>`:''}</div>
+    ${q.views?`<div class="sub" style="margin-top:6px;"><span class="q-view ${q.views.daysAgo<=2?'hot':''}">👁 ${q.views.count}× online bekeken</span> · laatst ${fmtDateTime(q.views.lastAt)}${q.views.sinceFeedback?' · <b>na laatste contact</b>':''}</div>`:''}
     ${quoteContactBlock(d)}
     ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
 
@@ -5983,7 +6004,7 @@ function quoteDrawer(){
       <h4>OFFERTES</h4>
       ${quotes.detailLoading?'<div class="sub">Laden…</div>' : quotes.detailError?`<div class="warnbox crit">${esc(quotes.detailError)}</div>` :
         (d && d.quotations.length ? d.quotations.map(o=>`<div style="display:flex; justify-content:space-between; padding:2px 0; font-size:12.5px;">
-          <span>${esc(o.name||o.id)}${o.createdAt?` <span class="sub">· ${fmt(o.createdAt.slice(0,10))}</span>`:''}</span>
+          <span>${esc(o.name||o.id)}${o.createdAt?` <span class="sub">· ${fmt(o.createdAt.slice(0,10))}</span>`:''}${(()=>{const v=d.views && (d.views.quotes||[]).find(x=>(x.title||'').trim().toLowerCase()===(o.name||'').trim().toLowerCase()); return v?` <span class="q-view" title="eerst ${esc(fmtDateTime(v.firstAt))}">👁 ${v.count}× · ${viewWhen(v.lastAt)}</span>`:'';})()}</span>
           <span>${o.error?`<span class="sub">${esc(o.error)}</span>`:`<span class="badge ${o.status==='accepted'?'ok':o.status==='expired'||o.status==='rejected'?'late':'unknown'}">${esc(QUOTE_STATUS_NL[o.status]||o.status||'?')}</span>`}</span>
         </div>`).join('') : '<div class="sub">Geen offertes gekoppeld aan deze deal.</div>')}
     </div>

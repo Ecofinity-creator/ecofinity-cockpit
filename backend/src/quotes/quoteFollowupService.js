@@ -100,6 +100,49 @@ class QuoteFollowupService {
     return new Map(res.rows.map((r) => [r.deal_id, { action: r.action, content: r.content, author: r.author, at: r.created_at }]));
   }
 
+  /** Per deal: totaal aantal keer bekeken (alle offertes samen) + laatste keer en welke offerte. */
+  async _viewsByDeal(dealIds = null) {
+    try {
+      const res = await this.pool.query(
+        `SELECT deal_id, quote_title, viewer, view_count, first_viewed_at, last_viewed_at FROM quote_views
+         ${dealIds ? 'WHERE deal_id = ANY($1)' : ''} ORDER BY last_viewed_at DESC`, dealIds ? [dealIds] : undefined);
+      const map = new Map();
+      for (const r of res.rows || []) {
+        const cur = map.get(r.deal_id);
+        const lastAt = new Date(r.last_viewed_at).toISOString();
+        if (!cur) map.set(r.deal_id, { count: Number(r.view_count) || 0, lastAt, quoteTitle: r.quote_title, viewer: r.viewer || null, quotes: [{ title: r.quote_title, count: Number(r.view_count) || 0, firstAt: new Date(r.first_viewed_at).toISOString(), lastAt }] });
+        else {
+          cur.count += Number(r.view_count) || 0;
+          cur.quotes.push({ title: r.quote_title, count: Number(r.view_count) || 0, firstAt: new Date(r.first_viewed_at).toISOString(), lastAt });
+        }
+      }
+      return map;
+    } catch (err) {
+      console.warn('[offertes] bekeken-info niet beschikbaar:', err.message);
+      return new Map();
+    }
+  }
+
+  /**
+   * "Offerte online bekeken" (Teamleader-meldingsmail). De teller in de mail is cumulatief, dus we
+   * bewaren de hoogste waarde. Geen notitie in Teamleader (zou per bekijken een notitie geven) en
+   * telt niet als opvolging.
+   */
+  async recordQuoteView(dealId, { quoteTitle, viewer, count, at }) {
+    const when = new Date(at);
+    const ts = isNaN(when) ? new Date() : when;
+    await this.pool.query(
+      `INSERT INTO quote_views (deal_id, quote_title, viewer, view_count, first_viewed_at, last_viewed_at)
+       VALUES ($1, $2, $3, $4, $5, $5)
+       ON CONFLICT (deal_id, quote_title) DO UPDATE SET
+         viewer = COALESCE(EXCLUDED.viewer, quote_views.viewer),
+         view_count = GREATEST(quote_views.view_count + CASE WHEN $6 THEN 1 ELSE 0 END, EXCLUDED.view_count),
+         first_viewed_at = LEAST(quote_views.first_viewed_at, EXCLUDED.first_viewed_at),
+         last_viewed_at = GREATEST(quote_views.last_viewed_at, EXCLUDED.last_viewed_at)`,
+      [dealId, sanitizeText(quoteTitle, 300) || '(offerte)', sanitizeText(viewer, 200) || null, Number(count) > 0 ? Number(count) : 1, ts.toISOString(), !(Number(count) > 0)]);
+    return { ok: true };
+  }
+
   async _log(dealId, action, content, author, extra = null) {
     await this.pool.query(
       `INSERT INTO quote_followup_log (deal_id, action, content, author, extra) VALUES ($1,$2,$3,$4,$5)`,
@@ -108,12 +151,13 @@ class QuoteFollowupService {
   }
 
   async listOpenQuotes({ refresh = false, now = new Date() } = {}) {
-    const [{ deals, included, at, refreshing }, lookups, feedback] = await Promise.all([
+    const [{ deals, included, at, refreshing }, lookups, feedback, views] = await Promise.all([
       this._getOpenDeals(refresh),
       this._getLookups(),
       this._lastFeedbackByDeal(),
+      this._viewsByDeal(),
     ]);
-    const items = deals.map((d) => buildListItem(d, { included, lookups, feedback: feedback.get(d.id) || null, now }));
+    const items = deals.map((d) => buildListItem(d, { included, lookups, feedback: feedback.get(d.id) || null, views: views.get(d.id) || null, now }));
     return {
       items,
       fetchedAt: new Date(at).toISOString(),
@@ -163,6 +207,7 @@ class QuoteFollowupService {
       `SELECT action, content, author, created_at FROM quote_followup_log WHERE deal_id = $1 ORDER BY created_at DESC LIMIT 50`,
       [dealId]
     );
+    const views = (await this._viewsByDeal([dealId])).get(dealId) || null;
     return {
       dealId,
       status: deal.status,
@@ -172,6 +217,7 @@ class QuoteFollowupService {
       notes,
       notesError,
       cockpitLog: log.rows.map((r) => ({ action: r.action, content: r.content, author: r.author, at: r.created_at })),
+      views,
     };
   }
 

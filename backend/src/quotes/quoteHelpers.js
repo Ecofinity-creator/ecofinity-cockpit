@@ -46,7 +46,7 @@ function resolveCustomerName(deal, included) {
   return match.name || [match.first_name, match.last_name].filter(Boolean).join(' ').trim() || null;
 }
 
-function buildListItem(deal, { included, lookups, feedback, now }) {
+function buildListItem(deal, { included, lookups, feedback, views = null, now }) {
   const created = parseDate(deal.created_at);
   const phaseId = deal.current_phase && deal.current_phase.id;
   const userId = deal.responsible_user && deal.responsible_user.id;
@@ -65,6 +65,16 @@ function buildListItem(deal, { included, lookups, feedback, now }) {
     webUrl: deal.web_url || null,
     lastFeedback: feedback
       ? { ...feedback, daysAgo: Math.max(0, daysBetween(new Date(feedback.at), now)) }
+      : null,
+    // offerte online bekeken (Teamleader CloudSign-melding); sinceFeedback = bekeken na de laatste opvolging
+    views: views
+      ? {
+        count: views.count,
+        lastAt: views.lastAt,
+        quoteTitle: views.quoteTitle || null,
+        daysAgo: Math.max(0, daysBetween(new Date(views.lastAt), now)),
+        sinceFeedback: !feedback || new Date(views.lastAt) > new Date(feedback.at),
+      }
       : null,
   };
 }
