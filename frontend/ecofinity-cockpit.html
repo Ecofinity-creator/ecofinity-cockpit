@@ -2795,6 +2795,102 @@ function bindAppointment(main){
   main.querySelectorAll('[data-apsave]').forEach(el=>el.addEventListener('click', saveApDlg));
 }
 
+/* ---------- Klantmappen in de gedeelde mailbox: Offertes -> Lopende projecten ---------- */
+const mailFolders = {loaded:false, loading:false, error:null, data:null, source:null, sourceLoading:false, busy:false, msg:null, pick:{}, showNotFound:false};
+async function loadMailFolders(){
+  if(mailFolders.loading) return;
+  mailFolders.loading = true;
+  try{
+    if(!state.connected){ mailFolders.data = {mailbox:'shared@ecofinity.eu', configured:false, mode:'preview', source:'Offertes', target:'Lopende projecten', items:[], demo:true}; }
+    else{
+      const r = await fetch(state.apiBase + '/api/mail/folders'); const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); mailFolders.data = d;
+    }
+    mailFolders.error = null;
+  }catch(err){ mailFolders.error = err.message; }
+  mailFolders.loading = false; mailFolders.loaded = true; render();
+}
+async function mailFoldersPost(path, body){
+  const r = await fetch(state.apiBase + '/api/mail/folders' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+}
+async function loadMailFolderSource(){
+  if(mailFolders.sourceLoading || !state.connected) return;
+  mailFolders.sourceLoading = true; render();
+  try{ const r = await fetch(state.apiBase + '/api/mail/folders/source'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); mailFolders.source = d.folders || []; }
+  catch(err){ mailFolders.msg = {ok:false, text:'Mappen ophalen mislukt: '+err.message}; }
+  mailFolders.sourceLoading = false; render();
+}
+function mailFoldersPanel(){
+  if(!mailFolders.loaded && !mailFolders.loading) setTimeout(loadMailFolders, 0);
+  const d = mailFolders.data;
+  if(!d) return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;"><b>Klantmappen in de gedeelde mailbox</b> — ${mailFolders.error ? `<span style="color:#b5502b;">${esc(mailFolders.error)}</span>` : 'laden…'}</div>`;
+  const r = d.lastRun;
+  const by = st => (d.items||[]).filter(i=>i.status===st);
+  const row = (i, actions) => `<tr><td><b>${esc(i.customer)}</b><div class="sub">${esc(i.title||'')} · gewonnen ${fmt(String(i.deal_closed_at||'').slice(0,10))}</div></td>
+    <td class="sub">${esc(i.folder_path||'')}${i.detail?`<div>${esc(i.detail)}</div>`:''}</td>${actions ? `<td style="white-space:nowrap;">${actions(i)}</td>` : ''}</tr>`;
+  const pickActions = i => mailFolders.source ? `<select data-mfpick="${esc(i.deal_id)}" style="max-width:260px;"><option value="">— kies map —</option>${mailFolders.source.map(f=>`<option value="${esc(f.id)}" ${mailFolders.pick[i.deal_id]===f.id?'selected':''}>${esc(f.path)}</option>`).join('')}</select>
+      <button class="pill-btn" data-mfmove="${esc(i.deal_id)}" ${mailFolders.busy||!mailFolders.pick[i.deal_id]?'disabled':''}>Verplaats</button>
+      <button class="pill-btn" data-mfskip="${esc(i.deal_id)}" ${mailFolders.busy?'disabled':''} title="Geen map nodig">Overslaan</button>`
+    : `<button class="pill-btn" data-mfsource ${mailFolders.sourceLoading?'disabled':''}>${mailFolders.sourceLoading?'Mappen laden…':'Map kiezen…'}</button> <button class="pill-btn" data-mfskip="${esc(i.deal_id)}" ${mailFolders.busy?'disabled':''} title="Geen map nodig">Overslaan</button>`;
+  const table = (list, actions) => list.length ? `<table class="ledger" style="margin-top:6px;"><tbody>${list.map(i=>row(i, actions)).join('')}</tbody></table>` : '';
+  const preview = by('preview'), moved = by('moved'), amb = by('ambiguous'), err = by('error'), nf = by('notfound');
+  return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <b>Klantmappen in ${esc(d.mailbox||'de gedeelde mailbox')}</b> <span class="sub">${esc(d.source)} → ${esc(d.target)} zodra de deal gewonnen is (met alle submappen)</span>
+      <select data-mfmode style="margin-left:auto;" ${mailFolders.busy||d.demo?'disabled':''}>
+        <option value="preview" ${d.mode==='preview'?'selected':''}>Voorbeeld — niets verplaatsen</option>
+        <option value="on" ${d.mode==='on'?'selected':''}>Aan — automatisch verplaatsen</option>
+        <option value="off" ${d.mode==='off'?'selected':''}>Uit</option>
+      </select>
+      <button class="pill-btn" data-mfrun ${mailFolders.busy||d.demo?'disabled':''}>${mailFolders.busy?'Bezig…':'Nu controleren'}</button>
+    </div>
+    <div class="sub" style="margin-top:4px;">De map wordt gezocht op de klantnaam uit Teamleader, ook in submappen van ${esc(d.source)} (bv. PV, Warmtepompen). Enkel als er precies één map past, wordt ze verplaatst; bestaat de klant al in ${esc(d.target)}, dan wordt de inhoud samengevoegd. Bij twijfel of als er niets gevonden wordt, kies je hieronder zelf de map.</div>
+    ${d.demo ? '<div class="sub" style="margin-top:4px;">Demo-modus: geen verbinding met de mailbox.</div>' : !d.configured ? '<div class="warnbox" style="margin-top:6px;">De koppeling met Microsoft 365 is niet ingesteld.</div>' : ''}
+    ${r ? `<div class="sub" style="margin-top:4px;">Laatste controle ${fmtDateTime(r.at)}: ${r.folders} mappen onder ${esc(d.source)} · ${r.moved} verplaatst · ${r.wouldMove} klaar om te verplaatsen · ${r.ambiguous} twijfel · ${r.notFound} niet gevonden.</div>` : ''}
+    ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|Access|toegang|denied/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het recht Mail.ReadWrite op deze mailbox (zie README).</b>' : ''}</div>` : ''}
+    ${mailFolders.msg ? `<div class="q-msg ${mailFolders.msg.ok?'ok':'err'}" style="margin-top:6px;">${esc(mailFolders.msg.text)}</div>` : ''}
+    ${preview.length ? `<div style="margin-top:10px;"><b>${d.mode==='preview'?'Zou verplaatst worden':'Klaar om te verplaatsen'} (${preview.length})</b>${d.mode==='preview' ? ' <span class="sub">— zet de modus op "Aan" als dit klopt</span>' : ''}${table(preview)}</div>` : ''}
+    ${amb.length ? `<div style="margin-top:10px;"><b>Twijfel: meerdere mappen (${amb.length})</b>${table(amb, pickActions)}</div>` : ''}
+    ${err.length ? `<div style="margin-top:10px;"><b>Mislukt (${err.length})</b>${table(err, pickActions)}</div>` : ''}
+    ${moved.length ? `<div style="margin-top:10px;"><b>Verplaatst (laatste 30 dagen, ${moved.length})</b>${table(moved)}</div>` : ''}
+    ${nf.length ? `<div style="margin-top:10px;"><b>Geen map gevonden (${nf.length})</b> <button class="pill-btn" data-mfnf>${mailFolders.showNotFound?'Verbergen':'Tonen'}</button>${mailFolders.showNotFound ? table(nf, pickActions) : ''}</div>` : ''}
+  </div>`;
+}
+function bindMailFolders(main){
+  main.querySelectorAll('[data-mfmode]').forEach(el=>el.addEventListener('change', async ()=>{
+    if(el.value==='on' && !confirm('Mappen voortaan automatisch verplaatsen van Offertes naar Lopende projecten?')){ render(); return; }
+    mailFolders.busy = true; render();
+    try{ await mailFoldersPost('/settings', {mode: el.value}); await mailFoldersPost('/run'); mailFolders.msg = {ok:true, text: el.value==='on' ? 'Automatisch verplaatsen staat aan.' : el.value==='off' ? 'Uitgeschakeld.' : 'Voorbeeldmodus: er wordt niets verplaatst.'}; }
+    catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
+    mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
+  }));
+  main.querySelectorAll('[data-mfrun]').forEach(el=>el.addEventListener('click', async ()=>{
+    mailFolders.busy = true; render();
+    try{ const st = await mailFoldersPost('/run'); mailFolders.msg = st.skipped ? {ok:false, text:'Niet uitgevoerd: '+st.reason} : {ok:true, text:'Controle klaar.'}; }
+    catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
+    mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
+  }));
+  main.querySelectorAll('[data-mfsource]').forEach(el=>el.addEventListener('click', loadMailFolderSource));
+  main.querySelectorAll('[data-mfnf]').forEach(el=>el.addEventListener('click', ()=>{ mailFolders.showNotFound = !mailFolders.showNotFound; render(); }));
+  main.querySelectorAll('[data-mfpick]').forEach(el=>el.addEventListener('change', ()=>{ mailFolders.pick[el.getAttribute('data-mfpick')] = el.value; render(); }));
+  main.querySelectorAll('[data-mfmove]').forEach(el=>el.addEventListener('click', async ()=>{
+    const dealId = el.getAttribute('data-mfmove'); const folderId = mailFolders.pick[dealId]; if(!folderId) return;
+    const f = (mailFolders.source||[]).find(x=>x.id===folderId);
+    if(!confirm(`"${f ? f.path : 'deze map'}" (met submappen) verplaatsen naar Lopende projecten?`)) return;
+    mailFolders.busy = true; render();
+    try{ const r = await mailFoldersPost('/move', {dealId, folderId}); mailFolders.msg = {ok:true, text:`${r.path} verplaatst${r.merged?' (samengevoegd met bestaande map)':''}.`}; mailFolders.source = null; }
+    catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
+    mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
+  }));
+  main.querySelectorAll('[data-mfskip]').forEach(el=>el.addEventListener('click', async ()=>{
+    mailFolders.busy = true; render();
+    try{ await mailFoldersPost('/skip', {dealId: el.getAttribute('data-mfskip')}); }
+    catch(err){ mailFolders.msg = {ok:false, text: err.message}; }
+    mailFolders.busy = false; mailFolders.loaded = false; loadMailFolders();
+  }));
+}
+
 /* ---------- Klantmail bij de faseovergang (vinkje standaard aan) ---------- */
 function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : isPlanStep(a) ? '05v' : a.to; }
 async function loadMailPreview(a){
@@ -5240,6 +5336,7 @@ function mailSettingsSection(){
         ${w.mailbox ? `<div class="sub" style="margin-top:4px;">${r ? `Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.matched} van/aan klanten (${r.deals} deals, ${r.shifted} opvolgdatums verschoven).` : 'Nog geen ronde gelopen sinds de herstart.'}</div>` : ''}
         ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}</div>` : ''}
       </div>`; })()}
+    ${mailFoldersPanel()}
     <div class="panel" style="margin-bottom:14px; font-size:12px;">
       <b>Invulvelden</b> — worden automatisch ingevuld; ontbreekt een waarde, dan vraagt de popup om ze aan te vullen:<br>
       ${d.placeholders.map(ph=>`<span class="mono">{${esc(ph.key)}}</span> <span class="sub">${esc(ph.help)}</span>`).join(' · ')}
@@ -6389,6 +6486,7 @@ function render(){
   if(state.view==='kanban') bindKanban(main);
   bindFollowup(main);
   bindAppointment(main);
+  bindMailFolders(main);
   bindLocalProject(main);
   bindWork(main);
   bindRepairs(main);

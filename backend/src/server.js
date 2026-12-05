@@ -34,6 +34,7 @@ async function main() {
   let syncEngine = null;
   let quoteService;
   let mailboxWatcher = null;
+  let folderMover = null;
   let loanReminders = null;
   let repairService = null;
   let timeService = null;
@@ -226,7 +227,10 @@ async function main() {
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });
     app.use('/api/herstel', require('./api/repairRoutes')({ repairs: repairService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher }));
+    // klantmappen in de gedeelde mailbox mee laten verhuizen met de deal (Offertes -> Lopende projecten)
+    const { FolderMover } = require('./mail/folderMover');
+    folderMover = new FolderMover({ graph, pool, mailbox: config.mail.foldersMailbox });
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService,
@@ -467,6 +471,7 @@ async function main() {
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
+      if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
         .finally(() => { doneAg(); require('./memlog').memlog('agenda einde'); });

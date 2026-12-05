@@ -606,3 +606,14 @@ CREATE TABLE IF NOT EXISTS project_appointments (
   confirmed_at   TIMESTAMPTZ,
   confirmed_by   TEXT
 );
+
+-- Mailmap van de klant in de gedeelde mailbox: Offertes -> Lopende projecten bij een gewonnen deal.
+-- status: preview | moved | notfound | ambiguous | error | skipped
+CREATE TABLE IF NOT EXISTS mail_folder_moves (
+  deal_id     TEXT PRIMARY KEY,
+  status      TEXT NOT NULL,
+  folder_path TEXT,
+  detail      TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  moved_at    TIMESTAMPTZ
+);
