@@ -5,12 +5,14 @@ const { graphError } = require('../m365/graphClient');
  * documenten), in een eigen hoofdmap:
  *   Werkplaats / Herstellingen / HST-2026-0001 Hilti TE 30
  *   Werkplaats / Uitleningen  / UIT-0012 Familie Peeters - Bouwdroger
+ *   Werkplaats / Bestellingen / BST-0005 Kabelbinders 200 mm
  * De database bewaart enkel de verwijzing (tabel photos), zodat de cockpit en de app ze snel tonen.
  */
 const ROOT = 'Werkplaats';
 const KINDS = {
   herstelling: { folder: 'Herstellingen', table: 'repairs', label: (r) => `${r.ref || `HST-${r.id}`} ${r.brand || ''} ${r.model || ''}`, event: true },
   uitlening: { folder: 'Uitleningen', table: 'loans', label: (r) => `UIT-${String(r.id).padStart(4, '0')} ${r.customer_name || ''} - ${r.item || ''}` },
+  bestelling: { folder: 'Bestellingen', table: 'reorder_requests', label: (r) => `BST-${String(r.id).padStart(4, '0')} ${r.description || ''}` },
 };
 const MAX_BYTES = 4 * 1024 * 1024; // de app/cockpit verkleint vooraf; enkele upload naar Graph
 const TYPES = [

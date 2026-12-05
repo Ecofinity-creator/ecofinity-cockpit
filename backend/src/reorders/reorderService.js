@@ -1,0 +1,163 @@
+/**
+ * Verbruiksmateriaal bijbestellen. Een medewerker meldt (app of cockpit) dat hij het laatste uit het
+ * rek nam; de aanvraag komt op de lijst "Te bestellen". De leverancier volgt uit de materiaallijst
+ * (leverancier, anders groothandel). Is er geen, dan krijgt kantoor een melding en kiest het er een
+ * — eventueel meteen gekoppeld aan het materiaal, zodat het de volgende keer vanzelf gaat.
+ */
+const OPEN = ['te_bestellen', 'besteld'];
+const STATUS = ['te_bestellen', 'besteld', 'ontvangen', 'geannuleerd'];
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const txt = (v, max) => (v == null ? null : String(v).trim().slice(0, max) || null);
+const intOrNull = (v) => (v === '' || v == null ? null : (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : NaN));
+
+/** Velden voor de lijst: aanvraag + materiaal + "effectieve" leverancier (keuze kantoor > leverancier > groothandel). */
+const SELECT = `
+  SELECT r.*, m.name AS material_name, m.grp AS material_group, m.url AS material_url, m.lead_time,
+         COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id) AS eff_supplier_id,
+         CASE WHEN r.supplier_id IS NOT NULL THEN 'gekozen' WHEN m.supplier_id IS NOT NULL THEN 'leverancier'
+              WHEN m.wholesaler_id IS NOT NULL THEN 'groothandel' ELSE NULL END AS supplier_source,
+         s.name AS supplier_name, s.kind AS supplier_kind, s.webshop_url AS supplier_webshop, s.email AS supplier_email,
+         s.phone AS supplier_phone, s.customer_number AS supplier_customer_number, s.icon AS supplier_icon,
+         (SELECT count(*)::int FROM photos p WHERE p.kind = 'bestelling' AND p.entity_id = r.id) AS photo_count
+    FROM reorder_requests r
+    LEFT JOIN material_items m ON m.id = r.material_item_id
+    LEFT JOIN suppliers s ON s.id = COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id)`;
+
+class ReorderService {
+  constructor({ pool }) { this.pool = pool; }
+
+  async list({ all = false, q = null } = {}) {
+    const vals = []; const where = [];
+    if (!all) where.push(`r.status IN ('te_bestellen','besteld')`);
+    const term = txt(q, 80);
+    if (term) {
+      vals.push(`%${term.toLowerCase()}%`);
+      where.push(`(lower(r.description) LIKE $1 OR lower(coalesce(m.name,'')) LIKE $1 OR lower(coalesce(s.name,'')) LIKE $1 OR lower(coalesce(r.order_ref,'')) LIKE $1)`);
+    }
+    return (await this.pool.query(`${SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY CASE r.status WHEN 'te_bestellen' THEN 0 WHEN 'besteld' THEN 1 ELSE 2 END, r.requested_at ASC LIMIT 500`, vals)).rows;
+  }
+
+  async get(id) {
+    const n = intOrNull(id);
+    if (!n) throw fail(400, 'Ongeldig ID.');
+    const r = (await this.pool.query(`${SELECT} WHERE r.id = $1`, [n])).rows[0];
+    if (!r) throw fail(404, 'Bestelaanvraag niet gevonden.');
+    return r;
+  }
+
+  /**
+   * Nieuwe melding. Staat hetzelfde materiaal al open (te bestellen of besteld), dan geen tweede aanvraag:
+   * de bestaande komt terug met duplicate: true (de app voegt de foto daar toe).
+   */
+  async create(b = {}, author) {
+    const itemId = intOrNull(b.materialItemId);
+    if (Number.isNaN(itemId)) throw fail(400, 'Ongeldig materiaal.');
+    let description = txt(b.description, 300);
+    if (itemId) {
+      const m = (await this.pool.query('SELECT id, name FROM material_items WHERE id = $1', [itemId])).rows[0];
+      if (!m) throw fail(400, 'Dit materiaal staat niet (meer) in de lijst.');
+      description = description || m.name;
+      const open = (await this.pool.query(`SELECT id FROM reorder_requests WHERE material_item_id = $1 AND status IN ('te_bestellen','besteld') ORDER BY id LIMIT 1`, [itemId])).rows[0];
+      if (open) return { ...(await this.get(open.id)), duplicate: true };
+    } else {
+      if (!description) throw fail(400, 'Welk materiaal is op?');
+      const open = (await this.pool.query(
+        `SELECT id FROM reorder_requests WHERE material_item_id IS NULL AND status IN ('te_bestellen','besteld') AND lower(description) = lower($1) ORDER BY id LIMIT 1`, [description])).rows[0];
+      if (open) return { ...(await this.get(open.id)), duplicate: true };
+    }
+    const r = await this.pool.query(
+      `INSERT INTO reorder_requests (material_item_id, description, quantity, note, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+      [itemId, description, txt(b.quantity, 60), txt(b.note, 500), author || null]);
+    return this.get(r.rows[0].id);
+  }
+
+  /** Leverancier van een materiaal in de lijst zetten (leverancier/fabrikant -> supplier_id, groothandel -> wholesaler_id). */
+  async _linkSupplierToItem(itemId, supplierId, author) {
+    const s = (await this.pool.query('SELECT kind FROM suppliers WHERE id = $1', [supplierId])).rows[0];
+    if (!s) return;
+    const col = s.kind === 'groothandel' ? 'wholesaler_id' : 'supplier_id';
+    await this.pool.query(`UPDATE material_items SET ${col} = $2, updated_by = $3, updated_at = now() WHERE id = $1`, [itemId, supplierId, author || null]);
+  }
+
+  async update(id, b = {}, author) {
+    const cur = await this.get(id);
+    const sets = []; const vals = [cur.id];
+    const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+    if ('description' in b) { const d = txt(b.description, 300); if (!d) throw fail(400, 'Omschrijving ontbreekt.'); set('description', d); }
+    if ('quantity' in b) set('quantity', txt(b.quantity, 60));
+    if ('note' in b) set('note', txt(b.note, 500));
+    if ('orderRef' in b) set('order_ref', txt(b.orderRef, 120));
+    if ('supplierId' in b) {
+      const sid = intOrNull(b.supplierId);
+      if (Number.isNaN(sid)) throw fail(400, 'Ongeldige leverancier.');
+      if (sid && !(await this.pool.query('SELECT 1 FROM suppliers WHERE id = $1', [sid])).rows.length) throw fail(400, 'Onbekende leverancier.');
+      if (sid && b.linkToMaterial && cur.material_item_id) {
+        await this._linkSupplierToItem(cur.material_item_id, sid, author);
+        set('supplier_id', null); // volgt voortaan uit de materiaallijst
+      } else set('supplier_id', sid);
+    }
+    const action = b.action || null;
+    if (action === 'ordered') {
+      if (cur.status !== 'te_bestellen') throw fail(400, 'Deze aanvraag is al besteld of afgesloten.');
+      set('status', 'besteld'); set('ordered_by', author || null); sets.push('ordered_at = now()');
+    } else if (action === 'received') {
+      if (!OPEN.includes(cur.status)) throw fail(400, 'Deze aanvraag is al afgesloten.');
+      set('status', 'ontvangen'); set('received_by', author || null); sets.push('received_at = now()');
+      if (!cur.ordered_at) { set('ordered_by', author || null); sets.push('ordered_at = now()'); }
+    } else if (action === 'cancel') {
+      if (!OPEN.includes(cur.status)) throw fail(400, 'Deze aanvraag is al afgesloten.');
+      set('status', 'geannuleerd'); set('cancelled_by', author || null); sets.push('cancelled_at = now()');
+      if (b.reason) set('note', [cur.note, `Geannuleerd: ${txt(b.reason, 200)}`].filter(Boolean).join(' · '));
+    } else if (action === 'reopen') {
+      set('status', 'te_bestellen');
+      sets.push('ordered_at = NULL', 'ordered_by = NULL', 'received_at = NULL', 'received_by = NULL', 'cancelled_at = NULL', 'cancelled_by = NULL');
+    } else if (action) throw fail(400, 'Onbekende actie.');
+    if (!sets.length) return cur;
+    sets.push('updated_at = now()');
+    await this.pool.query(`UPDATE reorder_requests SET ${sets.join(', ')} WHERE id = $1`, vals);
+    return this.get(cur.id);
+  }
+
+  /** Alles van één bestelling (bv. bij één leverancier) in één keer op "besteld". */
+  async orderMany(ids, orderRef, author) {
+    const list = (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
+    if (!list.length) throw fail(400, 'Niets gekozen.');
+    const r = await this.pool.query(
+      `UPDATE reorder_requests SET status = 'besteld', ordered_at = now(), ordered_by = $2, order_ref = COALESCE($3, order_ref), updated_at = now()
+       WHERE id = ANY($1::int[]) AND status = 'te_bestellen' RETURNING id`, [list, author || null, txt(orderRef, 120)]);
+    return { updated: r.rows.length };
+  }
+
+  /** Vrij gemeld materiaal opnemen in de materiaallijst (met leverancier) en de aanvraag eraan koppelen. */
+  async addToMaterials(id, b = {}, author) {
+    const cur = await this.get(id);
+    if (cur.material_item_id) throw fail(400, 'Deze aanvraag hangt al aan een materiaal uit de lijst.');
+    const name = txt(b.name, 200) || cur.description;
+    const sid = intOrNull(b.supplierId != null ? b.supplierId : cur.supplier_id);
+    if (Number.isNaN(sid)) throw fail(400, 'Ongeldige leverancier.');
+    let supplierCol = null;
+    if (sid) {
+      const s = (await this.pool.query('SELECT kind FROM suppliers WHERE id = $1', [sid])).rows[0];
+      if (!s) throw fail(400, 'Onbekende leverancier.');
+      supplierCol = s.kind === 'groothandel' ? 'wholesaler_id' : 'supplier_id';
+    }
+    const ins = await this.pool.query(
+      `INSERT INTO material_items (grp, name, supplier_id, wholesaler_id, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+      [txt(b.grp, 60) || 'Verbruiksmateriaal', name, supplierCol === 'supplier_id' ? sid : null, supplierCol === 'wholesaler_id' ? sid : null, author || null]);
+    await this.pool.query('UPDATE reorder_requests SET material_item_id = $2, supplier_id = NULL, updated_at = now() WHERE id = $1', [cur.id, ins.rows[0].id]);
+    return this.get(cur.id);
+  }
+
+  async counts() {
+    const r = (await this.pool.query(`
+      SELECT count(*) FILTER (WHERE r.status = 'te_bestellen')::int AS te_bestellen,
+             count(*) FILTER (WHERE r.status = 'te_bestellen' AND COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id) IS NULL)::int AS zonder_leverancier,
+             count(*) FILTER (WHERE r.status = 'besteld')::int AS besteld
+        FROM reorder_requests r LEFT JOIN material_items m ON m.id = r.material_item_id`)).rows[0];
+    return r;
+  }
+}
+
+module.exports = { ReorderService, STATUS };
