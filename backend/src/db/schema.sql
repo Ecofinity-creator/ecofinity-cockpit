@@ -411,6 +411,19 @@ CREATE TABLE IF NOT EXISTS mail_address_lookup (
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- "Offerte online bekeken" (uit de Teamleader-meldingsmails, CloudSign). Per deal + offertetitel:
+-- aantal keer bekeken (teller uit de mail) en eerste/laatste keer.
+CREATE TABLE IF NOT EXISTS quote_views (
+  deal_id TEXT NOT NULL,
+  quote_title TEXT NOT NULL,
+  viewer TEXT,
+  view_count INT NOT NULL DEFAULT 1,
+  first_viewed_at TIMESTAMPTZ NOT NULL,
+  last_viewed_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (deal_id, quote_title)
+);
+CREATE INDEX IF NOT EXISTS idx_quote_views_last ON quote_views(deal_id, last_viewed_at DESC);
+
 -- Projecten die enkel in de cockpit bestaan (automatisch aangemaakt bij een gewonnen deal, geen
 -- Teamleader-project). Fasen via local_phase_done; facturatieschema op het project (NULL = nog te
 -- bevestigen). Een later Teamleader-project voor dezelfde deal wordt genegeerd.
