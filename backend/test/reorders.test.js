@@ -44,6 +44,11 @@ const build = require('../src/api/reorderRoutes');
     // vrij gemeld -> opnemen in de materiaallijst met leverancier
     r = await call(`/requests/${free}/to-materials`, { supplierId: lev, grp: 'Onderhoud' }); assert.ok(r.b.material_item_id); assert.equal(r.b.supplier_name, 'Würth');
     r = await call('/counts'); assert.equal(r.b.zonder_leverancier, 0);
+    // artikelnummer (Ref Cebeo) invullen vanuit de bestellijst -> bewaard bij het materiaal
+    r = await call(`/requests/${s1}/ref`, { ref: '7816868' }); assert.equal(r.b.supplier_ref, '7816868');
+    assert.equal((await pool.query('SELECT wholesaler_ref FROM material_items WHERE id = $1', [schuim])).rows[0].wholesaler_ref, '7816868');
+    r = await call(`/requests/${k1}/ref`, { ref: 'W-0558' }); assert.equal(r.b.supplier_ref, 'W-0558');
+    assert.equal((await pool.query('SELECT supplier_ref FROM material_items WHERE id = $1', [kabel])).rows[0].supplier_ref, 'W-0558');
     // bestellen per leverancier, ontvangen
     r = await call('/requests/ordered', { ids: [k1, free], orderRef: 'WEB-1234' }); assert.equal(r.b.updated, 2);
     r = await call(`/requests/${k1}`); assert.equal(r.b.status, 'besteld'); assert.equal(r.b.order_ref, 'WEB-1234'); assert.ok(r.b.ordered_at);
