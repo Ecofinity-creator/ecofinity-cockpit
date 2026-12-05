@@ -1837,8 +1837,8 @@ const REO_DEMO = (()=>{
   const ago = n => new Date(Date.now()-n*864e5).toISOString();
   const suppliers = [{id:1, name:'Würth', kind:'leverancier', webshop_url:'https://eshop.wurth.be', customer_number:'12345'}, {id:2, name:'Cebeo', kind:'groothandel', webshop_url:'https://www.cebeo.be'}];
   const items = [
-    {id:1, material_item_id:1, description:'Kabelbinders 200 mm', quantity:'2 zakjes', status:'te_bestellen', requested_by:'Jonas', requested_at:ago(1), eff_supplier_id:1, supplier_name:'Würth', supplier_kind:'leverancier', supplier_webshop:'https://eshop.wurth.be', supplier_source:'leverancier', photo_count:1},
-    {id:2, material_item_id:2, description:'Isolatietape zwart', status:'te_bestellen', requested_by:'Pieter', requested_at:ago(2), eff_supplier_id:2, supplier_name:'Cebeo', supplier_kind:'groothandel', supplier_webshop:'https://www.cebeo.be', supplier_source:'groothandel', photo_count:0},
+    {id:1, material_item_id:1, description:'Kabelbinders 200 mm', quantity:'2 zakjes', status:'te_bestellen', requested_by:'Jonas', requested_at:ago(1), eff_supplier_id:1, supplier_ref:'0473 200 1', supplier_name:'Würth', supplier_kind:'leverancier', supplier_webshop:'https://eshop.wurth.be', supplier_source:'leverancier', photo_count:1},
+    {id:2, material_item_id:2, description:'Isolatietape zwart', status:'te_bestellen', requested_by:'Pieter', requested_at:ago(2), eff_supplier_id:2, supplier_ref:'1234567', supplier_name:'Cebeo', supplier_kind:'groothandel', supplier_webshop:'https://www.cebeo.be', supplier_source:'groothandel', photo_count:0},
     {id:3, material_item_id:3, description:'PU-schuim pistool', status:'te_bestellen', requested_by:'Jonas', requested_at:ago(0), eff_supplier_id:null, supplier_name:null, photo_count:1},
     {id:4, material_item_id:null, description:'Siliconenspray', quantity:'3 bussen', status:'te_bestellen', requested_by:'Tom', requested_at:ago(0), eff_supplier_id:null, supplier_name:null, photo_count:0},
     {id:5, material_item_id:5, description:'Schroeven 4x40 inox', status:'besteld', order_ref:'WEB-88213', requested_by:'Jonas', requested_at:ago(6), ordered_at:ago(4), ordered_by:'Isabel', eff_supplier_id:1, supplier_name:'Würth', supplier_kind:'leverancier', photo_count:0},
@@ -1913,14 +1913,16 @@ function viewReorders(){
           ${s.email ? `<a class="backlink" href="mailto:${esc(s.email)}" style="font-size:12px;">${esc(s.email)}</a>` : ''}${s.phone ? `<span class="sub">${esc(s.phone)}</span>` : ''}
         </span>
       </div>
-      <table class="ledger"><thead><tr>${manage?'<th style="width:28px;"></th>':''}<th>Materiaal</th><th>Gemeld</th><th></th></tr></thead><tbody>
+      <table class="ledger"><thead><tr>${manage?'<th style="width:28px;"></th>':''}<th>Materiaal</th><th>Artikelnr.</th><th>Gemeld</th><th></th></tr></thead><tbody>
       ${rows.map(r=>`<tr>
         ${manage ? `<td><input type="checkbox" data-rsel="${r.id}" ${reo.sel[r.id]!==false?'checked':''}></td>` : ''}
         <td style="white-space:normal;">${reoMaterialName(r)}${r.supplier_source==='gekozen' ? '<div class="sub">leverancier gekozen door kantoor</div>' : ''}</td>
+        <td>${manage && r.material_item_id ? `<input type="text" data-rartnr="${r.id}" value="${esc(r.supplier_ref||'')}" placeholder="invullen" maxlength="60" title="Artikelnummer bij ${esc(s.name||'de leverancier')} — wordt bewaard bij het materiaal" style="width:120px; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid ${r.supplier_ref?'var(--line-strong)':'#e9b8a3'};">` : `<span class="mono">${esc(r.supplier_ref||'—')}</span>`}</td>
         <td>${reoDate(r.requested_at)}<div class="sub">${esc(r.requested_by||'')}</div></td>
         <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)}${manage ? `<button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
       </tbody></table>
       ${manage ? `<div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
+        <button class="q-btn ghost" data-rcopy="${sid}" ${selIds.length ? '' : 'disabled'} title="Artikelnummers + aantallen om te plakken in 'Bestel snel' op de webshop" style="margin-right:auto;">📋 Bestellijst kopiëren</button>
         <input type="text" data-rref="${sid}" value="${esc(reo.refs[sid]||'')}" placeholder="bestelnr. / ref. (optioneel)" style="font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong); width:200px;">
         <button class="q-btn" data-rorder="${sid}" ${selIds.length && !reo.busy[sid] ? '' : 'disabled'}>${reo.busy[sid] ? 'Bezig…' : `✓ ${selIds.length} als besteld markeren`}</button>
       </div>` : ''}
@@ -1959,7 +1961,40 @@ function viewReorders(){
         <td>${REO_STATUS[r.status]}<div class="sub">${reoDate(r.received_at||r.cancelled_at)}${r.received_by||r.cancelled_by?' · '+esc(r.received_by||r.cancelled_by):''}</div></td>
         <td>${photoBtn('bestelling', r.id)}${manage ? ` <button class="backlink" data-rreopen="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">heropenen</button>` : ''}</td></tr>`).join('')}
       </tbody></table>` : ''}
-    ${photoDialog()}`;
+    ${photoDialog()}${reoCopyDialog()}`;
+}
+/** Aantal uit de vrije tekst ("2 dozen" -> 2), anders 1. */
+const reoQty = q => { const m = /\d+/.exec(String(q||'')); return m ? Number(m[0]) : 1; };
+const REO_FORMATS = {semi:{label:'artikelnr;aantal', sep:';'}, tab:{label:'artikelnr ⇥ aantal (Excel)', sep:'\t'}, space:{label:'artikelnr aantal', sep:' '}};
+function reoCopyText(d){
+  const sep = REO_FORMATS[d.format].sep;
+  return d.rows.filter(r=>r.supplier_ref).map(r=>`${r.supplier_ref}${sep}${d.qty[r.id]}`).join('\n');
+}
+function reoCopyDialog(){
+  const d = reo.copy; if(!d) return '';
+  const missing = d.rows.filter(r=>!r.supplier_ref);
+  return `<div class="modal-back" data-rcclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:620px; width:100%;">
+      <h3>Bestellijst ${esc(d.supplier.name||'')}</h3>
+      <div class="sub" style="margin-bottom:8px;">Kopieer en plak dit op de webshop bij <b>snel bestellen</b> (op artikelnummer). Pas de aantallen eventueel aan.</div>
+      <table class="ledger"><thead><tr><th>Materiaal</th><th>Artikelnr.</th><th style="width:80px;">Aantal</th></tr></thead><tbody>
+        ${d.rows.map(r=>`<tr><td style="white-space:normal;">${esc(r.description)}${r.quantity?`<div class="sub">gevraagd: ${esc(r.quantity)}</div>`:''}</td>
+          <td class="mono">${r.supplier_ref ? esc(r.supplier_ref) : '<span style="color:#c0562e;">ontbreekt</span>'}</td>
+          <td><input type="number" min="1" data-rcqty="${r.id}" value="${d.qty[r.id]}" style="width:64px; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);"></td></tr>`).join('')}
+      </tbody></table>
+      ${missing.length ? `<div class="warnbox" style="margin-top:8px;">${missing.length} zonder artikelnummer: die staan niet in de lijst hieronder. Vul het artikelnummer in bij "Te bestellen" (het wordt bewaard voor de volgende keer).</div>` : ''}
+      <div style="display:flex; gap:10px; align-items:center; margin:10px 0 4px;">
+        <span class="k">FORMAAT</span>
+        <select data-rcformat style="font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);">${Object.entries(REO_FORMATS).map(([k,f])=>`<option value="${k}" ${d.format===k?'selected':''}>${esc(f.label)}</option>`).join('')}</select>
+      </div>
+      <textarea id="rcText" readonly rows="${Math.min(10, Math.max(3, d.rows.length))}" style="width:100%; box-sizing:border-box; font-family:monospace; font-size:13px; padding:8px; border:1px solid var(--line-strong);">${esc(reoCopyText(d))}</textarea>
+      ${d.copied ? '<div class="sub" style="margin-top:4px;">✓ Gekopieerd naar het klembord.</div>' : ''}
+      <div class="row">
+        ${d.supplier.webshop_url ? `<a class="q-btn ghost" href="${esc(d.supplier.webshop_url)}" target="_blank" rel="noopener" style="text-decoration:none; margin-right:auto;">🛒 Webshop openen</a>` : ''}
+        <button class="q-btn ghost" data-rcclose>Sluiten</button>
+        <button class="q-btn" data-rccopy ${d.rows.some(r=>r.supplier_ref) ? '' : 'disabled'}>📋 Kopiëren</button>
+      </div>
+    </div></div>`;
 }
 function reoForm(){
   const f = reo.form; if(!f) return '';
@@ -2027,6 +2062,27 @@ function bindReorders(main){
     const ids = reo.items.filter(r=>r.status==='te_bestellen' && String(r.eff_supplier_id)===sid && reo.sel[r.id]!==false).map(r=>r.id);
     reo.busy[sid] = true; render();
     reoDo(()=>reoApi('/requests/ordered', {ids, orderRef: reo.refs[sid] || null}), x=>`✓ ${x.updated} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy[sid]; delete reo.refs[sid]; });
+  });
+  on('[data-rartnr]', b=>{
+    const id = b.dataset.rartnr, r = reo.items.find(x=>String(x.id)===id); if(!r || (r.supplier_ref||'')===b.value.trim()) return;
+    reoDo(()=>reoApi('/requests/' + id + '/ref', {ref: b.value.trim()}), x=>`✓ Artikelnummer ${x.supplier_ref||'(leeg)'} bewaard bij "${x.material_name||x.description}".`);
+  }, 'change');
+  on('[data-rcopy]', b=>{
+    const sid = b.dataset.rcopy;
+    const rows = reo.items.filter(r=>r.status==='te_bestellen' && String(r.eff_supplier_id)===sid && reo.sel[r.id]!==false);
+    const supplier = (reo.suppliers||[]).find(x=>String(x.id)===sid) || {name: rows[0] && rows[0].supplier_name};
+    let format = 'semi'; try{ format = localStorage.getItem('ecofinity_reo_format') || 'semi'; }catch(e){}
+    reo.copy = {supplier, rows, format: REO_FORMATS[format] ? format : 'semi', qty: Object.fromEntries(rows.map(r=>[r.id, reoQty(r.quantity)]))};
+    render();
+  });
+  on('[data-rcclose]', (b, e)=>{ if(e.target!==b) return; reo.copy = null; render(); });
+  on('[data-rcqty]', b=>{ const n = Math.max(1, parseInt(b.value, 10) || 1); reo.copy.qty[b.dataset.rcqty] = n; reo.copy.copied = false; const t = document.getElementById('rcText'); if(t) t.value = reoCopyText(reo.copy); }, 'input');
+  on('[data-rcformat]', b=>{ reo.copy.format = b.value; reo.copy.copied = false; try{ localStorage.setItem('ecofinity_reo_format', b.value); }catch(e){} render(); }, 'change');
+  on('[data-rccopy]', async ()=>{
+    const text = reoCopyText(reo.copy);
+    try{ await navigator.clipboard.writeText(text); }
+    catch(e){ const t = document.getElementById('rcText'); if(t){ t.removeAttribute('readonly'); t.select(); document.execCommand('copy'); t.setAttribute('readonly',''); } }
+    reo.copy.copied = true; render();
   });
   on('[data-rrecv]', b=>reoDo(()=>reoApi('/requests/' + b.dataset.rrecv, {action:'received'}), '✓ Ontvangen.'));
   on('[data-rreopen]', b=>reoDo(()=>reoApi('/requests/' + b.dataset.rreopen, {action:'reopen'}), '✓ Terug op de lijst.'));
@@ -4121,7 +4177,7 @@ function viewMaterials(){
   const shown = D.items.filter(i=>{
     if(!q) return true;
     const s1 = supById(i.supplier_id), s2 = supById(i.alt_supplier_id), s3 = supById(i.wholesaler_id), s4 = supById(i.alt_wholesaler_id);
-    return [i.grp, i.name, i.note, i.lead_time, s1&&s1.name, s2&&s2.name, s3&&s3.name, s4&&s4.name].join(' ').toLowerCase().includes(q);
+    return [i.grp, i.name, i.note, i.lead_time, i.supplier_ref, i.wholesaler_ref, s1&&s1.name, s2&&s2.name, s3&&s3.name, s4&&s4.name].join(' ').toLowerCase().includes(q);
   });
   const f = mat.form;
   const groupList = [...new Set(['Omvormers','Zonnepanelen','Batterijen','Warmtepompen','Laadpalen','Montagemateriaal','Kabels & beveiliging', ...groups])].sort((a,b)=>a.localeCompare(b,'nl'));
@@ -4139,6 +4195,8 @@ function viewMaterials(){
         <div><div class="lbl">MATERIAAL / MERK / TYPE</div><input type="text" name="name" value="${esc(f.name||'')}" required placeholder="bv. Huawei SUN2000 1-fase"></div>
         ${supSelect('supplier_id', f.supplier_id, '★ LEVERANCIER (VOORKEUR)')}
         ${supSelect('wholesaler_id', f.wholesaler_id, 'GROOTHANDEL <span class="sub">(leeg = rechtstreeks)</span>')}
+        <div><div class="lbl">ARTIKELNR. BIJ DE LEVERANCIER</div><input type="text" name="supplier_ref" value="${esc(f.supplier_ref||'')}" maxlength="60" placeholder="referentie van de leverancier"></div>
+        <div><div class="lbl">ARTIKELNR. BIJ DE GROOTHANDEL <span class="sub">(bv. Ref Cebeo)</span></div><input type="text" name="wholesaler_ref" value="${esc(f.wholesaler_ref||'')}" maxlength="60" placeholder="bv. 7816868"></div>
         <div style="grid-column:1/-1;"><div class="lbl">WEBSHOPLINK <span class="sub">(product of categorie)</span></div><input type="text" name="url" value="${esc(f.url||'')}" placeholder="https://…"></div>
         ${supSelect('alt_supplier_id', f.alt_supplier_id, 'ALTERNATIEVE LEVERANCIER <span class="sub">(optioneel)</span>')}
         ${supSelect('alt_wholesaler_id', f.alt_wholesaler_id, 'ALTERNATIEVE GROOTHANDEL <span class="sub">(optioneel)</span>')}
@@ -4158,8 +4216,8 @@ function viewMaterials(){
       ${shown.filter(i=>i.grp===g).map(i=>{ const s1 = supById(i.supplier_id), s2 = supById(i.alt_supplier_id), s3 = supById(i.wholesaler_id), s4 = supById(i.alt_wholesaler_id);
         return `<tr>
           <td><b>${esc(i.name)}</b></td>
-          <td>${supChip(s1, true)}${s2 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s2.name)}</div>` : ''}</td>
-          <td>${s3 ? supChip(s3) : '<span class="sub" title="geen groothandel: rechtstreeks bij de leverancier">Rechtstreeks</span>'}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
+          <td>${supChip(s1, true)}${i.supplier_ref ? `<div class="sub mono" style="margin-top:2px;">art. ${esc(i.supplier_ref)}</div>` : ''}${s2 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s2.name)}</div>` : ''}</td>
+          <td>${s3 ? supChip(s3) : '<span class="sub" title="geen groothandel: rechtstreeks bij de leverancier">Rechtstreeks</span>'}${s3 && i.wholesaler_ref ? `<div class="sub mono" style="margin-top:2px;">art. ${esc(i.wholesaler_ref)}</div>` : ''}${s4 ? `<div class="sub" style="margin-top:3px;">alternatief: ${esc(s4.name)}</div>` : ''}</td>
           <td style="white-space:nowrap;">${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">↗ bestellen</a>` : (s1 && s1.webshop_url ? `<a href="${esc(s1.webshop_url)}" target="_blank" rel="noopener noreferrer">↗ webshop</a>` : '<span class="sub">—</span>')}
             ${i.alt_url ? `<div><a href="${esc(i.alt_url)}" target="_blank" rel="noopener noreferrer" class="sub">↗ alternatief</a></div>` : ''}</td>
           <td class="sub">${esc(i.lead_time||'')}${i.lead_time && i.note ? '<br>' : ''}${esc(i.note||'')}</td>

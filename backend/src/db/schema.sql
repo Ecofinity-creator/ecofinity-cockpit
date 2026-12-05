@@ -574,3 +574,7 @@ CREATE TABLE IF NOT EXISTS reorder_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_reorder_status ON reorder_requests(status);
 CREATE INDEX IF NOT EXISTS idx_reorder_item ON reorder_requests(material_item_id);
+
+-- Artikelnummer bij de leverancier en bij de groothandel (bv. "Ref Cebeo"), voor snel/elektronisch bestellen.
+ALTER TABLE material_items ADD COLUMN IF NOT EXISTS supplier_ref TEXT;
+ALTER TABLE material_items ADD COLUMN IF NOT EXISTS wholesaler_ref TEXT;

@@ -17,6 +17,8 @@ const SELECT = `
          COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id) AS eff_supplier_id,
          CASE WHEN r.supplier_id IS NOT NULL THEN 'gekozen' WHEN m.supplier_id IS NOT NULL THEN 'leverancier'
               WHEN m.wholesaler_id IS NOT NULL THEN 'groothandel' ELSE NULL END AS supplier_source,
+         CASE WHEN r.supplier_id IS NOT NULL THEN CASE WHEN r.supplier_id = m.wholesaler_id THEN m.wholesaler_ref WHEN r.supplier_id = m.supplier_id THEN m.supplier_ref END
+              WHEN m.supplier_id IS NOT NULL THEN m.supplier_ref ELSE m.wholesaler_ref END AS supplier_ref,
          s.name AS supplier_name, s.kind AS supplier_kind, s.webshop_url AS supplier_webshop, s.email AS supplier_email,
          s.phone AS supplier_phone, s.customer_number AS supplier_customer_number, s.icon AS supplier_icon,
          (SELECT count(*)::int FROM photos p WHERE p.kind = 'bestelling' AND p.entity_id = r.id) AS photo_count
@@ -117,6 +119,28 @@ class ReorderService {
     if (!sets.length) return cur;
     sets.push('updated_at = now()');
     await this.pool.query(`UPDATE reorder_requests SET ${sets.join(', ')} WHERE id = $1`, vals);
+    return this.get(cur.id);
+  }
+
+  /**
+   * Artikelnummer bij de leverancier van deze aanvraag invullen. Wordt bewaard bij het materiaal
+   * (leverancier -> supplier_ref, groothandel -> wholesaler_ref), zodat het de volgende keer klaarstaat.
+   */
+  async setRef(id, ref, author) {
+    const cur = await this.get(id);
+    if (!cur.material_item_id) throw fail(400, 'Neem dit materiaal eerst op in de materiaallijst.');
+    if (!cur.eff_supplier_id) throw fail(400, 'Kies eerst een leverancier.');
+    const m = (await this.pool.query('SELECT supplier_id, wholesaler_id FROM material_items WHERE id = $1', [cur.material_item_id])).rows[0];
+    let col;
+    if (Number(cur.eff_supplier_id) === Number(m.wholesaler_id)) col = 'wholesaler_ref';
+    else if (Number(cur.eff_supplier_id) === Number(m.supplier_id)) col = 'supplier_ref';
+    else {
+      // leverancier enkel bij deze aanvraag gekozen: koppel hem nu ook aan het materiaal, met het artikelnummer erbij
+      await this._linkSupplierToItem(cur.material_item_id, cur.eff_supplier_id, author);
+      col = cur.supplier_kind === 'groothandel' ? 'wholesaler_ref' : 'supplier_ref';
+      // de keuze van kantoor (reorder_requests.supplier_id) blijft staan: die gaat voor op de materiaallijst
+    }
+    await this.pool.query(`UPDATE material_items SET ${col} = $2, updated_by = $3, updated_at = now() WHERE id = $1`, [cur.material_item_id, txt(ref, 60), author || null]);
     return this.get(cur.id);
   }
 
