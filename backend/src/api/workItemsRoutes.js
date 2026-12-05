@@ -152,6 +152,8 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
   // ---------- Uitleningen ----------
   router.get('/loans', wrap(async (req) => {
     const all = req.query.status === 'all';
+    // ontbrekende e-mailadressen op de achtergrond uit Teamleader aanvullen (zichtbaar bij de volgende keer laden)
+    if (loanReminders) loanReminders.fillMissingEmails(5).catch((e) => console.warn('[uitleningen] e-mail aanvullen:', e.message));
     return (await pool.query(
       `SELECT * FROM loans ${all ? '' : 'WHERE returned_on IS NULL'}
        ORDER BY (returned_on IS NULL) DESC, expected_back ASC NULLS LAST, loaned_on ASC LIMIT 500`)).rows;

@@ -627,3 +627,6 @@ ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_at TIMESTAMPTZ;
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_from TEXT;
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_text TEXT;
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS reply_status TEXT;
+
+-- Ontbrekend e-mailadres van een uitlening later aangevuld uit Teamleader: wanneer laatst gezocht.
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS email_checked_at TIMESTAMPTZ;
