@@ -45,7 +45,7 @@ async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService, appointments = null }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService, appointments = null, inspections = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -295,6 +295,8 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', code, author]);
       console.log(`[fase] ${projectId}: cockpitfase ${code} ${body.action === 'set' ? 'gezet' : 'gewist'} (${author || 'onbekend'})`);
       const mail = body.action === 'set' ? await sendCustomerMail(projectId, body.mail, author) : null;
+      // keuringsvoorstel verstuurd -> aanvraag actief (formulier) en kaart "wacht op klant"
+      if (body.action === 'set' && code === '06a' && inspections && mail && mail.sent) await inspections.markSent(projectId).catch((e) => console.warn('[keuring]', e.message));
       res.json({ ok: true, currentPhaseCode: body.action === 'set' ? code : row.current_phase_code, mail });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;

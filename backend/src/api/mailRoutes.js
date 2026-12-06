@@ -11,7 +11,7 @@ const signaturePreview = (settings) => Sig.signatureHtml(settings.signature, `da
  * Alles enkel vanuit de cockpit-origins (zelfde regel als de andere schrijfacties).
  * Versturen zelf gebeurt samen met de faseovergang (phaseAdvanceRoutes).
  */
-function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null, getReplyWatcher = () => null }) {
+function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null, getReplyWatcher = () => null, getInspections = () => null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -72,9 +72,15 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     const prev = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.prev || '')) ? String(req.query.prev) : null;
     const okDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
     const okTime = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : null);
-    res.json(await mailService.preview(projectId, String(req.query.phase || ''), typeKeys, {
-      prev, installDate: okDate(req.query.date), start: okTime(req.query.start), end: okTime(req.query.end),
-    }));
+    const phase = String(req.query.phase || '');
+    const extra = { prev, installDate: okDate(req.query.date), start: okTime(req.query.start), end: okTime(req.query.end) };
+    if (phase === 'kp' && getInspections()) {
+      // voorstel keuring: eerstvolgende keuringsdag met plaats + persoonlijke formulierlink
+      const { day, url } = await getInspections().prepare(projectId);
+      extra.keuringsdatum = require('../inspections/inspectionService').longDate(day);
+      extra.keuringslink = url;
+    }
+    res.json(await mailService.preview(projectId, phase, typeKeys, extra));
   }));
 
   /** Losse klantmail (bv. na het invullen/wijzigen van de leverdatum), tekst zoals in de popup goedgekeurd. */

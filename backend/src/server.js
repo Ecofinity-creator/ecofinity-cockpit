@@ -37,6 +37,7 @@ async function main() {
   let folderMover = null;
   let replyWatcher = null;
   let lmraService = null;
+  let inspections = null;
   let loanReminders = null;
   let repairService = null;
   let timeService = null;
@@ -240,11 +241,15 @@ async function main() {
       graph, pool, mailbox: config.mail.foldersMailbox,
       getOpenCustomers: async () => { const { deals, included } = await quoteService._getOpenDeals(false); return deals.map((d) => customerNameOf(d, included)); },
     });
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher }));
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo });
+    // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
+    inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
+    app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));
+    app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
-      billing, mailService, appointments,
+      billing, mailService, appointments, inspections,
     }));
     // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
     const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
@@ -484,6 +489,7 @@ async function main() {
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
+      if (inspections) inspections.retryPending().catch(() => {});
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');

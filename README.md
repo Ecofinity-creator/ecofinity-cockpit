@@ -145,6 +145,16 @@ New-ManagementScope -Name "Cockpit - infobox" -RecipientRestrictionFilter "Prima
 New-ManagementRoleAssignment -App <client-ID> -Role "Application Mail.Read" -CustomResourceScope "Cockpit - infobox"
 ```
 
+## Keuringen: voorstel keuringsdag + rijksregisternummer en EAN
+
+1. **Instellingen → Keuringen**: voeg de keuringsdagen toe (datum + max. aantal klanten).
+2. Zet je een kaart in **Keuring in te plannen** (met het vinkje "mail naar de klant"), dan krijgt de klant de eerstvolgende keuringsdag met vrije plaats en een persoonlijke link (`<PUBLIC_BASE_URL>/keuring/<token>`, 4 maanden geldig).
+3. In het formulier bevestigt de klant de dag of kiest hij een van de volgende 3 keuringsdagen met plaats ("geen past" → ✉ nakijken), en vult hij zijn rijksregisternummer en EAN in (beide met controlegetal gecontroleerd).
+4. RRN en EAN gaan rechtstreeks naar de eigen velden **"Rijksregister nummer"** en **"EAN"** op het contact (of bedrijf) in Teamleader. Daarna worden ze uit de cockpit-database gewist; de dealnotitie vermeldt het rijksregisternummer niet.
+5. Bevestigd → de kaart wordt groen maar blijft in "Keuring in te plannen" tot de dagplanning (met het uur) gemaakt is.
+
+`PUBLIC_BASE_URL` moet het publieke adres van de backend zijn. De Teamleader-integratie heeft rechten nodig om contacten/bedrijven te wijzigen en de eigen velden te lezen. Lukt het wegschrijven niet, dan staat de fout in de keuringspopup en probeert de cockpit het opnieuw.
+
 ## Klantmappen in de gedeelde mailbox (Offertes → Lopende projecten)
 
 In `shared@ecofinity.eu` (instelbaar met `MAIL_FOLDERS_MAILBOX`, `off` = niet gebruiken) zoekt de cockpit

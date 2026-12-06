@@ -29,6 +29,9 @@ class LiveDataProvider {
     const lmraRes = await this.pool.query(
       `SELECT DISTINCT ON (project_id) project_id, id, result, performed_at FROM site_assessments ORDER BY project_id, performed_at DESC`).catch(() => ({ rows: [] }));
     this._lmraByProject = new Map(lmraRes.rows.map((x) => [x.project_id, { id: x.id, result: x.result, at: x.performed_at }]));
+    const insRes = await this.pool.query('SELECT project_id, status, proposed_day, chosen_day, rrn_ok, ean_ok, responded_at, tl_error, customer_note FROM inspection_requests').catch(() => ({ rows: [] }));
+    const d10 = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
+    this._insByProject = new Map(insRes.rows.map((x) => [x.project_id, { status: x.status, proposedDay: d10(x.proposed_day), chosenDay: d10(x.chosen_day), rrnOk: x.rrn_ok, eanOk: x.ean_ok, respondedAt: x.responded_at, tlError: x.tl_error, note: x.customer_note }]));
     // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
     // rij met enkel een fout (nooit gelukt) = nog niet gekend -> niet opnemen (costPending)
     this._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
@@ -203,6 +206,7 @@ class LiveDataProvider {
         : null,
       appointment: appointmentView(this._apByProject ? this._apByProject.get(project.project_id) : null),
       lmra: this._lmraByProject ? this._lmraByProject.get(project.project_id) || null : null,
+      inspection: this._insByProject ? this._insByProject.get(project.project_id) || null : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,

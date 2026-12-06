@@ -657,3 +657,26 @@ CREATE TABLE IF NOT EXISTS site_assessments (
   note_error        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_site_assessments_project ON site_assessments(project_id, performed_at DESC);
+
+-- Keuringen: keuringsdagen (Instellingen) en per project het voorstel aan de klant (formulier met token).
+CREATE TABLE IF NOT EXISTS inspection_days (
+  day      DATE PRIMARY KEY,
+  capacity INT NOT NULL DEFAULT 6,
+  note     TEXT
+);
+CREATE TABLE IF NOT EXISTS inspection_requests (
+  project_id    TEXT PRIMARY KEY,
+  token         TEXT NOT NULL UNIQUE,
+  proposed_day  DATE,
+  chosen_day    DATE,
+  status        TEXT NOT NULL DEFAULT 'draft',   -- draft | sent | confirmed | review
+  sent_at       TIMESTAMPTZ,
+  responded_at  TIMESTAMPTZ,
+  customer_note TEXT,
+  rrn_ok        BOOLEAN NOT NULL DEFAULT FALSE,  -- staat in Teamleader
+  ean_ok        BOOLEAN NOT NULL DEFAULT FALSE,
+  rrn_pending   TEXT,                            -- enkel tot het in Teamleader staat
+  ean_pending   TEXT,
+  tl_error      TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

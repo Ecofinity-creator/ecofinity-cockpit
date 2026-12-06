@@ -15,6 +15,8 @@ const MAIL_PHASES = [
   // bevestiging nadat de klant akkoord gaf (vinkje "bevestigd" op de Kanban)
   { code: '05', label: 'Uitvoering ingepland (bevestiging)' },
   { code: '06', label: 'Uitvoering afgewerkt' },
+  // kaart naar "Keuring in te plannen": voorstel keuringsdag + formulier (rijksregisternummer, EAN)
+  { code: 'kp', label: 'Voorstel keuringsdatum (Keuring in te plannen)' },
   { code: '07', label: 'Administratie afgewerkt' },
   // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
   { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
@@ -33,6 +35,8 @@ const PLACEHOLDERS = [
   { key: 'leverdatum', help: 'bevestigde leverdatum (ingevuld op de Kanban)' },
   { key: 'vorigeleverdatum', help: 'de vorige leverdatum (mail "Leverdatum gewijzigd")' },
   { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend)' },
+  { key: 'keuringsdatum', help: 'voorgestelde keuringsdag (eerstvolgende keuringsdag met vrije plaats)' },
+  { key: 'keuringslink', help: 'persoonlijke link naar het formulier (datum bevestigen, rijksregisternummer, EAN)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
@@ -89,6 +93,15 @@ const DEFAULT_TEMPLATES = {
       + 'Wij stellen voor om de werken uit te voeren op {uitvoeringsdatum}{uur}.\n\n'
       + 'Past deze datum voor u? Laat het ons even weten door op deze mail te antwoorden. '
       + 'Past ze niet, geef dan gerust enkele data door die wel passen, dan zoeken we samen een oplossing.' + SIGNATURE,
+  },
+  kp: {
+    subject: 'Keuring van uw installatie – {projecttype}',
+    body: '{aanspreking},\n\nDe werken voor uw project "{projecttype}" zijn afgerond. Nu volgt nog de keuring van uw installatie. '
+      + 'Wij stellen voor om de keuring te laten uitvoeren op {keuringsdatum}. Het juiste uur laten we u weten zodra de planning van die dag rond is.\n\n'
+      + 'Wilt u via onderstaande link laten weten of die dag past (of een andere keuringsdag kiezen)? Daar vragen we ook:\n'
+      + '- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;\n'
+      + '- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.\n\n'
+      + '{keuringslink}\n\nDe link is persoonlijk; uw gegevens komen rechtstreeks in uw klantdossier.' + SIGNATURE,
   },
   '05': {
     subject: 'Bevestiging uitvoeringsdatum – {projecttype}',
