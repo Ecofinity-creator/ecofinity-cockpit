@@ -320,6 +320,11 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
 .q-view{display:inline-block; font-size:12px; font-weight:600; padding:1px 7px; border-radius:10px; background:#eef2f6; color:var(--ink-soft); white-space:nowrap;}
 .q-view.hot{background:#fff1e0; color:var(--amber-dark,#b45309);}
+.q-moods{display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:8px;}
+.q-mood{font-size:20px; line-height:1; padding:5px 7px; border:1px solid var(--line); border-radius:10px; background:#fff; cursor:pointer; opacity:.75;}
+.q-mood:hover{opacity:1;} .q-mood.on{opacity:1; border-color:var(--green,#5E9E3A); background:#EAF5E2; box-shadow:0 0 0 2px #cfe8bf;}
+.q-mood-last{margin-top:8px; padding:7px 10px; border-radius:8px; background:#F4F6F2; font-size:12.5px;}
+.q-mood-last.neg{background:#FDF1EC;} .q-mood-last.pos{background:#EEF7E8;}
 .q-fb{font-size:12px; color:var(--ink-soft); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 tr.clickrow.selected{background:#E8F3DD;}
 .q-drawer{position:fixed; top:0; right:0; bottom:0; width:min(620px,94vw); background:var(--paper-raised); border-left:1px solid var(--line-strong);
@@ -6039,9 +6044,17 @@ async function loadQuotes(refresh){
   if(state.view==='quotes' || state.view==='dashboard') render(); else renderNav();
 }
 
+const QUOTE_MOODS = [
+  {key:'enthousiast', icon:'😄', label:'Enthousiast', tone:'pos', hint:'Klant is enthousiast: ga gerust voor de beslissing.'},
+  {key:'positief', icon:'🙂', label:'Positief', tone:'pos', hint:'Positief gesprek: vriendelijk opvolgen, vraag naar de volgende stap.'},
+  {key:'twijfel', icon:'😐', label:'Twijfelt', tone:'', hint:'Klant twijfelt: vraag waar hij nog mee zit, geef extra uitleg.'},
+  {key:'afhoudend', icon:'😕', label:'Afhoudend', tone:'neg', hint:'Klant was afhoudend: niet pushen, luister eerst.'},
+  {key:'geirriteerd', icon:'😠', label:'Geïrriteerd', tone:'neg', hint:'Klant was geïrriteerd: rustig en kort, eerst het probleem erkennen.'},
+];
+const moodOf = k => QUOTE_MOODS.find(m=>m.key===k) || null;
 async function openQuote(dealId){
   quotes.selectedId = dealId; quotes.detail = null; quotes.detailError = null; quotes.msg = null;
-  quotes.draft = ''; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.showLose = false;
+  quotes.draft = ''; quotes.mood = null; quotes.loseReason = ''; quotes.loseInfo = ''; quotes.loseConfirm = false; quotes.showLose = false;
   const item = quotes.items.find(q=>q.dealId===dealId);
   // één datumveld: bestaande opvolgdatum als die nog moet komen, anders over een week
   quotes.callAgain = (item && item.estimatedClosingDate && item.estimatedClosingDate > plusDays(0)) ? item.estimatedClosingDate : plusDays(7);
@@ -6094,9 +6107,11 @@ async function saveQuoteFeedback(prefix, followDate){
   if(!text){ quotes.msg = {ok:false, text:'Typ eerst een notitie, of gebruik "Enkel datum".'}; render(); return; }
   quotes.busy = true; quotes.msg = null; render();
   try{
-    if(state.connected) await quoteWrite(encodeURIComponent(id)+'/notes', 'POST', {content:text, author:quoteAuthor()});
-    else demoRecord(id, 'note', text);
+    const mood = quotes.mood || null;
+    if(state.connected) await quoteWrite(encodeURIComponent(id)+'/notes', 'POST', {content:text, author:quoteAuthor(), mood});
+    else demoRecord(id, 'note', text + (mood ? '\n\nGevoel bij het gesprek: '+moodOf(mood).icon+' '+moodOf(mood).label : ''));
     const item = quotes.items.find(q=>q.dealId===id);
+    if(item && mood){ const m = moodOf(mood); item.mood = {key:mood, mood, icon:m.icon, label:m.label, author:quoteAuthor()||null, at:new Date().toISOString()}; }
     if(item) item.lastFeedback = {action:'note', content:text, author:quoteAuthor()||null, at:new Date().toISOString(), daysAgo:0};
     if(followDate){
       if(state.connected) await quoteWrite(encodeURIComponent(id)+'/follow-up', 'PUT', {date:followDate, author:quoteAuthor()});
@@ -6289,7 +6304,7 @@ function rowQuote(q){
       <td>${esc(q.responsible||'—')}</td>
       <td><span class="badge ${FOLLOW_BADGE[q.followUp.code]}">${esc(q.followUp.text)}</span>${q.estimatedClosingDate?`<div class="sub">${fmt(q.estimatedClosingDate)}</div>`:''}</td>
       <td>${quoteViewBadge(q.views)}</td>
-      <td>${fb?`<div class="q-fb" title="${esc(fb.content)}">${esc(fb.content)}</div><div class="sub">${fb.daysAgo===0?'vandaag':fb.daysAgo+'d geleden'}${fb.author?' · '+esc(fb.author):''}</div>`:'<span class="sub">—</span>'}</td>
+      <td>${q.mood && moodOf(q.mood.key) ? `<span title="Vorig gesprek: ${esc(moodOf(q.mood.key).label)}" style="font-size:16px; float:left; margin-right:6px;">${moodOf(q.mood.key).icon}</span>` : ''}${fb?`<div class="q-fb" title="${esc(fb.content)}">${esc(fb.content)}</div><div class="sub">${fb.daysAgo===0?'vandaag':fb.daysAgo+'d geleden'}${fb.author?' · '+esc(fb.author):''}</div>`:'<span class="sub">—</span>'}</td>
     </tr>`;
 }
 
@@ -6493,6 +6508,8 @@ function quoteDrawer(){
     <div class="sub" style="margin-top:4px;">${canFin() ? money(q.estimatedValue)+' · ' : ''}${esc(q.phaseName||'—')} · ${esc(q.responsible||'geen verantwoordelijke')} · ${q.daysOpen!=null?q.daysOpen+' dagen open':''}
       ${q.webUrl?` · <a href="${esc(q.webUrl)}" target="teamleader" class="backlink" style="margin:0;">↗ Open in Teamleader</a>`:''}</div>
     ${q.views?`<div class="sub" style="margin-top:6px;"><span class="q-view ${q.views.daysAgo<=2?'hot':''}">👁 ${q.views.count}× online bekeken</span> · laatst ${fmtDateTime(q.views.lastAt)}${q.views.sinceFeedback?' · <b>na laatste contact</b>':''}</div>`:''}
+    ${q.mood && moodOf(q.mood.key) ? (()=>{ const m = moodOf(q.mood.key); const days = Math.max(0, Math.round((Date.now()-Date.parse(q.mood.at))/864e5));
+      return `<div class="q-mood-last ${m.tone}"><b>Vorig gesprek: ${m.icon} ${esc(m.label)}</b> <span class="sub">· ${days===0?'vandaag':days+' d. geleden'}${q.mood.author?' · '+esc(q.mood.author):''}</span><div class="sub" style="margin-top:2px;">${esc(m.hint)}</div></div>`; })() : ''}
     ${quoteContactBlock(d)}
     ${quotes.msg?`<div class="q-msg ${quotes.msg.ok?'ok':'err'}">${esc(quotes.msg.text)}</div>`:''}
 
@@ -6500,6 +6517,9 @@ function quoteDrawer(){
       <h4>TELEFONISCHE OPVOLGING</h4>
       <div class="q-form">
         <textarea id="qDraft" rows="2" placeholder="Wat zei de klant? Bv. wacht nog op premie-info, beslist volgende week…">${esc(quotes.draft)}</textarea>
+        <div class="q-moods"><span class="sub" style="min-width:150px;"><b>Gevoel bij het gesprek</b></span>
+          ${QUOTE_MOODS.map(m=>`<button type="button" class="q-mood ${quotes.mood===m.key?'on':''}" data-qmood="${m.key}" title="${esc(m.label)}">${m.icon}</button>`).join('')}
+          ${quotes.mood ? `<span class="sub">${esc(moodOf(quotes.mood).label)}</span>` : '<span class="sub">optioneel</span>'}</div>
         <div class="row" style="flex-wrap:wrap; align-items:center; margin-top:4px;">
           <span class="sub" style="min-width:150px;"><b>Volgende opvolging op</b></span>
           <input type="date" id="qCallAgain" value="${esc(quotes.callAgain)}">
@@ -6570,6 +6590,7 @@ function bindQuotes(main){
   on('[data-qrefresh]','click', ()=>loadQuotes(true));
   on('[data-qclose]','click', ()=>{ quotes.selectedId=null; quotes.msg=null; render(); });
   on('#qDraft','input', el=>{ quotes.draft=el.value; });
+  main.querySelectorAll('[data-qmood]').forEach(b=>b.addEventListener('click',()=>{ quotes.mood = quotes.mood===b.dataset.qmood ? null : b.dataset.qmood; render(); }));
   on('#qCallAgain','change', el=>{ quotes.callAgain=el.value; render(); });
   on('[data-qlosetoggle]','click', ()=>{ quotes.showLose=!quotes.showLose; if(!quotes.showLose){ quotes.loseConfirm=false; } render(); });
   on('#qFollow','change', el=>{ quotes.followDate=el.value; });
