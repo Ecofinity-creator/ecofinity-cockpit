@@ -2583,7 +2583,11 @@ function invoicePreviewBlock(a){
       <span><b>Conceptfactuur aanmaken in Teamleader</b> — ${esc(pv.installment.label)} · <b>${eur2(pv.totalExcl)}</b> excl. btw
         <span class="sub">(schema ${esc(pv.scheme||'')})</span></span>
     </label>
-    ${pv.blocked ? `<div class="sub" style="margin-top:6px; color:var(--rust, #b5502b);">Geen factuur: ${esc(pv.blocked)}</div>` : `
+    ${pv.blocked && !pv.scheme && (PROJECTS.find(x=>x.projectId===a.projectId)||{}).localOnly ? `<div style="margin-top:8px;">
+        <div class="sub" style="color:var(--rust, #b5502b); margin-bottom:6px;">Het facturatieschema van dit project is nog niet bevestigd. Kies het hier:</div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">${[['30/70','30/70'],['30/30/30/10','30/30/30/10'],['100% na plaatsing','100% na plaatsing'],['100% bij ophaling','100% bij ophaling']].map(([k,l])=>`<button class="pill-btn" data-kscheme="${esc(k)}" ${a.busy||a.schemeBusy?'disabled':''}>${esc(l)}</button>`).join('')}</div>
+        ${a.schemeError ? `<div class="warnbox crit" style="margin-top:6px;">${esc(a.schemeError)}</div>` : ''}</div>`
+      : pv.blocked ? `<div class="sub" style="margin-top:6px; color:var(--rust, #b5502b);">Geen factuur: ${esc(pv.blocked)}</div>` : `
       <div class="sub" style="margin:6px 0 0 24px;">${(pv.lines||[]).map(l=>`${esc(l.description)}: ${eur2(l.amount)}${l.rate!=null?` · btw ${Math.round(l.rate*100)}%`:''}`).join('<br>')}</div>`}
     ${(pv.warnings||[]).map(w=>`<div class="sub" style="margin:4px 0 0 24px;">⚠ ${esc(w)}</div>`).join('')}
     ${ex.length ? `<div class="sub" style="margin:6px 0 0 24px;">Al ${ex.length} factu${ex.length===1?'ur':'ren'} op dit project: ${ex.map(i=>`${esc(i.number||'concept')} ${eur2(i.totalExcl)}`).join(', ')}</div>` : ''}
@@ -3472,6 +3476,18 @@ function bindKanban(main){
   main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
   main.querySelectorAll('[data-fintodo]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); fin.open.todo = true; state.view='finance'; render(); setTimeout(()=>{ const t=document.getElementById('finTodo'); if(t) t.scrollIntoView({behavior:'smooth'}); }, 300); }));
   main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
+  // facturatieschema meteen in de popup bevestigen (cockpit-project zonder schema)
+  main.querySelectorAll('[data-kscheme]').forEach(el=>el.addEventListener('click', async ()=>{
+    const a = state.kAdvance; if(!a) return;
+    const scheme = el.getAttribute('data-kscheme');
+    a.schemeBusy = true; a.schemeError = null; render();
+    try{
+      if(state.connected) await localProjectPost(a.projectId, 'scheme', {scheme, author:(typeof quoteAuthor==='function'?quoteAuthor():null)});
+      const pr = PROJECTS.find(x=>x.projectId===a.projectId); if(pr) pr.billingScheme = scheme;
+      a.schemeBusy = false;
+      await loadInvoicePreview(a);
+    }catch(err){ a.schemeBusy = false; a.schemeError = err.message; render(); }
+  }));
   main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.keuring = el.checked; }));
   main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
   main.querySelectorAll('[data-kmailf]').forEach(el=>el.addEventListener('input', ()=>{
