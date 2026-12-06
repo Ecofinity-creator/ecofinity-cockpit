@@ -3142,7 +3142,9 @@ function inspModal(){
       <div class="sub">Rijksregisternummer: ${i.rrnOk ? '✓ in Teamleader' : 'nog niet'} · EAN: ${i.eanOk ? '✓ in Teamleader' : 'nog niet'}</div>
       ${i.note ? `<div class="ap-reply-box">${esc(i.note)}</div>` : ''}
       ${i.tlError ? `<div class="warnbox" style="margin-top:8px;">Teamleader: ${esc(i.tlError)} <button class="pill-btn" data-inspretry>Opnieuw proberen</button></div>` : ''}
-      ${!p.inspection ? '<div class="sub" style="margin-top:8px;">Er is nog geen voorstel. Zet de kaart (opnieuw) in "Keuring in te plannen" met het vinkje "mail naar de klant" aan.</div>' : `
+      ${i.status!=='confirmed' ? `<div style="margin-top:12px;"><button class="q-btn" data-inspsend ${insp.busy?'disabled':''}>📨 ${i.status==='sent' ? 'Voorstel opnieuw versturen' : 'Voorstel keuringsdatum versturen'}</button>
+        <div class="sub" style="margin-top:4px;">Je ziet de mail eerst; de eerstvolgende keuringsdag met vrije plaats wordt voorgesteld.</div></div>` : ''}
+      ${!p.inspection ? '' : `
       <div style="margin-top:12px; font-size:12.5px;"><b>Zelf aanpassen</b> (bv. klant belde):</div>
       <div class="row" style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
         <input type="date" id="inspDay" value="${esc(d.day || i.chosenDay || i.proposedDay || '')}">
@@ -3181,6 +3183,12 @@ function bindInsp(main){
       if(p) p.inspection = {...(p.inspection||{}), ...v}; insp.dlg = null; kanbanToast(`✓ ${p ? p.customer+': ' : ''}keuring ${b.dataset.inspset==='confirmed' ? 'bevestigd op '+fmt(day) : 'terug op wachten'}.`); }
     catch(err){ d.error = err.message; }
     insp.busy = false; render();
+  }));
+  main.querySelectorAll('[data-inspsend]').forEach(b=>b.addEventListener('click', ()=>{
+    const d = insp.dlg; if(!d) return;
+    insp.dlg = null;
+    state.fuMail = {projectId:d.projectId, phase:'kp', loading:true};
+    loadDeliveryMail(state.fuMail); render();
   }));
   main.querySelectorAll('[data-inspretry]').forEach(b=>b.addEventListener('click', async ()=>{
     const d = insp.dlg; if(!d) return; insp.busy = true; render();
@@ -3612,8 +3620,8 @@ async function loadDeliveryMail(m){
   try{
     if(!state.connected){
       m.data = {applicable:true, enabled:true, demo:true, to:['klant@voorbeeld.be'],
-        subject:(m.phase==='levw'?'Gewijzigde':'Voorziene')+' leverdatum van uw materiaal – '+(p?(p.projectTitle||p.type||''):''),
-        body:'Beste klant,\n\nOnze leverancier heeft '+fmt(m.date)+' opgegeven als voorziene leverdatum.\n\n(Demo-modus: tekst uit Instellingen → Klantmails.)'};
+        subject: m.phase==='kp' ? 'Keuring van uw installatie – '+(p?(p.projectTitle||p.type||''):'') : (m.phase==='levw'?'Gewijzigde':'Voorziene')+' leverdatum van uw materiaal – '+(p?(p.projectTitle||p.type||''):''),
+        body: m.phase==='kp' ? 'Beste klant,\n\nWij stellen voor om de keuring uit te voeren op … (demo).\n\n(Demo-modus: tekst uit Instellingen → Klantmails.)' : 'Beste klant,\n\nOnze leverancier heeft '+fmt(m.date)+' opgegeven als voorziene leverdatum.\n\n(Demo-modus: tekst uit Instellingen → Klantmails.)'};
     }else{
       const types = p ? typeKeys(p).join(',') : '';
       const res = await fetch(state.apiBase + '/api/mail/preview/' + encodeURIComponent(m.projectId) + '?phase=' + m.phase + '&types=' + encodeURIComponent(types) + (m.prev ? '&prev=' + encodeURIComponent(m.prev) : ''));
@@ -3637,8 +3645,8 @@ function fuMailModal(){
   const missing = m.subject!=null ? mailMissing({subject:m.subject, body:m.body}) : [];
   return `<div class="modal-back" data-fmcancel>
     <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
-      <h3>Klant op de hoogte brengen van de ${m.phase==='levw'?'gewijzigde ':''}leverdatum?</h3>
-      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(p?p.customer:'')}</b> · ${esc(p?(p.projectTitle||p.type||''):'')} · levering <b>${fmt(m.date)}</b>${m.prev?` <span class="sub">(was ${fmt(m.prev)})</span>`:''}</div>
+      <h3>${m.phase==='kp' ? 'Voorstel keuringsdatum naar de klant sturen?' : `Klant op de hoogte brengen van de ${m.phase==='levw'?'gewijzigde ':''}leverdatum?`}</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(p?p.customer:'')}</b> · ${esc(p?(p.projectTitle||p.type||''):'')}${m.phase==='kp' ? ' · met link naar het formulier (dag bevestigen, rijksregisternummer, EAN)' : ` · levering <b>${fmt(m.date)}</b>${m.prev?` <span class="sub">(was ${fmt(m.prev)})</span>`:''}`}</div>
       ${m.loading ? '<div class="sub">Mail voorbereiden…</div>' : m.error ? `<div class="warnbox">${esc(m.error)}</div>` : `
         <div class="mailbox">
         ${blocked ? `<div class="warnbox">${esc(blocked)}</div>` : ''}
@@ -3670,6 +3678,12 @@ async function sendDeliveryMail(){
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    }
+    if(m.phase==='kp'){
+      const p = PROJECTS.find(x=>x.projectId===m.projectId);
+      if(p) p.inspection = {...(p.inspection||{}), status:'sent'};
+      kanbanToast(`✓ ${p ? p.customer+': ' : ''}voorstel keuringsdatum verstuurd.`);
+      if(state.connected) setTimeout(refreshCockpitData, 800);
     }
     state.fuMail = null; render();
   }catch(err){ m.busy = false; m.sendError = 'Niet verstuurd: ' + err.message; render(); }
