@@ -55,7 +55,12 @@ h1,h2,h3,h4{
   border-right:1px solid var(--line);
   position:sticky; top:0; height:100vh;
   overflow-y:auto; overscroll-behavior:contain; /* lang menu: eigen scrollbalk, niet het rechterdeel */
+  scrollbar-width:none; /* scrollbalk verbergen (scrollen met muiswiel/touchpad blijft werken) */
 }
+.rail::-webkit-scrollbar{ width:0; height:0; }
+.rail:hover{ scrollbar-width:thin; scrollbar-color:#d6dccf transparent; } /* dun en licht als je erover beweegt */
+.rail:hover::-webkit-scrollbar{ width:6px; }
+.rail:hover::-webkit-scrollbar-thumb{ background:#d6dccf; border-radius:3px; }
 .rail .brand{padding:22px 22px 16px; margin-bottom:12px; position:relative;}
 .rail .brand::after{content:''; position:absolute; left:0; right:0; bottom:0; height:4px;
   background:linear-gradient(90deg, #9fd8d0 0%, var(--green-light) 55%, var(--steel) 100%);}
