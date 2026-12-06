@@ -3606,7 +3606,7 @@ function localProjectBlock(p){
         return `<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
           <input type="checkbox" data-lpoc="${esc(p.projectId)}" ${oc.done?'checked':''} ${st.busy?'disabled':''} style="margin-top:3px;">
           <span><b>📄 Orderbevestiging gemaakt in Teamleader</b>${oc.done ? ` <span class="sub">— ${fmtDateTime(oc.at)}${oc.by?' · '+esc(oc.by):''}</span>` : ''}<br>
-          <span class="sub">Maak ze op de deal (Acties → Orderbevestiging)${p.dealWebUrl ? ` · <a href="${esc(p.dealWebUrl)}" target="teamleader" data-qtl>deal openen in Teamleader ↗</a>` : ''}, en vink hier af.</span></span>
+          <span class="sub">Maak ze op de deal (Acties → Orderbevestiging)${dealTlUrl(p) ? ` · <a href="${esc(dealTlUrl(p))}" target="teamleader" data-qtl>deal openen in Teamleader ↗</a>` : ''}, en vink hier af.</span></span>
         </label>`; })()}
     </div>
     <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:12.5px;">
@@ -5010,7 +5010,7 @@ function finTodoSection(all){
       <table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th></th></tr></thead><tbody>
       ${todo.map(r=>`<tr><td class="mono">${String(r.p.priority).padStart(3,'0')}</td><td>${esc(r.p.customer)}<div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
         <td>${esc(phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '')}</td><td>${esc(reason(r))}</td><td class="r">${eur0(r.sell)}</td>
-        <td>${r.p.dealWebUrl ? `<a href="${esc(r.p.dealWebUrl)}" target="teamleader" data-qtl>Deal ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Niets aan te vullen.</td></tr>'}
+        <td>${dealTlUrl(r.p) ? `<a href="${esc(dealTlUrl(r.p))}" target="teamleader" data-qtl title="Open de deal in Teamleader om de offerte aan te vullen">Teamleader ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Niets aan te vullen.</td></tr>'}
       </tbody></table>` : ''}`;
 }
 /* Diagnose agenda-koppeling (supervisor/beheerder): waarom wordt er geen afspraak gevonden? */
