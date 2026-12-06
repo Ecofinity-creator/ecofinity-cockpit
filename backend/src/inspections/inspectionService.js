@@ -1,0 +1,260 @@
+/**
+ * Keuringen: voorstel van keuringsdatum aan de klant + rijksregisternummer en EAN via een beveiligd formulier.
+ *
+ * Flow:
+ *  1. Kaart naar "Keuring in te plannen" (cockpitfase 06a) → klantmail 'kp' met de eerstvolgende
+ *     keuringsdag met vrije plaats (Instellingen → Keuringen) en een persoonlijke link (token).
+ *  2. Klant opent /keuring/<token>: datum OK, of een andere keuringsdag kiezen (volgende dagen met plaats),
+ *     of "geen van deze" (→ nakijken). Rijksregisternummer + EAN worden gecontroleerd (checksum).
+ *  3. Bij versturen: RRN en EAN naar de eigen velden op de klantfiche in Teamleader (contact of bedrijf),
+ *     notitie op de deal (zonder het rijksregisternummer), status bevestigd → kaart groen.
+ *     Lukt Teamleader niet, dan blijven RRN/EAN tijdelijk bewaard tot een volgende poging lukt.
+ * Het uur volgt later, wanneer de dagplanning gemaakt is.
+ */
+const crypto = require('crypto');
+
+const FIELDS_KEY = 'inspection_fields';
+const TZ = 'Europe/Brussels';
+const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const FMT_LONG = new Intl.DateTimeFormat('nl-BE', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const iso = (d) => (d ? (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10)) : null);
+const longDate = (d) => FMT_LONG.format(new Date(`${iso(d)}T12:00:00Z`));
+const todayIso = () => FMT_DAY.format(new Date());
+
+/** Belgisch rijksregisternummer: 11 cijfers, controlegetal 97 - (eerste 9 mod 97); voor wie na 1999 geboren is met '2' ervoor. */
+function validRrn(input) {
+  const d = String(input || '').replace(/\D/g, '');
+  if (d.length !== 11) return null;
+  const base = Number(d.slice(0, 9)); const check = Number(d.slice(9));
+  const ok = 97 - (base % 97) === check || 97 - (Number(`2${d.slice(0, 9)}`) % 97) === check;
+  return ok ? `${d.slice(0, 2)}.${d.slice(2, 4)}.${d.slice(4, 6)}-${d.slice(6, 9)}.${d.slice(9)}` : null;
+}
+/** EAN van een Belgisch aansluitingspunt: 18 cijfers, begint met 54, GS1-controlecijfer. */
+function validEan(input) {
+  const d = String(input || '').replace(/\D/g, '');
+  if (d.length !== 18 || !d.startsWith('54')) return null;
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) sum += Number(d[i]) * (i % 2 === 0 ? 3 : 1);
+  return (10 - (sum % 10)) % 10 === Number(d[17]) ? d : null;
+}
+
+class InspectionService {
+  constructor({ pool, client = null, notes = null, publicBaseUrl = '' }) {
+    this.pool = pool;
+    this.client = client;
+    this.notes = notes;
+    this.publicBaseUrl = String(publicBaseUrl || '').replace(/\/+$/, '');
+  }
+
+  /* ---------- keuringsdagen ---------- */
+  async listDays({ from = todayIso() } = {}) {
+    const r = await this.pool.query(
+      `SELECT d.day, d.capacity, d.note,
+              (SELECT count(*) FROM inspection_requests q WHERE COALESCE(q.chosen_day, q.proposed_day) = d.day AND q.status IN ('sent','confirmed'))::int AS booked
+       FROM inspection_days d WHERE d.day >= $1 ORDER BY d.day`, [from]);
+    return r.rows.map((x) => ({ day: iso(x.day), capacity: x.capacity, note: x.note || null, booked: x.booked, free: Math.max(0, x.capacity - x.booked) }));
+  }
+
+  async saveDay({ day, capacity, note }) {
+    if (!DATE_RE.test(String(day || ''))) throw fail(400, 'Ongeldige datum.');
+    const cap = parseInt(capacity, 10);
+    if (!(cap >= 1 && cap <= 50)) throw fail(400, 'Aantal keuringen tussen 1 en 50.');
+    await this.pool.query(
+      `INSERT INTO inspection_days (day, capacity, note) VALUES ($1,$2,$3)
+       ON CONFLICT (day) DO UPDATE SET capacity = EXCLUDED.capacity, note = EXCLUDED.note`,
+      [day, cap, note ? String(note).slice(0, 200) : null]);
+    return { ok: true };
+  }
+
+  async deleteDay(day) {
+    if (!DATE_RE.test(String(day || ''))) throw fail(400, 'Ongeldige datum.');
+    const used = (await this.pool.query(
+      "SELECT count(*)::int AS n FROM inspection_requests WHERE COALESCE(chosen_day, proposed_day) = $1 AND status IN ('sent','confirmed')", [day])).rows[0].n;
+    if (used) throw fail(409, `Er zijn al ${used} klant(en) voor deze dag voorgesteld of bevestigd.`);
+    await this.pool.query('DELETE FROM inspection_days WHERE day = $1', [day]);
+    return { ok: true };
+  }
+
+  /** Keuringsdagen met vrije plaats (vanaf morgen). */
+  async availableDays({ exclude = [], limit = 4 } = {}) {
+    const tomorrow = new Date(`${todayIso()}T12:00:00Z`); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const days = await this.listDays({ from: tomorrow.toISOString().slice(0, 10) });
+    return days.filter((d) => d.free > 0 && !exclude.includes(d.day)).slice(0, limit);
+  }
+
+  /* ---------- aanvraag per project ---------- */
+  async get(projectId) {
+    return (await this.pool.query('SELECT * FROM inspection_requests WHERE project_id = $1', [projectId])).rows[0] || null;
+  }
+
+  link(token) { return `${this.publicBaseUrl}/keuring/${token}`; }
+
+  /**
+   * Voor de klantmail: aanvraag maken of hergebruiken, met de eerstvolgende keuringsdag met plaats.
+   * Een al bevestigde aanvraag wordt niet aangeraakt.
+   */
+  async prepare(projectId) {
+    let req = await this.get(projectId);
+    if (req && req.status === 'confirmed') return { day: iso(req.chosen_day || req.proposed_day), url: this.link(req.token), confirmed: true };
+    const keep = req && req.proposed_day && iso(req.proposed_day) > todayIso();
+    let day = keep ? iso(req.proposed_day) : null;
+    if (!day) {
+      const [first] = await this.availableDays({ limit: 1 });
+      if (!first) throw fail(409, 'Geen keuringsdag met vrije plaats. Voeg keuringsdagen toe in Instellingen → Keuringen.');
+      day = first.day;
+    }
+    if (!req) {
+      const token = crypto.randomBytes(24).toString('base64url');
+      await this.pool.query(
+        `INSERT INTO inspection_requests (project_id, token, proposed_day, status) VALUES ($1,$2,$3,'draft') ON CONFLICT (project_id) DO NOTHING`,
+        [projectId, token, day]);
+    } else {
+      await this.pool.query("UPDATE inspection_requests SET proposed_day = $2, chosen_day = NULL, status = CASE WHEN status = 'review' THEN 'draft' ELSE status END WHERE project_id = $1", [projectId, day]);
+    }
+    req = await this.get(projectId);
+    return { day, url: this.link(req.token), confirmed: false };
+  }
+
+  /** Voorstelmail is verstuurd (of de kaart staat op 06a zonder mail: dan blijft het concept). */
+  async markSent(projectId) {
+    await this.pool.query("UPDATE inspection_requests SET status = 'sent', sent_at = now() WHERE project_id = $1 AND status IN ('draft','sent')", [projectId]);
+  }
+
+  /** Voor Kanban/projectpagina. */
+  async byProject() {
+    const r = await this.pool.query('SELECT project_id, status, proposed_day, chosen_day, rrn_ok, ean_ok, responded_at, tl_error, customer_note FROM inspection_requests').catch(() => ({ rows: [] }));
+    return new Map(r.rows.map((x) => [x.project_id, view(x)]));
+  }
+
+  /* ---------- publiek formulier ---------- */
+  async _byToken(token) {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
+    const r = await this.pool.query(
+      `SELECT q.*, p.project_title, p.deal_id, d.customer, d.customer_tl_id, d.customer_tl_type
+       FROM inspection_requests q JOIN projects p ON p.project_id = q.project_id JOIN deals d ON d.deal_id = p.deal_id
+       WHERE q.token = $1`, [token]);
+    const q = r.rows[0];
+    if (!q) return null;
+    if (q.created_at && Date.now() - new Date(q.created_at).getTime() > 120 * 864e5) return null; // link 4 maanden geldig
+    return q;
+  }
+
+  /** Gegevens voor het formulier (geen gevoelige gegevens terug). */
+  async formData(token) {
+    const q = await this._byToken(token);
+    if (!q) return null;
+    const proposed = iso(q.proposed_day);
+    const other = await this.availableDays({ exclude: [proposed], limit: 3 });
+    return {
+      customer: q.customer, project: q.project_title, proposed, proposedLabel: proposed ? longDate(proposed) : null,
+      chosen: iso(q.chosen_day), chosenLabel: q.chosen_day ? longDate(q.chosen_day) : null,
+      status: q.status, rrnOk: !!q.rrn_ok, eanOk: !!q.ean_ok,
+      otherDays: other.map((d) => ({ day: d.day, label: longDate(d.day) })),
+    };
+  }
+
+  async submit(token, b) {
+    const q = await this._byToken(token);
+    if (!q) throw fail(404, 'Deze link is niet (meer) geldig. Neem contact op met Ecofinity.');
+    const choice = ['ok', 'other', 'none'].includes(b.choice) ? b.choice : null;
+    if (!choice) throw fail(400, 'Kies of de datum past.');
+    const rrn = validRrn(b.rrn); const ean = validEan(b.ean);
+    if (!q.rrn_ok && !rrn) throw fail(400, 'Het rijksregisternummer klopt niet. Je vindt het op de achterkant van je identiteitskaart (11 cijfers).');
+    if (!q.ean_ok && !ean) throw fail(400, 'De EAN-code klopt niet: 18 cijfers, begint met 54. Je vindt ze op je energiefactuur.');
+    let day = null; let status = 'confirmed';
+    if (choice === 'ok') day = iso(q.proposed_day);
+    else if (choice === 'other') {
+      const days = (await this.availableDays({ limit: 10 })).map((d) => d.day);
+      if (!days.includes(String(b.otherDay || ''))) throw fail(409, 'Die keuringsdag is intussen volzet. Kies een andere dag.');
+      day = String(b.otherDay);
+    } else status = 'review';
+    const note = b.note ? String(b.note).trim().slice(0, 1000) : null;
+    await this.pool.query(
+      `UPDATE inspection_requests SET status = $2, chosen_day = $3, customer_note = $4, responded_at = now(),
+         rrn_pending = COALESCE($5, rrn_pending), ean_pending = COALESCE($6, ean_pending) WHERE project_id = $1`,
+      [q.project_id, status, day, note, rrn, ean]);
+    console.log(`[keuring] ${q.project_id} ${q.customer}: ${status === 'confirmed' ? `bevestigd ${day}` : 'geen van de dagen past → nakijken'}`);
+    await this.pushToTeamleader(q.project_id).catch((e) => console.warn('[keuring] Teamleader:', e.message));
+    if (this.notes && q.deal_id) {
+      const txt = status === 'confirmed'
+        ? `🔎 Keuring: klant bevestigde ${longDate(day)} via het formulier (uur volgt na de dagplanning).`
+        : '🔎 Keuring: geen van de voorgestelde keuringsdagen past voor de klant — graag contact opnemen.';
+      await this.notes.addDealNote(q.deal_id, `${txt}${note ? `\nOpmerking klant: ${note}` : ''}\nRijksregisternummer en EAN ingevuld via het formulier (staan op de klantfiche).`).catch(() => {});
+    }
+    return { status, day, dayLabel: day ? longDate(day) : null };
+  }
+
+  /* ---------- Teamleader: eigen velden op de klantfiche ---------- */
+  async _fieldIds() {
+    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [FIELDS_KEY]).catch(() => ({ rows: [] }));
+    const saved = (r.rows[0] && r.rows[0].value) || {};
+    if (saved.contact && saved.contact.rrn && saved.contact.ean && saved.at && Date.now() - Date.parse(saved.at) < 7 * 864e5) return saved;
+    const defs = await this.client.listAll('customFieldDefinitions', { maxPages: 10 });
+    const find = (ctx, re) => (defs.find((x) => x.context === ctx && re.test(String(x.label || ''))) || {}).id || null;
+    const next = {
+      at: new Date().toISOString(),
+      contact: { rrn: find('contact', /rijksregister/i), ean: find('contact', /^\s*ean\b/i) },
+      company: { rrn: find('company', /rijksregister/i), ean: find('company', /^\s*ean\b/i) },
+    };
+    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [FIELDS_KEY, JSON.stringify(next)]);
+    return next;
+  }
+
+  async fieldStatus() {
+    try { const f = await this._fieldIds(); return { ok: !!(f.contact.rrn && f.contact.ean), fields: f }; } catch (e) { return { ok: false, error: e.message }; }
+  }
+
+  /** RRN/EAN die nog niet in Teamleader staan, wegschrijven; daarna uit de cockpit-database wissen. */
+  async pushToTeamleader(projectId) {
+    const q = (await this.pool.query(
+      `SELECT q.*, d.customer_tl_id, d.customer_tl_type FROM inspection_requests q JOIN projects p ON p.project_id = q.project_id
+       JOIN deals d ON d.deal_id = p.deal_id WHERE q.project_id = $1`, [projectId])).rows[0];
+    if (!q || (!q.rrn_pending && !q.ean_pending)) return { ok: true, nothing: true };
+    try {
+      if (!this.client) throw new Error('geen Teamleader-koppeling');
+      const type = q.customer_tl_type === 'company' ? 'company' : 'contact';
+      if (!q.customer_tl_id) throw new Error('klant van de deal onbekend');
+      const ids = (await this._fieldIds())[type];
+      const custom = [];
+      if (q.rrn_pending) { if (!ids.rrn) throw new Error(`veld "Rijksregister nummer" niet gevonden bij ${type === 'company' ? 'bedrijven' : 'contacten'}`); custom.push({ id: ids.rrn, value: q.rrn_pending }); }
+      if (q.ean_pending) { if (!ids.ean) throw new Error(`veld "EAN" niet gevonden bij ${type === 'company' ? 'bedrijven' : 'contacten'}`); custom.push({ id: ids.ean, value: q.ean_pending }); }
+      await this.client.call(type === 'company' ? 'companies.update' : 'contacts.update', { id: q.customer_tl_id, custom_fields: custom });
+      await this.pool.query(
+        `UPDATE inspection_requests SET rrn_ok = rrn_ok OR rrn_pending IS NOT NULL, ean_ok = ean_ok OR ean_pending IS NOT NULL,
+           rrn_pending = NULL, ean_pending = NULL, tl_error = NULL WHERE project_id = $1`, [projectId]);
+      return { ok: true };
+    } catch (e) {
+      await this.pool.query('UPDATE inspection_requests SET tl_error = $2 WHERE project_id = $1', [projectId, e.message.slice(0, 300)]);
+      throw e;
+    }
+  }
+
+  /** Opnieuw proberen voor alle aanvragen waar Teamleader nog niet lukte (achtergrondronde). */
+  async retryPending() {
+    const r = await this.pool.query('SELECT project_id FROM inspection_requests WHERE rrn_pending IS NOT NULL OR ean_pending IS NOT NULL LIMIT 10').catch(() => ({ rows: [] }));
+    for (const x of r.rows) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.pushToTeamleader(x.project_id).catch(() => {});
+    }
+  }
+
+  /** Cockpit: aanvraag terugzetten (bv. klant belde) of als bevestigd markeren. */
+  async setStatus(projectId, { status, day }) {
+    if (!['confirmed', 'review', 'sent'].includes(status)) throw fail(400, 'Ongeldige status.');
+    if (status === 'confirmed' && !DATE_RE.test(String(day || ''))) throw fail(400, 'Kies de keuringsdag.');
+    await this.pool.query('UPDATE inspection_requests SET status = $2, chosen_day = $3 WHERE project_id = $1', [projectId, status, status === 'confirmed' ? day : null]);
+    return view(await this.get(projectId));
+  }
+}
+
+function view(x) {
+  if (!x) return null;
+  return {
+    status: x.status, proposedDay: iso(x.proposed_day), chosenDay: iso(x.chosen_day), rrnOk: !!x.rrn_ok, eanOk: !!x.ean_ok,
+    respondedAt: x.responded_at || null, tlError: x.tl_error || null, note: x.customer_note || null,
+  };
+}
+
+module.exports = { InspectionService, validRrn, validEan, longDate };
