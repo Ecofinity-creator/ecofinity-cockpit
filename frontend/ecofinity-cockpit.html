@@ -638,6 +638,9 @@ function activeProjects(){ return PROJECTS.filter(p=>!p.closed && !p.missingProj
    ============================================================ */
 function mapLiveProject(item){
   return {
+    // alle velden uit de backend meenemen (afspraak, keuring, LMRA, cockpit-project, facturatieschema, …);
+    // hieronder enkel de velden die een standaardwaarde of omzetting nodig hebben
+    ...item,
     id: item.dealId,
     dealId: item.dealId,
     projectId: item.projectId,
