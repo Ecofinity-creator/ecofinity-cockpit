@@ -87,10 +87,13 @@ function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require
     if (!name) throw fail(400, 'Naam is verplicht.');
     const email = txt(b.email, 200);
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'Ongeldig e-mailadres.');
+    const reminderEmail = txt(b.reminder_email, 200);
+    if (reminderEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reminderEmail)) throw fail(400, 'Ongeldig e-mailadres voor rappels.');
     return {
       name, kind: KINDS.includes(b.kind) ? b.kind : 'leverancier', webshop_url: url(b.webshop_url, 'Webshop'), webshop_login: txt(b.webshop_login, 120),
       teamleader_company_id: txt(b.teamleader_company_id, 64),
       customer_number: txt(b.customer_number, 80), contact_name: txt(b.contact_name, 120), phone: txt(b.phone, 60), email, note: txt(b.note, 1000),
+      reminder_email: reminderEmail,
     };
   };
   const cleanItem = (b) => {
@@ -115,9 +118,9 @@ function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require
   router.post('/suppliers', wrap(async (req, res) => {
     const s = cleanSupplier(req.body || {});
     const r = await pool.query(
-      `INSERT INTO suppliers (name, kind, webshop_url, customer_number, contact_name, phone, email, note, webshop_login, teamleader_company_id, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, s.webshop_login, s.teamleader_company_id, who(req)]);
+      `INSERT INTO suppliers (name, kind, webshop_url, customer_number, contact_name, phone, email, note, webshop_login, teamleader_company_id, created_by, reminder_email)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, s.webshop_login, s.teamleader_company_id, who(req), s.reminder_email]);
     fillIcons();
     if (!s.teamleader_company_id) enrichFromTeamleader(r.rows[0].id);
     res.json({ supplier: r.rows[0] });
@@ -161,11 +164,11 @@ function buildMaterialsRouter({ pool, getClient = () => null, findIcon = require
     const s = cleanSupplier(req.body || {});
     const r = await pool.query(
       `UPDATE suppliers SET name=$2, kind=$3, webshop_url=$4, customer_number=$5, contact_name=$6, phone=$7, email=$8, note=$9,
-         updated_by=$10, updated_at=now(), webshop_login=$11, teamleader_company_id=COALESCE($12, teamleader_company_id),
+         updated_by=$10, updated_at=now(), webshop_login=$11, teamleader_company_id=COALESCE($12, teamleader_company_id), reminder_email=$13,
          icon_checked_at = CASE WHEN webshop_url IS DISTINCT FROM $4 THEN NULL ELSE icon_checked_at END,
          icon = CASE WHEN webshop_url IS DISTINCT FROM $4 THEN NULL ELSE icon END
        WHERE id=$1 RETURNING *`,
-      [id, s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, who(req), s.webshop_login, s.teamleader_company_id]);
+      [id, s.name, s.kind, s.webshop_url, s.customer_number, s.contact_name, s.phone, s.email, s.note, who(req), s.webshop_login, s.teamleader_company_id, s.reminder_email]);
     if (!r.rows[0]) throw fail(404, 'Leverancier niet gevonden.');
     fillIcons();
     res.json({ supplier: r.rows[0] });

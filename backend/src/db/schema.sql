@@ -680,3 +680,24 @@ CREATE TABLE IF NOT EXISTS inspection_requests (
   tl_error      TEXT,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Leveranciers: rappel bij verstreken leverdatum
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS reminder_email TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_order_ref TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_reminder_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_last_reminder_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS supplier_reminders (
+  id          SERIAL PRIMARY KEY,
+  supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  project_ids TEXT[] NOT NULL,
+  to_email    TEXT NOT NULL,
+  subject     TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  status      TEXT NOT NULL,          -- sent | failed
+  error       TEXT,
+  auto        BOOLEAN NOT NULL DEFAULT FALSE,
+  author      TEXT,
+  sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_reminders_sent ON supplier_reminders(sent_at DESC);
