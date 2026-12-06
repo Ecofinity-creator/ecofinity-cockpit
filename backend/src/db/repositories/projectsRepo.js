@@ -191,13 +191,23 @@ class ProjectsRepo {
 
   /** Opvolgvelden (enkel cockpit). Enkel meegegeven velden worden aangepast. */
   async setFollowup(projectId, fields, author) {
-    const map = { deliveryDate: 'delivery_date', deliveryNote: 'delivery_note', waitingFor: 'waiting_for', waitingNote: 'waiting_note' };
-    const sets = []; const vals = [projectId];
+    const map = { deliveryDate: 'delivery_date', deliveryNote: 'delivery_note', waitingFor: 'waiting_for', waitingNote: 'waiting_note',
+      deliverySupplierId: 'delivery_supplier_id', deliveryRef: 'delivery_order_ref' };
+    const sets = []; const vals = [projectId]; const idx = {};
     for (const [k, col] of Object.entries(map)) {
       if (!(k in fields)) continue;
-      vals.push(fields[k]); sets.push(`${col} = $${vals.length}`);
+      vals.push(fields[k]); idx[k] = vals.length; sets.push(`${col} = $${vals.length}`);
     }
     if (!sets.length) return;
+    // nieuwe leverdatum of andere leverancier -> rappelteller opnieuw vanaf nul
+    if (idx.deliveryDate || idx.deliverySupplierId) {
+      const changed = [
+        idx.deliveryDate ? `delivery_date IS DISTINCT FROM $${idx.deliveryDate}::date` : null,
+        idx.deliverySupplierId ? `delivery_supplier_id IS DISTINCT FROM $${idx.deliverySupplierId}::int` : null,
+      ].filter(Boolean).join(' OR ');
+      sets.push(`delivery_reminder_count = CASE WHEN ${changed} THEN 0 ELSE delivery_reminder_count END`,
+        `delivery_last_reminder_at = CASE WHEN ${changed} THEN NULL ELSE delivery_last_reminder_at END`);
+    }
     vals.push(author); sets.push(`followup_by = $${vals.length}`, 'followup_at = now()');
     await this.pool.query(`UPDATE projects SET ${sets.join(', ')} WHERE project_id = $1`, vals);
   }

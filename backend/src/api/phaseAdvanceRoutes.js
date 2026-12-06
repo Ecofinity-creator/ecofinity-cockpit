@@ -212,6 +212,12 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         fields.deliveryDate = b.deliveryDate || null;
       }
       if ('deliveryNote' in b) fields.deliveryNote = text(b.deliveryNote);
+      if ('deliverySupplierId' in b) {
+        const sid = b.deliverySupplierId === '' || b.deliverySupplierId == null ? null : Number(b.deliverySupplierId);
+        if (sid !== null && !Number.isInteger(sid)) throw fail(400, 'Ongeldige leverancier.');
+        fields.deliverySupplierId = sid;
+      }
+      if ('deliveryRef' in b) fields.deliveryRef = b.deliveryRef == null ? null : String(b.deliveryRef).trim().slice(0, 80) || null;
       if ('waitingFor' in b) {
         if (b.waitingFor != null && b.waitingFor !== '' && !WAITING.includes(b.waitingFor)) throw fail(400, 'Ongeldige keuze.');
         fields.waitingFor = b.waitingFor || null;

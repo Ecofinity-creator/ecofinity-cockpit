@@ -39,6 +39,7 @@ async function main() {
   let lmraService = null;
   let inspections = null;
   let loanReminders = null;
+  let supplierReminders = null;
   let repairService = null;
   let timeService = null;
 
@@ -226,6 +227,9 @@ async function main() {
     mailboxWatcher = new MailboxWatcher({ mailer: mailService.mailer, mailbox: config.mail.watchMailbox, pool, quoteService, client });
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });
+    // rappels naar leveranciers bij een verstreken leverdatum
+    supplierReminders = new (require('./mail/supplierReminderService').SupplierReminderService)({ pool, mailService });
+    app.use('/api/werk/leverrappels', require('./api/supplierReminderRoutes')({ reminders: supplierReminders, allowedOrigins: config.allowedOrigins }));
     // werfrisicoanalyse (LMRA) uit de app: PDF in het projectdossier + notitie op de deal (vóór /api/werk: eigen JSON-limiet)
     const { LmraService } = require('./safety/lmraService');
     lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client), client });
@@ -487,6 +491,7 @@ async function main() {
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
+      if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (inspections) inspections.retryPending().catch(() => {});
