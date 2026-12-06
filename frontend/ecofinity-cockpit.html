@@ -54,6 +54,7 @@ h1,h2,h3,h4{
   display:flex; flex-direction:column;
   border-right:1px solid var(--line);
   position:sticky; top:0; height:100vh;
+  overflow-y:auto; overscroll-behavior:contain; /* lang menu: eigen scrollbalk, niet het rechterdeel */
 }
 .rail .brand{padding:22px 22px 16px; margin-bottom:12px; position:relative;}
 .rail .brand::after{content:''; position:absolute; left:0; right:0; bottom:0; height:4px;
