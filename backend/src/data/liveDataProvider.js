@@ -26,6 +26,9 @@ class LiveDataProvider {
     ]);
     const apRes = await this.pool.query(`SELECT * FROM project_appointments`).catch(() => ({ rows: [] }));
     this._apByProject = new Map(apRes.rows.map((a) => [a.project_id, a]));
+    const lmraRes = await this.pool.query(
+      `SELECT DISTINCT ON (project_id) project_id, id, result, performed_at FROM site_assessments ORDER BY project_id, performed_at DESC`).catch(() => ({ rows: [] }));
+    this._lmraByProject = new Map(lmraRes.rows.map((x) => [x.project_id, { id: x.id, result: x.result, at: x.performed_at }]));
     // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
     // rij met enkel een fout (nooit gelukt) = nog niet gekend -> niet opnemen (costPending)
     this._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
@@ -199,6 +202,7 @@ class LiveDataProvider {
         ? { date: toDateStr(install.install_date), start: install.start_time ? String(install.start_time).slice(0, 5) : null, end: install.end_time ? String(install.end_time).slice(0, 5) : null, team: install.team_label, title: install.event_title || null }
         : null,
       appointment: appointmentView(this._apByProject ? this._apByProject.get(project.project_id) : null),
+      lmra: this._lmraByProject ? this._lmraByProject.get(project.project_id) || null : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,

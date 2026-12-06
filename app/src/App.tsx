@@ -4,6 +4,7 @@ import { Link, match, navigate, usePath } from './core/router';
 import { Button, Empty, ErrorBox, Field, Input, Page, Spinner } from './core/ui';
 import { QrScanner } from './core/QrScanner';
 import { processQueue, queued, removeQueued, retryQueued, startQueueWorker, subscribeQueue, type QueuedPhoto } from './core/photos';
+import { startOutboxWorker } from './core/outbox';
 import { api } from './core/api';
 import { fmtDateTime } from './core/format';
 import { visibleModules } from './modules';
@@ -17,7 +18,7 @@ export default function App() {
 function Shell() {
   const { user, loading } = useAuth();
   const path = usePath();
-  useEffect(() => { if (user) startQueueWorker(); }, [user]);
+  useEffect(() => { if (user) { startQueueWorker(); startOutboxWorker(); } }, [user]);
   if (loading) return <div className="splash"><img src="./icon-192.png" alt="" /><Spinner /></div>;
   if (!user) return <Login />;
   const modules = visibleModules(user.role);
