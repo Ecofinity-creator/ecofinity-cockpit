@@ -23,6 +23,16 @@ const LOOKUP_TTL_MS = 60 * 60 * 1000;
 // één keer aanmaken (Intl-objecten per aanroep laten het geheugen oplopen)
 const FMT_STAMP = new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Brussels', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+
+/** Gevoel bij een opvolggesprek (enkel in de cockpit-log + notitie; helpt de toon van de volgende opvolging). */
+const MOODS = {
+  enthousiast: { icon: '😄', label: 'Enthousiast' },
+  positief: { icon: '🙂', label: 'Positief' },
+  twijfel: { icon: '😐', label: 'Twijfelt' },
+  afhoudend: { icon: '😕', label: 'Afhoudend' },
+  geirriteerd: { icon: '😠', label: 'Geïrriteerd' },
+};
+
 class QuoteFollowupService {
   constructor({ quotesApi, pool }) {
     this.api = quotesApi;
@@ -151,13 +161,19 @@ class QuoteFollowupService {
   }
 
   async listOpenQuotes({ refresh = false, now = new Date() } = {}) {
-    const [{ deals, included, at, refreshing }, lookups, feedback, views] = await Promise.all([
+    const [{ deals, included, at, refreshing }, lookups, feedback, views, moods] = await Promise.all([
       this._getOpenDeals(refresh),
       this._getLookups(),
       this._lastFeedbackByDeal(),
       this._viewsByDeal(),
+      this._lastMoodByDeal(),
     ]);
-    const items = deals.map((d) => buildListItem(d, { included, lookups, feedback: feedback.get(d.id) || null, views: views.get(d.id) || null, now }));
+    const items = deals.map((d) => {
+      const it = buildListItem(d, { included, lookups, feedback: feedback.get(d.id) || null, views: views.get(d.id) || null, now });
+      const m = moods.get(d.id);
+      it.mood = m ? { ...m, ...MOODS[m.mood], key: m.mood } : null;
+      return it;
+    });
     return {
       items,
       fetchedAt: new Date(at).toISOString(),
@@ -462,13 +478,26 @@ class QuoteFollowupService {
     }
   }
 
-  async addFeedback(dealId, { content, author }) {
+  async addFeedback(dealId, { content, author, mood = null }) {
     const text = sanitizeText(content, 5000);
     if (!text) throw badRequest('Feedback mag niet leeg zijn.');
     const who = sanitizeText(author, 80);
-    await this.api.addDealNote(dealId, `Opvolging offerte${who ? ` (${who})` : ''} via cockpit:\n${text}`);
-    await this._log(dealId, 'note', text, who);
+    if (mood != null && !MOODS[mood]) throw badRequest('Onbekend gevoel.');
+    const m = mood ? MOODS[mood] : null;
+    await this.api.addDealNote(dealId, `Opvolging offerte${who ? ` (${who})` : ''} via cockpit:\n${text}${m ? `\n\nGevoel bij het gesprek: ${m.icon} ${m.label}` : ''}`);
+    await this._log(dealId, 'note', text, who, mood ? { mood } : null);
     return { ok: true };
+  }
+
+  /** Per deal het laatst aangeduide gevoel bij een gesprek (toon voor de volgende opvolging). */
+  async _lastMoodByDeal() {
+    try {
+      const res = await this.pool.query(`
+        SELECT DISTINCT ON (deal_id) deal_id, extra->>'mood' AS mood, author, created_at
+        FROM quote_followup_log WHERE extra->>'mood' IS NOT NULL
+        ORDER BY deal_id, created_at DESC`);
+      return new Map(res.rows.filter((r) => MOODS[r.mood]).map((r) => [r.deal_id, { mood: r.mood, author: r.author, at: r.created_at }]));
+    } catch (e) { return new Map(); }
   }
 
   /**
