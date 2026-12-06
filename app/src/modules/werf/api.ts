@@ -3,7 +3,7 @@ import { api } from '../../core/api';
 export interface Block { key: string; label: string; always: boolean; types: string[] }
 export interface Question { id: string; block: string; text: string; stop: boolean; active: boolean }
 export interface Checklist { version: number; blocks: Block[]; questions: Question[] }
-export interface LmraProject { projectId: string; dealId: string; customer: string; title: string; installDate: string | null; start: string | null; users: string | null; typeKeys: string[]; blocks: string[] }
+export interface LmraProject { projectId: string; dealId: string; customer: string; title: string; installDate: string | null; start: string | null; users: string | null; typeKeys: string[]; blocks: string[]; mine?: boolean }
 export type Answer = { answer?: 'ja' | 'nee' | 'nvt'; measure?: string; resolved?: boolean };
 export interface Assessment { id: number; project_id: string; customer: string; project_title: string; result: Result; team: { name: string }[]; created_by: string | null; performed_at: string; pdf_url: string | null; pdf_error: string | null; note_at: string | null; note_error: string | null }
 export type Result = 'ok' | 'measures' | 'stop';
@@ -14,7 +14,7 @@ export const RESULT: Record<Result, { label: string; tone: 'green' | 'orange' | 
 };
 
 export const getChecklist = () => api<Checklist>('/api/werk/lmra/checklist');
-export const findProjects = (q = '') => api<LmraProject[]>(`/api/werk/lmra/projects${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+export const findProjects = (q = '') => api<{ mine: LmraProject[]; others: LmraProject[] }>(`/api/werk/lmra/projects${q ? `?q=${encodeURIComponent(q)}` : ''}`);
 export const listAssessments = () => api<Assessment[]>('/api/werk/lmra?limit=30');
 export const submitAssessment = (b: unknown) => api<{ id: number; result: Result; duplicate: boolean }>('/api/werk/lmra', { body: b });
 

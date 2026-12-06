@@ -70,6 +70,7 @@ const DEFAULT_CHECKLIST = {
 };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const normPerson = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 const text = (v, max = 500) => (v == null ? null : String(v).trim().slice(0, max) || null);
 
 /** Blokken die standaard aan staan voor deze projecttypes. Pure functie. */
@@ -183,8 +184,9 @@ function buildPdf(a, { checklist, photos = [] }) {
 }
 
 class LmraService {
-  constructor({ pool, documents = null, photos = null, notes = null }) {
+  constructor({ pool, documents = null, photos = null, notes = null, client = null }) {
     this.pool = pool;
+    this.client = client; // Teamleader: gebruikers (wie is de aangemelde medewerker in de agenda)
     this.documents = documents; // DocumentService (projectdossier SharePoint)
     this.photos = photos; // PhotoService (soort 'risico')
     this.notes = notes; // { addDealNote(dealId, text) }
@@ -217,29 +219,56 @@ class LmraService {
     return next;
   }
 
-  /** Projecten voor de keuzelijst: vandaag/morgen ingepland eerst, of zoeken op klant/project. */
-  async projects({ search = null } = {}) {
+  /** Teamleader-gebruiker die bij de aangemelde gebruiker hoort (op e-mail, anders op naam). 1 uur gecachet. */
+  async _tlUser(user) {
+    if (!user || !this.client) return null;
+    if (!this._tlUsers || Date.now() - this._tlUsers.at > 3600 * 1000) {
+      try {
+        const list = await this.client.listAll('users', { maxPages: 5 });
+        this._tlUsers = { at: Date.now(), list: list.map((u) => ({ id: u.id, email: String(u.email || '').toLowerCase(), name: [u.first_name, u.last_name].filter(Boolean).join(' ') })) };
+      } catch (e) { this._tlUsers = { at: Date.now(), list: [] }; }
+    }
+    const email = String(user.email || '').toLowerCase();
+    return this._tlUsers.list.find((u) => email && u.email === email)
+      || this._tlUsers.list.find((u) => normPerson(u.name) && normPerson(u.name) === normPerson(user.name)) || null;
+  }
+
+  /**
+   * Projecten voor de keuzelijst.
+   *  - zonder zoekterm: uitvoeringen gisteren/vandaag/morgen, opgesplitst in
+   *    mine (de aangemelde medewerker staat ingepland) en others (de rest);
+   *  - met zoekterm: lopende projecten van die klant/dat project (others).
+   */
+  async projects({ search = null, user = null } = {}) {
     const checklist = await this.getChecklist();
     const today = FMT_DAY.format(new Date());
     const s = text(search, 80);
     const r = await this.pool.query(
       `SELECT p.project_id, p.project_title, p.deal_id, d.customer, d.title AS deal_title,
-              i.install_date, i.start_time, a.user_names
+              i.install_date, i.start_time, i.team_label, a.user_ids, a.user_names, a.install_date AS ap_date, a.start_time AS ap_start
        FROM projects p JOIN deals d ON d.deal_id = p.deal_id
        LEFT JOIN project_installations i ON i.project_id = p.project_id
        LEFT JOIN project_appointments a ON a.project_id = p.project_id
        WHERE COALESCE(p.closed, FALSE) = FALSE
-         AND ${s ? '(d.customer ILIKE $2 OR p.project_title ILIKE $2 OR d.title ILIKE $2)' : "i.install_date BETWEEN ($1::date - 1) AND ($1::date + 1)"}
-       ORDER BY ${s ? 'd.customer' : 'abs(i.install_date - $1::date), i.start_time NULLS LAST'} LIMIT 30`,
+         AND ${s ? '(d.customer ILIKE $2 OR p.project_title ILIKE $2 OR d.title ILIKE $2)' : 'COALESCE(a.install_date, i.install_date) BETWEEN ($1::date - 1) AND ($1::date + 1)'}
+       ORDER BY ${s ? 'd.customer' : 'abs(COALESCE(a.install_date, i.install_date) - $1::date), COALESCE(a.start_time, i.start_time) NULLS LAST'} LIMIT 40`,
       s ? [today, `%${s.replace(/[%_]/g, '')}%`] : [today]);
-    return r.rows.map((x) => {
+    const me = await this._tlUser(user);
+    const myName = normPerson(me ? me.name : user && user.name);
+    const items = r.rows.map((x) => {
       const types = T.typeKeysFor(x.project_title, x.deal_title);
+      const date = x.ap_date || x.install_date;
+      const start = x.ap_start || x.start_time;
+      const users = x.user_names || x.team_label || null;
+      const mine = !!((me && Array.isArray(x.user_ids) && x.user_ids.includes(me.id))
+        || (myName && String(users || '').split(',').map(normPerson).includes(myName)));
       return {
         projectId: x.project_id, dealId: x.deal_id, customer: x.customer, title: x.project_title || x.deal_title,
-        installDate: x.install_date ? FMT_DAY.format(new Date(x.install_date)) : null, start: x.start_time ? String(x.start_time).slice(0, 5) : null,
-        users: x.user_names || null, typeKeys: types, blocks: suggestedBlocks(checklist, types),
+        installDate: date ? FMT_DAY.format(new Date(date)) : null, start: start ? String(start).slice(0, 5) : null,
+        users, typeKeys: types, blocks: suggestedBlocks(checklist, types), mine,
       };
     });
+    return s ? { mine: [], others: items } : { mine: items.filter((x) => x.mine), others: items.filter((x) => !x.mine) };
   }
 
   /** Nieuwe analyse (idempotent op clientId: de app verstuurt opnieuw na slechte verbinding). */

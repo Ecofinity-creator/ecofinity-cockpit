@@ -144,7 +144,7 @@ export function LmraNew() {
 
 function ProjectStep({ onPick }: { onPick: (p: LmraProject) => void }) {
   const [q, setQ] = useState('');
-  const [items, setItems] = useState<LmraProject[] | null>(null);
+  const [items, setItems] = useState<{ mine: LmraProject[]; others: LmraProject[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   useEffect(() => {
@@ -155,17 +155,35 @@ function ProjectStep({ onPick }: { onPick: (p: LmraProject) => void }) {
   return (
     <>
       <Input type="search" placeholder="Zoek klant of project…" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="muted small" style={{ margin: '8px 0' }}>{q.trim().length >= 2 ? 'Zoekresultaten' : 'Ingepland gisteren, vandaag of morgen'}</div>
       <ErrorBox error={error} />
       {!items && !error ? <Spinner /> : null}
-      {items && !items.length ? <div className="empty">{q ? 'Niets gevonden.' : 'Geen ingeplande uitvoeringen rond vandaag. Zoek de klant hierboven.'}</div> : null}
-      {(items || []).map((p) => (
-        <button key={p.projectId} className="result" style={{ width: '100%' }} onClick={() => onPick(p)}>
-          <b>{p.customer}</b>
-          <span className="muted small">{[p.title, p.installDate ? `📅 ${fmtDate(p.installDate)}${p.start ? ` ${p.start}` : ''}` : '', p.users ? `👷 ${p.users}` : ''].filter(Boolean).join(' · ')}</span>
-        </button>
-      ))}
+      {items && q.trim().length >= 2 ? (
+        <>
+          <div className="section-title">Zoekresultaten</div>
+          {items.others.length ? items.others.map((p) => <ProjectRow key={p.projectId} p={p} onPick={onPick} />) : <div className="empty">Niets gevonden.</div>}
+        </>
+      ) : items ? (
+        <>
+          <div className="section-title">Mijn werven</div>
+          {items.mine.length ? items.mine.map((p) => <ProjectRow key={p.projectId} p={p} onPick={onPick} />) : <div className="empty">Je staat gisteren, vandaag of morgen niet ingepland. Kies hieronder een andere werf of zoek de klant.</div>}
+          {items.others.length ? (
+            <>
+              <div className="section-title" style={{ marginTop: 14 }}>Andere werven rond vandaag</div>
+              {items.others.map((p) => <ProjectRow key={p.projectId} p={p} onPick={onPick} />)}
+            </>
+          ) : null}
+        </>
+      ) : null}
     </>
+  );
+}
+
+function ProjectRow({ p, onPick }: { p: LmraProject; onPick: (p: LmraProject) => void }) {
+  return (
+    <button className="result" style={{ width: '100%' }} onClick={() => onPick(p)}>
+      <b>{p.customer}</b>
+      <span className="muted small">{[p.title, p.installDate ? `📅 ${fmtDate(p.installDate)}${p.start ? ` ${p.start}` : ''}` : '', p.users ? `👷 ${p.users}` : ''].filter(Boolean).join(' · ')}</span>
+    </button>
   );
 }
 
