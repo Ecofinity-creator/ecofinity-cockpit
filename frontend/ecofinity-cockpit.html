@@ -320,6 +320,9 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
 .q-view{display:inline-block; font-size:12px; font-weight:600; padding:1px 7px; border-radius:10px; background:#eef2f6; color:var(--ink-soft); white-space:nowrap;}
 .q-view.hot{background:#fff1e0; color:var(--amber-dark,#b45309);}
+.settings-tabs{display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--line); margin:0 0 18px;}
+.settings-tab{background:none; border:none; border-bottom:3px solid transparent; padding:8px 12px; font-size:13.5px; color:var(--ink-soft); cursor:pointer; margin-bottom:-1px;}
+.settings-tab:hover{color:var(--ink);} .settings-tab.on{color:var(--ink); font-weight:600; border-bottom-color:var(--green,#5E9E3A);}
 .q-moods{display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:8px;}
 .q-mood{font-size:20px; line-height:1; padding:5px 7px; border:1px solid var(--line); border-radius:10px; background:#fff; cursor:pointer; opacity:.75;}
 .q-mood:hover{opacity:1;} .q-mood.on{opacity:1; border-color:var(--green,#5E9E3A); background:#EAF5E2; box-shadow:0 0 0 2px #cfe8bf;}
@@ -5487,6 +5490,32 @@ function mailTpl(phase, typeKey){
   const src = row || (typeKey ? (base || def) : def);
   return {subject:src.subject, body:src.body, enabled: base ? base.enabled!==false : true, saved: !!row, custom: !!row};
 }
+/** Instellingen → Mailbox & mappen: meelezen van mailboxen, klantmappen, archief. */
+function mailboxSection(){
+  if(!state.connected) return `<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>`;
+  if(!mailCfg.loaded){ if(!mailCfg.error) setTimeout(loadMailCfg,0);
+    return `<div class="panel">${mailCfg.error ? `<div class="warnbox crit">Kon de mailinstellingen niet laden: ${esc(mailCfg.error)}</div>` : '<div class="sub">Laden…</div>'}</div>`; }
+  const d = mailCfg.data;
+  return `<div class="section-title">MAILBOXEN DIE DE COCKPIT MEELEEST</div>
+    ${(()=>{ const w = d.watch; if(!w) return '';
+      const r = w.lastRun;
+      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+        <b>Offerte-opvolging via mailbox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit (MAIL_WATCH_MAILBOX niet ingesteld)'}.
+        <div class="sub" style="margin-top:4px;">Mails van of aan een klant met een open offerte komen als notitie bij alle open deals van die klant (ook in Teamleader), tellen als "Bereikt" en zetten de volgende opvolging op mail-datum + 5 dagen. Andere mails worden niet bewaard.</div>
+        ${w.mailbox ? `<div class="sub" style="margin-top:4px;">${r ? `Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.matched} van/aan klanten (${r.deals} deals, ${r.shifted} opvolgdatums verschoven).` : 'Nog geen ronde gelopen sinds de herstart.'}</div>` : ''}
+        ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}</div>` : ''}
+      </div>`; })()}
+    ${(()=>{ const w = d.replyWatch; if(!w) return ''; const r = w.lastRun;
+      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+        <b>Bevestiging uitvoeringsdatum uit de infobox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit'}.
+        <div class="sub" style="margin-top:4px;">Antwoordt een klant op het voorstel van uitvoeringsdatum, dan komt zijn mail als notitie bij de deal in Teamleader. Is het een duidelijk akkoord, dan staat de afspraak meteen op ✅ bevestigd en vertrekt de bevestigingsmail; anders toont de kaart ✉ "nakijken".</div>
+        ${r ? `<div class="sub" style="margin-top:4px;">Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.replies} antwoord${r.replies===1?'':'en'} op een voorstel (${r.confirmed} bevestigd, ${r.review} na te kijken).</div>` : (w.mailbox ? '<div class="sub" style="margin-top:4px;">Nog geen ronde gelopen sinds de herstart.</div>' : '')}
+        ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|toegang|denied|Access/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het leesrecht op deze mailbox (zie README).</b>' : ''}</div>` : ''}
+      </div>`; })()}
+    ${mailFoldersPanel()}
+    ${mailArchivePanel()}
+`;
+}
 function mailSettingsSection(){
   if(!state.connected) return `<div class="section-title">KLANTMAILS</div>
     <div class="panel" style="margin-bottom:24px;"><div class="sub">De klantmails stel je in met een live koppeling (in demo-modus wordt niets verstuurd).</div></div>`;
@@ -5514,23 +5543,6 @@ function mailSettingsSection(){
       </div>
     </div>
     ${mailSignaturePanel(d)}
-    ${(()=>{ const w = d.watch; if(!w) return '';
-      const r = w.lastRun;
-      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
-        <b>Offerte-opvolging via mailbox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit (MAIL_WATCH_MAILBOX niet ingesteld)'}.
-        <div class="sub" style="margin-top:4px;">Mails van of aan een klant met een open offerte komen als notitie bij alle open deals van die klant (ook in Teamleader), tellen als "Bereikt" en zetten de volgende opvolging op mail-datum + 5 dagen. Andere mails worden niet bewaard.</div>
-        ${w.mailbox ? `<div class="sub" style="margin-top:4px;">${r ? `Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.matched} van/aan klanten (${r.deals} deals, ${r.shifted} opvolgdatums verschoven).` : 'Nog geen ronde gelopen sinds de herstart.'}</div>` : ''}
-        ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}</div>` : ''}
-      </div>`; })()}
-    ${(()=>{ const w = d.replyWatch; if(!w) return ''; const r = w.lastRun;
-      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
-        <b>Bevestiging uitvoeringsdatum uit de infobox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit'}.
-        <div class="sub" style="margin-top:4px;">Antwoordt een klant op het voorstel van uitvoeringsdatum, dan komt zijn mail als notitie bij de deal in Teamleader. Is het een duidelijk akkoord, dan staat de afspraak meteen op ✅ bevestigd en vertrekt de bevestigingsmail; anders toont de kaart ✉ "nakijken".</div>
-        ${r ? `<div class="sub" style="margin-top:4px;">Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.replies} antwoord${r.replies===1?'':'en'} op een voorstel (${r.confirmed} bevestigd, ${r.review} na te kijken).</div>` : (w.mailbox ? '<div class="sub" style="margin-top:4px;">Nog geen ronde gelopen sinds de herstart.</div>' : '')}
-        ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|toegang|denied|Access/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het leesrecht op deze mailbox (zie README).</b>' : ''}</div>` : ''}
-      </div>`; })()}
-    ${mailFoldersPanel()}
-    ${mailArchivePanel()}
     <div class="panel" style="margin-bottom:14px; font-size:12px;">
       <b>Invulvelden</b> — worden automatisch ingevuld; ontbreekt een waarde, dan vraagt de popup om ze aan te vullen:<br>
       ${d.placeholders.map(ph=>`<span class="mono">{${esc(ph.key)}}</span> <span class="sub">${esc(ph.help)}</span>`).join(' · ')}
@@ -5660,7 +5672,24 @@ function bindMailSettings(main){
   }));
 }
 
+const SETTINGS_TABS = [
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['werf','Werf & veiligheid'],
+];
+function settingsTab(){
+  if(!state.settingsTab){ try{ state.settingsTab = localStorage.getItem('ecofinity_settings_tab') || 'algemeen'; }catch(e){ state.settingsTab = 'algemeen'; } }
+  return SETTINGS_TABS.some(t=>t[0]===state.settingsTab) ? state.settingsTab : 'algemeen';
+}
 function viewSettings(){
+  const tab = settingsTab();
+  const tabs = `<div class="settings-tabs">${SETTINGS_TABS.map(([k,l])=>`<button class="settings-tab ${tab===k?'on':''}" data-settab="${k}">${l}</button>`).join('')}</div>`;
+  if(tab==='gebruikers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${usersSection()}`;
+  if(tab==='mails') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${mailSettingsSection()}`;
+  if(tab==='mailbox') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${mailboxSection()}`;
+  if(tab==='documenten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${docsSettingsSection()}`;
+  if(tab==='werf') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${lmraSettingsPanel() || '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>'}`;
+  return viewSettingsGeneral(tabs);
+}
+function viewSettingsGeneral(tabs){
   // één rij per onbekende fasenaam (niet per project); facturatieschijven ("70% na …") zijn geen fasen
   const unmapped = [...PROJECTS.filter(p=>p.unknownPhase && !/\d+\s*%|^\s*werkbon-?\s*uren|^\s*(bij levering|na plaatsing) van de materialen\s*$|^\s*materialen geleverd\s*$/i.test(p.unknownPhase))
     .reduce((m,p)=>{ const k=p.unknownPhase.trim(); const e=m.get(k)||{unknownPhase:k, count:0, customers:[]}; e.count++; e.customers.push(p.customer); m.set(k,e); return m; }, new Map()).values()];
@@ -5669,6 +5698,7 @@ function viewSettings(){
       <h1>Instellingen</h1>
       <div class="desc">De zeven Teamleader-fasen zijn standaard 1-op-1 gekoppeld. Er wordt geen alternatieve of extra fasenstructuur geïntroduceerd. Nieuwe of hernoemde Teamleader-fasen kunnen hieronder gekoppeld worden zodra ze opduiken.</div>
     </div>
+    ${tabs}
 
     <div class="section-title">TEAMLEADER-KOPPELING</div>
     <div class="panel" style="margin-bottom:24px;">
@@ -5696,7 +5726,6 @@ function viewSettings(){
       `}
     </div>
 
-    ${lmraSettingsPanel()}
     <div class="section-title">FASE-MAPPING</div>
     <table class="map-table">
       <thead><tr><th>Teamleader-fase</th><th></th><th>Gekoppeld aan</th><th></th></tr></thead>
@@ -5714,11 +5743,6 @@ function viewSettings(){
       </tbody>
     </table>
 
-    ${usersSection()}
-
-    ${docsSettingsSection()}
-
-    ${mailSettingsSection()}
 
     <div class="section-title">DEADLINE-ALERTS — GRENSWAARDEN</div>
     <div class="panel">
@@ -6699,6 +6723,7 @@ function render(){
   bindFollowup(main);
   bindAppointment(main);
   bindLmra(main);
+  main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindMailFolders(main);
   bindMailArchive(main);
   bindLocalProject(main);

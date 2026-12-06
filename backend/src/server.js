@@ -227,7 +227,7 @@ async function main() {
     loanReminders = new LoanReminderService({ pool, client, mailService });
     // werfrisicoanalyse (LMRA) uit de app: PDF in het projectdossier + notitie op de deal (vóór /api/werk: eigen JSON-limiet)
     const { LmraService } = require('./safety/lmraService');
-    lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client) });
+    lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client), client });
     app.use('/api/werk/lmra', require('./api/lmraRoutes')({ lmra: lmraService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders }));
     const { RepairService } = require('./repairs/repairService');

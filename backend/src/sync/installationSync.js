@@ -51,6 +51,42 @@ function pickEvent(events, { dealId, customerId, customerName, closedAt, today }
   return pool.sort((a, b) => b.starts_at.localeCompare(a.starts_at))[0];
 }
 
+/**
+ * Eén afspraak hoort niet bij álle lopende projecten van een klant. pickEvent kiest per project;
+ * hier wordt dat rechtgezet over alle projecten heen:
+ *  - een afspraak die rechtstreeks aan een deal hangt, hoort enkel bij de projecten van die deal;
+ *  - een afspraak die enkel aan de klant (of via de titel) hangt en bij projecten van meerdere deals
+ *    past: enkel de projecten die op "Uitvoering ingepland" staan (05/06a), als die er zijn.
+ * Pure functie (getest).
+ */
+function assignEvents(picks) {
+  const isDealLinked = (ev, dealId) => (ev.links || []).some((l) => l.type === 'deal' && l.id === dealId);
+  const dealClaims = new Map(); // event-id -> deal-ids die er rechtstreeks aan hangen
+  for (const { project, ev } of picks) {
+    if (ev && isDealLinked(ev, project.deal_id)) {
+      if (!dealClaims.has(ev.id)) dealClaims.set(ev.id, new Set());
+      dealClaims.get(ev.id).add(project.deal_id);
+    }
+  }
+  const out = picks.map(({ project, ev }) => {
+    if (!ev) return { project, ev: null };
+    if (isDealLinked(ev, project.deal_id)) return { project, ev };
+    // aan een andere deal gekoppeld -> niet voor dit project
+    if (dealClaims.has(ev.id) || (ev.links || []).some((l) => l.type === 'deal')) return { project, ev: null };
+    return { project, ev, loose: true };
+  });
+  // losse (klant-)afspraken die bij projecten van meerdere deals passen
+  const byEvent = new Map();
+  out.forEach((x, i) => { if (x.loose) { if (!byEvent.has(x.ev.id)) byEvent.set(x.ev.id, []); byEvent.get(x.ev.id).push(i); } });
+  for (const idx of byEvent.values()) {
+    const deals = new Set(idx.map((i) => out[i].project.deal_id));
+    if (deals.size < 2) continue;
+    const planned = idx.filter((i) => ['05', '06a'].includes(out[i].project.phase));
+    if (planned.length) idx.filter((i) => !planned.includes(i)).forEach((i) => { out[i].ev = null; });
+  }
+  return out.map(({ project, ev }) => ({ project, ev }));
+}
+
 class InstallationSync {
   constructor({ client, pool }) {
     this.client = client;
@@ -90,7 +126,8 @@ class InstallationSync {
     this._running = true; this._runningSince = Date.now();
     try {
       const projects = (await this.pool.query(`
-        SELECT p.project_id, p.deal_id, d.customer_tl_id, d.customer, d.deal_closed_at
+        SELECT p.project_id, p.deal_id, d.customer_tl_id, d.customer, d.deal_closed_at,
+               COALESCE(p.cockpit_phase_code, p.current_phase_code) AS phase
           FROM projects p JOIN deals d ON d.deal_id = p.deal_id
          WHERE NOT p.closed AND (p.current_phase_code = ANY($1) OR p.cockpit_phase_code = ANY($1))`, [RELEVANT_PHASES])).rows;
       if (!projects.length) return { projects: 0 };
@@ -107,9 +144,11 @@ class InstallationSync {
       const users = await this._userNames();
       const today = dateIn(new Date().toISOString());
       let found = 0;
-      for (const p of projects) {
+      const picks = assignEvents(projects.map((p) => {
         const closedAt = p.deal_closed_at ? (p.deal_closed_at instanceof Date ? p.deal_closed_at.toISOString() : String(p.deal_closed_at)).slice(0, 10) : null;
-        const ev = pickEvent(events, { dealId: p.deal_id, customerId: custById.get(p.deal_id), customerName: p.customer, closedAt, today });
+        return { project: p, ev: pickEvent(events, { dealId: p.deal_id, customerId: custById.get(p.deal_id), customerName: p.customer, closedAt, today }) };
+      }));
+      for (const { project: p, ev } of picks) {
         if (ev) {
           found += 1;
           const team = (ev.attendees || []).filter((a) => a.type === 'user').map((a) => users.get(a.id)).filter(Boolean).join(', ') || null;
@@ -182,4 +221,4 @@ InstallationSync.prototype.diagnose = async function diagnose(projectId) {
   };
 };
 
-module.exports = { InstallationSync, pickEvent, RELEVANT_PHASES, tlDateTime };
+module.exports = { assignEvents, InstallationSync, pickEvent, RELEVANT_PHASES, tlDateTime };
