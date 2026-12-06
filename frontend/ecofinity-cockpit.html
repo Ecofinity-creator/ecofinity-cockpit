@@ -5145,7 +5145,8 @@ function bindMaterials(main){
   }));
   main.querySelectorAll('[data-suptlpick]').forEach(b=>b.addEventListener('click', ()=>{
     const f = mat.sform; const h = f.tlResults[Number(b.getAttribute('data-suptlpick'))];
-    // enkel lege velden invullen, niets overschrijven wat je zelf typte
+    // naam zoals in Teamleader; verder enkel lege velden invullen, niets overschrijven wat je zelf typte
+    if(h.name) f.name = h.name;
     const site = h.website ? (/^https?:\/\//i.test(h.website) ? h.website : 'https://' + h.website) : '';
     if(!f.webshop_url && site) f.webshop_url = site;
     if(!f.phone && h.phone) f.phone = h.phone;
