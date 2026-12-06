@@ -89,8 +89,11 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
     const b = req.body || {};
     const phaseCode = String(b.phaseCode || '');
-    if (!['lev', 'levw'].includes(phaseCode)) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
-    res.json(await mailService.send(projectId, { phaseCode, to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) }));
+    if (!['lev', 'levw', 'kp'].includes(phaseCode)) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
+    const out = await mailService.send(projectId, { phaseCode, to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) });
+    // voorstel keuringsdag verstuurd vanuit de keuringspopup -> aanvraag actief (formulier), kaart "wacht op klant"
+    if (phaseCode === 'kp' && getInspections() && !(out && out.sent === false)) await getInspections().markSent(projectId);
+    res.json(out);
   }));
 
   /* ---- klantmappen in de gedeelde mailbox (Offertes -> Lopende projecten) ---- */
