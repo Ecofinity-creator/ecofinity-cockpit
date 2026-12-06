@@ -633,3 +633,27 @@ ALTER TABLE loans ADD COLUMN IF NOT EXISTS email_checked_at TIMESTAMPTZ;
 
 -- Twijfelgeval met precies één kandidaat-map: die map (Graph-ID), zodat "Toch verplaatsen" kan.
 ALTER TABLE mail_folder_moves ADD COLUMN IF NOT EXISTS candidate_id TEXT;
+
+-- Werfrisicoanalyse (LMRA) uit de app: één per werf/ploeg, bij het project bewaard.
+CREATE TABLE IF NOT EXISTS site_assessments (
+  id                SERIAL PRIMARY KEY,
+  client_id         TEXT NOT NULL UNIQUE,          -- door de app gemaakt: opnieuw versturen = geen dubbel
+  project_id        TEXT NOT NULL,
+  deal_id           TEXT,
+  customer          TEXT,
+  project_title     TEXT,
+  checklist_version INT NOT NULL DEFAULT 1,
+  blocks            JSONB NOT NULL DEFAULT '[]',
+  answers           JSONB NOT NULL DEFAULT '[]',   -- [{id, block, text, stop, answer, measure, resolved}] (tekst zoals toen gevraagd)
+  result            TEXT NOT NULL,                 -- ok | measures | stop
+  team              JSONB NOT NULL DEFAULT '[]',
+  signatures        JSONB NOT NULL DEFAULT '[]',   -- [{name, png (data-URL), at}]
+  created_by        TEXT,
+  performed_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  pdf_url           TEXT,
+  pdf_error         TEXT,
+  note_at           TIMESTAMPTZ,
+  note_error        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_site_assessments_project ON site_assessments(project_id, performed_at DESC);

@@ -36,6 +36,7 @@ async function main() {
   let mailboxWatcher = null;
   let folderMover = null;
   let replyWatcher = null;
+  let lmraService = null;
   let loanReminders = null;
   let repairService = null;
   let timeService = null;
@@ -224,6 +225,10 @@ async function main() {
     mailboxWatcher = new MailboxWatcher({ mailer: mailService.mailer, mailbox: config.mail.watchMailbox, pool, quoteService, client });
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });
+    // werfrisicoanalyse (LMRA) uit de app: PDF in het projectdossier + notitie op de deal (vóór /api/werk: eigen JSON-limiet)
+    const { LmraService } = require('./safety/lmraService');
+    lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client) });
+    app.use('/api/werk/lmra', require('./api/lmraRoutes')({ lmra: lmraService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders }));
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });

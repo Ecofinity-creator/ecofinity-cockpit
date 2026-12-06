@@ -204,6 +204,8 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .fu-chip.ap-wait{border:1px solid #E8A33D; background:#FFF6E8; color:#8a4b0f;}
 .fu-chip.ap-ok{border:1px solid #5E9E3A; background:#EAF5E2; color:#2f6417;}
 .fu-chip.ap-none{color:var(--ink-soft);}
+.lmra-chip{display:inline-block; font-size:11.5px; font-weight:600; padding:1px 6px; border-radius:9px; white-space:nowrap;}
+.lmra-chip.ok{background:#EAF5E2; color:#2f6417;} .lmra-chip.warn{background:#FFF3E0; color:#8a4b0f;} .lmra-chip.stop{background:#FCE4E1; color:#8e1b12; border:1px solid #e3a59e;}
 .fu-chip.ap-reply{border:1px solid #c0562e; background:#FCEFE9; color:#8a2f12;}
 .ap-badge.ap-reply{background:#FCEFE9; color:#8a2f12;}
 .ap-reply-box{margin-top:10px; border-left:3px solid #c0562e; background:#FBF6F3; padding:8px 10px; font-size:12.5px; white-space:pre-wrap;}
@@ -2318,6 +2320,7 @@ function viewDashboard(){
   const dueToday = live.filter(p=>{const s=deadlineStatus(p); return s && s.cls==='due';});
 
   return `
+    ${lmraStopBanner()}
     <div class="pagehead">
       <h1>Overzicht</h1>
       <div class="desc">Alle telkaarten volgen rechtstreeks uit de bestaande Teamleader-fasen. Klik op een kaart om de bestelwachtrij gefilterd te openen.</div>
@@ -2962,6 +2965,111 @@ function bindMailArchive(main){
   }));
 }
 
+/* ---------- Werfrisicoanalyse (LMRA) — ingevuld in de app ---------- */
+const LMRA_RESULT = {ok:{label:'Veilig, start', icon:'🦺', cls:'ok'}, measures:{label:'Start met maatregelen', icon:'🦺', cls:'warn'}, stop:{label:'STOP – niet starten', icon:'🛑', cls:'stop'}};
+const lmraState = {byProject:{}, loading:{}, recentStops:null, checklist:null, clLoading:false, clBusy:false, clMsg:null, clEdit:null};
+const isTodayIso = iso => iso && new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date(iso)) === new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date());
+function lmraChip(p){
+  const l = p.lmra; if(!l || !isTodayIso(l.at)) return '';
+  const r = LMRA_RESULT[l.result] || LMRA_RESULT.ok;
+  return `<span class="lmra-chip ${r.cls}" title="Risicoanalyse vandaag ${new Date(l.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}: ${esc(r.label)}">${r.icon}${l.result==='measures'?' ⚠':''}${l.result==='stop'?' STOP':''}</span>`;
+}
+async function loadLmraFor(projectId){
+  if(!state.connected || lmraState.loading[projectId]) return;
+  lmraState.loading[projectId] = true;
+  try{ const r = await fetch(state.apiBase + '/api/werk/lmra?projectId=' + encodeURIComponent(projectId)); const d = await r.json().catch(()=>[]); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); lmraState.byProject[projectId] = {items:d}; }
+  catch(err){ lmraState.byProject[projectId] = {error:err.message}; }
+  lmraState.loading[projectId] = false; render();
+}
+function lmraBlock(p){
+  if(!p.projectId || !state.connected) return '';
+  const st = lmraState.byProject[p.projectId];
+  if(!st && !lmraState.loading[p.projectId]) setTimeout(()=>loadLmraFor(p.projectId), 0);
+  const items = st && st.items || [];
+  if(st && !st.error && !items.length) return '';
+  return `<div class="section-title">VEILIGHEID — RISICOANALYSES OP DE WERF</div>
+    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+      ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
+      <table class="ledger"><tbody>${items.map(a=>{ const r = LMRA_RESULT[a.result]||LMRA_RESULT.ok; const nee = (a.answers||[]).filter(x=>x.answer==='nee');
+        return `<tr>
+          <td style="white-space:nowrap;">${fmtDateTime(a.performed_at)}</td>
+          <td><span class="lmra-chip ${r.cls}">${r.icon} ${esc(r.label)}</span><div class="sub">${esc((a.team||[]).map(t=>t.name).join(', '))}</div>
+            ${nee.map(x=>`<div class="sub" style="margin-top:3px;"><b>${esc(x.id)}</b> ${esc(x.text)}<br>${x.stop && !x.resolved ? '<b style="color:#b3261e;">niet opgelost</b>' : 'maatregel'}: ${esc(x.measure||'—')}</div>`).join('')}</td>
+          <td style="white-space:nowrap;">${a.pdf_url ? `<a href="${esc(a.pdf_url)}" target="_blank" rel="noopener">📄 PDF</a>` : `<span class="sub">${a.pdf_error ? '⚠ PDF mislukt' : 'PDF volgt'}</span>`}
+            <div class="sub">${a.note_at ? '✓ notitie in Teamleader' : a.note_error ? '⚠ notitie mislukt' : 'notitie volgt'}</div>
+            ${(a.pdf_error || a.note_error) ? `<button class="pill-btn" data-lmraretry="${a.id}" data-project="${esc(p.projectId)}">Opnieuw proberen</button>` : ''}</td>
+        </tr>`; }).join('')}</tbody></table>`}
+    </div>`;
+}
+/** STOP-meldingen van de laatste 48 uur (dashboard). */
+async function loadRecentStops(){
+  if(!state.connected || lmraState.recentStops) return;
+  lmraState.recentStops = {items:[]};
+  try{ const r = await fetch(state.apiBase + '/api/werk/lmra?limit=40'); const d = await r.json().catch(()=>[]); if(r.ok) lmraState.recentStops = {items:d.filter(a=>a.result==='stop' && Date.now()-Date.parse(a.performed_at) < 48*3600e3)}; }
+  catch(e){ /* niet kritisch */ }
+  render();
+}
+function lmraStopBanner(){
+  if(!state.connected) return '';
+  if(!lmraState.recentStops) setTimeout(loadRecentStops, 0);
+  const list = (lmraState.recentStops && lmraState.recentStops.items) || [];
+  return list.map(a=>`<div class="warnbox crit" style="margin-bottom:10px;">🛑 <b>STOP op de werf</b> — ${esc(a.customer)} (${esc(a.project_title||'')}), ${fmtDateTime(a.performed_at)}, ploeg ${esc((a.team||[]).map(t=>t.name).join(', '))}: ${esc((a.answers||[]).filter(x=>x.answer==='nee' && x.stop && !x.resolved).map(x=>x.id+' '+x.text).join(' · '))}</div>`).join('');
+}
+/* checklist bewerken (Instellingen) */
+async function loadLmraChecklist(){
+  if(lmraState.clLoading || !state.connected) return;
+  lmraState.clLoading = true;
+  try{ const r = await fetch(state.apiBase + '/api/werk/lmra/checklist'); const d = await r.json(); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); lmraState.checklist = d; lmraState.clEdit = JSON.parse(JSON.stringify(d.questions)); }
+  catch(err){ lmraState.clMsg = {ok:false, text:err.message}; }
+  lmraState.clLoading = false; render();
+}
+function lmraSettingsPanel(){
+  if(!state.connected) return '';
+  if(!lmraState.checklist && !lmraState.clLoading) setTimeout(loadLmraChecklist, 0);
+  const cl = lmraState.checklist, qs = lmraState.clEdit;
+  return `<div class="section-title">RISICOANALYSE OP DE WERF (APP)</div>
+    <div class="panel" style="margin-bottom:24px; font-size:12.5px;">
+      <div class="sub">Vragenlijst die de ploeg in de app overloopt bij aankomst. Blokken verschijnen volgens het projecttype (ze kunnen in de app aan- of uitgezet worden). <b>STOP</b> = "Nee" zonder maatregel die het risico wegneemt betekent niet starten. Wijzigen maakt een nieuwe versie; eerdere analyses behouden hun eigen tekst.${cl ? ` Huidige versie: ${cl.version}.` : ''}</div>
+      ${!cl ? '<div class="sub" style="margin-top:8px;">Laden…</div>' : cl.blocks.map(b=>`
+        <div style="margin-top:12px;"><b>${esc(b.label)}</b> <span class="sub">${b.always ? 'altijd' : 'bij: '+esc((b.types||[]).join(', '))}</span>
+        <table class="ledger" style="margin-top:4px;"><thead><tr><th style="width:60px;">Code</th><th>Vraag</th><th style="width:70px;">STOP</th><th style="width:70px;">Actief</th></tr></thead><tbody>
+        ${qs.map((q,i)=>q.block!==b.key?'':`<tr>
+          <td><input type="text" data-lmq="${i}" data-f="id" value="${esc(q.id)}" style="width:52px;"></td>
+          <td><textarea data-lmq="${i}" data-f="text" rows="2" style="width:100%;">${esc(q.text)}</textarea></td>
+          <td><input type="checkbox" data-lmq="${i}" data-f="stop" ${q.stop?'checked':''}></td>
+          <td><input type="checkbox" data-lmq="${i}" data-f="active" ${q.active!==false?'checked':''}></td></tr>`).join('')}
+        </tbody></table>
+        <button class="pill-btn" data-lmadd="${esc(b.key)}" style="margin-top:4px;">+ vraag</button></div>`).join('')}
+      ${lmraState.clMsg ? `<div class="q-msg ${lmraState.clMsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(lmraState.clMsg.text)}</div>` : ''}
+      ${cl ? `<div style="margin-top:12px;"><button class="q-btn" data-lmsave ${lmraState.clBusy?'disabled':''}>${lmraState.clBusy?'Bezig…':'Vragenlijst bewaren'}</button></div>` : ''}
+    </div>`;
+}
+function bindLmra(main){
+  main.querySelectorAll('[data-lmraretry]').forEach(el=>el.addEventListener('click', async ()=>{
+    el.disabled = true;
+    try{ const r = await fetch(state.apiBase + '/api/werk/lmra/' + el.getAttribute('data-lmraretry') + '/retry', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); }
+    catch(err){ alert('Opnieuw proberen mislukt: ' + err.message); }
+    delete lmraState.byProject[el.getAttribute('data-project')]; render();
+  }));
+  main.querySelectorAll('[data-lmq]').forEach(el=>el.addEventListener(el.type==='checkbox'?'change':'input', ()=>{
+    const q = lmraState.clEdit[Number(el.getAttribute('data-lmq'))]; const f = el.getAttribute('data-f');
+    q[f] = el.type==='checkbox' ? el.checked : el.value;
+  }));
+  main.querySelectorAll('[data-lmadd]').forEach(el=>el.addEventListener('click', ()=>{
+    const b = el.getAttribute('data-lmadd'); const pre = (b[0]||'X').toUpperCase();
+    const n = lmraState.clEdit.filter(q=>q.block===b).length + 1;
+    lmraState.clEdit.push({id:`${pre}${n}`, block:b, text:'', stop:false, active:true}); render();
+  }));
+  main.querySelectorAll('[data-lmsave]').forEach(el=>el.addEventListener('click', async ()=>{
+    if(!confirm('Nieuwe versie van de vragenlijst bewaren? De app gebruikt ze meteen.')) return;
+    lmraState.clBusy = true; lmraState.clMsg = null; render();
+    try{ const r = await fetch(state.apiBase + '/api/werk/lmra/checklist', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({questions: lmraState.clEdit})}); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+      lmraState.checklist = d; lmraState.clEdit = JSON.parse(JSON.stringify(d.questions)); lmraState.clMsg = {ok:true, text:`Bewaard als versie ${d.version}.`}; }
+    catch(err){ lmraState.clMsg = {ok:false, text:err.message}; }
+    lmraState.clBusy = false; render();
+  }));
+}
+
 /* ---------- Klantmail bij de faseovergang (vinkje standaard aan) ---------- */
 function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : isPlanStep(a) ? '05v' : a.to; }
 async function loadMailPreview(a){
@@ -3582,7 +3690,7 @@ function viewKanban(){
           <div class="kbody">
             ${items.map(p=>`
               <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${ph.code==='05' && p.appointment && p.appointment.confirmedAt ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
-                <div class="kc-name">${p.customer}</div>
+                <div class="kc-name">${p.customer} ${lmraChip(p)}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
@@ -5583,6 +5691,7 @@ function viewSettings(){
       `}
     </div>
 
+    ${lmraSettingsPanel()}
     <div class="section-title">FASE-MAPPING</div>
     <table class="map-table">
       <thead><tr><th>Teamleader-fase</th><th></th><th>Gekoppeld aan</th><th></th></tr></thead>
@@ -5706,6 +5815,7 @@ function viewDetail(){
         ${p.currentPhaseCode==='05' && p.projectId ? `<div style="margin-top:10px; max-width:340px;">${apChip(p)}</div>` : ''}
       </div>` : ''}
     ${followupBlock(p)}
+    ${lmraBlock(p)}
     ${financialBlock(p)}
     ${followupModal()}${fuMailModal()}${apModal()}
     <div class="section-title">${p.localOnly ? 'PROJECTVERLOOP (COCKPIT-PROJECT)' : 'WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)'}</div>
@@ -6567,6 +6677,7 @@ function render(){
   if(state.view==='kanban') bindKanban(main);
   bindFollowup(main);
   bindAppointment(main);
+  bindLmra(main);
   bindMailFolders(main);
   bindMailArchive(main);
   bindLocalProject(main);

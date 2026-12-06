@@ -133,3 +133,25 @@ textarea.input { min-height: 90px; resize: vertical; }
 .scanner { position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 60vh; background: #000; border-radius: var(--radius); overflow: hidden; margin-bottom: 14px; }
 .scanner video { width: 100%; height: 100%; object-fit: cover; }
 .scanner-frame { position: absolute; inset: 18% 15%; border: 3px solid rgba(255,255,255,.85); border-radius: 16px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
+
+/* ---------- Werfrisicoanalyse ---------- */
+.sigpad { border: 1px solid var(--line, #d9dfd5); border-radius: 10px; background: #fff; overflow: hidden; }
+.sigpad canvas { display: block; width: 100%; height: 150px; touch-action: none; }
+.sigpad-bar { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-top: 1px dashed #e3e7df; }
+.steps { display: flex; gap: 4px; margin: 0 0 12px; }
+.steps span { flex: 1; height: 4px; border-radius: 2px; background: #e3e7df; }
+.steps span.on { background: var(--green, #5E9E3A); }
+.q { background: #fff; border: 1px solid #e3e7df; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.q.q-nee { border-color: #e8a33d; background: #fffaf2; }
+.q.q-stopnee { border-color: #c0392b; background: #fdf1ef; }
+.q-head { display: flex; gap: 8px; align-items: flex-start; }
+.q-id { font-size: 12px; color: #7a8476; min-width: 28px; padding-top: 2px; }
+.q-stop { font-size: 10px; font-weight: 700; color: #b3261e; border: 1px solid #e3b4ae; border-radius: 6px; padding: 0 4px; margin-left: 4px; }
+.yn { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 10px; }
+.yn button { padding: 12px 0; border-radius: 10px; border: 1px solid #d9dfd5; background: #fff; font-weight: 600; font-size: 15px; }
+.yn button.on-ja { background: #EAF5E2; border-color: #5E9E3A; color: #2f6417; }
+.yn button.on-nee { background: #FCEFE9; border-color: #c0562e; color: #8a2f12; }
+.yn button.on-nvt { background: #eef2f6; border-color: #9aa5b1; color: #4a5560; }
+.result-box { border-radius: 12px; padding: 14px; font-weight: 700; font-size: 17px; margin: 8px 0 12px; }
+.result-ok { background: #EAF5E2; color: #2f6417; } .result-measures { background: #FFF3E0; color: #8a4b0f; } .result-stop { background: #FCE4E1; color: #8e1b12; }
+.small { font-size: 12px; }
