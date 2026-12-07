@@ -174,3 +174,42 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.deepStrictEqual(calls.filter(([a]) => a === 'events.cancel').pop()[1], { id: 'tl9' });
   console.log('agenda verlof + extra teamleden OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// --- afgewerkt + werkbon ---
+(async () => {
+  const past = new Date(Date.now() - 864e5); const d = past.toISOString().slice(0, 10);
+  const evs = [
+    { id: 'a', title: 'Afgewerkt', starts_at: `${d}T08:00:00+00:00`, ends_at: `${d}T09:00:00+00:00`, attendees: [{ type: 'user', id: 'u1' }] },
+    { id: 'b', title: 'Open', starts_at: `${d}T10:00:00+00:00`, ends_at: `${d}T11:00:00+00:00`, attendees: [{ type: 'user', id: 'u1' }] },
+  ];
+  let ignoreFilter = false;
+  const infos = [];
+  const client = {
+    async listAll(res) { return res === 'users' ? [{ id: 'u1', first_name: 'Jonas' }] : []; },
+    async call(action, body) {
+      if (action === 'events.list') {
+        if (body.page.number > 1) return { data: [] };
+        if (body.filter && body.filter.done === false && !ignoreFilter) return { data: evs.filter((e) => e.id === 'b') };
+        return { data: evs };
+      }
+      if (action === 'events.info') { infos.push(body.id); return { data: { links: body.id === 'a' ? [{ type: 'work_order', id: 'w1' }] : [] } }; }
+      return {};
+    },
+  };
+  const agenda = new AgendaService({ pool: null, source: new TeamleaderAgendaSource(client) });
+  const mon = new Date(`${d}T12:00:00Z`); const from = new Date(mon - ((mon.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
+  const to = new Date(Date.parse(from) + 6 * 864e5).toISOString().slice(0, 10);
+  let w = await agenda.week(from, to);
+  assert.deepStrictEqual(w.events.map((e) => [e.id, e.done]), [['a', true], ['b', false]]);
+  await new Promise((r) => setTimeout(r, 20)); // werkbon-check loopt op de achtergrond
+  w = await agenda.week(from, to);
+  assert.deepStrictEqual(w.events.map((e) => [e.id, e.workOrder]), [['a', true], ['b', false]]);
+  assert.deepStrictEqual(infos.sort(), ['a', 'b']);
+  await agenda.week(from, to); await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(infos.length, 2); // onthouden, niet opnieuw opgevraagd
+  // filter genegeerd -> niets als afgewerkt tonen
+  ignoreFilter = true;
+  w = await agenda.week(from, to, { fresh: true });
+  assert.ok(w.events.every((e) => !e.done));
+  console.log('agenda afgewerkt + werkbon OK');
+})().catch((e) => { console.error(e); process.exit(1); });
