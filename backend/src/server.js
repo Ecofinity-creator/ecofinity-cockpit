@@ -234,6 +234,11 @@ async function main() {
     const { LmraService } = require('./safety/lmraService');
     lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client), client });
     app.use('/api/werk/lmra', require('./api/lmraRoutes')({ lmra: lmraService, allowedOrigins: config.allowedOrigins }));
+    // openstaande punten (losse eindjes): cockpit + app, mail de avond voordien, blok in de Teamleader-afspraak
+    const { OpenPointsService } = require('./planning/openPointsService');
+    const openPoints = new OpenPointsService({ pool, client, mailer: mailService.mailer, appUrl: process.env.APP_URL || 'https://ecofinity-creator.github.io/ecofinity-cockpit/app/' });
+    installations.openPoints = openPoints;
+    app.use('/api/werk/punten', require('./api/openPointsRoutes')({ openPoints, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders }));
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });
@@ -246,7 +251,7 @@ async function main() {
       getOpenCustomers: async () => { const { deals, included } = await quoteService._getOpenDeals(false); return deals.map((d) => customerNameOf(d, included)); },
     });
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
-    const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo });
+    const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints });
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
     inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
     app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));

@@ -7,6 +7,7 @@ import { SignaturePad } from '../../core/SignaturePad';
 import { sendOrQueue } from '../../core/outbox';
 import { fmtDate } from '../../core/format';
 import { listEmployees, matchEmployee, type Employee } from '../uitleningen/api';
+import { getProjectPoints, customerPath, type Point } from '../punten/api';
 import { RESULT, evaluate, findProjects, getChecklist, type Answer, type Checklist, type LmraProject, type Question, type Result } from './api';
 
 const STEPS = ['Werf', 'Vragen', 'Ploeg', 'Handtekening', 'Versturen'];
@@ -26,6 +27,7 @@ export function LmraNew() {
   const [sigs, setSigs] = useState<Record<string, { png: string; at: string }>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [points, setPoints] = useState<{ key: string; items: Point[] } | null>(null);
   const clientId = useRef(uid());
   const startedAt = useRef(new Date().toISOString());
 
@@ -37,6 +39,8 @@ export function LmraNew() {
 
   const pickProject = (p: LmraProject) => {
     setProject(p);
+    setPoints(null);
+    getProjectPoints(p.projectId).then((r) => { const items = [...r.points.filter((x) => x.status === 'open'), ...r.otherProjects]; if (r.customerKey && items.length) setPoints({ key: r.customerKey, items }); }).catch(() => {});
     setBlocks(p.blocks.length ? p.blocks : ['algemeen']);
     // ploeg voorstellen: wie aangemeld is + wie voor deze uitvoering ingepland staat
     const me = matchEmployee(emps, user?.name);
@@ -75,6 +79,13 @@ export function LmraNew() {
       <div className="steps">{STEPS.map((s, i) => <span key={s} className={i <= step ? 'on' : ''} />)}</div>
       {step === 0 ? <ProjectStep onPick={pickProject} /> : null}
 
+      {step >= 1 && points ? (
+        <Notice tone="warn">
+          📌 <b>{points.items.length} openstaand{points.items.length === 1 ? ' punt' : 'e punten'} bij deze klant</b>
+          <ul style={{ margin: '6px 0 6px 18px', padding: 0 }}>{points.items.map((x) => <li key={x.id}>{x.text}{x.material ? ` (mee te nemen: ${x.material})` : ''}</li>)}</ul>
+          <button className="linkbtn" onClick={() => navigate(customerPath(points.key))}>Bekijken en afvinken (na de risicoanalyse)</button>
+        </Notice>
+      ) : null}
       {step === 1 && project ? (
         <>
           <div className="chips" style={{ marginBottom: 10 }}>
@@ -142,7 +153,7 @@ export function LmraNew() {
   );
 }
 
-function ProjectStep({ onPick }: { onPick: (p: LmraProject) => void }) {
+export function ProjectStep({ onPick }: { onPick: (p: LmraProject) => void }) {
   const [q, setQ] = useState('');
   const [items, setItems] = useState<{ mine: LmraProject[]; others: LmraProject[] } | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -16,7 +16,8 @@ export function LmraList() {
   useEffect(() => subscribeOutbox((it) => { setOutbox(it.filter((x) => x.path === '/api/werk/lmra')); }), []);
   return (
     <Page title="Werf" backTo="/">
-      {ok && RESULT[ok] ? <Notice tone={ok === 'stop' ? 'warn' : 'ok'}>{RESULT[ok].icon} Risicoanalyse {klant} verstuurd: <b>{RESULT[ok].label}</b>. PDF en Teamleader-notitie volgen vanzelf.</Notice> : null}
+      {ok && RESULT[ok] ? <Notice tone={ok === 'stop' ? 'warn' : 'ok'}>{RESULT[ok].icon} Risicoanalyse {klant} verstuurd: <b>{RESULT[ok].label}</b>. PDF en Teamleader-notitie volgen vanzelf.
+        <br /><button className="linkbtn" onClick={() => navigate('/punten')}>📌 Openstaande punten afvinken of noteren</button></Notice> : null}
       {waiting ? <Notice tone="warn">Geen verbinding: de risicoanalyse van {klant} staat op je gsm en wordt verstuurd zodra er bereik is.</Notice> : null}
       {outbox.map((o) => (
         <Card key={o.id} tone="warn">

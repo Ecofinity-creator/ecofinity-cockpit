@@ -4,9 +4,10 @@ import herstellingen from './herstellingen';
 import uitleningen from './uitleningen';
 import bestellen from './bestellen';
 import werf from './werf';
+import punten from './punten';
 
 /** Alle modules, in de volgorde van het menu. */
-export const MODULES: AppModule[] = [werf, herstellingen, uitleningen, bestellen];
+export const MODULES: AppModule[] = [werf, punten, herstellingen, uitleningen, bestellen];
 
 export const visibleModules = (role: Role | undefined): AppModule[] =>
   MODULES.filter((m) => !m.roles || !m.roles.length || (role && m.roles.includes(role)));

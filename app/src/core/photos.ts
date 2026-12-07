@@ -4,7 +4,7 @@ import { api, ApiError } from './api';
  * Foto's: verkleinen op het toestel, dan in een wachtrij (IndexedDB) die uploadt zodra er
  * verbinding is. Zo gaat er geen foto verloren bij slecht bereik in de bestelwagen.
  */
-export type PhotoKind = 'herstelling' | 'uitlening' | 'bestelling' | 'risico';
+export type PhotoKind = 'herstelling' | 'uitlening' | 'bestelling' | 'risico' | 'punt';
 export interface QueuedPhoto { id: string; kind: PhotoKind; entityId: number; label: string; caption: string | null; blob: Blob; createdAt: number; tries: number; error?: string }
 export interface Photo { id: number; name: string; size: number; caption: string | null; created_by: string | null; created_at: string }
 

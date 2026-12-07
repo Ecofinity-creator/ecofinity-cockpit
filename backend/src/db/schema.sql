@@ -701,3 +701,44 @@ CREATE TABLE IF NOT EXISTS supplier_reminders (
   sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_reminders_sent ON supplier_reminders(sent_at DESC);
+
+-- Openstaande punten (losse eindjes) per project; gegroepeerd per klant (customer_key).
+CREATE TABLE IF NOT EXISTS open_points (
+  id           BIGSERIAL PRIMARY KEY,
+  client_id    TEXT UNIQUE,                     -- app: opnieuw versturen na slecht bereik
+  project_id   TEXT NOT NULL,
+  deal_id      TEXT,
+  customer_key TEXT NOT NULL,                   -- contact:<id> | company:<id> | naam:<klantnaam>
+  customer     TEXT,
+  text         TEXT NOT NULL,
+  material     TEXT,                            -- mee te nemen materiaal
+  status       TEXT NOT NULL DEFAULT 'open',    -- open | opgelost | geschrapt
+  source       TEXT,                            -- cockpit | app
+  attempts     JSONB NOT NULL DEFAULT '[]',     -- [{at, by, note}] bezoeken waarop het niet opgelost raakte
+  created_by   TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_by    TEXT,
+  closed_at    TIMESTAMPTZ,
+  closed_note  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_open_points_open ON open_points(customer_key) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_open_points_project ON open_points(project_id);
+-- Komende afspraken (Teamleader-agenda) bij klanten met openstaande punten.
+CREATE TABLE IF NOT EXISTS open_point_visits (
+  event_id     TEXT PRIMARY KEY,
+  customer_key TEXT NOT NULL,
+  starts_at    TIMESTAMPTZ,
+  ends_at      TIMESTAMPTZ,
+  title        TEXT,
+  user_ids     TEXT[] NOT NULL DEFAULT '{}',
+  user_names   TEXT,
+  desc_hash    TEXT,                            -- welke puntenlijst staat in de beschrijving van de afspraak
+  desc_error   TEXT,
+  reminded_at  TIMESTAMPTZ,                     -- mail de avond voordien verstuurd
+  remind_error TEXT,
+  seen_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_open_point_visits_key ON open_point_visits(customer_key);
+-- Interventiekaart die automatisch aangemaakt werd voor openstaande punten zonder ingepland bezoek.
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS open_points_key TEXT;
