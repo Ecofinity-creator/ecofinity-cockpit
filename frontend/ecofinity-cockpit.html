@@ -436,6 +436,10 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-cell .hl.major{border-top:1px solid #E2E9DA;}
 .ag-ev{position:absolute; border-radius:5px; padding:3px 6px; color:#fff; font-size:11px; line-height:1.25; overflow:hidden; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.15); z-index:2;}
 .ag-ev:hover{filter:brightness(1.07); z-index:3;}
+.ag-ev.done{background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58)); color:#2F3A2A; box-shadow:none;}
+.ag-ev.done .tag{background:rgba(0,0,0,.08);}
+.ag-legend{display:flex; gap:14px; align-items:center; font-size:11.5px; color:var(--ink-soft); margin:-4px 0 8px;}
+.ag-legend i{display:inline-block; width:22px; height:10px; border-radius:3px; background:var(--steel); vertical-align:middle; margin-right:5px;}
 .ag-ev .t{font-family:'IBM Plex Mono'; font-size:9.5px; opacity:.9;}
 .ag-ev .ti{font-weight:600;}
 .ag-ev .cu{opacity:.92;}
@@ -7246,8 +7250,8 @@ function agDemo(from){
   ];
   return { from, to:d(6), users, activityTypes:types, leave, fetchedAt:new Date().toISOString(), events:[
     ev('e1',0,'08:00','16:30','Uitvoering Familie De Smet – Warmtepomp',['u1','u2','x1'],{customer:{type:'contact',id:'c1',name:'Familie De Smet'},dealId:'DEAL-1042'}),
-    ev('e2',1,'08:00','12:00','Plaatsbezoek Familie Peeters',['u3'],{type:'t2',customer:{type:'contact',id:'c2',name:'Familie Peeters'}}),
-    ev('e3',1,'13:00','17:00','Onderhoud warmtepomp',['u3'],{type:'t3',customer:{type:'contact',id:'c3',name:'Familie Maes'}}),
+    {...ev('e2',1,'08:00','12:00','Plaatsbezoek Familie Peeters',['u3'],{type:'t2',customer:{type:'contact',id:'c2',name:'Familie Peeters'}}), done:true},
+    {...ev('e3',1,'13:00','17:00','Onderhoud warmtepomp',['u3'],{type:'t3',customer:{type:'contact',id:'c3',name:'Familie Maes'}}), workOrder:true},
     ev('e4',2,'08:00','17:00','Uitvoering Familie Claeys – Laadpaal (voorstel)',['u1'],{customer:{type:'contact',id:'c4',name:'Familie Claeys'},dealId:'DEAL-1024',endDay:3}),
     ev('e5',2,'09:00','10:00','Overleg werfplanning',['u4','u2']),
     ev('e6',3,'10:30','12:00','Nazicht airco',['u4'],{type:'t3'}),
@@ -7352,9 +7356,10 @@ function viewAgenda(){
         const e = sg.e, top = 28 + (sg.s-AG_START_H)*AG_HOUR_PX, h = Math.max(18, (sg.en-sg.s)*AG_HOUR_PX - 2);
         const w = 100/sg.lanes, pr = agProjectFor(e.dealId);
         const multi = e.endDate!==e.date ? ` · dag ${Math.round((Date.parse(day)-Date.parse(e.date))/864e5)+1}` : '';
-        return `<div class="ag-ev ${e.proposal?'prop':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}"
-          style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); background:${c.color};">
-          ${h < 36 ? `<div class="ti" style="white-space:nowrap;"><span class="t">${esc(e.start)}</span> ${esc(e.title)}</div>` : `<div class="t">${esc(e.start)}–${esc(e.end)}${multi}</div>
+        const fin = e.done || e.workOrder;
+        return `<div class="ag-ev ${e.proposal?'prop':''} ${fin?'done':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}"
+          style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); background-color:${c.color};">
+          ${h < 36 ? `<div class="ti" style="white-space:nowrap;"><span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${esc(e.title)}</div>` : `<div class="t">${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${esc(e.title)}</div>`}
           ${h>44 && e.customer && e.customer.name && !String(e.title).includes(e.customer.name) ? `<div class="cu">${esc(e.customer.name)}</div>` : ''}
           ${h>56 && (e.proposal || pr) ? `<div class="tag">${e.proposal?'wacht op bevestiging':'project'}</div>` : ''}
@@ -7397,6 +7402,7 @@ function viewAgenda(){
       <button class="pill-btn" data-agprint>Afdrukken</button>
       <button class="q-btn" data-agnew>+ Afspraak</button>
     </div>
+    <div class="ag-legend"><span><i></i>gepland</span><span><i style="background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ afgewerkt of werkbon gemaakt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span></div>
     ${ag.data && ag.data.leaveError ? `<div class="warnbox" style="margin:0 0 10px;">⚠ ${esc(ag.data.leaveError)}</div>` : ''}
     ${!state.connected ? '<div class="warnbox" style="margin:0 0 10px;">Demomodus: voorbeeldafspraken. Wijzigingen worden niet bewaard.</div>' : ''}
     <div class="ag-wrap">
@@ -7467,7 +7473,7 @@ function agOpenNew(day, userId, hour){
 function agOpenEvent(id){
   const e = ((ag.data && ag.data.events) || []).find(x=>x.id===id); if(!e) return;
   ag.cust = {q:'', results:null, loading:false, error:null};
-  ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, busy:false, error:null };
+  ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, done:!!e.done, workOrder:!!e.workOrder, busy:false, error:null };
   render();
 }
 function agOpenLeave(id, memberId){
@@ -7501,6 +7507,7 @@ function agDialog(){
     <h3>${isLeave ? (d.mode==='new' ? 'Verlof / afwezigheid' : 'Verlof') : d.mode==='new' ? 'Nieuwe afspraak' : 'Afspraak'}</h3>
     ${d.mode==='new' || d.source==='cockpit' ? `<label class="sub" style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-bottom:4px;"><input type="checkbox" id="ag_kind" ${isLeave?'checked':''}> Verlof / afwezigheid van een extra teamlid (Teamleader-verlof beheer je in Teamleader)</label>` : ''}
     ${d.proposal ? '<div class="warnbox" style="margin:0 0 6px;">Uitvoeringsvoorstel — de klant heeft nog niet bevestigd. Een nieuwe datum voorstellen (met mail aan de klant) doe je via de Kanban; hier verzetten mailt de klant niet.</div>' : ''}
+    ${d.done || d.workOrder ? `<div class="sub" style="margin-bottom:6px;">✓ ${[d.done?'Afgewerkt in Teamleader':'', d.workOrder?'werkbon gemaakt':''].filter(Boolean).join(' · ')}</div>` : ''}
     ${pr ? `<div style="font-size:12.5px; margin-bottom:4px;">Project: <b>${esc(pr.customer)}</b> — ${esc(pr.type||'')} · ${esc((phaseByCode(pr.currentPhaseCode)||{}).label||'')} <button class="backlink" data-agproject="${pr.id}" style="margin:0 0 0 6px; font-size:12px;">open project →</button></div>` : ''}
     ${lbl('TITEL')}<input type="text" id="ag_title" value="${esc(d.title)}" maxlength="180" style="width:100%;" placeholder="${isLeave?'Verlof, school, ziek…':''}">
     ${isLeave ? '' : lbl('KLANT')+cust}

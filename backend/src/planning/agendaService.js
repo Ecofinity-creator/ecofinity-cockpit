@@ -22,6 +22,7 @@ const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const EXTRA_RE = /^x\d{1,9}$/; // extra teamlid (enkel in de cockpit)
 const LOCAL_RE = /^L\d{1,9}$/; // afspraak enkel in de cockpit
 const CACHE_MS = 60 * 1000;
+const WO_RECHECK_MS = 10 * 60 * 1000; // afspraak zonder werkbon: na 10 min opnieuw kijken
 const LOOKUP_TTL_MS = 60 * 60 * 1000;
 const MAX_DAYS = 42;
 
@@ -93,6 +94,7 @@ function toItem(e) {
     dealId: deal ? deal.id : null,
     proposal: /\(voorstel\)\s*$/i.test(e.title || ''),
     source: 'teamleader',
+    startsAtMs: Date.parse(start),
   };
 }
 
@@ -148,12 +150,14 @@ class TeamleaderAgendaSource {
    * zodra we vóór de periode zitten — zoals in het losse planner-project.
    * Afspraken die tot 3 weken voor de periode starten, worden nog meegenomen (meerdaags).
    */
-  async list(from) {
+  async list(from, to, { filter } = {}) {
     const stopBefore = addDays(from, -22);
     let all = [];
     for (let page = 1; page <= 40; page += 1) {
+      const body = { page: { size: 100, number: page }, sort: [{ field: 'starts_at', order: 'desc' }] };
+      if (filter) body.filter = filter;
       // eslint-disable-next-line no-await-in-loop
-      const r = await this.client.call('events.list', { page: { size: 100, number: page }, sort: [{ field: 'starts_at', order: 'desc' }] });
+      const r = await this.client.call('events.list', body);
       const items = (r && r.data) || [];
       all = all.concat(items);
       const last = items[items.length - 1];
@@ -183,6 +187,19 @@ class TeamleaderAgendaSource {
   }
 
   async cancel(id) { await this.client.call('events.cancel', { id }); }
+
+  /** Afspraken die nog NIET afgewerkt zijn (filter done:false). Wordt de filter genegeerd,
+   *  dan komt alles terug en wordt er dus niets ten onrechte als afgewerkt getoond. */
+  async notDoneIds(from, to) {
+    const items = await this.list(from, to, { filter: { done: false } });
+    return new Set(items.map((e) => e.id));
+  }
+
+  /** Is er een werkbon gemaakt bij deze afspraak? (events.info -> links met type work_order) */
+  async hasWorkOrder(id) {
+    const r = await this.client.call('events.info', { id });
+    return ((r && r.data && r.data.links) || []).some((l) => l.type === 'work_order');
+  }
 
   async users() {
     const all = await this.client.listAll('users', { filter: { status: ['active'] } });
@@ -240,6 +257,27 @@ class AgendaService {
     this._cache = new Map(); // "from|to" -> { at, items, leaves, leaveError }
     this._names = new Map(); // klant-id -> naam (blijft tot herstart)
     this._lookups = null;
+    this._wo = new Map(); // event-id -> { has, at } (werkbon gemaakt?)
+    this._woRunning = false;
+  }
+
+  /** Werkbonnen op de achtergrond opzoeken (één events.info per begonnen afspraak, onthouden). */
+  _checkWorkOrders(items) {
+    const now = Date.now();
+    const todo = items.filter((it) => it.source === 'teamleader' && it.startsAtMs <= now)
+      .filter((it) => { const c = this._wo.get(it.id); return !c || (!c.has && now - c.at > WO_RECHECK_MS); })
+      .slice(0, 40);
+    if (!todo.length || this._woRunning || !this.source.hasWorkOrder) return;
+    this._woRunning = true;
+    (async () => {
+      for (const it of todo) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          this._wo.set(it.id, { has: await this.source.hasWorkOrder(it.id), at: Date.now() });
+        } catch (e) { console.warn('[agenda] werkbon-check:', e.message); break; }
+      }
+      if (this._wo.size > 5000) this._wo.clear();
+    })().finally(() => { this._woRunning = false; });
   }
 
   invalidate() { this._cache.clear(); }
@@ -259,9 +297,26 @@ class AgendaService {
   }
 
   // ---------- extra teamleden (enkel in de cockpit) ----------
+  /** Cockpitgebruikers (login) zonder Teamleader-account automatisch als extra teamlid; max. 1x per minuut. */
+  async _syncCockpitUsers() {
+    if (!this.pool || (this._syncedAt && Date.now() - this._syncedAt < 60 * 1000)) return;
+    const tl = ((this._lookups || {}).users) || [];
+    if (!tl.length) return; // zonder Teamleader-lijst niet gokken wie al in Teamleader zit
+    this._syncedAt = Date.now();
+    const emails = tl.map((u) => String(u.email || '').toLowerCase()).filter(Boolean);
+    try {
+      await this._q(`INSERT INTO agenda_members (name, user_id, created_by)
+        SELECT u.name, u.id, 'cockpitgebruiker' FROM users u
+         WHERE u.active AND lower(u.email) <> ALL($1::text[]) AND NOT EXISTS (SELECT 1 FROM agenda_members m WHERE m.user_id = u.id)`, [emails]);
+      await this._q(`UPDATE agenda_members m SET name = u.name, active = (u.active AND lower(u.email) <> ALL($1::text[]) AND NOT m.removed)
+          FROM users u WHERE m.user_id = u.id`, [emails]);
+    } catch (e) { console.warn('[agenda] cockpitgebruikers:', e.message); }
+  }
+
   async members({ all = false } = {}) {
-    const r = await this._q(`SELECT id, name, role, active FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
-    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || null, active: m.active, extra: true }));
+    await this._syncCockpitUsers();
+    const r = await this._q(`SELECT id, name, role, active, user_id FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
+    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || (m.user_id ? 'cockpitgebruiker' : null), active: m.active, extra: true }));
   }
 
   async addMember(body, author) {
@@ -279,7 +334,7 @@ class AgendaService {
     const role = body.role == null ? null : (String(body.role).trim().slice(0, 80) || '');
     const active = typeof body.active === 'boolean' ? body.active : null;
     const r = await this._q(`UPDATE agenda_members SET name = COALESCE($2, name), role = CASE WHEN $3::text IS NULL THEN role ELSE NULLIF($3, '') END,
-      active = COALESCE($4, active) WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active]);
+      active = COALESCE($4, active), removed = CASE WHEN $4::boolean IS NULL THEN removed ELSE NOT $4 END WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active]);
     if (!r.rows.length) throw fail(404, 'Teamlid niet gevonden.');
     return { ok: true };
   }
@@ -348,6 +403,9 @@ class AgendaService {
       const events = await this.source.list(from, to);
       const items = events.filter((e) => e.starts_at).map(toItem).filter((it) => overlaps(it, from, to));
       await this._fillNames(items);
+      let notDone = null;
+      try { notDone = await this.source.notDoneIds(from, to); } catch (e) { console.warn('[agenda] afgewerkt-status:', e.message); }
+      for (const it of items) it.done = !!notDone && !notDone.has(it.id);
       let leaves = []; let leaveError = null;
       try { leaves = await this._tlLeaves(users.map((u) => u.id), from, to); } catch (e) {
         leaveError = `Verlof uit Teamleader kon niet geladen worden (${e.message}).`; console.warn('[agenda]', leaveError);
@@ -360,9 +418,11 @@ class AgendaService {
     const extras = await this.members();
     const tlIds = hit.items.map((it) => it.id);
     const ex = tlIds.length ? (await this._q('SELECT tl_event_id, member_id FROM agenda_event_extras WHERE tl_event_id = ANY($1)', [tlIds])).rows : [];
+    this._checkWorkOrders(hit.items);
     const items = hit.items.map((it) => {
       const add = ex.filter((r) => r.tl_event_id === it.id).map((r) => `x${r.member_id}`);
-      return add.length ? { ...it, userIds: [...it.userIds, ...add] } : it;
+      const wo = this._wo.get(it.id);
+      return { ...it, userIds: [...it.userIds, ...add], workOrder: !!(wo && wo.has) };
     });
     const local = (await this._q("SELECT * FROM agenda_local_events WHERE kind <> 'verlof' AND start_date <= $2 AND end_date >= $1", [from, to])).rows.map(localToItem);
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
