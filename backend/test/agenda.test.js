@@ -44,13 +44,13 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   const client = {
     async listAll(res, opts) {
       calls.push([`${res}.list`, opts]);
-      if (res === 'events') return events; // filter genegeerd: de service moet zelf filteren
       if (res === 'users') return [{ id: 'u2', first_name: 'Tom' }, { id: 'u1', first_name: 'Jonas', last_name: 'V' }];
       if (res === 'activityTypes') return [{ id: 't1', name: 'Plaatsing' }];
       return [];
     },
     async call(action, body) {
       calls.push([action, body]);
+      if (action === 'events.list') return { data: body.page.number === 1 ? events : [] }; // filter genegeerd: de service filtert zelf
       if (action === 'companies.list') return { data: [{ id: 'co1', name: 'Bakkerij Bv' }] };
       if (action === 'contacts.list') return { data: [] };
       if (action === 'events.create') return { data: { id: 'new1' } };
@@ -67,8 +67,8 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.ok(!calls.some(([a, b]) => a === 'contacts.list')); // contact al gekend -> geen aanroep
   assert.deepStrictEqual(w.users.map((u) => u.name), ['Jonas V', 'Tom']);
   const listCall = calls.find(([a]) => a === 'events.list');
-  assert.strictEqual(listCall[1].filter.ends_after, '2026-12-05T23:00:00+00:00');
-  assert.strictEqual(listCall[1].pageSize, 100);
+  assert.deepStrictEqual(listCall[1].sort, [{ field: 'starts_at', order: 'desc' }]);
+  assert.strictEqual(listCall[1].page.size, 100);
   // cache: tweede keer geen nieuwe events.list
   const before = calls.filter(([a]) => a === 'events.list').length;
   await agenda.week('2026-12-07', '2026-12-13');
@@ -97,4 +97,16 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   await assert.rejects(() => agenda.cancel('x y'), /Ongeldige/);
 
   console.log('agenda.test.js OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+
+// --- paginering: nieuwste eerst, stoppen zodra de pagina vóór de periode zit ---
+(async () => {
+  const mk = (n, date) => Array.from({ length: n }, (_, i) => ({ id: `${date}-${i}`, starts_at: `${date}T08:00:00+00:00`, ends_at: `${date}T09:00:00+00:00` }));
+  const pages = { 1: mk(100, '2027-03-01'), 2: mk(100, '2026-12-08'), 3: mk(100, '2026-10-01'), 4: mk(100, '2021-01-01') };
+  const asked = [];
+  const src = new TeamleaderAgendaSource({ async call(a, b) { asked.push(b.page.number); return { data: pages[b.page.number] || [] }; } });
+  const got = await src.list('2026-12-07');
+  assert.deepStrictEqual(asked, [1, 2, 3]); // pagina 3 ligt vóór de periode -> stop
+  assert.strictEqual(got.length, 300);
+  console.log('agenda paginering OK');
 })().catch((e) => { console.error(e); process.exit(1); });
