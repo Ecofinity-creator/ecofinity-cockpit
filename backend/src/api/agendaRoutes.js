@@ -27,6 +27,9 @@ function buildAgendaRouter({ agenda, allowedOrigins }) {
   router.get('/', wrap((req) => agenda.week(req.query.from, req.query.to, { fresh: req.query.fresh === '1' })));
   router.post('/events', wrap((req) => agenda.create(req.body || {}, author(req))));
   router.put('/events/:id', wrap((req) => agenda.update(req.params.id, req.body || {}, author(req))));
+  router.get('/members', wrap(async () => ({ members: await agenda.members({ all: true }) })));
+  router.post('/members', wrap((req) => agenda.addMember(req.body || {}, author(req))));
+  router.put('/members/:id', wrap((req) => agenda.updateMember(req.params.id, req.body || {})));
   router.post('/events/:id/cancel', wrap((req) => agenda.cancel(req.params.id, author(req))));
   return router;
 }

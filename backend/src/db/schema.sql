@@ -760,3 +760,37 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS work_type_id INTEGER REFERENC
 -- Meerdaagse uitvoering: laatste dag (inclusief); NULL = één dag
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS end_date DATE;
 ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS end_date DATE;
+
+-- Planning (agenda): extra teamleden zonder Teamleader-licentie (stagiairs, onderaannemers…)
+CREATE TABLE IF NOT EXISTS agenda_members (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  role       TEXT,
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by TEXT
+);
+-- Afspraken enkel in de cockpit (enkel extra teamleden), en verlof van extra teamleden (kind = 'verlof')
+CREATE TABLE IF NOT EXISTS agenda_local_events (
+  id          SERIAL PRIMARY KEY,
+  kind        TEXT NOT NULL DEFAULT 'afspraak',
+  title       TEXT NOT NULL,
+  description TEXT,
+  start_date  DATE NOT NULL,
+  end_date    DATE NOT NULL,
+  start_time  TEXT NOT NULL,
+  end_time    TEXT NOT NULL,
+  member_ids  INTEGER[] NOT NULL DEFAULT '{}',
+  customer    JSONB,
+  deal_id     TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by  TEXT,
+  updated_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_agenda_local_events_dates ON agenda_local_events(start_date, end_date);
+-- Extra teamleden die meegaan op een Teamleader-afspraak
+CREATE TABLE IF NOT EXISTS agenda_event_extras (
+  tl_event_id TEXT NOT NULL,
+  member_id   INTEGER NOT NULL REFERENCES agenda_members(id) ON DELETE CASCADE,
+  PRIMARY KEY (tl_event_id, member_id)
+);
