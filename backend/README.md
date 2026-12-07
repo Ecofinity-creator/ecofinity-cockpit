@@ -283,3 +283,19 @@ liquiditeit, solvabiliteit en klanten-/leverancierskrediet. De server leest via 
 (Belgisch rekeningstelsel: 60–67 kosten, 70–77 opbrengsten). Saldi worden bewaard in `yuki_balances`;
 vandaag wordt elk uur, de laatste 6 weken dagelijks en oudere weken wekelijks opnieuw opgehaald.
 Instellen: `YUKI_API_KEY` en `YUKI_ADMIN_ID` in Render (zie `.env.example`).
+
+## Planning (agenda)
+
+Menu **Planning**: weekrooster met de dagen als rijen en de medewerkers als kolommen (overgenomen uit het losse
+Teamleader-planner-project). Voorlopig is de Teamleader-agenda de bron:
+
+| Route | Teamleader |
+|---|---|
+| `GET /api/agenda?from=YYYY-MM-DD&to=YYYY-MM-DD[&fresh=1]` | `events.list` (+ `users.list`, `activityTypes.list`, klantnamen via `contacts.list`/`companies.list`), 60 s gecachet |
+| `POST /api/agenda/events` | `events.create` (titel, soort, start/einde, medewerkers, klant/deal-koppeling) |
+| `PUT /api/agenda/events/:id` | `events.update` — verzet ook de uitvoeringsafspraak van een gekoppeld project in de cockpit |
+| `POST /api/agenda/events/:id/cancel` | `events.cancel` (`events.delete` bestaat niet) |
+
+Alle Teamleader-aanroepen zitten in `TeamleaderAgendaSource` (`src/planning/agendaService.js`). Wordt de cockpit later
+zelf de agenda, dan volstaat een andere bron met dezelfde methodes (`list`, `create`, `update`, `cancel`, `users`,
+`activityTypes`, `customerNames`); scherm en routes blijven ongewijzigd.
