@@ -31,6 +31,18 @@ const FMT_TIME = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, hour: '2-digit
 const dateIn = (iso) => FMT_DATE.format(new Date(iso));
 const timeIn = (iso) => FMT_TIME.format(new Date(iso));
 const addDays = (date, n) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const DEFAULT_WORK_DAYS = [0, 1, 2, 3, 4];
+const DAY_NAMES = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag'];
+const dow = (date) => (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 = maandag
+/** Dagen waarop een extra teamlid volgens zijn vaste rooster niet werkt -> verlofblokken (pure functie, getest). */
+function scheduleOff(member, from, to) {
+  const days = Array.isArray(member.workDays) ? member.workDays : DEFAULT_WORK_DAYS;
+  const out = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if (!days.includes(dow(d))) out.push({ id: `ws-${member.id}-${d}`, memberId: member.id, source: 'rooster', status: 'approved', date: d, endDate: d, start: '00:00', end: '23:59', label: 'Werkt niet' });
+  }
+  return out;
+}
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 function validateRange(from, to) {
@@ -315,8 +327,9 @@ class AgendaService {
 
   async members({ all = false } = {}) {
     await this._syncCockpitUsers();
-    const r = await this._q(`SELECT id, name, role, active, user_id FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
-    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || (m.user_id ? 'cockpitgebruiker' : null), active: m.active, extra: true }));
+    const r = await this._q(`SELECT id, name, role, active, user_id, work_days FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
+    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || (m.user_id ? 'cockpitgebruiker' : null), active: m.active, extra: true,
+      workDays: Array.isArray(m.work_days) ? m.work_days : DEFAULT_WORK_DAYS }));
   }
 
   async addMember(body, author) {
@@ -333,8 +346,11 @@ class AgendaService {
     if (name === '') throw fail(400, 'Geef een naam.');
     const role = body.role == null ? null : (String(body.role).trim().slice(0, 80) || '');
     const active = typeof body.active === 'boolean' ? body.active : null;
+    let workDays = null;
+    if (Array.isArray(body.workDays)) workDays = [...new Set(body.workDays.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
     const r = await this._q(`UPDATE agenda_members SET name = COALESCE($2, name), role = CASE WHEN $3::text IS NULL THEN role ELSE NULLIF($3, '') END,
-      active = COALESCE($4, active), removed = CASE WHEN $4::boolean IS NULL THEN removed ELSE NOT $4 END WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active]);
+      active = COALESCE($4, active), removed = CASE WHEN $4::boolean IS NULL THEN removed ELSE NOT $4 END,
+      work_days = COALESCE($5::int[], work_days) WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active, workDays]);
     if (!r.rows.length) throw fail(404, 'Teamlid niet gevonden.');
     return { ok: true };
   }
@@ -347,13 +363,15 @@ class AgendaService {
 
   // ---------- verlof ----------
   async _localLeaves(from, to) {
+    const sched = [];
+    for (const m of await this.members()) sched.push(...scheduleOff(m, from, to));
     const r = await this._q("SELECT * FROM agenda_local_events WHERE kind = 'verlof' AND start_date <= $2 AND end_date >= $1", [from, to]);
     const out = [];
     for (const row of r.rows) {
       const it = localToItem(row);
       for (const m of it.userIds) out.push({ id: it.id, memberId: m, source: 'cockpit', status: 'approved', date: it.date, endDate: it.endDate, start: it.start, end: it.end, label: it.title, description: it.description, userIds: it.userIds });
     }
-    return out;
+    return [...sched, ...out];
   }
 
   async _tlLeaves(userIds, from, to) {
@@ -375,6 +393,7 @@ class AgendaService {
     const users = new Map([...(((this._lookups || {}).users) || []).map((u) => [u.id, u.name]), ...[...(await this._memberNames(ev.extraIds))].map(([k, v]) => [`x${k}`, v])]);
     const fmt = (d) => d.split('-').reverse().slice(0, 2).join('/');
     const l = hits[0];
+    if (l.source === 'rooster') throw fail(409, `${users.get(l.memberId) || 'Dit teamlid'} werkt niet op ${DAY_NAMES[dow(l.date)]} (${fmt(l.date)}). Pas de werkdagen aan via Team als dat uitzonderlijk wel zo is.`);
     throw fail(409, `${users.get(l.memberId) || 'Een medewerker'} heeft verlof (${l.label}) op ${fmt(l.date)}${l.endDate !== l.date ? ` t/m ${fmt(l.endDate)}` : ''}. Er kan dan niets ingepland worden.`);
   }
 
@@ -519,4 +538,4 @@ class AgendaService {
   }
 }
 
-module.exports = { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };
+module.exports = { scheduleOff, AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };

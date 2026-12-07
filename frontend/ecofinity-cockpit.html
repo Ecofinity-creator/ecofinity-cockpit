@@ -448,6 +448,13 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-leave{position:absolute; left:2px; right:2px; background:#DADDD5; color:#545B50; border-radius:4px; font-size:11px; padding:3px 6px; overflow:hidden; z-index:1; cursor:not-allowed; border:1px solid #C9CDC3;}
 .ag-leave.pending{background:repeating-linear-gradient(45deg,#ECEEE9 0 6px,#DFE2DA 6px 12px); cursor:help;}
 .ag-leave.cockpit{cursor:pointer;}
+.ag-leave.rooster{background:#EEF0EB; color:#8E988A; border:1px dashed #CDD2C6;}
+.ag-leave.rooster b{color:#8E988A; font-weight:500;}
+.ag-wd{display:flex; gap:3px; align-items:center; padding:0 0 7px 26px; border-bottom:1px solid var(--line); flex-wrap:wrap;}
+.ag-wd button{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:10.5px; padding:2px 7px; border:1px solid var(--line-strong); border-radius:4px; color:var(--ink-soft);}
+.ag-wd button.on{background:var(--steel); border-color:var(--steel); color:#fff;}
+.ag-wd .abs{margin-left:8px; color:var(--steel-dark); border-color:var(--steel);}
+.ag-team .row2.hasx{border-bottom:none;}
 .ag-leave b{display:block; font-weight:600; color:#3F453C;}
 .ag-xtag{font-family:'IBM Plex Mono'; font-size:9.5px; font-weight:500; color:var(--ink-soft); border:1px solid var(--line-strong); border-radius:3px; padding:0 4px;}
 .ag-users label.off{color:var(--slate); text-decoration:line-through; cursor:not-allowed;}
@@ -7220,6 +7227,7 @@ const AG_START_H = 6, AG_END_H = 20, AG_HOUR_PX = 24;
 const AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
 const AG_COLORS = ['#5a9a23','#2E7DB5','#f4860c','#8E5BB5','#C8412F','#1E8F7E','#B58A1E','#D45D96','#4F6D7A','#3E8E41','#7A5C3A','#2B5F8A'];
 const AG_DAYS = ['Ma','Di','Wo','Do','Vr','Za','Zo'];
+const AG_DAYS_LONG = ['maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag','zondag'];
 const AG_MONTHS = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
 const AG_PREFS_KEY = 'ecofinity_agenda_prefs';
 const ag = (()=>{
@@ -7239,13 +7247,14 @@ const agH = t => { const [h,m] = String(t||'0:0').split(':').map(Number); return
 const agHHMM = h => `${String(Math.floor(h)).padStart(2,'0')}:${String(Math.round((h%1)*60)).padStart(2,'0')}`;
 
 function agDemo(from){
-  const users = [{id:'u1',name:'Jonas Verhaegen'},{id:'u2',name:'Tom De Wilde'},{id:'u3',name:'Pieter Claus'},{id:'u4',name:'Isabel Van Damme'},{id:'x1',name:'Lotte (stage)',role:'stagiair',extra:true}];
+  const users = [{id:'u1',name:'Jonas Verhaegen'},{id:'u2',name:'Tom De Wilde'},{id:'u3',name:'Pieter Claus'},{id:'u4',name:'Isabel Van Damme'},{id:'x1',name:'Lotte (stage)',role:'stagiair',extra:true,workDays:[0,1,2]}];
   const types = [{id:'t1',name:'Uitvoering'},{id:'t2',name:'Plaatsbezoek'},{id:'t3',name:'Onderhoud'}];
   const d = n => agAdd(from, n);
   const ev = (id, day, start, end, title, userIds, extra={}) => ({id, title, description:'', date:d(day), endDate:extra.endDay!=null?d(extra.endDay):d(day), start, end, userIds, activityTypeId:extra.type||'t1', customer:extra.customer||null, dealId:extra.dealId||null, proposal:/\(voorstel\)$/.test(title)});
   const leave = [
     {id:'tl-l1', memberId:'u2', source:'teamleader', status:'approved', date:d(3), endDate:d(4), start:'00:00', end:'23:59', label:'Verlof'},
     {id:'tl-l2', memberId:'u3', source:'teamleader', status:'pending', date:d(0), endDate:d(0), start:'13:00', end:'17:00', label:'Verlof'},
+    ...[3,4,5,6].map(i=>({id:'ws-x1-'+d(i), memberId:'x1', source:'rooster', status:'approved', date:d(i), endDate:d(i), start:'00:00', end:'23:59', label:'Werkt niet'})),
     {id:'L90', memberId:'x1', source:'cockpit', status:'approved', date:d(2), endDate:d(2), start:'00:00', end:'23:59', label:'School', description:'', userIds:['x1']},
   ];
   return { from, to:d(6), users, activityTypes:types, leave, fetchedAt:new Date().toISOString(), events:[
@@ -7368,8 +7377,8 @@ function viewAgenda(){
       const off = c.id ? agLeaveSegs(c.id, day).map(({l,s,en})=>{
         const top = 28 + (s-AG_START_H)*AG_HOUR_PX, h = Math.max(18, (en-s)*AG_HOUR_PX - 2);
         const pend = l.status==='pending';
-        return `<div class="ag-leave ${pend?'pending':''} ${l.source==='cockpit'?'cockpit':''}" data-agleave="${esc(l.id)}|${esc(c.id)}" style="top:${top}px; height:${h}px;"
-          title="${esc(l.label)}${pend?' (aangevraagd, nog niet goedgekeurd)':''}${l.source==='teamleader'?' — beheer in Teamleader':''}"><b>${esc(l.label)}</b>${pend?'aangevraagd':(s<=AG_START_H && en>=AG_END_H ? '' : `${agHHMM(s)}–${agHHMM(en)}`)}</div>`;
+        return `<div class="ag-leave ${pend?'pending':''} ${l.source==='cockpit'?'cockpit':''} ${l.source==='rooster'?'rooster':''}" data-agleave="${esc(l.id)}|${esc(c.id)}" style="top:${top}px; height:${h}px;"
+          title="${esc(l.label)}${pend?' (aangevraagd, nog niet goedgekeurd)':''}${l.source==='teamleader'?' — beheer in Teamleader':''}${l.source==='rooster'?' — vaste werkdagen, aan te passen via Team':''}"><b>${esc(l.label)}</b>${pend?'aangevraagd':(s<=AG_START_H && en>=AG_END_H ? '' : `${agHHMM(s)}–${agHHMM(en)}`)}</div>`;
       }).join('') : '';
       return `<div class="ag-cell ${isT?'today':''} ${we?'we':''}" data-agcell="${day}|${esc(c.id)}" style="height:${AG_DAY_PX+28}px">${lines}${off}${blocks}</div>`;
     }).join('');
@@ -7402,7 +7411,7 @@ function viewAgenda(){
       <button class="pill-btn" data-agprint>Afdrukken</button>
       <button class="q-btn" data-agnew>+ Afspraak</button>
     </div>
-    <div class="ag-legend"><span><i></i>gepland</span><span><i style="background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ afgewerkt of werkbon gemaakt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span></div>
+    <div class="ag-legend"><span><i></i>gepland</span><span><i style="background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ afgewerkt of werkbon gemaakt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span><span><i style="background:#EEF0EB; border:1px dashed #CDD2C6"></i>werkt niet (vaste werkdagen)</span></div>
     ${ag.data && ag.data.leaveError ? `<div class="warnbox" style="margin:0 0 10px;">⚠ ${esc(ag.data.leaveError)}</div>` : ''}
     ${!state.connected ? '<div class="warnbox" style="margin:0 0 10px;">Demomodus: voorbeeldafspraken. Wijzigingen worden niet bewaard.</div>' : ''}
     <div class="ag-wrap">
@@ -7420,11 +7429,14 @@ function agTeamDialog(m){
     <h3>Teamleden</h3>
     <div class="sub" style="margin-bottom:6px;">Kies wie zichtbaar is en in welke volgorde (bewaard in deze browser).</div>
     <div style="display:flex; gap:6px; margin-bottom:6px;"><button class="pill-btn" data-agall="1">Iedereen</button><button class="pill-btn" data-agall="0">Niemand</button></div>
-    <div style="max-height:55vh; overflow:auto;">${m.all.map((u,i)=>`<div class="row2">
+    <div style="max-height:55vh; overflow:auto;">${m.all.map((u,i)=>`<div class="row2 ${u.extra?'hasx':''}">
       <input type="checkbox" data-agvis="${esc(u.id)}" ${ag.hidden.includes(u.id)?'':'checked'}>
       <span class="ag-dot" style="background:${m.color[u.id]}"></span><span class="nm">${esc(u.name)}${u.extra?` <span class="ag-xtag">extra${u.role?' · '+esc(u.role):''}</span>`:''}</span>
       ${u.extra ? `<button class="mv" data-agxdel="${esc(u.id)}" title="Uit het team halen">✕</button>` : ''}
-      <button class="mv" data-agmv="${i}|-1" ${i===0?'disabled':''}>▲</button><button class="mv" data-agmv="${i}|1" ${i===m.all.length-1?'disabled':''}>▼</button></div>`).join('')}</div>
+      <button class="mv" data-agmv="${i}|-1" ${i===0?'disabled':''}>▲</button><button class="mv" data-agmv="${i}|1" ${i===m.all.length-1?'disabled':''}>▼</button></div>
+      ${u.extra ? `<div class="ag-wd"><span class="sub" style="margin-right:4px;">werkt op</span>${AG_DAYS.map((dn,di)=>`<button class="${(u.workDays||[0,1,2,3,4]).includes(di)?'on':''}" data-agwd="${esc(u.id)}|${di}" title="${AG_DAYS_LONG[di]}">${dn}</button>`).join('')}
+        <button class="abs" data-agabs="${esc(u.id)}">+ afwezigheid</button></div>` : ''}`).join('')}</div>
+    <div class="sub" style="margin-top:6px;">Extra teamleden: klik de dagen aan waarop ze werken; andere dagen staan grijs en zijn niet inplanbaar. Verlof van Teamleader-gebruikers blijft in Teamleader.</div>
     <div class="k" style="margin:14px 0 4px;">EXTRA TEAMLID (zonder Teamleader-licentie)</div>
     <div class="sub" style="margin-bottom:6px;">Bv. stagiairs of onderaannemers. Ze staan enkel in de cockpit; afspraken met alleen extra teamleden gaan niet naar Teamleader.</div>
     <div style="display:flex; gap:6px;" class="ag-form">
@@ -7450,6 +7462,19 @@ async function agAddMember(){
   try{ await agMemberCall('/api/agenda/members', 'POST', {name, role}); await agLoad(false); }
   catch(err){ ag.xError = err.message; }
   ag.xBusy = false; render();
+}
+async function agToggleWorkDay(id, day){
+  const u = agMembers().all.find(x=>x.id===id); if(!u) return;
+  const cur = u.workDays || [0,1,2,3,4];
+  const next = cur.includes(day) ? cur.filter(x=>x!==day) : [...cur, day].sort();
+  if(!state.connected){ u.workDays = next; ag.data.leave = agLeaves().filter(l=>!(l.source==='rooster' && l.memberId===id)).concat(agDemoSchedule(u)); return render(); }
+  u.workDays = next; render(); // meteen tonen
+  try{ await agMemberCall('/api/agenda/members/'+encodeURIComponent(id), 'PUT', {workDays: next}); ag.xError = null; await agLoad(true); }
+  catch(err){ ag.xError = err.message; render(); }
+}
+function agDemoSchedule(u){
+  const out = []; for(let i=0;i<7;i++){ const d = agAdd(ag.from,i); if(!(u.workDays||[0,1,2,3,4]).includes(agDow(d))) out.push({id:`ws-${u.id}-${d}`, memberId:u.id, source:'rooster', status:'approved', date:d, endDate:d, start:'00:00', end:'23:59', label:'Werkt niet'}); }
+  return out;
 }
 async function agRemoveMember(id){
   const u = agMembers().all.find(x=>x.id===id);
@@ -7478,6 +7503,7 @@ function agOpenEvent(id){
 }
 function agOpenLeave(id, memberId){
   const l = agLeaves().find(x=>x.id===id && x.memberId===memberId); if(!l) return;
+  if(l.source==='rooster'){ alert(`${agUserName(memberId)} werkt niet op ${AG_DAYS_LONG[agDow(l.date)]}.\n\nDe vaste werkdagen pas je aan via "Team".`); return; }
   if(l.source!=='cockpit'){ alert(`${agUserName(memberId)}: ${l.label}${l.status==='pending'?' (aangevraagd)':''}.\n\nVerlof van Teamleader-gebruikers beheer je in Teamleader.`); return; }
   ag.cust = {q:'', results:null, loading:false, error:null};
   ag.dlg = { mode:'edit', kind:'verlof', source:'cockpit', id:l.id, title:l.label, date:l.date, endDate:l.endDate!==l.date?l.endDate:'', start:l.start, end:l.end, userIds:[...(l.userIds||[memberId])], activityTypeId:'', customer:null, dealId:null, description:l.description||'', busy:false, error:null };
@@ -7519,7 +7545,7 @@ function agDialog(){
     </div>
     ${lbl(isLeave ? 'WIE (enkel extra teamleden)' : 'MEDEWERKERS')}<div class="ag-users">${users.map(u=>{
       const l = isLeave ? null : leaveOf(u); const off = (isLeave && !u.extra) || !!l;
-      return `<label class="${off?'off':''}" title="${l?esc(l.label)+' — niet inplanbaar':''}"><input type="checkbox" data-aguser="${esc(u.id)}" ${d.userIds.includes(u.id)&&!off?'checked':''} ${off?'disabled':''}>${esc(u.name)}${u.extra?' <span class="ag-xtag">extra</span>':''}${l?' <span class="sub">(verlof)</span>':''}</label>`;
+      return `<label class="${off?'off':''}" title="${l?esc(l.label)+' — niet inplanbaar':''}"><input type="checkbox" data-aguser="${esc(u.id)}" ${d.userIds.includes(u.id)&&!off?'checked':''} ${off?'disabled':''}>${esc(u.name)}${u.extra?' <span class="ag-xtag">extra</span>':''}${l?` <span class="sub">(${l.source==='rooster'?'werkt niet':'verlof'})</span>`:''}</label>`;
     }).join('') || '<span class="sub">Geen medewerkers geladen.</span>'}</div>
     ${isLeave ? '' : lbl('SOORT AFSPRAAK')+`<select id="ag_activityTypeId" style="width:100%;">${d.mode==='edit'?'<option value="">— ongewijzigd —</option>':''}${types.map(t=>`<option value="${esc(t.id)}" ${d.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
       <div class="sub" style="margin-top:3px;">Enkel nodig als er een Teamleader-gebruiker bij is; met alleen extra teamleden blijft de afspraak in de cockpit.</div>`}
@@ -7575,7 +7601,7 @@ async function agSave(){
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
-  if(blocked){ d.error = `${agUserName(blocked)} heeft verlof in die periode. Er kan dan niets ingepland worden.`; return render(); }
+  if(blocked){ d.error = `${agUserName(blocked)} heeft verlof of werkt niet in die periode. Er kan dan niets ingepland worden.`; return render(); }
   if(!body.userIds.length){ d.error = 'Kies minstens één medewerker.'; return render(); }
   d.busy = true; d.error = null; render();
   try{
@@ -7637,6 +7663,8 @@ function bindAgenda(main){
   q('[data-agev]').forEach(el=>el.addEventListener('click', e=>{ e.stopPropagation(); agOpenEvent(el.dataset.agev); }));
   q('[data-agleave]').forEach(el=>el.addEventListener('click', e=>{ e.stopPropagation(); const [id, mid] = el.dataset.agleave.split('|'); agOpenLeave(id, mid); }));
   q('[data-agxadd]').forEach(b=>b.addEventListener('click', agAddMember));
+  q('[data-agwd]').forEach(b=>b.addEventListener('click', ()=>{ const [id, di] = b.dataset.agwd.split('|'); agToggleWorkDay(id, +di); }));
+  q('[data-agabs]').forEach(b=>b.addEventListener('click', ()=>{ ag.teamOpen = false; agOpenNew(null, b.dataset.agabs, null); ag.dlg.kind = 'verlof'; ag.dlg.title = 'Verlof'; ag.dlg.start = '00:00'; ag.dlg.end = '23:59'; render(); }));
   q('[data-agxdel]').forEach(b=>b.addEventListener('click', ()=>agRemoveMember(b.dataset.agxdel)));
   ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ agCapture(); render(); }); });
   q('[data-agcell]').forEach(el=>el.addEventListener('click', e=>{
@@ -7644,6 +7672,7 @@ function bindAgenda(main){
     const y = e.clientY - el.getBoundingClientRect().top - 28;
     const h = Math.max(AG_START_H, Math.min(AG_END_H-1, AG_START_H + Math.floor(Math.max(0,y)/AG_HOUR_PX*2)/2));
     const l = uid && agLeaveAt(uid, day, h);
+    if(l && l.source==='rooster'){ alert(`${agUserName(uid)} werkt niet op ${AG_DAYS_LONG[agDow(day)]}. Er kan niets ingepland worden.\n\nDe vaste werkdagen pas je aan via "Team".`); return; }
     if(l){ alert(`${agUserName(uid)} heeft ${l.label.toLowerCase()==='verlof'?'verlof':'verlof ('+l.label+')'} op dit moment. Er kan niets ingepland worden.`); return; }
     agOpenNew(day, uid || null, h);
   }));

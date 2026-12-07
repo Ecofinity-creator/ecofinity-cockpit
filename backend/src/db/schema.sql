@@ -797,3 +797,5 @@ CREATE TABLE IF NOT EXISTS agenda_event_extras (
 -- Cockpitgebruikers zonder Teamleader-account komen automatisch als extra teamlid in de Planning
 ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS removed BOOLEAN NOT NULL DEFAULT FALSE;
+-- Vaste werkdagen van een extra teamlid (0 = maandag … 6 = zondag); NULL = maandag t/m vrijdag
+ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS work_days INTEGER[];

@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, overlaps, leaveConflicts, leaveFromTl } = require('../src/planning/agendaService');
+const { scheduleOff, AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, overlaps, leaveConflicts, leaveFromTl } = require('../src/planning/agendaService');
 
 // --- invoer ---
 assert.throws(() => validateEventInput({}), /titel/);
@@ -156,7 +156,10 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
   const w = await agenda.week('2026-12-07', '2026-12-13');
   assert.deepStrictEqual(w.users.map((u) => u.id), ['u1', 'x3']);
-  assert.strictEqual(w.leave.length, 1); assert.strictEqual(w.leave[0].memberId, 'u1'); assert.strictEqual(w.leave[0].start, '08:00');
+  const tlLeave = w.leave.filter((l) => l.source === 'teamleader');
+  assert.strictEqual(tlLeave.length, 1); assert.strictEqual(tlLeave[0].memberId, 'u1'); assert.strictEqual(tlLeave[0].start, '08:00');
+  // extra teamlid zonder werkdagen ingesteld: ma-vr -> za + zo grijs
+  assert.deepStrictEqual(w.leave.filter((l) => l.source === 'rooster').map((l) => l.date), ['2026-12-12', '2026-12-13']);
   assert.deepStrictEqual(calls.find(([a]) => a === 'users.listDaysOff')[1].filter, { starts_after: '2026-12-06', ends_before: '2026-12-15' });
   // inplannen op een verlofdag -> geweigerd
   await assert.rejects(() => agenda.create({ title: 'Plaatsen', date: '2026-12-10', start: '09:00', end: '12:00', userIds: ['u1'], activityTypeId: 't1' }), (e) => e.status === 409 && /Jonas heeft verlof/.test(e.message));
@@ -213,3 +216,13 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.ok(w.events.every((e) => !e.done));
   console.log('agenda afgewerkt + werkbon OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// --- vaste werkdagen ---
+{
+  const koen = { id: 'x1', workDays: [0, 1, 2] }; // ma-wo
+  assert.deepStrictEqual(scheduleOff(koen, '2026-12-07', '2026-12-13').map((l) => l.date), ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13']);
+  const miel = { id: 'x2', workDays: [2, 3, 4] }; // wo-vr
+  assert.deepStrictEqual(scheduleOff(miel, '2026-12-07', '2026-12-09').map((l) => l.date), ['2026-12-07', '2026-12-08']);
+  assert.strictEqual(leaveConflicts({ date: '2026-12-10', endDate: '2026-12-10', start: '08:00', end: '12:00' }, ['x1'], scheduleOff(koen, '2026-12-10', '2026-12-10')).length, 1);
+  console.log('agenda werkdagen OK');
+}
