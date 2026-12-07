@@ -489,7 +489,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 body.ag-full .rail{display:none;}
 body.ag-full main{padding:12px 16px 20px !important; max-width:none !important;}
 body.ag-full .ag-scroll, body.ag-full .ag-side{max-height:calc(100vh - 110px);}
-.wb{display:grid; min-width:max-content; font-size:12px;}
+.wb{display:grid; width:100%; font-size:12px;}
 .wb-h{position:sticky; top:0; z-index:3; background:#F3F7EE; border-bottom:1px solid var(--line-strong); border-left:1px solid var(--line); padding:7px 8px; font-size:12px; color:var(--ink-soft); cursor:pointer; white-space:nowrap;}
 .wb-h b{color:var(--ink); margin-left:3px;}
 .wb-h.today{background:#E4F0D6;} .wb-h.today b{color:var(--steel-dark);}
@@ -498,9 +498,9 @@ body.ag-full .ag-scroll, body.ag-full .ag-side{max-height:calc(100vh - 110px);}
 .wb-n{position:sticky; left:0; z-index:2; background:#F7FAF3; border-bottom:1px solid var(--line); border-right:2px solid var(--line-strong); padding:8px 10px; font-size:12.5px; font-weight:600; display:flex; flex-wrap:wrap; align-items:center; gap:5px; align-content:flex-start;}
 .wb-n .nm{max-width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .wb-n .fr{flex-basis:100%; font-weight:400; font-size:11px; color:var(--steel-dark); font-family:'IBM Plex Mono';}
-.wb-cell{border-bottom:1px solid var(--line); border-left:1px solid var(--line); padding:4px; display:flex; flex-direction:column; gap:3px; min-height:58px; cursor:cell; background:var(--paper-raised);}
+.wb-cell{min-width:0; overflow:hidden; border-bottom:1px solid var(--line); border-left:1px solid var(--line); padding:4px; display:flex; flex-direction:column; gap:3px; min-height:58px; cursor:cell; background:var(--paper-raised);}
 .wb-cell.today{background:#FBFDF7;} .wb-cell.we{background:#F6F7F4;} .wb-cell.off{background:#F1F2EE; cursor:not-allowed;}
-.wb-c{border-radius:4px; padding:3px 6px; font-size:11.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
+.wb-c{min-width:0; max-width:100%; box-sizing:border-box; border-radius:4px; padding:3px 6px; font-size:11.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
 .wb-c .t{font-family:'IBM Plex Mono'; font-size:10.5px; opacity:.9;}
 .wb-c.ev{background:var(--c); color:#fff; font-weight:600;}
 .wb-c.ev.done{background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58)); color:#2F3A2A; font-weight:500;}
@@ -510,7 +510,7 @@ body.ag-full .ag-scroll, body.ag-full .ag-side{max-height:calc(100vh - 110px);}
 .wb-c.leave.pending{background:repeating-linear-gradient(45deg,#ECEEE9 0 6px,#DFE2DA 6px 12px); cursor:help;}
 .wb-c.free{border:1px dashed var(--steel); color:var(--steel-dark); background:transparent; font-family:'IBM Plex Mono'; font-size:10.5px; padding:2px 6px;}
 .wb-c.free:hover{background:#EEF5E6;}
-.mb{display:grid; min-width:max-content; font-size:11px;}
+.mb{display:grid; width:100%; font-size:11px;}
 .mb-h{position:sticky; top:0; z-index:3; background:#F3F7EE; border-bottom:1px solid var(--line-strong); text-align:center; padding:5px 0; color:var(--ink-soft); display:flex; flex-direction:column; line-height:1.2;}
 .mb-h b{color:var(--ink); font-size:12px;}
 .mb-h.today{background:#E4F0D6;} .mb-h.corner{left:0; z-index:4;}
@@ -7315,7 +7315,7 @@ function agDemo(from){
     {...ev('e3',1,'13:00','17:00','Onderhoud warmtepomp',['u3'],{type:'t3',customer:{type:'contact',id:'c3',name:'Familie Maes'}}), workOrder:true},
     ev('e4',2,'08:00','17:00','Uitvoering Familie Claeys – Laadpaal (voorstel)',['u1'],{customer:{type:'contact',id:'c4',name:'Familie Claeys'},dealId:'DEAL-1024',endDay:3}),
     ev('e5',2,'09:00','10:00','Overleg werfplanning',['u4','u2']),
-    ev('e6',3,'10:30','12:00','Nazicht airco',['u4'],{type:'t3'}),
+    ev('e6',3,'10:30','12:00','Nazicht airco en medisch preventief onderzoek met een heel lange titel die niet past',['u4'],{type:'t3'}),
     ev('e7',4,'07:30','15:00','Uitvoering Familie Willems – Warmtepomp',['u1','u3'],{customer:{type:'contact',id:'c5',name:'Familie Willems'},dealId:'DEAL-1026'}),
   ]};
 }
@@ -7533,7 +7533,7 @@ function agWeekBoard(days, cols, events, orphans){
       ${c.id ? `<div class="fr">${freeHalves ? `${freeHalves} halve dag${freeHalves>1?'en':''} vrij` : 'volgeboekt'}</div>` : ''}</div>`;
     return name + cells;
   }).join('');
-  return `<div class="wb" style="grid-template-columns:170px repeat(${days.length}, minmax(130px,1fr));">${head}${rows}</div>`;
+  return `<div class="wb" style="grid-template-columns:170px repeat(${days.length}, minmax(0,1fr)); min-width:${170 + days.length*120}px;">${head}${rows}</div>`;
 }
 
 /* ---------- maandoverzicht: bezetting per medewerker per dag ---------- */
@@ -7550,7 +7550,7 @@ function agMonthBoard(days, cols){
     }).join('');
     return `<div class="mb-n"><span class="ag-dot" style="background:${c.color}"></span><span class="nm">${esc(c.name)}</span><span class="fr">${free} × ½ vrij</span></div>` + cells;
   }).join('');
-  return `<div class="mb" style="grid-template-columns:200px repeat(${days.length}, minmax(22px,1fr));">${head}${rows}</div>`;
+  return `<div class="mb" style="grid-template-columns:200px repeat(${days.length}, minmax(0,1fr)); min-width:${200 + days.length*22}px;">${head}${rows}</div>`;
 }
 
 function viewAgenda(){
