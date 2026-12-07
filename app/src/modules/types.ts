@@ -10,6 +10,8 @@ export interface AppRoute { path: string; render: (params: Record<string, string
 export interface AppModule {
   id: string;
   label: string;
+  /** Korte naam voor de menubalk onderaan (anders label). */
+  short?: string;
   icon: string;
   description: string;
   /** Wie ziet deze module? Leeg = iedereen die aangemeld is. */

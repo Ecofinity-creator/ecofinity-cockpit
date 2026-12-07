@@ -65,8 +65,9 @@ textarea.input { min-height: 90px; resize: vertical; }
 .fab { position: fixed; right: 16px; bottom: calc(var(--tabbar) + 16px + env(safe-area-inset-bottom)); z-index: 20; border: none; border-radius: 99px; padding: 15px 22px; background: var(--orange); color: #fff; font: inherit; font-weight: 700; font-size: 16px; box-shadow: 0 6px 18px rgba(0,0,0,.18); cursor: pointer; }
 
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; background: var(--paper); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-.tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; height: var(--tabbar); font-size: 11.5px; color: var(--ink-soft); text-decoration: none; gap: 2px; }
-.tabbar a span { font-size: 21px; line-height: 1; }
+.tabbar a { flex: 1 1 0; min-width: 0; padding: 0 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; height: var(--tabbar); font-size: 11.5px; color: var(--ink-soft); text-decoration: none; gap: 2px; }
+.tabbar a span { font-size: 21px; line-height: 1; height: 24px; display: flex; align-items: center; }
+.tabbar a .tab-label { font-weight: inherit; display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tabbar a.on { color: var(--green-dark); font-weight: 700; }
 
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

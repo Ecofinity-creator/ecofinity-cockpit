@@ -6,6 +6,7 @@ import { myChores } from './api';
 const werkjes: AppModule = {
   id: 'werkjes',
   label: 'Losse werkjes',
+  short: 'Werkjes',
   icon: '🧰',
   description: 'Kleine klussen bij klanten voor als er eens tijd is (enkel jouw soort werk)',
   home: '/werkjes',
