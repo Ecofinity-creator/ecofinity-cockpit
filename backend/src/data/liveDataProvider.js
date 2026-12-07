@@ -29,6 +29,7 @@ class LiveDataProvider {
     const lmraRes = await this.pool.query(
       `SELECT DISTINCT ON (project_id) project_id, id, result, performed_at FROM site_assessments ORDER BY project_id, performed_at DESC`).catch(() => ({ rows: [] }));
     this._lmraByProject = new Map(lmraRes.rows.map((x) => [x.project_id, { id: x.id, result: x.result, at: x.performed_at }]));
+    await this._loadOpenPoints();
     const insRes = await this.pool.query('SELECT project_id, status, proposed_day, chosen_day, rrn_ok, ean_ok, responded_at, tl_error, customer_note FROM inspection_requests').catch(() => ({ rows: [] }));
     const d10 = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
     this._insByProject = new Map(insRes.rows.map((x) => [x.project_id, { status: x.status, proposedDay: d10(x.proposed_day), chosenDay: d10(x.chosen_day), rrnOk: x.rrn_ok, eanOk: x.ean_ok, respondedAt: x.responded_at, tlError: x.tl_error, note: x.customer_note }]));
@@ -106,11 +107,24 @@ class LiveDataProvider {
         this.pool.query(`SELECT * FROM project_appointments WHERE project_id = $1`, [project.project_id]).catch(() => ({ rows: [] })),
       ]);
       this._apByProject = new Map([...(this._apByProject || new Map()), ...apRes.rows.map((a) => [a.project_id, a])]);
+      await this._loadOpenPoints();
       phasesByProject = new Map([[project.project_id, phaseRes.rows]]);
       installByProject = new Map(installRes.rows.map((i) => [i.project_id, i]));
     }
 
     return this._buildView(deal, projectByDeal, phasesByProject, installByProject);
+  }
+
+  /** Open punten per project: eigen punten + alle open punten van dezelfde klant. */
+  async _loadOpenPoints() {
+    const { KEY_SQL } = require('../planning/openPointsService');
+    const r = await this.pool.query(`
+      WITH k AS (SELECT customer_key, count(*)::int AS n FROM open_points WHERE status = 'open' GROUP BY customer_key),
+           pp AS (SELECT project_id, count(*)::int AS n FROM open_points WHERE status = 'open' GROUP BY project_id)
+      SELECT p.project_id, COALESCE(pp.n, 0) AS own, k.n AS customer
+        FROM projects p JOIN deals d ON d.deal_id = p.deal_id JOIN k ON k.customer_key = ${KEY_SQL}
+        LEFT JOIN pp ON pp.project_id = p.project_id`).catch(() => ({ rows: [] }));
+    this._opByProject = new Map(r.rows.map((x) => [x.project_id, { own: x.own, customer: x.customer }]));
   }
 
   /** Bouwt één ProjectView op uit reeds opgehaalde (in-memory) tabeldata — geen eigen queries meer. */
@@ -208,6 +222,7 @@ class LiveDataProvider {
         : null,
       appointment: appointmentView(this._apByProject ? this._apByProject.get(project.project_id) : null),
       lmra: this._lmraByProject ? this._lmraByProject.get(project.project_id) || null : null,
+      openPoints: this._opByProject ? this._opByProject.get(project.project_id) || null : null,
       inspection: this._insByProject ? this._insByProject.get(project.project_id) || null : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,

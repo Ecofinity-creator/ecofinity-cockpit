@@ -56,11 +56,21 @@ function validateSlot({ date, start, end }) {
 }
 
 class AppointmentService {
-  constructor({ pool, client, projectsRepo }) {
+  constructor({ pool, client, projectsRepo, openPoints = null }) {
     this.pool = pool;
     this.client = client;
     this.projectsRepo = projectsRepo;
+    this.openPoints = openPoints;
     this._lookups = null;
+  }
+
+  /** Beschrijving + openstaande punten van de klant (zelfde blok als de puntensync, die het dan laat staan). */
+  async _withPoints(projectId, base) {
+    if (!this.openPoints) return base;
+    try {
+      const block = await this.openPoints.blockForProject(projectId);
+      return block ? `${base}\n\n${block}` : base;
+    } catch (e) { return base; }
   }
 
   async _defaults() {
@@ -145,7 +155,7 @@ class AppointmentService {
     if (createEvent !== false) {
       const body = {
         title: ctx.title + PROPOSAL_TAG,
-        description: DESC_PROPOSED,
+        description: await this._withPoints(projectId, DESC_PROPOSED),
         starts_at: brusselsToUtc(slot.date, slot.start),
         ends_at: brusselsToUtc(slot.date, slot.end),
         attendees: users.map((id) => ({ type: 'user', id })),
@@ -215,7 +225,7 @@ class AppointmentService {
         await this.client.call('events.update', {
           id: ap.event_id,
           title: ctx.title + (confirmed ? '' : PROPOSAL_TAG),
-          description: confirmed ? confirmedDescription(author) : DESC_PROPOSED,
+          description: await this._withPoints(projectId, confirmed ? confirmedDescription(author) : DESC_PROPOSED),
         });
         event = { updated: true };
       } catch (err) { event = { error: err.message }; console.warn('[planning] titel afspraak bijwerken:', err.message); }

@@ -14,6 +14,7 @@ const KINDS = {
   uitlening: { folder: 'Uitleningen', table: 'loans', label: (r) => `UIT-${String(r.id).padStart(4, '0')} ${r.customer_name || ''} - ${r.item || ''}` },
   bestelling: { folder: 'Bestellingen', table: 'reorder_requests', label: (r) => `BST-${String(r.id).padStart(4, '0')} ${r.description || ''}` },
   risico: { folder: 'Risicoanalyses', table: 'site_assessments', label: (r) => `LMRA-${String(r.id).padStart(4, '0')} ${r.customer || ''}` },
+  punt: { folder: 'Openstaande punten', table: 'open_points', label: (r) => `PNT-${String(r.id).padStart(4, '0')} ${r.customer || ''}` },
 };
 const MAX_BYTES = 4 * 1024 * 1024; // de app/cockpit verkleint vooraf; enkele upload naar Graph
 const TYPES = [

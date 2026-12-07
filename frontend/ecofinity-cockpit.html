@@ -212,6 +212,11 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .fu-chip.ap-none{color:var(--ink-soft);}
 .lmra-chip{display:inline-block; font-size:11.5px; font-weight:600; padding:1px 6px; border-radius:9px; white-space:nowrap;}
 .lmra-chip.ok{background:#EAF5E2; color:#2f6417;} .lmra-chip.warn{background:#FFF3E0; color:#8a4b0f;} .lmra-chip.stop{background:#FCE4E1; color:#8e1b12; border:1px solid #e3a59e;}
+.op-chip{display:inline-block; font-size:11px; font-weight:600; padding:1px 6px; border-radius:9px; background:#FFF3E0; color:#8a4b0f; border:1px solid #f2c48d; white-space:nowrap;}
+.op-list{list-style:none; margin:0; padding:0;} .op-list li{border-top:1px solid var(--line); padding:8px 0; display:flex; gap:10px; align-items:flex-start;} .op-list li:first-child{border-top:none;}
+.op-list .op-main{flex:1; min-width:0;} .op-list .op-act{display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;}
+.op-input{width:100%; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; box-sizing:border-box; background:#fff;}
+.op-list li.done .op-text{color:#888; text-decoration:line-through;}
 .fu-chip.ap-reply{border:1px solid #c0562e; background:#FCEFE9; color:#8a2f12;}
 .ap-badge.ap-reply{background:#FCEFE9; color:#8a2f12;}
 .ap-reply-box{margin-top:10px; border-left:3px solid #c0562e; background:#FBF6F3; padding:8px 10px; font-size:12.5px; white-space:pre-wrap;}
@@ -3065,6 +3070,136 @@ function lmraSettingsPanel(){
       ${cl ? `<div style="margin-top:12px;"><button class="q-btn" data-lmsave ${lmraState.clBusy?'disabled':''}>${lmraState.clBusy?'Bezig…':'Vragenlijst bewaren'}</button></div>` : ''}
     </div>`;
 }
+/* ---------- Openstaande punten (losse eindjes) — cockpit + app ---------- */
+const opState = {byProject:{}, loading:{}, draft:{}, busy:{}, msg:{}, demo:[], demoId:1};
+function opCounts(p){
+  if(!p || !p.projectId) return null;
+  if(state.connected) return p.openPoints || null;
+  const mine = opState.demo.filter(x=>x.status==='open' && x.customer===p.customer);
+  return mine.length ? {own: mine.filter(x=>x.projectId===p.projectId).length, customer: mine.length} : null;
+}
+function opChip(p){
+  const c = opCounts(p); if(!c || !c.customer) return '';
+  return `<span class="op-chip" title="${c.own} openstaand${c.own===1?' punt':'e punten'} bij dit project${c.customer>c.own ? `, ${c.customer} in totaal bij deze klant` : ''}">📌 ${c.customer}</span>`;
+}
+async function loadOpenPoints(projectId, force){
+  if(opState.loading[projectId] || (!force && opState.byProject[projectId])) return;
+  if(!state.connected){
+    const p = PROJECTS.find(x=>x.projectId===projectId) || {};
+    const all = opState.demo.filter(x=>x.customer===p.customer);
+    opState.byProject[projectId] = {points: all.filter(x=>x.projectId===projectId), otherProjects: all.filter(x=>x.projectId!==projectId && x.status==='open'), visits: []};
+    render(); return;
+  }
+  opState.loading[projectId] = true;
+  try{ const r = await fetch(state.apiBase + '/api/werk/punten/project/' + encodeURIComponent(projectId)); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); opState.byProject[projectId] = d; }
+  catch(err){ opState.byProject[projectId] = {error: err.message}; }
+  opState.loading[projectId] = false; render();
+}
+const opWhen = iso => iso ? new Date(iso).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'}) : '';
+function opPointLi(x, projectId, own){
+  const last = (x.attempts||[]).length ? x.attempts[x.attempts.length-1] : null;
+  const closed = x.status!=='open';
+  return `<li class="${closed?'done':''}">
+    <div class="op-main">
+      <div class="op-text">${esc(x.text)}</div>
+      ${x.material ? `<div class="sub" style="color:#b5502b;"><b>Mee te nemen:</b> ${esc(x.material)}</div>` : ''}
+      ${!own && x.projectTitle ? `<div class="sub">Project: ${esc(x.projectTitle)}</div>` : ''}
+      ${last ? `<div class="sub">✗ ${x.attempts.length}× niet opgelost — laatst ${opWhen(last.at)}${last.by ? ' ('+esc(last.by)+')' : ''}: ${esc(last.note||'')}</div>` : ''}
+      <div class="sub">${esc(x.createdBy||'')} · ${opWhen(x.createdAt)}${x.source==='app' ? ' · via app' : ''}${x.photos ? ` · 📷 ${x.photos}` : ''}
+        ${closed ? ` · <b>${x.status==='opgelost' ? '✓ opgelost' : 'geschrapt'}</b> ${opWhen(x.closedAt)}${x.closedBy ? ' door '+esc(x.closedBy) : ''}${x.closedNote ? ': '+esc(x.closedNote) : ''}` : ''}</div>
+    </div>
+    ${own ? `<div class="op-act">${closed
+      ? `<button class="pill-btn" data-opact="heropen" data-opid="${x.id}" data-project="${esc(projectId)}">Heropenen</button>`
+      : `<button class="pill-btn" data-opact="opgelost" data-opid="${x.id}" data-project="${esc(projectId)}">✓ Opgelost</button>
+         <button class="pill-btn" data-opact="niet-opgelost" data-opid="${x.id}" data-project="${esc(projectId)}">✗ Niet opgelost</button>
+         <button class="pill-btn" data-opact="geschrapt" data-opid="${x.id}" data-project="${esc(projectId)}" title="Toch niet nodig">Schrappen</button>`}</div>` : ''}
+  </li>`;
+}
+function opBlock(p){
+  if(!p.projectId) return '';
+  const st = opState.byProject[p.projectId];
+  if(!st && !opState.loading[p.projectId]) setTimeout(()=>loadOpenPoints(p.projectId), 0);
+  const d = opState.draft[p.projectId] || {text:'', material:''};
+  const pts = (st && st.points) || [];
+  const open = pts.filter(x=>x.status==='open'), closed = pts.filter(x=>x.status!=='open');
+  const others = (st && st.otherProjects) || [];
+  const visits = (st && st.visits) || [];
+  const msg = opState.msg[p.projectId];
+  return `<div class="section-title">OPENSTAANDE PUNTEN (LOSSE EINDJES)${open.length ? ` — ${open.length} OPEN` : ''}</div>
+    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+      ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
+      ${visits.length ? visits.map(v=>`<div class="sub" style="margin-bottom:6px;">📅 Volgend bezoek: <b>${fmt(v.date)} ${esc(v.start||'')}</b> — ${esc(v.title||'')}${v.users ? ' ('+esc(v.users)+')' : ''}. De punten staan in de beschrijving van die Teamleader-afspraak${v.remindedAt ? '; herinnering verstuurd' : ' en de ploeg krijgt de avond voordien een mail'}.${v.descError ? ` <span style="color:#b5502b;">⚠ afspraak bijwerken mislukt: ${esc(v.descError)}</span>` : ''}</div>`).join('')
+        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">Nog geen bezoek in de Teamleader-agenda: er staat een kaart bij "In te plannen interventies".</div>' : ''}
+      ${open.length || closed.length ? `<ul class="op-list">${open.map(x=>opPointLi(x, p.projectId, true)).join('')}${closed.slice(-5).map(x=>opPointLi(x, p.projectId, true)).join('')}</ul>` : '<div class="sub">Geen openstaande punten bij dit project.</div>'}
+      ${others.length ? `<div class="sub" style="margin-top:10px;"><b>Ook open bij deze klant (andere projecten):</b></div><ul class="op-list">${others.map(x=>opPointLi(x, p.projectId, false)).join('')}</ul>` : ''}`}
+      <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
+        <div class="lbl">NIEUW PUNT</div>
+        <textarea class="op-input" data-opdraft="text" data-project="${esc(p.projectId)}" rows="3" placeholder="Wat moet er nog gebeuren? (tekst uit de werkbon mag je hier plakken)">${esc(d.text)}</textarea>
+        <input type="text" class="op-input" data-opdraft="material" data-project="${esc(p.projectId)}" value="${esc(d.material)}" placeholder="Mee te nemen materiaal (optioneel)" style="margin-top:6px;">
+        <div style="margin-top:6px; display:flex; gap:8px; align-items:center;"><button class="q-btn" data-opadd="${esc(p.projectId)}" ${opState.busy[p.projectId]?'disabled':''}>${opState.busy[p.projectId]?'Bezig…':'+ Punt toevoegen'}</button>
+          ${msg ? `<span class="q-msg ${msg.ok?'ok':'err'}">${esc(msg.text)}</span>` : ''}</div>
+        <div class="sub" style="margin-top:6px;">Bij het volgende bezoek aan deze klant verschijnen de punten in de app en in de Teamleader-afspraak, en de ploeg krijgt de avond voordien een mail.</div>
+      </div>
+    </div>`;
+}
+/** Waarschuwing in de doorschuif-popup naar "Administratie afgewerkt". */
+function opMoveWarning(a){
+  const p = PROJECTS.find(x=>x.projectId===a.projectId);
+  const c = opCounts(p);
+  if(a.to!=='07' || !c || !c.customer) return '';
+  const st = opState.byProject[a.projectId];
+  if(!st) setTimeout(()=>loadOpenPoints(a.projectId), 0);
+  const list = st && !st.error ? [...(st.points||[]).filter(x=>x.status==='open'), ...(st.otherProjects||[])] : [];
+  return `<div class="warnbox" style="margin-top:10px;">📌 <b>Er ${c.customer===1?'staat nog 1 punt':'staan nog '+c.customer+' punten'} open bij deze klant.</b>
+    ${list.length ? `<ul style="margin:6px 0 6px 18px; padding:0;">${list.map(x=>`<li>${esc(x.text)}${x.material ? ` <span class="sub">(mee te nemen: ${esc(x.material)})</span>` : ''}</li>`).join('')}</ul>` : ''}
+    <label style="display:flex; gap:8px; align-items:flex-start; margin-top:6px; cursor:pointer;"><input type="checkbox" data-kopack ${a.opAck?'checked':''} ${a.busy?'disabled':''} style="margin-top:2px;">
+      <span>Ik weet het: toch afwerken. De punten blijven open staan tot ze afgevinkt zijn.</span></label></div>`;
+}
+function opNeedsAck(a){ const p = PROJECTS.find(x=>x.projectId===a.projectId); const c = opCounts(p); return a.to==='07' && c && c.customer > 0 && !a.opAck; }
+async function opPost(path, body){
+  const r = await fetch(state.apiBase + '/api/werk/punten' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+}
+function opAdjustCount(projectId, delta){
+  const p = PROJECTS.find(x=>x.projectId===projectId); if(!p || !state.connected) return;
+  const c = p.openPoints || {own:0, customer:0};
+  p.openPoints = {own: Math.max(0, c.own+delta), customer: Math.max(0, c.customer+delta)};
+  PROJECTS.filter(x=>x!==p && x.customer===p.customer && x.openPoints).forEach(x=>{ x.openPoints = {own:x.openPoints.own, customer: Math.max(0, x.openPoints.customer+delta)}; });
+}
+function bindOpenPoints(main){
+  main.querySelectorAll('[data-opdraft]').forEach(el=>el.addEventListener('input', ()=>{
+    const id = el.getAttribute('data-project'); opState.draft[id] = opState.draft[id] || {text:'', material:''};
+    opState.draft[id][el.getAttribute('data-opdraft')] = el.value;
+  }));
+  main.querySelectorAll('[data-opadd]').forEach(el=>el.addEventListener('click', async ()=>{
+    const id = el.getAttribute('data-opadd'); const d = opState.draft[id] || {};
+    if(!String(d.text||'').trim()){ opState.msg[id] = {ok:false, text:'Beschrijf wat er nog moet gebeuren.'}; render(); return; }
+    opState.busy[id] = true; opState.msg[id] = null; render();
+    try{
+      if(state.connected) await opPost('', {projectId:id, text:d.text, material:d.material||null, author: quoteAuthor()});
+      else { const p = PROJECTS.find(x=>x.projectId===id)||{}; opState.demo.push({id:opState.demoId++, projectId:id, customer:p.customer, text:d.text.trim(), material:(d.material||'').trim()||null, status:'open', attempts:[], createdBy:quoteAuthor()||'demo', createdAt:new Date().toISOString(), source:'cockpit'}); }
+      opState.draft[id] = {text:'', material:''}; opState.msg[id] = {ok:true, text:'✓ Punt toegevoegd.'};
+      opAdjustCount(id, +1); delete opState.byProject[id];
+    }catch(err){ opState.msg[id] = {ok:false, text: err.message}; }
+    opState.busy[id] = false; render(); loadOpenPoints(id, true);
+  }));
+  main.querySelectorAll('[data-opact]').forEach(el=>el.addEventListener('click', async ()=>{
+    const outcome = el.getAttribute('data-opact'), pid = Number(el.getAttribute('data-opid')), projectId = el.getAttribute('data-project');
+    let note = null;
+    if(outcome==='niet-opgelost'){ note = prompt('Waarom kon het niet opgelost worden?'); if(note==null) return; if(!note.trim()){ alert('Geef een reden.'); return; } }
+    if(outcome==='geschrapt'){ note = prompt('Waarom is dit punt niet meer nodig?'); if(note==null) return; if(!note.trim()){ alert('Geef een reden.'); return; } }
+    if(outcome==='opgelost'){ note = prompt('Opgelost. Eventueel een korte notitie (mag leeg):', ''); if(note==null) return; }
+    el.disabled = true;
+    try{
+      if(state.connected) await opPost('/' + pid + '/afvinken', {outcome, note, author: quoteAuthor()});
+      else { const x = opState.demo.find(y=>y.id===pid); if(x){ if(outcome==='niet-opgelost') x.attempts.push({at:new Date().toISOString(), by:quoteAuthor(), note}); else if(outcome==='heropen'){ x.status='open'; x.closedAt=null; } else { x.status=outcome; x.closedAt=new Date().toISOString(); x.closedBy=quoteAuthor(); x.closedNote=note; } } }
+      if(outcome==='opgelost' || outcome==='geschrapt') opAdjustCount(projectId, -1);
+      if(outcome==='heropen') opAdjustCount(projectId, +1);
+    }catch(err){ alert('Mislukt: ' + err.message); }
+    delete opState.byProject[projectId]; render(); loadOpenPoints(projectId, true);
+  }));
+  main.querySelectorAll('[data-kopack]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.opAck = el.checked; state.kAdvance.error = null; } }));
+}
 function bindLmra(main){
   main.querySelectorAll('[data-lmraretry]').forEach(el=>el.addEventListener('click', async ()=>{
     el.disabled = true;
@@ -3366,6 +3501,7 @@ function kanbanModal(){
         <span><b>Keuring noodzakelijk</b><br><span class="sub">Aangevinkt: het project gaat meteen door naar "Keuring in te plannen". Niet aangevinkt: volgende stap is "Administratie afgewerkt".</span></span>
       </label>` : ''}
       ${isPlanStep(a) && a.ap ? apFields(a, true) : ''}
+      ${opMoveWarning(a)}
       ${invoicePreviewBlock(a)}
       ${mailBlock(a)}
       ${a.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(a.error)}</div>` : ''}
@@ -3388,6 +3524,7 @@ async function confirmKanbanAdvance(){
     if(!to.length){ a.error = 'Geef een e-mailadres voor de klant in (of zet het vinkje uit).'; render(); return; }
     mailPayload = {send:true, phaseCode: mailPhaseFor(a), to, subject:a.mail.subject, body:a.mail.body};
   }
+  if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
@@ -3950,7 +4087,7 @@ function viewKanban(){
           <div class="kbody">
             ${items.map(p=>`
               <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(ph.code==='05' && p.appointment && p.appointment.confirmedAt) || (ph.code==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
-                <div class="kc-name">${p.customer} ${lmraChip(p)}</div>
+                <div class="kc-name">${p.customer} ${lmraChip(p)} ${opChip(p)}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
@@ -6101,6 +6238,7 @@ function viewDetail(){
         ${p.currentPhaseCode==='05' && p.projectId ? `<div style="margin-top:10px; max-width:340px;">${apChip(p)}</div>` : ''}
       </div>` : ''}
     ${followupBlock(p)}
+    ${opBlock(p)}
     ${lmraBlock(p)}
     ${financialBlock(p)}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
@@ -6980,6 +7118,7 @@ function render(){
   bindFollowup(main);
   bindAppointment(main);
   bindLmra(main);
+  bindOpenPoints(main);
   bindInsp(main);
   bindLeverRappels(main);
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));

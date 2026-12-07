@@ -130,8 +130,10 @@ class InstallationSync {
                COALESCE(p.cockpit_phase_code, p.current_phase_code) AS phase
           FROM projects p JOIN deals d ON d.deal_id = p.deal_id
          WHERE NOT p.closed AND (p.current_phase_code = ANY($1) OR p.cockpit_phase_code = ANY($1))`, [RELEVANT_PHASES])).rows;
-      if (!projects.length) return { projects: 0 };
-      await this._fillCustomerIds([...new Set(projects.map((p) => p.deal_id))]);
+      const withPoints = this.openPoints
+        ? (await this.pool.query("SELECT 1 FROM open_points WHERE status = 'open' LIMIT 1").catch(() => ({ rows: [] }))).rows.length > 0 : false;
+      if (!projects.length && !withPoints) return { projects: 0 };
+      if (projects.length) await this._fillCustomerIds([...new Set(projects.map((p) => p.deal_id))]);
       const custById = new Map((await this.pool.query(
         'SELECT deal_id, customer_tl_id FROM deals WHERE deal_id = ANY($1)', [[...new Set(projects.map((p) => p.deal_id))]])).rows
         .map((r) => [r.deal_id, r.customer_tl_id || null]));
@@ -166,7 +168,12 @@ class InstallationSync {
           await this.pool.query('DELETE FROM project_installations WHERE project_id = $1 AND event_id IS NOT NULL', [p.project_id]);
         }
       }
-      this.lastRun = { at: new Date().toISOString(), projects: projects.length, events: events.length, found };
+      // openstaande punten: komende bezoeken, blok in de afspraak, interventiekaarten, mail de avond voordien
+      let points = null;
+      if (this.openPoints) {
+        try { points = await this.openPoints.syncRound(events, users); } catch (e) { points = { error: e.message }; console.warn('[punten] ronde mislukt:', e.message); }
+      }
+      this.lastRun = { at: new Date().toISOString(), projects: projects.length, events: events.length, found, points };
       return this.lastRun;
     } catch (e) {
       this.lastRun = { at: new Date().toISOString(), error: e.message };
