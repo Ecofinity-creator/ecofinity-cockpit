@@ -88,10 +88,24 @@ const overlaps = (item, from, to) => item.date <= to && item.endDate >= from;
 class TeamleaderAgendaSource {
   constructor(client) { this.client = client; }
 
-  async list(from, to) {
-    // een dag marge aan elke kant: tijdzone + afspraken die over middernacht lopen
-    const filter = { ends_after: brusselsToUtc(addDays(from, -1), '00:00'), starts_before: brusselsToUtc(addDays(to, 2), '00:00') };
-    return this.client.listAll('events', { filter, pageSize: 100, maxPages: 20 });
+  /**
+   * Teamleader negeert de datumfilter op events.list en geeft dan alles van oud naar nieuw terug
+   * (afspraken uit 2021 eerst). Daarom: nieuwste eerst ophalen (sort starts_at desc) en stoppen
+   * zodra we vóór de periode zitten — zoals in het losse planner-project.
+   * Afspraken die tot 3 weken voor de periode starten, worden nog meegenomen (meerdaags).
+   */
+  async list(from) {
+    const stopBefore = addDays(from, -22);
+    let all = [];
+    for (let page = 1; page <= 40; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await this.client.call('events.list', { page: { size: 100, number: page }, sort: [{ field: 'starts_at', order: 'desc' }] });
+      const items = (r && r.data) || [];
+      all = all.concat(items);
+      const last = items[items.length - 1];
+      if (items.length < 100 || !last || (last.starts_at && dateIn(last.starts_at) < stopBefore)) break;
+    }
+    return all;
   }
 
   async create(ev) {
