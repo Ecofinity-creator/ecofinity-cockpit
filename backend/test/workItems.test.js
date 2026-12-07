@@ -25,7 +25,7 @@ const build = require('../src/api/workItemsRoutes');
     r = await req('/interventions', { customer: { name: 'Vrije klant' }, description: '' }); assert.equal(r.status, 400, 'omschrijving verplicht');
     r = await req('/interventions', { customer: {}, description: 'x' }); assert.equal(r.status, 400, 'klant verplicht');
     r = await req('/interventions/1', { status: 'ingepland', plannedDate: '2026-12-03', author: 'Steven' });
-    assert.equal(r.status, 200); assert.match(q.at(-1)[0], /UPDATE interventions SET planned_date = \$2, status = \$3/);
+    assert.equal(r.status, 200); assert.match(q.at(-1)[0], /UPDATE interventions i SET planned_date = \$2, status = \$3/);
     r = await req('/interventions/1', { status: 'weg' }); assert.equal(r.status, 400);
     r = await req('/loans', { customer: { name: 'Jan Peeters' }, item: 'Bouwdroger', expectedBack: '2026-12-15' });
     assert.equal(r.status, 200); assert.equal(q.at(-1)[1][7], '2026-12-15');

@@ -3,7 +3,7 @@ const cors = require('cors');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 
 /**
- * Interventies (in te plannen) en uitleningen. Gegevens staan enkel in de cockpit; klanten
+ * Interventies (dringend), losse werkjes (als er eens tijd is) en uitleningen. Gegevens staan enkel in de cockpit; klanten
  * worden opgezocht in Teamleader (contacts.list / companies.list met zoekterm).
  * Alles enkel vanaf de cockpit-origin (zelfde regel als de offerte-opvolging).
  */
@@ -101,27 +101,41 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     return out;
   }));
 
-  // ---------- Interventies ----------
-  router.get('/interventions', wrap(async (req) => {
+  // ---------- Interventies (dringend) en losse werkjes: zelfde tabel, kolom kind ----------
+  // Soort werk: een gewone gebruiker ziet enkel kaarten zonder soort of van een soort waarvoor hij aangeduid is.
+  // ?mine=1 (de app) past dat ook toe op supervisors/beheerders.
+  const isManager = (req) => !req.user || ['admin', 'supervisor'].includes(req.user.role);
+  const limitToUser = (req) => req.user && (!isManager(req) || req.query.mine === '1') ? Number(req.user.id) : null;
+  const VISIBLE_SQL = (n) => `(i.work_type_id IS NULL OR EXISTS (SELECT 1 FROM work_types w WHERE w.id = i.work_type_id AND $${n}::int = ANY(w.user_ids)))`;
+  const workTypeId = async (v) => {
+    if (v == null || v === '') return null;
+    const n = parseInt(v, 10);
+    if (!(n > 0) || !(await pool.query('SELECT 1 FROM work_types WHERE id = $1', [n])).rows.length) throw fail(400, 'Onbekende soort werk.');
+    return n;
+  };
+  const ivRoutes = (path, kind) => {
+  router.get(`/${path}`, wrap(async (req) => {
     const all = req.query.status === 'all';
+    const uid = limitToUser(req);
     return (await pool.query(
-      `SELECT * FROM interventions ${all ? '' : "WHERE status IN ('open','ingepland')"}
-       ORDER BY CASE urgency WHEN 'dringend' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`)).rows;
+      `SELECT i.*, w.name AS work_type_name FROM interventions i LEFT JOIN work_types w ON w.id = i.work_type_id
+        WHERE i.kind = $1 ${all ? '' : "AND i.status IN ('open','ingepland')"} ${uid != null ? `AND ${VISIBLE_SQL(2)}` : ''}
+       ORDER BY CASE i.urgency WHEN 'dringend' THEN 0 ELSE 1 END, i.created_at ASC LIMIT 500`, uid != null ? [kind, uid] : [kind])).rows;
   }));
-  router.post('/interventions', wrap(async (req) => {
+  router.post(`/${path}`, wrap(async (req) => {
     const b = req.body || {};
     const c = customerFields(b.customer);
     const description = text(b.description, 1000);
     if (!description) throw fail(400, 'Omschrijving ontbreekt.');
     const urgency = URGENCY.includes(b.urgency) ? b.urgency : 'normaal';
     const r = await pool.query(
-      `INSERT INTO interventions (customer_type, customer_id, customer_name, customer_phone, customer_address, description, urgency, planned_date, status, note, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING *`,
+      `INSERT INTO interventions (customer_type, customer_id, customer_name, customer_phone, customer_address, description, urgency, planned_date, status, note, created_by, updated_by, kind, work_type_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13) RETURNING *`,
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, description, urgency,
-        date(b.plannedDate, 'ingepland op'), b.plannedDate ? 'ingepland' : 'open', text(b.note), author(b)]);
+        date(b.plannedDate, 'ingepland op'), b.plannedDate ? 'ingepland' : 'open', text(b.note), author(b) || (req.user && req.user.name) || null, kind, await workTypeId(b.workTypeId)]);
     return r.rows[0];
   }));
-  router.post('/interventions/:id', wrap(async (req) => {
+  router.post(`/${path}/:id`, wrap(async (req) => {
     const id = parseInt(req.params.id, 10);
     if (!(id > 0)) throw fail(400, 'Ongeldig ID.');
     const b = req.body || {};
@@ -136,17 +150,47 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
       set('status', b.status);
       // afgewerkt/geannuleerd: moment + wie bijhouden (enkel bij de overgang); terug open: wissen
       if (['afgewerkt', 'geannuleerd'].includes(b.status)) {
-        vals.push(b.status); const p = vals.length; vals.push(author(b)); const q = vals.length;
+        vals.push(b.status); const p = vals.length; vals.push(author(b) || (req.user && req.user.name) || null); const q = vals.length;
         sets.push(`done_at = CASE WHEN status = $${p} AND done_at IS NOT NULL THEN done_at ELSE now() END`);
         sets.push(`done_by = CASE WHEN status = $${p} AND done_at IS NOT NULL THEN done_by ELSE $${q} END`);
       } else { sets.push('done_at = NULL'); sets.push('done_by = NULL'); }
     }
     if ('note' in b) set('note', text(b.note));
+    if ('workTypeId' in b) set('work_type_id', await workTypeId(b.workTypeId));
     if (!sets.length) throw fail(400, 'Niets te wijzigen.');
-    set('updated_by', author(b)); sets.push('updated_at = now()');
-    const r = await pool.query(`UPDATE interventions SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, vals);
+    set('updated_by', author(b) || (req.user && req.user.name) || null); sets.push('updated_at = now()');
+    vals.push(kind);
+    const uid = limitToUser(req);
+    if (uid != null) vals.push(uid);
+    const r = await pool.query(`UPDATE interventions i SET ${sets.join(', ')} WHERE i.id = $1 AND i.kind = $${uid != null ? vals.length - 1 : vals.length}
+      ${uid != null ? `AND ${VISIBLE_SQL(vals.length)}` : ''} RETURNING *`, vals);
     if (!r.rows.length) throw fail(404, 'Niet gevonden.');
     return r.rows[0];
+  }));
+  };
+  ivRoutes('interventions', 'interventie');
+  ivRoutes('werkjes', 'werkje');
+
+  // ---------- Soort werk (wie voert wat uit) ----------
+  router.get('/soorten', wrap(async () => {
+    const types = (await pool.query('SELECT id, name, user_ids, active FROM work_types ORDER BY active DESC, name')).rows;
+    const users = (await pool.query('SELECT id, name, role FROM users WHERE active ORDER BY name').catch(() => ({ rows: [] }))).rows;
+    return { types, users };
+  }));
+  router.post('/soorten', wrap(async (req) => {
+    if (!isManager(req)) throw fail(403, 'Enkel voor supervisors en beheerders.');
+    const b = req.body || {};
+    const name = text(b.name, 80);
+    if (!name) throw fail(400, 'Naam ontbreekt.');
+    const ids = [...new Set((Array.isArray(b.userIds) ? b.userIds : []).map((x) => parseInt(x, 10)).filter((x) => x > 0))].slice(0, 100);
+    const id = b.id ? parseInt(b.id, 10) : null;
+    try {
+      const r = id
+        ? await pool.query('UPDATE work_types SET name = $2, user_ids = $3, active = $4 WHERE id = $1 RETURNING *', [id, name, ids, b.active !== false])
+        : await pool.query('INSERT INTO work_types (name, user_ids) VALUES ($1, $2) RETURNING *', [name, ids]);
+      if (!r.rows.length) throw fail(404, 'Niet gevonden.');
+      return r.rows[0];
+    } catch (e) { if (e.code === '23505') throw fail(409, 'Deze soort bestaat al.'); throw e; }
   }));
 
   // ---------- Uitleningen ----------

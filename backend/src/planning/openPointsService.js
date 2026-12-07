@@ -8,7 +8,7 @@
  *      * de puntenlijst staat in de beschrijving van de afspraak (tussen vaste markeringen, de rest
  *        van de beschrijving blijft staan);
  *      * de avond voordien (vanaf 18 u) krijgen de ingeplande medewerkers een mail.
- *  - Open punten zonder komend bezoek -> automatisch een kaart bij "In te plannen interventies".
+ *  - Open punten zonder komend bezoek -> automatisch een kaart bij "Losse werkjes".
  *    Alles opgelost -> die kaart gaat op afgewerkt.
  */
 const TZ = 'Europe/Brussels';
@@ -373,7 +373,7 @@ class OpenPointsService {
     return this.lastRun;
   }
 
-  /** Interventiekaarten: open punten zonder komend bezoek -> kaart; alles opgelost -> kaart afgewerkt. */
+  /** Kaarten bij Losse werkjes: open punten zonder komend bezoek -> kaart; alles opgelost -> kaart afgewerkt. */
   async syncInterventions() {
     const open = (await this.pool.query(
       `SELECT o.customer_key AS key, max(o.customer) AS customer, max(o.created_at) AS newest,
@@ -389,7 +389,7 @@ class OpenPointsService {
       const desc = `Openstaande punten (${points.length}):\n${points.map((p) => `• ${p.text}${p.material ? ` (mee te nemen: ${p.material})` : ''}`).join('\n')}`.slice(0, 2000);
       // eslint-disable-next-line no-await-in-loop
       const cards = (await this.pool.query(
-        "SELECT * FROM interventions WHERE open_points_key = $1 ORDER BY created_at DESC", [c.key])).rows;
+        "SELECT * FROM interventions WHERE open_points_key = $1 AND kind = 'werkje' ORDER BY created_at DESC", [c.key])).rows;
       const active = cards.find((x) => x.status === 'open' || x.status === 'ingepland');
       const next = nextByKey.get(c.key);
       if (active) {
@@ -410,8 +410,8 @@ class OpenPointsService {
       const type = ['contact', 'company'].includes(d.customer_tl_type) ? d.customer_tl_type : null;
       // eslint-disable-next-line no-await-in-loop
       await this.pool.query(
-        `INSERT INTO interventions (customer_type, customer_id, customer_name, description, urgency, status, created_by, updated_by, open_points_key)
-         VALUES ($1,$2,$3,$4,'normaal','open','cockpit (punten)','cockpit (punten)',$5)`,
+        `INSERT INTO interventions (customer_type, customer_id, customer_name, description, urgency, status, created_by, updated_by, open_points_key, kind)
+         VALUES ($1,$2,$3,$4,'normaal','open','cockpit (punten)','cockpit (punten)',$5,'werkje')`,
         [type, type ? d.customer_tl_id : null, c.customer || 'Onbekende klant', desc, c.key]);
       created += 1;
     }
