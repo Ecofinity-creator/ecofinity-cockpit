@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, overlaps } = require('../src/planning/agendaService');
+const { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, overlaps, leaveConflicts, leaveFromTl } = require('../src/planning/agendaService');
 
 // --- invoer ---
 assert.throws(() => validateEventInput({}), /titel/);
@@ -109,4 +109,68 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.deepStrictEqual(asked, [1, 2, 3]); // pagina 3 ligt vóór de periode -> stop
   assert.strictEqual(got.length, 300);
   console.log('agenda paginering OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+
+// --- verlof + extra teamleden ---
+{
+  // extra teamlid samen met Teamleader-gebruiker; verlof enkel voor extra teamleden
+  const v = validateEventInput({ title: 'x', date: '2026-12-10', userIds: ['u1', 'x3', 'x3'], activityTypeId: 't1' });
+  assert.deepStrictEqual(v.tlUserIds, ['u1']); assert.deepStrictEqual(v.extraIds, [3]);
+  assert.ok(validateEventInput({ title: 'Stage', date: '2026-12-10', userIds: ['x3'] })); // geen soort nodig zonder Teamleader
+  assert.throws(() => validateEventInput({ kind: 'verlof', date: '2026-12-10', userIds: ['u1'] }), /Teamleader/);
+  const vl = validateEventInput({ kind: 'verlof', date: '2026-12-10', endDate: '2026-12-12', start: '00:00', end: '23:59', userIds: ['x3'], customer: { type: 'contact', id: 'c1' } });
+  assert.strictEqual(vl.title, 'Verlof'); assert.strictEqual(vl.customer, null);
+
+  // botsingen
+  const leave = [{ memberId: 'u1', status: 'approved', date: '2026-12-10', start: '13:00', endDate: '2026-12-10', end: '17:00', label: 'Verlof' },
+    { memberId: 'u2', status: 'pending', date: '2026-12-10', start: '08:00', endDate: '2026-12-10', end: '17:00', label: 'Verlof' }];
+  const ev = (start, end, date = '2026-12-10', endDate = date) => ({ date, endDate, start, end });
+  assert.strictEqual(leaveConflicts(ev('08:00', '12:00'), ['u1'], leave).length, 0); // voormiddag vrij
+  assert.strictEqual(leaveConflicts(ev('11:00', '14:00'), ['u1'], leave).length, 1);
+  assert.strictEqual(leaveConflicts(ev('08:00', '17:00'), ['u2'], leave).length, 0); // aangevraagd blokkeert niet
+  assert.strictEqual(leaveConflicts(ev('08:00', '12:00', '2026-12-09', '2026-12-11'), ['u1'], leave).length, 0); // elke dag 8-12
+  assert.strictEqual(leaveConflicts(ev('14:00', '10:00', '2026-12-09', '2026-12-11'), ['u1'], leave).length, 1); // doorlopend
+  assert.strictEqual(leaveFromTl({ id: 'd1', starts_at: '2026-12-10T08:00:00+00:00', ends_at: '2026-12-10T17:00:00+00:00', leave_type: { id: 'lt' }, status: 'approved' }, 'u1', new Map([['lt', 'Ziekte']])).label, 'Ziekte');
+}
+(async () => {
+  const calls = [];
+  const client = {
+    async listAll(res) { if (res === 'users') return [{ id: 'u1', first_name: 'Jonas' }]; return []; },
+    async call(action, body) {
+      calls.push([action, body]);
+      if (action === 'users.listDaysOff') return { data: [{ id: 'd1', starts_at: '2026-12-10T07:00:00+00:00', ends_at: '2026-12-10T16:00:00+00:00', leave_type: { id: 'lt' }, status: 'approved' }] };
+      if (action === 'dayOffTypes.list') return { data: [{ id: 'lt', name: 'Verlof' }] };
+      if (action === 'events.list') return { data: [] };
+      if (action === 'events.create') return { data: { id: 'tl9' } };
+      return {};
+    },
+  };
+  const db = [];
+  const pool = { async query(sql, p) {
+    db.push([sql, p]);
+    if (/INSERT INTO agenda_local_events/.test(sql)) return { rows: [{ id: 7 }] };
+    if (/FROM agenda_members WHERE active/.test(sql)) return { rows: [{ id: 3, name: 'Stagiair Lotte', role: 'stagiair', active: true }] };
+    if (/FROM agenda_members WHERE id/.test(sql)) return { rows: [{ id: 3, name: 'Stagiair Lotte' }] };
+    return { rows: [] };
+  } };
+  const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
+  const w = await agenda.week('2026-12-07', '2026-12-13');
+  assert.deepStrictEqual(w.users.map((u) => u.id), ['u1', 'x3']);
+  assert.strictEqual(w.leave.length, 1); assert.strictEqual(w.leave[0].memberId, 'u1'); assert.strictEqual(w.leave[0].start, '08:00');
+  assert.deepStrictEqual(calls.find(([a]) => a === 'users.listDaysOff')[1].filter, { starts_after: '2026-12-06', ends_before: '2026-12-15' });
+  // inplannen op een verlofdag -> geweigerd
+  await assert.rejects(() => agenda.create({ title: 'Plaatsen', date: '2026-12-10', start: '09:00', end: '12:00', userIds: ['u1'], activityTypeId: 't1' }), (e) => e.status === 409 && /Jonas heeft verlof/.test(e.message));
+  // enkel een extra teamlid -> enkel in de cockpit, niet naar Teamleader
+  const r = await agenda.create({ title: 'Stage', date: '2026-12-11', start: '08:00', end: '12:00', userIds: ['x3'] }, 'Steven');
+  assert.strictEqual(r.id, 'L7');
+  assert.ok(!calls.some(([a]) => a === 'events.create'));
+  // samen met een Teamleader-gebruiker -> Teamleader + koppeling extra teamlid
+  const r2 = await agenda.create({ title: 'Plaatsen', date: '2026-12-11', start: '08:00', end: '12:00', userIds: ['u1', 'x3'], activityTypeId: 't1' });
+  assert.strictEqual(r2.id, 'tl9');
+  assert.ok(db.some(([sql, p]) => /INSERT INTO agenda_event_extras/.test(sql) && p[0] === 'tl9' && p[1] === 3));
+  // Teamleader-gebruiker eraf -> annuleren in Teamleader, verder in de cockpit
+  const r3 = await agenda.update('tl9', { title: 'Plaatsen', date: '2026-12-11', start: '08:00', end: '12:00', userIds: ['x3'] });
+  assert.strictEqual(r3.id, 'L7');
+  assert.deepStrictEqual(calls.filter(([a]) => a === 'events.cancel').pop()[1], { id: 'tl9' });
+  console.log('agenda verlof + extra teamleden OK');
 })().catch((e) => { console.error(e); process.exit(1); });

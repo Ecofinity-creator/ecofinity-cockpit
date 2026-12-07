@@ -296,6 +296,14 @@ Teamleader-planner-project). Voorlopig is de Teamleader-agenda de bron:
 | `PUT /api/agenda/events/:id` | `events.update` — verzet ook de uitvoeringsafspraak van een gekoppeld project in de cockpit |
 | `POST /api/agenda/events/:id/cancel` | `events.cancel` (`events.delete` bestaat niet) |
 
+**Verlof** komt uit Teamleader (`users.listDaysOff` per gebruiker + `dayOffTypes.list`, scope `users`) en staat in het
+grijs; goedgekeurd verlof blokkeert inplannen (scherm én backend, HTTP 409). Aangevraagd verlof wordt getoond maar blokkeert niet.
+
+**Extra teamleden** (stagiairs, onderaannemers… zonder Teamleader-licentie) beheer je via *Team* (`/api/agenda/members`).
+Afspraken met enkel extra teamleden en hun verlof staan in `agenda_local_events`; gaan ze mee op een Teamleader-afspraak,
+dan wordt dat bijgehouden in `agenda_event_extras`. Komt er later een Teamleader-gebruiker bij (of valt die weg), dan
+verhuist de afspraak automatisch naar (of uit) Teamleader.
+
 Alle Teamleader-aanroepen zitten in `TeamleaderAgendaSource` (`src/planning/agendaService.js`). Wordt de cockpit later
 zelf de agenda, dan volstaat een andere bron met dezelfde methodes (`list`, `create`, `update`, `cancel`, `users`,
 `activityTypes`, `customerNames`); scherm en routes blijven ongewijzigd.

@@ -19,6 +19,8 @@ const TZ = 'Europe/Brussels';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const EXTRA_RE = /^x\d{1,9}$/; // extra teamlid (enkel in de cockpit)
+const LOCAL_RE = /^L\d{1,9}$/; // afspraak enkel in de cockpit
 const CACHE_MS = 60 * 1000;
 const LOOKUP_TTL_MS = 60 * 60 * 1000;
 const MAX_DAYS = 42;
@@ -37,29 +39,40 @@ function validateRange(from, to) {
   return { from: String(from), to: String(to) };
 }
 
-/** Invoer van het formulier -> nette afspraak (pure functie, getest). */
+/** Invoer van het formulier -> nette afspraak (pure functie, getest).
+ *  userIds: Teamleader-gebruikers (uuid) en extra teamleden uit de cockpit ("x<nummer>"). */
 function validateEventInput(b, { requireType = true } = {}) {
-  const title = String(b.title || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  const kind = b.kind === 'verlof' ? 'verlof' : 'afspraak';
+  const title = String(b.title || (kind === 'verlof' ? 'Verlof' : '')).replace(/\s+/g, ' ').trim().slice(0, 180);
   if (!title) throw fail(400, 'Geef de afspraak een titel.');
   const date = String(b.date || '');
   if (!DATE_RE.test(date)) throw fail(400, 'Kies een datum.');
   const endDate = b.endDate && String(b.endDate) !== date ? String(b.endDate) : date;
   if (!DATE_RE.test(endDate) || endDate < date) throw fail(400, 'De einddatum moet op of na de begindatum liggen.');
-  if ((Date.parse(endDate) - Date.parse(date)) / 864e5 > 21) throw fail(400, 'Een afspraak kan maximaal 3 weken duren.');
+  const maxDays = kind === 'verlof' ? 62 : 21;
+  if ((Date.parse(endDate) - Date.parse(date)) / 864e5 > maxDays) throw fail(400, kind === 'verlof' ? 'Verlof kan maximaal 2 maanden in één keer.' : 'Een afspraak kan maximaal 3 weken duren.');
   const start = String(b.start || '08:00');
   const end = String(b.end || '17:00');
   if (!TIME_RE.test(start) || !TIME_RE.test(end)) throw fail(400, 'Ongeldig uur.');
   if (endDate === date && end <= start) throw fail(400, 'Het einduur moet na het beginuur liggen.');
-  const userIds = (Array.isArray(b.userIds) ? b.userIds : []).map(String).filter((id) => ID_RE.test(id)).slice(0, 15);
-  if (!userIds.length) throw fail(400, 'Kies minstens één medewerker.');
+  const ids = (Array.isArray(b.userIds) ? b.userIds : []).map(String);
+  const tlUserIds = ids.filter((id) => !EXTRA_RE.test(id) && ID_RE.test(id)).slice(0, 15);
+  const extraIds = [...new Set(ids.filter((id) => EXTRA_RE.test(id)).map((id) => Number(id.slice(1))))].slice(0, 15);
+  if (!tlUserIds.length && !extraIds.length) throw fail(400, 'Kies minstens één medewerker.');
+  if (kind === 'verlof' && tlUserIds.length) throw fail(400, 'Verlof van Teamleader-gebruikers registreer je in Teamleader; in de cockpit enkel voor extra teamleden.');
   const activityTypeId = b.activityTypeId && ID_RE.test(String(b.activityTypeId)) ? String(b.activityTypeId) : null;
-  if (requireType && !activityTypeId) throw fail(400, 'Kies een soort afspraak.');
+  if (requireType && kind === 'afspraak' && tlUserIds.length && !activityTypeId) throw fail(400, 'Kies een soort afspraak.');
   const links = [];
+  let customer = null;
   const c = b.customer;
-  if (c && ['contact', 'company'].includes(c.type) && ID_RE.test(String(c.id || ''))) links.push({ type: c.type, id: String(c.id) });
-  if (b.dealId && ID_RE.test(String(b.dealId))) links.push({ type: 'deal', id: String(b.dealId) });
+  if (kind === 'afspraak' && c && ['contact', 'company'].includes(c.type) && ID_RE.test(String(c.id || ''))) {
+    links.push({ type: c.type, id: String(c.id) });
+    customer = { type: c.type, id: String(c.id), name: c.name ? String(c.name).slice(0, 200) : null };
+  }
+  const dealId = kind === 'afspraak' && b.dealId && ID_RE.test(String(b.dealId)) ? String(b.dealId) : null;
+  if (dealId) links.push({ type: 'deal', id: dealId });
   const description = b.description == null ? null : String(b.description).slice(0, 4000);
-  return { title, date, endDate, start, end, userIds, activityTypeId, links, description };
+  return { kind, title, date, endDate, start, end, userIds: tlUserIds, tlUserIds, extraIds, activityTypeId, links, customer, dealId, description };
 }
 
 /** Teamleader-event -> agenda-item (zonder namen; pure functie, getest). */
@@ -79,11 +92,52 @@ function toItem(e) {
     customer: cust ? { type: cust.type, id: cust.id, name: null } : null,
     dealId: deal ? deal.id : null,
     proposal: /\(voorstel\)\s*$/i.test(e.title || ''),
+    source: 'teamleader',
+  };
+}
+
+/** Lokale (cockpit-)afspraak -> agenda-item. */
+const dstr = (d) => (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10));
+function localToItem(r) {
+  return {
+    id: `L${r.id}`, title: r.title, description: r.description || '',
+    date: dstr(r.start_date), endDate: dstr(r.end_date), start: r.start_time, end: r.end_time,
+    userIds: (r.member_ids || []).map((m) => `x${m}`), activityTypeId: null,
+    customer: r.customer || null, dealId: r.deal_id || null, proposal: false, source: 'cockpit', kind: r.kind || 'afspraak',
+  };
+}
+
+/** Teamleader-verlof -> verlofblok (pure functie). */
+function leaveFromTl(d, userId, typeNames) {
+  const typeId = d.leave_type && d.leave_type.id;
+  return {
+    id: `tl-${d.id}`, memberId: userId, source: 'teamleader', status: d.status || 'approved',
+    date: dateIn(d.starts_at), start: timeIn(d.starts_at), endDate: dateIn(d.ends_at || d.starts_at), end: timeIn(d.ends_at || d.starts_at),
+    label: (typeId && typeNames.get(typeId)) || 'Verlof',
   };
 }
 
 /** Valt de afspraak (deels) in de periode? (pure functie) */
 const overlaps = (item, from, to) => item.date <= to && item.endDate >= from;
+
+/** Tijdvakken die een afspraak per dag bezet (zelfde regel als het rooster: meerdaags = elke dag hetzelfde venster). */
+function eventWindows(ev) {
+  const out = [];
+  const multi = ev.endDate !== ev.date;
+  const daily = !multi || ev.end > ev.start;
+  for (let d = ev.date; d <= ev.endDate; d = addDays(d, 1)) {
+    const s = daily ? ev.start : (d === ev.date ? ev.start : '00:00');
+    const e = daily ? ev.end : (d === ev.endDate ? ev.end : '24:00');
+    out.push([`${d} ${s}`, `${d} ${e}`]);
+  }
+  return out;
+}
+/** Verlof dat botst met de afspraak (enkel goedgekeurd/cockpit-verlof blokkeert). Pure functie, getest. */
+function leaveConflicts(ev, memberIds, leaves) {
+  const wins = eventWindows(ev);
+  return leaves.filter((l) => memberIds.includes(l.memberId) && l.status !== 'not_approved' && l.status !== 'pending')
+    .filter((l) => wins.some(([s, e]) => s < `${l.endDate} ${l.end}` && `${l.date} ${l.start}` < e));
+}
 
 class TeamleaderAgendaSource {
   constructor(client) { this.client = client; }
@@ -142,6 +196,26 @@ class TeamleaderAgendaSource {
     return all.map((t) => ({ id: t.id, name: t.name || t.id }));
   }
 
+  /** Verlof per gebruiker (users.listDaysOff, scope "users"). Filter in YYYY-MM-DD. */
+  async daysOff(userIds, from, to) {
+    const out = [];
+    for (const id of userIds) {
+      for (let page = 1; page <= 5; page += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await this.client.call('users.listDaysOff', { id, filter: { starts_after: addDays(from, -1), ends_before: addDays(to, 2) }, page: { size: 100, number: page } });
+        const items = (r && r.data) || [];
+        for (const d of items) out.push({ ...d, userId: id });
+        if (items.length < 100) break;
+      }
+    }
+    return out;
+  }
+
+  async dayOffTypes() {
+    const r = await this.client.call('dayOffTypes.list', {});
+    return ((r && r.data) || []).map((t) => ({ id: t.id, name: t.name || 'Verlof' }));
+  }
+
   /** Namen van klanten (contacten/bedrijven) per id, in blokken van 100. */
   async customerNames(ids) {
     const out = new Map();
@@ -163,23 +237,93 @@ class AgendaService {
   constructor({ pool, source }) {
     this.pool = pool;
     this.source = source;
-    this._cache = new Map(); // "from|to" -> { at, items }
+    this._cache = new Map(); // "from|to" -> { at, items, leaves, leaveError }
     this._names = new Map(); // klant-id -> naam (blijft tot herstart)
     this._lookups = null;
   }
 
   invalidate() { this._cache.clear(); }
 
+  async _q(sql, params) { return this.pool ? this.pool.query(sql, params) : { rows: [] }; }
+
   async lookups(force = false) {
     if (!force && this._lookups && Date.now() - this._lookups.at < LOOKUP_TTL_MS) return this._lookups;
-    const [users, activityTypes] = await Promise.all([
-      this.source.users().catch((e) => { console.warn('[agenda] gebruikers:', e.message); return (this._lookups && this._lookups.users) || []; }),
-      this.source.activityTypes().catch((e) => { console.warn('[agenda] activiteitstypes:', e.message); return (this._lookups && this._lookups.activityTypes) || []; }),
+    const prev = this._lookups || {};
+    const [users, activityTypes, dayOffTypes] = await Promise.all([
+      this.source.users().catch((e) => { console.warn('[agenda] gebruikers:', e.message); return prev.users || []; }),
+      this.source.activityTypes().catch((e) => { console.warn('[agenda] activiteitstypes:', e.message); return prev.activityTypes || []; }),
+      this.source.dayOffTypes().catch((e) => { console.warn('[agenda] verlofsoorten:', e.message); return prev.dayOffTypes || []; }),
     ]);
-    this._lookups = { at: Date.now(), users, activityTypes };
+    this._lookups = { at: Date.now(), users, activityTypes, dayOffTypes };
     return this._lookups;
   }
 
+  // ---------- extra teamleden (enkel in de cockpit) ----------
+  async members({ all = false } = {}) {
+    const r = await this._q(`SELECT id, name, role, active FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
+    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || null, active: m.active, extra: true }));
+  }
+
+  async addMember(body, author) {
+    const name = String((body && body.name) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!name) throw fail(400, 'Geef een naam.');
+    const role = String((body && body.role) || '').trim().slice(0, 80) || null;
+    const r = await this._q('INSERT INTO agenda_members (name, role, created_by) VALUES ($1, $2, $3) RETURNING id', [name, role, author || null]);
+    return { ok: true, id: `x${r.rows[0].id}` };
+  }
+
+  async updateMember(id, body) {
+    if (!EXTRA_RE.test(String(id))) throw fail(400, 'Ongeldig teamlid.');
+    const name = body.name == null ? null : String(body.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (name === '') throw fail(400, 'Geef een naam.');
+    const role = body.role == null ? null : (String(body.role).trim().slice(0, 80) || '');
+    const active = typeof body.active === 'boolean' ? body.active : null;
+    const r = await this._q(`UPDATE agenda_members SET name = COALESCE($2, name), role = CASE WHEN $3::text IS NULL THEN role ELSE NULLIF($3, '') END,
+      active = COALESCE($4, active) WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active]);
+    if (!r.rows.length) throw fail(404, 'Teamlid niet gevonden.');
+    return { ok: true };
+  }
+
+  async _memberNames(extraIds) {
+    if (!extraIds.length) return new Map();
+    const r = await this._q('SELECT id, name FROM agenda_members WHERE id = ANY($1)', [extraIds]);
+    return new Map(r.rows.map((m) => [m.id, m.name]));
+  }
+
+  // ---------- verlof ----------
+  async _localLeaves(from, to) {
+    const r = await this._q("SELECT * FROM agenda_local_events WHERE kind = 'verlof' AND start_date <= $2 AND end_date >= $1", [from, to]);
+    const out = [];
+    for (const row of r.rows) {
+      const it = localToItem(row);
+      for (const m of it.userIds) out.push({ id: it.id, memberId: m, source: 'cockpit', status: 'approved', date: it.date, endDate: it.endDate, start: it.start, end: it.end, label: it.title, description: it.description, userIds: it.userIds });
+    }
+    return out;
+  }
+
+  async _tlLeaves(userIds, from, to) {
+    if (!userIds.length) return [];
+    const { dayOffTypes } = await this.lookups();
+    const names = new Map(dayOffTypes.map((t) => [t.id, t.name]));
+    const days = await this.source.daysOff(userIds, from, to);
+    return days.filter((d) => d.starts_at && d.status !== 'not_approved').map((d) => leaveFromTl(d, d.userId, names))
+      .filter((l) => overlaps(l, from, to));
+  }
+
+  async _assertNoLeave(ev, ignoreId) {
+    const leaves = [
+      ...(await this._tlLeaves(ev.tlUserIds, ev.date, ev.endDate).catch((e) => { console.warn('[agenda] verlofcontrole:', e.message); return []; })),
+      ...(await this._localLeaves(ev.date, ev.endDate)).filter((l) => l.id !== ignoreId),
+    ];
+    const hits = leaveConflicts(ev, [...ev.tlUserIds, ...ev.extraIds.map((n) => `x${n}`)], leaves);
+    if (!hits.length) return;
+    const users = new Map([...(((this._lookups || {}).users) || []).map((u) => [u.id, u.name]), ...[...(await this._memberNames(ev.extraIds))].map(([k, v]) => [`x${k}`, v])]);
+    const fmt = (d) => d.split('-').reverse().slice(0, 2).join('/');
+    const l = hits[0];
+    throw fail(409, `${users.get(l.memberId) || 'Een medewerker'} heeft verlof (${l.label}) op ${fmt(l.date)}${l.endDate !== l.date ? ` t/m ${fmt(l.endDate)}` : ''}. Er kan dan niets ingepland worden.`);
+  }
+
+  // ---------- weekoverzicht ----------
   async _fillNames(items) {
     const want = new Map();
     for (const it of items) if (it.customer && !this._names.has(it.customer.id)) want.set(it.customer.id, it.customer);
@@ -198,52 +342,121 @@ class AgendaService {
   async week(from, to, { fresh = false } = {}) {
     ({ from, to } = validateRange(from, to));
     const key = `${from}|${to}`;
-    const hit = this._cache.get(key);
-    let items;
-    if (!fresh && hit && Date.now() - hit.at < CACHE_MS) items = hit.items;
-    else {
+    const { users, activityTypes } = await this.lookups();
+    let hit = this._cache.get(key);
+    if (fresh || !hit || Date.now() - hit.at >= CACHE_MS) {
       const events = await this.source.list(from, to);
-      items = events.filter((e) => e.starts_at).map(toItem).filter((it) => overlaps(it, from, to));
+      const items = events.filter((e) => e.starts_at).map(toItem).filter((it) => overlaps(it, from, to));
       await this._fillNames(items);
-      this._cache.set(key, { at: Date.now(), items });
+      let leaves = []; let leaveError = null;
+      try { leaves = await this._tlLeaves(users.map((u) => u.id), from, to); } catch (e) {
+        leaveError = `Verlof uit Teamleader kon niet geladen worden (${e.message}).`; console.warn('[agenda]', leaveError);
+      }
+      hit = { at: Date.now(), items, leaves, leaveError };
+      this._cache.set(key, hit);
       if (this._cache.size > 30) this._cache.delete(this._cache.keys().next().value);
     }
-    const { users, activityTypes } = await this.lookups();
-    return { from, to, events: items, users, activityTypes, fetchedAt: new Date((this._cache.get(key) || {}).at || Date.now()).toISOString() };
+    // cockpit-gegevens altijd vers uit de database
+    const extras = await this.members();
+    const tlIds = hit.items.map((it) => it.id);
+    const ex = tlIds.length ? (await this._q('SELECT tl_event_id, member_id FROM agenda_event_extras WHERE tl_event_id = ANY($1)', [tlIds])).rows : [];
+    const items = hit.items.map((it) => {
+      const add = ex.filter((r) => r.tl_event_id === it.id).map((r) => `x${r.member_id}`);
+      return add.length ? { ...it, userIds: [...it.userIds, ...add] } : it;
+    });
+    const local = (await this._q("SELECT * FROM agenda_local_events WHERE kind <> 'verlof' AND start_date <= $2 AND end_date >= $1", [from, to])).rows.map(localToItem);
+    const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
+    return {
+      from, to, events: [...items, ...local], leave: leaves, leaveError: hit.leaveError,
+      users: [...users, ...extras], activityTypes, fetchedAt: new Date(hit.at).toISOString(),
+    };
+  }
+
+  // ---------- schrijven ----------
+  async _setExtras(tlId, extraIds) {
+    await this._q('DELETE FROM agenda_event_extras WHERE tl_event_id = $1', [tlId]);
+    for (const m of extraIds) {
+      // eslint-disable-next-line no-await-in-loop
+      await this._q('INSERT INTO agenda_event_extras (tl_event_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [tlId, m]);
+    }
+  }
+
+  async _insertLocal(ev, author) {
+    const r = await this._q(`INSERT INTO agenda_local_events (kind, title, description, start_date, end_date, start_time, end_time, member_ids, customer, deal_id, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+    [ev.kind, ev.title, ev.description, ev.date, ev.endDate, ev.start, ev.end, ev.extraIds, ev.customer ? JSON.stringify(ev.customer) : null, ev.dealId, author || null]);
+    return `L${r.rows[0].id}`;
+  }
+
+  async _syncProjectDates(id, ev) {
+    const p = [String(id), ev.date, ev.start, ev.end, ev.endDate !== ev.date ? ev.endDate : null];
+    await this._q('UPDATE project_appointments SET install_date = $2, start_time = $3, end_time = $4, end_date = $5 WHERE event_id = $1', p).catch(() => {});
+    await this._q('UPDATE project_installations SET install_date = $2, start_time = $3, end_time = $4, end_date = $5, synced_at = now() WHERE event_id = $1', p).catch(() => {});
   }
 
   async create(body, author) {
     const ev = validateEventInput(body);
-    const id = await this.source.create(ev);
+    if (ev.kind === 'afspraak') await this._assertNoLeave(ev, null);
+    let id;
+    if (ev.kind === 'afspraak' && ev.tlUserIds.length) {
+      id = await this.source.create(ev);
+      if (id && ev.extraIds.length) await this._setExtras(id, ev.extraIds);
+    } else id = await this._insertLocal(ev, author);
     this.invalidate();
-    console.log(`[agenda] nieuw: ${ev.date} ${ev.start} "${ev.title}" (${author || 'onbekend'})`);
+    console.log(`[agenda] nieuw (${ev.kind}): ${ev.date} ${ev.start} "${ev.title}" (${author || 'onbekend'})`);
     return { ok: true, id };
   }
 
   async update(id, body, author) {
-    if (!ID_RE.test(String(id || ''))) throw fail(400, 'Ongeldige afspraak.');
+    id = String(id || '');
+    if (!ID_RE.test(id)) throw fail(400, 'Ongeldige afspraak.');
     const ev = validateEventInput(body, { requireType: false });
-    await this.source.update(String(id), ev);
-    this.invalidate();
-    // verzette uitvoeringsafspraak: Kanban/planning meteen mee laten volgen
-    if (this.pool) {
-      const p = [String(id), ev.date, ev.start, ev.end, ev.endDate !== ev.date ? ev.endDate : null];
-      await this.pool.query('UPDATE project_appointments SET install_date = $2, start_time = $3, end_time = $4, end_date = $5 WHERE event_id = $1', p).catch(() => {});
-      await this.pool.query('UPDATE project_installations SET install_date = $2, start_time = $3, end_time = $4, end_date = $5, synced_at = now() WHERE event_id = $1', p).catch(() => {});
+    if (ev.kind === 'afspraak') await this._assertNoLeave(ev, id);
+    let newId = id;
+    if (LOCAL_RE.test(id)) {
+      const n = Number(id.slice(1));
+      if (ev.kind === 'afspraak' && ev.tlUserIds.length) {
+        // er komt een Teamleader-gebruiker bij -> afspraak verhuist naar Teamleader
+        if (!ev.activityTypeId) throw fail(400, 'Kies een soort afspraak (nodig voor Teamleader).');
+        newId = await this.source.create(ev);
+        if (newId && ev.extraIds.length) await this._setExtras(newId, ev.extraIds);
+        await this._q('DELETE FROM agenda_local_events WHERE id = $1', [n]);
+      } else {
+        const r = await this._q(`UPDATE agenda_local_events SET kind=$2, title=$3, description=$4, start_date=$5, end_date=$6, start_time=$7, end_time=$8,
+          member_ids=$9, customer=$10, deal_id=$11, updated_at=now() WHERE id=$1 RETURNING id`,
+        [n, ev.kind, ev.title, ev.description, ev.date, ev.endDate, ev.start, ev.end, ev.extraIds, ev.customer ? JSON.stringify(ev.customer) : null, ev.dealId]);
+        if (this.pool && !r.rows.length) throw fail(404, 'Afspraak niet gevonden.');
+      }
+    } else if (!ev.tlUserIds.length) {
+      // geen Teamleader-gebruiker meer -> enkel nog in de cockpit
+      await this.source.cancel(id);
+      await this._q('DELETE FROM agenda_event_extras WHERE tl_event_id = $1', [id]);
+      await this._q('DELETE FROM project_installations WHERE event_id = $1', [id]).catch(() => {});
+      newId = await this._insertLocal(ev, author);
+    } else {
+      await this.source.update(id, ev);
+      await this._setExtras(id, ev.extraIds);
+      await this._syncProjectDates(id, ev); // verzette uitvoeringsafspraak: Kanban/planning volgt mee
     }
-    console.log(`[agenda] gewijzigd: ${id} -> ${ev.date} ${ev.start} (${author || 'onbekend'})`);
-    return { ok: true };
+    this.invalidate();
+    console.log(`[agenda] gewijzigd: ${id}${newId !== id ? ` -> ${newId}` : ''} -> ${ev.date} ${ev.start} (${author || 'onbekend'})`);
+    return { ok: true, id: newId };
   }
 
   async cancel(id, author) {
-    if (!ID_RE.test(String(id || ''))) throw fail(400, 'Ongeldige afspraak.');
-    await this.source.cancel(String(id));
+    id = String(id || '');
+    if (!ID_RE.test(id)) throw fail(400, 'Ongeldige afspraak.');
+    if (LOCAL_RE.test(id)) await this._q('DELETE FROM agenda_local_events WHERE id = $1', [Number(id.slice(1))]);
+    else {
+      await this.source.cancel(id);
+      await this._q('DELETE FROM agenda_event_extras WHERE tl_event_id = $1', [id]);
+      // gekoppelde uitvoeringsafspraak niet laten verwijzen naar een geannuleerd event
+      await this._q('DELETE FROM project_installations WHERE event_id = $1', [id]).catch(() => {});
+    }
     this.invalidate();
-    // gekoppelde uitvoeringsafspraak niet laten verwijzen naar een geannuleerd event
-    if (this.pool) await this.pool.query('DELETE FROM project_installations WHERE event_id = $1', [String(id)]).catch(() => {});
     console.log(`[agenda] geannuleerd: ${id} (${author || 'onbekend'})`);
     return { ok: true };
   }
 }
 
-module.exports = { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, overlaps };
+module.exports = { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };
