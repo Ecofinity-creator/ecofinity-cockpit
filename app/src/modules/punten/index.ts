@@ -8,6 +8,7 @@ import { getOverview } from './api';
 const punten: AppModule = {
   id: 'punten',
   label: 'Open punten',
+  short: 'Punten',
   icon: '📌',
   description: 'Losse eindjes bij klanten: noteren en afvinken bij het volgende bezoek',
   home: '/punten',

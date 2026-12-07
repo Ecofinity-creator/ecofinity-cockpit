@@ -38,9 +38,9 @@ function Shell() {
       <QueueBar />
       {content}
       <nav className="tabbar">
-        <Link to="/" className={path === '/' ? 'on' : ''}><span>🏠</span>Start</Link>
-        {modules.slice(0, 3).map((m) => <Link key={m.id} to={m.home} className={path.startsWith(m.home) ? 'on' : ''}><span>{m.icon}</span>{m.label}</Link>)}
-        <Link to="/scan" className={path === '/scan' ? 'on' : ''}><span>⌗</span>Scan</Link>
+        <Link to="/" className={path === '/' ? 'on' : ''}><span>🏠</span><b className="tab-label">Start</b></Link>
+        {modules.slice(0, 3).map((m) => <Link key={m.id} to={m.home} className={path.startsWith(m.home) ? 'on' : ''}><span>{m.icon}</span><b className="tab-label">{m.short || m.label}</b></Link>)}
+        <Link to="/scan" className={path === '/scan' ? 'on' : ''}><span>⌗</span><b className="tab-label">Scan</b></Link>
       </nav>
     </>
   );
