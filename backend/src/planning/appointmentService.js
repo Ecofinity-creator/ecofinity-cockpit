@@ -45,14 +45,26 @@ function brusselsToUtc(date, time) {
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
-function validateSlot({ date, start, end }) {
+/** Regel voor de agendabeschrijving bij een meerdaagse uitvoering. */
+function multiDayNote(slot) {
+  if (!slot || !slot.endDate || slot.endDate === slot.date) return '';
+  const f = (d) => d.split('-').reverse().join('/');
+  return `\nMeerdaagse uitvoering: ${f(slot.date)} t/m ${f(slot.endDate)}${slot.start && slot.end ? `, telkens van ${slot.start} tot ${slot.end}` : ''}.`;
+}
+
+function validateSlot({ date, start, end, endDate }) {
   if (!DATE_RE.test(String(date || ''))) throw fail(400, 'Kies een uitvoeringsdatum.');
+  // meerdaags: laatste dag (inclusief), max. 3 weken na de eerste dag
+  let last = endDate && String(endDate) !== String(date) ? String(endDate) : null;
+  if (last && !DATE_RE.test(last)) throw fail(400, 'Ongeldige laatste dag.');
+  if (last && last < String(date)) throw fail(400, 'De laatste dag moet na de eerste dag liggen.');
+  if (last && (Date.parse(last) - Date.parse(String(date))) / 864e5 > 21) throw fail(400, 'Een meerdaagse uitvoering kan maximaal 3 weken duren.');
   const s = start ? String(start) : '08:00';
   const e = end ? String(end) : null;
   if (!TIME_RE.test(s)) throw fail(400, 'Ongeldig beginuur.');
   if (e && !TIME_RE.test(e)) throw fail(400, 'Ongeldig einduur.');
   if (e && e <= s) throw fail(400, 'Het einduur moet na het beginuur liggen.');
-  return { date: String(date), start: s, end: e || '17:00' };
+  return { date: String(date), start: s, end: e || '17:00', endDate: last };
 }
 
 class AppointmentService {
@@ -140,8 +152,8 @@ class AppointmentService {
    * createEvent === false) en zet de bevestiging terug op "wacht". Een agendafout houdt het
    * voorstel niet tegen; ze wordt teruggegeven.
    */
-  async propose(projectId, { date, start, end, activityTypeId, userIds = [], createEvent = true, author = null }) {
-    const slot = validateSlot({ date, start, end });
+  async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null }) {
+    const slot = validateSlot({ date, start, end, endDate });
     const current = await this.get(projectId);
     let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 10);
     // niets gekozen bij een nieuwe datum: dezelfde mensen als bij het vorige voorstel
@@ -155,9 +167,9 @@ class AppointmentService {
     if (createEvent !== false) {
       const body = {
         title: ctx.title + PROPOSAL_TAG,
-        description: await this._withPoints(projectId, DESC_PROPOSED),
+        description: await this._withPoints(projectId, DESC_PROPOSED + multiDayNote(slot)),
         starts_at: brusselsToUtc(slot.date, slot.start),
-        ends_at: brusselsToUtc(slot.date, slot.end),
+        ends_at: brusselsToUtc(slot.endDate || slot.date, slot.end),
         attendees: users.map((id) => ({ type: 'user', id })),
         links: ctx.links,
       };
@@ -178,24 +190,24 @@ class AppointmentService {
       await this._saveDefaults({ activityTypeId: activityTypeId || (await this._defaults()).activityTypeId, userIds: users });
     }
     await this.pool.query(
-      `INSERT INTO project_appointments (project_id, install_date, start_time, end_time, event_id, proposed_at, proposed_by, proposal_count, confirmed_at, confirmed_by, user_ids, user_names)
-       VALUES ($1,$2,$3,$4,$5, now(), $6, 1, NULL, NULL, $7, $8)
-       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
+      `INSERT INTO project_appointments (project_id, install_date, start_time, end_time, event_id, proposed_at, proposed_by, proposal_count, confirmed_at, confirmed_by, user_ids, user_names, end_date)
+       VALUES ($1,$2,$3,$4,$5, now(), $6, 1, NULL, NULL, $7, $8, $9)
+       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time, end_date = EXCLUDED.end_date,
          user_ids = EXCLUDED.user_ids, user_names = EXCLUDED.user_names,
          reply_at = NULL, reply_from = NULL, reply_text = NULL, reply_status = NULL,
          end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_appointments.event_id),
          proposed_at = now(), proposed_by = EXCLUDED.proposed_by, proposal_count = project_appointments.proposal_count + 1,
          confirmed_at = NULL, confirmed_by = NULL`,
-      [projectId, slot.date, slot.start, slot.end, eventId, author, users, names || null]);
+      [projectId, slot.date, slot.start, slot.end, eventId, author, users, names || null, slot.endDate]);
     // meteen zichtbaar op Kanban/planning; de agendasync bevestigt dit later vanuit Teamleader
     await this.pool.query(
-      `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, team_label, synced_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
-       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time,
+      `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, team_label, synced_at, end_date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now(), $8)
+       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time, end_date = EXCLUDED.end_date,
          end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_installations.event_id),
          event_title = EXCLUDED.event_title, team_label = COALESCE(EXCLUDED.team_label, project_installations.team_label), synced_at = now()`,
-      [projectId, slot.date, slot.start, slot.end, eventId, ctx.title + PROPOSAL_TAG, names || null]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
-    console.log(`[planning] ${projectId}: voorstel ${slot.date} ${slot.start}-${slot.end} (${author || 'onbekend'})${event && event.error ? ` · agenda: ${event.error}` : ''}`);
+      [projectId, slot.date, slot.start, slot.end, eventId, ctx.title + PROPOSAL_TAG, names || null, slot.endDate]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
+    console.log(`[planning] ${projectId}: voorstel ${slot.date}${slot.endDate ? ` t/m ${slot.endDate}` : ''} ${slot.start}-${slot.end} (${author || 'onbekend'})${event && event.error ? ` · agenda: ${event.error}` : ''}`);
     return { ok: true, slot, event };
   }
 
@@ -225,7 +237,8 @@ class AppointmentService {
         await this.client.call('events.update', {
           id: ap.event_id,
           title: ctx.title + (confirmed ? '' : PROPOSAL_TAG),
-          description: await this._withPoints(projectId, confirmed ? confirmedDescription(author) : DESC_PROPOSED),
+          description: await this._withPoints(projectId, (confirmed ? confirmedDescription(author) : DESC_PROPOSED)
+            + multiDayNote({ date: ap.install_date && String(ap.install_date instanceof Date ? ap.install_date.toISOString() : ap.install_date).slice(0, 10), endDate: ap.end_date && String(ap.end_date instanceof Date ? ap.end_date.toISOString() : ap.end_date).slice(0, 10), start: ap.start_time && String(ap.start_time).slice(0, 5), end: ap.end_time && String(ap.end_time).slice(0, 5) })),
         });
         event = { updated: true };
       } catch (err) { event = { error: err.message }; console.warn('[planning] titel afspraak bijwerken:', err.message); }
@@ -241,7 +254,7 @@ function appointmentView(r) {
   const d = (x) => (x ? (x instanceof Date ? x.toISOString().slice(0, 10) : String(x).slice(0, 10)) : null);
   const t = (x) => (x ? String(x).slice(0, 5) : null);
   return {
-    date: d(r.install_date), start: t(r.start_time), end: t(r.end_time),
+    date: d(r.install_date), endDate: d(r.end_date), start: t(r.start_time), end: t(r.end_time),
     proposedAt: r.proposed_at || null, proposedBy: r.proposed_by || null, proposalCount: Number(r.proposal_count) || 0,
     confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null,
     userIds: Array.isArray(r.user_ids) ? r.user_ids : [], users: r.user_names || null,
@@ -250,4 +263,4 @@ function appointmentView(r) {
   };
 }
 
-module.exports = { AppointmentService, brusselsToUtc, validateSlot, appointmentView };
+module.exports = { AppointmentService, brusselsToUtc, validateSlot, appointmentView, multiDayNote };

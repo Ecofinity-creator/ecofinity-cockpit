@@ -109,11 +109,16 @@ class CustomerMailService {
       this.getSettings(),
       this.pool.query('SELECT install_date, start_time, end_time FROM project_installations WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] })),
     ]);
-    const ap = (await this.pool.query('SELECT install_date, start_time, end_time FROM project_appointments WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] }))).rows[0];
+    const ap = (await this.pool.query('SELECT install_date, end_date, start_time, end_time FROM project_appointments WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] }))).rows[0];
     // uitvoeringsdatum: uit de popup (voorstel) > afspraak via de cockpit > agenda Teamleader
-    const slot = extra.installDate ? { install_date: extra.installDate, start_time: extra.start, end_time: extra.end } : (ap || inst.rows[0] || null);
+    const slot = extra.installDate ? { install_date: extra.installDate, end_date: extra.installEndDate || null, start_time: extra.start, end_time: extra.end } : (ap || inst.rows[0] || null);
     const hhmm = (t) => (t ? String(t).slice(0, 5).replace(/^0/, '') : null);
-    const uur = slot && slot.start_time ? (slot.end_time ? ` van ${hhmm(slot.start_time)} tot ${hhmm(slot.end_time)}` : ` om ${hhmm(slot.start_time)}`) : '';
+    const d10 = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
+    const multi = !!(slot && slot.end_date && d10(slot.end_date) !== d10(slot.install_date));
+    const uur = slot && slot.start_time ? (slot.end_time ? `${multi ? ', telkens' : ''} van ${hhmm(slot.start_time)} tot ${hhmm(slot.end_time)}` : ` om ${hhmm(slot.start_time)}`) : '';
+    // meerdaags: "8 december 2026 tot en met 10 december 2026"
+    const uitvoeringsdatum = slot && slot.install_date
+      ? (multi ? `${T.fmtDate(slot.install_date)} tot en met ${T.fmtDate(slot.end_date)}` : T.fmtDate(slot.install_date)) : null;
     const WAIT = { aannemer: 'de aannemer', klant: 'uw bevestiging dat alles klaar is', andere: null };
     const wachtenop = row.waiting_note ? row.waiting_note : (row.waiting_for ? WAIT[row.waiting_for] : null);
     const phase = T.MAIL_PHASES.find((p) => p.code === phaseCode);
@@ -128,7 +133,7 @@ class CustomerMailService {
         fase: phase ? phase.label : null,
         leverdatum: T.fmtDate(row.delivery_date),
         vorigeleverdatum: T.fmtDate(extra.prev),
-        uitvoeringsdatum: T.fmtDate(slot && slot.install_date),
+        uitvoeringsdatum,
         keuringsdatum: extra.keuringsdatum || null,
         keuringslink: extra.keuringslink || null,
         uur,

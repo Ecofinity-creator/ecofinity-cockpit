@@ -756,3 +756,7 @@ CREATE TABLE IF NOT EXISTS work_types (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS work_type_id INTEGER REFERENCES work_types(id) ON DELETE SET NULL;
+
+-- Meerdaagse uitvoering: laatste dag (inclusief); NULL = één dag
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS end_date DATE;
