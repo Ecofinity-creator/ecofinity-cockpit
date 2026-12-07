@@ -210,7 +210,7 @@ class LiveDataProvider {
       type: project.project_title || deal.title,
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
-      financials: this._financialsFor(deal),
+      financials: this._financialsFor(deal, ctx),
       delivery: project.delivery_date || project.delivery_note || project.delivery_supplier_id
         ? { date: toDateStr(project.delivery_date), note: project.delivery_note || null, by: project.followup_by || null, at: project.followup_at || null,
           supplierId: project.delivery_supplier_id || null, ref: project.delivery_order_ref || null,
@@ -246,7 +246,7 @@ class LiveDataProvider {
    * Verkoop: aanvaarde offerte, anders de dealwaarde. Kost: aanvaarde offerte (aankoopprijzen).
    * costPending = offerte nog niet opgehaald.
    */
-  _financialsFor(deal) {
+  _financialsFor(deal, ctx = this) {
     const f = ctx._finByDeal && ctx._finByDeal.get(deal.deal_id);
     const dealValue = deal.estimated_value != null ? Number(deal.estimated_value) : null;
     // source: 'quote' = aanvaarde offerte (total.tax_exclusive), 'deal' = dealwaarde uit Teamleader
