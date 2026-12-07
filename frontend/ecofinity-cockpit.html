@@ -853,7 +853,8 @@ const NAV = [
   ]},
   {key:'quotes', n:'✎', label:'Offertes'},
   {group:'service', n:'☎', label:'Service', items:[
-    {key:'interventions', label:'In te plannen interventies'},
+    {key:'interventions', label:'Interventies'},
+    {key:'chores', label:'Losse werkjes'},
     {key:'loans', label:'Uitleningen'},
     {key:'repairs', label:'Herstellingen'},
     {key:'reorders', label:'Te bestellen'},
@@ -879,7 +880,7 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('loans'); loadRepairs(); loadReorders(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
   const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : workBadge(key);
@@ -917,7 +918,14 @@ function renderNav(){
 /* ============================================================
    INTERVENTIES & UITLENINGEN (gegevens enkel in de cockpit; klant uit Teamleader)
    ============================================================ */
-const work = { interventions:null, loans:null, error:{}, showAll:{}, form:null, cust:{q:'', results:null, loading:false, error:null} };
+const work = { interventions:null, chores:null, loans:null, error:{}, showAll:{}, form:null, cust:{q:'', results:null, loading:false, error:null} };
+// Zelfde lijst/formulier, twee soorten: Interventies (dringend, wordt later uitgewerkt) en Losse werkjes (als er eens tijd is).
+const IV_KINDS = {
+  interventions:{api:'interventions', title:'Interventies', desc:'Dringende tussenkomsten bij klanten. Dringende eerst, daarna de oudste.', btn:'+ Nieuwe interventie', none:'interventies'},
+  chores:{api:'werkjes', title:'Losse werkjes', desc:'Kleine klussen bij klanten die kunnen gebeuren als er eens wat tijd is — zodat niets vergeten wordt. Dringende eerst, daarna de oudste.', btn:'+ Nieuw werkje', none:'losse werkjes'},
+};
+const isIv = k => !!IV_KINDS[k];
+const workPath = k => IV_KINDS[k] ? IV_KINDS[k].api : k;
 const URGENCY_LABELS = {normaal:'Normaal', dringend:'Dringend'};
 const IV_STATUS_LABELS = {open:'Open', ingepland:'Ingepland', afgewerkt:'Afgewerkt', geannuleerd:'Geannuleerd'};
 const daysSince = d => d ? Math.floor((Date.now() - new Date(d).getTime())/864e5) : null;
@@ -925,7 +933,8 @@ const isoDay = d => d ? String(d).slice(0,10) : null;
 
 function demoWork(kind){
   const t = todayIso(), add = n => new Date(Date.now()+n*864e5).toISOString().slice(0,10);
-  return kind==='interventions' ? [
+  if(kind==='interventions') return [];
+  return kind==='chores' ? [
     {id:1, customer_type:'contact', customer_name:'Familie De Smet', customer_phone:'0470 12 34 56', customer_address:'Stationsstraat 4, 9660 Brakel', description:'Buitenunit maakt lawaai bij opstart', urgency:'dringend', status:'open', planned_date:null, note:null, created_by:'Isabel', created_at:add(-3)},
     {id:2, customer_type:'contact', customer_name:'Familie Peeters', customer_phone:'0486 22 33 44', customer_address:'Kerkstraat 12, 9600 Ronse', description:'Filter ventilatie vervangen + nazicht', urgency:'normaal', status:'ingepland', planned_date:add(6), note:null, created_by:'Steven', created_at:add(-10)},
   ] : [
@@ -971,7 +980,7 @@ async function loadWork(kind){
   try{
     if(!state.connected){ if(!work[kind]) work[kind] = demoWork(kind); }
     else{
-      const res = await fetch(state.apiBase + '/api/werk/' + kind + (work.showAll[kind] ? '?status=all' : ''));
+      const res = await fetch(state.apiBase + '/api/werk/' + workPath(kind) + (work.showAll[kind] ? '?status=all' : ''));
       const data = await res.json().catch(()=>({}));
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
       work[kind] = data; work.error[kind] = null; if(kind==='loans') loadPhotoCounts('uitlening');
@@ -990,9 +999,9 @@ function loanState(l){
   return 'open';
 }
 function workBadge(key){
-  if(key==='interventions' && work.interventions){
-    const n = work.interventions.filter(i=>i.status==='open').length;
-    const urgent = work.interventions.some(i=>i.status==='open' && i.urgency==='dringend');
+  if(isIv(key) && work[key]){
+    const n = work[key].filter(i=>i.status==='open').length;
+    const urgent = work[key].some(i=>i.status==='open' && i.urgency==='dringend');
     return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${urgent?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;">${n}</span>` : '';
   }
   if(key==='loans' && work.loans){
@@ -1054,9 +1063,9 @@ function workForm(kind){
   const inp = (id, type, val, extra='') => `<input type="${type}" id="${id}" value="${esc(val||'')}" ${extra} style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">`;
   const lbl = t => `<div class="k" style="margin:10px 0 3px;">${t}</div>`;
   return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:760px;">
-    <h3 style="margin:0 0 8px; font-size:15px;">${f.id ? 'Bewerken' : kind==='interventions' ? 'Nieuwe interventie' : 'Nieuwe uitlening'}</h3>
+    <h3 style="margin:0 0 8px; font-size:15px;">${f.id ? 'Bewerken' : isIv(kind) ? IV_KINDS[kind].btn.replace('+ ','') : 'Nieuwe uitlening'}</h3>
     ${lbl('KLANT')}${customerPicker()}
-    ${kind==='interventions' ? `
+    ${isIv(kind) ? `
       ${lbl('WAT MOET ER GEBEUREN?')}<textarea id="wDesc" rows="3" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${esc(v.description||'')}</textarea>
       <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
         <div>${lbl('URGENTIE')}<select id="wUrg" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${Object.entries(URGENCY_LABELS).map(([k,l])=>`<option value="${k}" ${v.urgency===k?'selected':''}>${l}</option>`).join('')}</select></div>
@@ -1103,7 +1112,7 @@ function openWorkForm(kind, row){
     }).catch(()=>{});
   }
   render();
-  setTimeout(()=>{ const el = document.getElementById(row ? (kind==='interventions'?'wDesc':'wItem') : 'wCustQ'); if(el) el.focus(); }, 0);
+  setTimeout(()=>{ const el = document.getElementById(row ? (isIv(kind)?'wDesc':'wItem') : 'wCustQ'); if(el) el.focus(); }, 0);
 }
 
 async function saveWork(){
@@ -1112,13 +1121,13 @@ async function saveWork(){
   if(!f.customer){ f.error = 'Kies eerst een klant.'; render(); return; }
   const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
   const customer = {type:f.customer.type||null, id:f.customer.id||null, name:f.customer.name, phone:f.customer.phone||null, address:f.customer.address||null};
-  const body = f.kind==='interventions'
+  const body = isIv(f.kind)
     ? {customer, description:val('wDesc'), urgency:val('wUrg'), plannedDate:val('wPlanned')||null, note:val('wNote')||null, author, ...(f.id ? {status:val('wStatus')} : {})}
     : {customer:{...customer, email:(val('wEmail')||'').trim()||null}, remindersEnabled: !!(document.getElementById('wRemind')||{checked:true}).checked,
        ...(f.id ? {} : {sendConfirmation: !!(document.getElementById('wConfirm')||{checked:false}).checked}), item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
        ...(val('wLoanedBy')!==undefined ? {loanedById: val('wLoanedBy')||null} : {}),
        ...(f.id ? {returnedOn:val('wReturned')||null, ...(val('wReceivedBy')!==undefined ? {receivedById: val('wReceivedBy')||null} : {})} : {})};
-  if(f.kind==='interventions' && body.plannedDate && body.status==='open') body.status = 'ingepland';
+  if(isIv(f.kind) && body.plannedDate && body.status==='open') body.status = 'ingepland';
   if(f.kind==='loans' && f.id && body.returnedOn && !body.receivedById){ f.error = 'Kies wie het teruggebrachte materiaal aangenomen heeft.'; render(); return; }
   if(f.kind==='loans'){ f.values.customer_email = body.customer.email; f.values.reminders_enabled = body.remindersEnabled; f.values.send_confirmation = body.sendConfirmation; }
   f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status};
@@ -1153,7 +1162,7 @@ async function workWrite(kind, id, body){
     else list.push({id: Date.now(), created_at: new Date().toISOString(), created_by: body.author, status: body.plannedDate ? 'ingepland' : 'open', loaned_on: todayIso(), ...mapped});
     return;
   }
-  const res = await fetch(state.apiBase + '/api/werk/' + kind + (id ? '/' + id : ''), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const res = await fetch(state.apiBase + '/api/werk/' + workPath(kind) + (id ? '/' + id : ''), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
   const data = await res.json().catch(()=>({}));
   if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
   return data;
@@ -1166,13 +1175,13 @@ async function quickWork(kind, id, body){
 function viewWork(kind){
   const src = state.connected ? 'live' : 'demo';
   if(work[kind]!==null && work.source && work.source[kind] && work.source[kind]!==src){ work[kind] = null; }
-  if(work[kind]===null){ setTimeout(()=>loadWork(kind), 0); return `<div class="pagehead"><h1>${kind==='interventions'?'In te plannen interventies':'Uitleningen'}</h1><div class="desc">Laden…</div></div>`; }
+  if(work[kind]===null){ setTimeout(()=>loadWork(kind), 0); return `<div class="pagehead"><h1>${isIv(kind)?IV_KINDS[kind].title:'Uitleningen'}</h1><div class="desc">Laden…</div></div>`; }
   const showAll = !!work.showAll[kind];
-  const rows = (work[kind] || []).filter(r => showAll || (kind==='interventions' ? ['open','ingepland'].includes(r.status) : !r.returned_on));
-  const head = kind==='interventions'
-    ? {title:'In te plannen interventies', desc:'Telefoontjes van klanten voor werk dat nog ingepland moet worden — zodat niets vergeten wordt. Dringende eerst, daarna de oudste.', btn:'+ Nieuwe interventie', toggle:'toon ook afgewerkte en geannuleerde'}
+  const rows = (work[kind] || []).filter(r => showAll || (isIv(kind) ? ['open','ingepland'].includes(r.status) : !r.returned_on));
+  const head = isIv(kind)
+    ? {...IV_KINDS[kind], toggle:'toon ook afgewerkte en geannuleerde'}
     : {title:'Uitleningen', desc:'Wat werd uitgeleend aan klanten, en wanneer het terug moet zijn. Rood = niet tijdig terug.', btn:'+ Nieuwe uitlening', toggle:'toon ook teruggebrachte'};
-  const table = kind==='interventions' ? `
+  const table = isIv(kind) ? `
     <table class="ledger"><thead><tr><th>Klant</th><th>Wat</th><th>Urgentie</th><th>Status</th><th>Gemeld</th><th></th></tr></thead><tbody>
     ${rows.map(i=>{
       const d = daysSince(i.created_at);
@@ -1189,7 +1198,7 @@ function viewWork(kind){
           ${['open','ingepland'].includes(i.status) ? `<button class="q-btn" data-wdone="${i.id}">Afgewerkt</button>` : ''}
           <button class="backlink" data-wedit="${i.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">bewerken</button>
         </td></tr>`;
-    }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${showAll?'':'openstaande '}interventies.</td></tr>`}
+    }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${showAll?'':'openstaande '}${IV_KINDS[kind].none}.</td></tr>`}
     </tbody></table>` : `
     <table class="ledger"><thead><tr><th>Klant</th><th>Wat</th><th>Uitgeleend</th><th>Verwacht terug</th><th>Status</th><th></th></tr></thead><tbody>
     ${rows.map(l=>{
@@ -2267,7 +2276,7 @@ function bindCustResults(){
   document.querySelectorAll('[data-wcust-free]').forEach(b=>b.addEventListener('click', ()=>{ work.form.customer = {name: work.cust.q.trim(), type:null, id:null}; render(); }));
 }
 function bindWork(main){
-  const kind = state.view; if(kind!=='interventions' && kind!=='loans') return;
+  const kind = state.view; if(!isIv(kind) && kind!=='loans') return;
   main.querySelectorAll('[data-wnew]').forEach(b=>b.addEventListener('click', ()=>openWorkForm(kind, null)));
   main.querySelectorAll('[data-wedit]').forEach(b=>b.addEventListener('click', ()=>openWorkForm(kind, (work[kind]||[]).find(x=>String(x.id)===b.dataset.wedit))));
   main.querySelectorAll('[data-wdone]').forEach(b=>b.addEventListener('click', ()=>quickWork(kind, +b.dataset.wdone, {status:'afgewerkt'})));
@@ -3129,7 +3138,7 @@ function opBlock(p){
     <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
       ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
       ${visits.length ? visits.map(v=>`<div class="sub" style="margin-bottom:6px;">📅 Volgend bezoek: <b>${fmt(v.date)} ${esc(v.start||'')}</b> — ${esc(v.title||'')}${v.users ? ' ('+esc(v.users)+')' : ''}. De punten staan in de beschrijving van die Teamleader-afspraak${v.remindedAt ? '; herinnering verstuurd' : ' en de ploeg krijgt de avond voordien een mail'}.${v.descError ? ` <span style="color:#b5502b;">⚠ afspraak bijwerken mislukt: ${esc(v.descError)}</span>` : ''}</div>`).join('')
-        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">Nog geen bezoek in de Teamleader-agenda: er staat een kaart bij "In te plannen interventies".</div>' : ''}
+        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">⚠ Nog geen bezoek in de Teamleader-agenda om deze punten op te lossen.</div>' : ''}
       ${open.length || closed.length ? `<ul class="op-list">${open.map(x=>opPointLi(x, p.projectId, true)).join('')}${closed.slice(-5).map(x=>opPointLi(x, p.projectId, true)).join('')}</ul>` : '<div class="sub">Geen openstaande punten bij dit project.</div>'}
       ${others.length ? `<div class="sub" style="margin-top:10px;"><b>Ook open bij deze klant (andere projecten):</b></div><ul class="op-list">${others.map(x=>opPointLi(x, p.projectId, false)).join('')}</ul>` : ''}`}
       <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
@@ -7074,6 +7083,7 @@ function render(){
       case 'detail': html = viewDetail(); break;
       case 'quotes': html = viewQuotes(); break;
       case 'interventions': html = viewWork('interventions'); break;
+      case 'chores': html = viewWork('chores'); break;
       case 'loans': html = viewWork('loans'); break;
       case 'repairs': html = viewRepairs(); break;
       case 'reorders': html = viewReorders(); break;

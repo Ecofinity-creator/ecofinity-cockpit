@@ -168,7 +168,7 @@ class InstallationSync {
           await this.pool.query('DELETE FROM project_installations WHERE project_id = $1 AND event_id IS NOT NULL', [p.project_id]);
         }
       }
-      // openstaande punten: komende bezoeken, blok in de afspraak, interventiekaarten, mail de avond voordien
+      // openstaande punten: komende bezoeken, blok in de afspraak, mail de avond voordien
       let points = null;
       if (this.openPoints) {
         try { points = await this.openPoints.syncRound(events, users); } catch (e) { points = { error: e.message }; console.warn('[punten] ronde mislukt:', e.message); }

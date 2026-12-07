@@ -8,8 +8,7 @@
  *      * de puntenlijst staat in de beschrijving van de afspraak (tussen vaste markeringen, de rest
  *        van de beschrijving blijft staan);
  *      * de avond voordien (vanaf 18 u) krijgen de ingeplande medewerkers een mail.
- *  - Open punten zonder komend bezoek -> automatisch een kaart bij "In te plannen interventies".
- *    Alles opgelost -> die kaart gaat op afgewerkt.
+ *  - Geen komend bezoek: dat toont de projectpagina (geen aparte kaart in een lijst).
  */
 const TZ = 'Europe/Brussels';
 const STATUS = ['open', 'opgelost', 'geschrapt'];
@@ -367,60 +366,9 @@ class OpenPointsService {
       await this.pool.query('DELETE FROM open_point_visits WHERE event_id = $1', [v.event_id]);
     }
     const desc = await this.refreshDescriptions();
-    const iv = await this.syncInterventions();
     const mail = await this.remindDue();
-    this.lastRun = { at: new Date().toISOString(), customers: customers.length, visits: seen.length, descriptions: desc.updated, ...iv, reminders: mail.sent };
+    this.lastRun = { at: new Date().toISOString(), customers: customers.length, visits: seen.length, descriptions: desc.updated, reminders: mail.sent };
     return this.lastRun;
-  }
-
-  /** Interventiekaarten: open punten zonder komend bezoek -> kaart; alles opgelost -> kaart afgewerkt. */
-  async syncInterventions() {
-    const open = (await this.pool.query(
-      `SELECT o.customer_key AS key, max(o.customer) AS customer, max(o.created_at) AS newest,
-              (array_agg(o.deal_id ORDER BY o.created_at DESC))[1] AS deal_id
-         FROM open_points o WHERE o.status = 'open' GROUP BY o.customer_key`)).rows;
-    const visits = (await this.pool.query(
-      `SELECT customer_key, min(starts_at) AS next FROM open_point_visits WHERE COALESCE(ends_at, starts_at) >= now() - interval '12 hours' GROUP BY customer_key`)).rows;
-    const nextByKey = new Map(visits.map((v) => [v.customer_key, v.next]));
-    let created = 0; let closed = 0;
-    for (const c of open) {
-      // eslint-disable-next-line no-await-in-loop
-      const points = await this.openForKey(c.key);
-      const desc = `Openstaande punten (${points.length}):\n${points.map((p) => `• ${p.text}${p.material ? ` (mee te nemen: ${p.material})` : ''}`).join('\n')}`.slice(0, 2000);
-      // eslint-disable-next-line no-await-in-loop
-      const cards = (await this.pool.query(
-        "SELECT * FROM interventions WHERE open_points_key = $1 ORDER BY created_at DESC", [c.key])).rows;
-      const active = cards.find((x) => x.status === 'open' || x.status === 'ingepland');
-      const next = nextByKey.get(c.key);
-      if (active) {
-        let status = active.status; let planned = active.planned_date ? dayOf(active.planned_date) : null;
-        if (next) { status = 'ingepland'; planned = dayOf(next); } else if (active.status === 'ingepland' && active.updated_by === 'cockpit (punten)') { status = 'open'; planned = null; }
-        // eslint-disable-next-line no-await-in-loop
-        await this.pool.query(
-          `UPDATE interventions SET description = $2, status = $3, planned_date = $4, updated_at = now(), updated_by = 'cockpit (punten)'
-            WHERE id = $1 AND (description IS DISTINCT FROM $2 OR status IS DISTINCT FROM $3 OR planned_date IS DISTINCT FROM $4::date)`,
-          [active.id, desc, status, planned]);
-        continue;
-      }
-      if (next) continue; // bezoek staat al in de agenda
-      // niet opnieuw aanmaken als iemand de kaart bewust annuleerde na het laatste nieuwe punt
-      if (cards.some((x) => x.status === 'geannuleerd' && x.updated_at > c.newest)) continue;
-      // eslint-disable-next-line no-await-in-loop
-      const d = (await this.pool.query('SELECT customer_tl_id, customer_tl_type FROM deals WHERE deal_id = $1', [c.deal_id])).rows[0] || {};
-      const type = ['contact', 'company'].includes(d.customer_tl_type) ? d.customer_tl_type : null;
-      // eslint-disable-next-line no-await-in-loop
-      await this.pool.query(
-        `INSERT INTO interventions (customer_type, customer_id, customer_name, description, urgency, status, created_by, updated_by, open_points_key)
-         VALUES ($1,$2,$3,$4,'normaal','open','cockpit (punten)','cockpit (punten)',$5)`,
-        [type, type ? d.customer_tl_id : null, c.customer || 'Onbekende klant', desc, c.key]);
-      created += 1;
-    }
-    const keys = open.map((c) => c.key);
-    const done = await this.pool.query(
-      `UPDATE interventions SET status = 'afgewerkt', done_at = now(), done_by = 'cockpit (punten opgelost)', updated_at = now(), updated_by = 'cockpit (punten)'
-        WHERE open_points_key IS NOT NULL AND status IN ('open','ingepland') AND NOT (open_points_key = ANY($1)) RETURNING id`, [keys]);
-    closed = done.rowCount || 0;
-    return { interventionsCreated: created, interventionsClosed: closed };
   }
 
   /* ---------- mail de avond voordien ---------- */

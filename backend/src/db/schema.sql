@@ -742,3 +742,10 @@ CREATE TABLE IF NOT EXISTS open_point_visits (
 CREATE INDEX IF NOT EXISTS idx_open_point_visits_key ON open_point_visits(customer_key);
 -- Interventiekaart die automatisch aangemaakt werd voor openstaande punten zonder ingepland bezoek.
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS open_points_key TEXT;
+
+-- Twee soorten in dezelfde tabel: 'werkje' (losse werkjes, als er eens tijd is) en 'interventie' (dringend).
+-- Bestaande kaarten (van vóór de opsplitsing) zijn losse werkjes.
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS kind TEXT;
+UPDATE interventions SET kind = 'werkje' WHERE kind IS NULL;
+-- openstaande punten maken geen kaarten meer (ze staan bij het project)
+DELETE FROM interventions WHERE open_points_key IS NOT NULL;

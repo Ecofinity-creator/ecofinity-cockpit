@@ -3,7 +3,7 @@ const cors = require('cors');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 
 /**
- * Interventies (in te plannen) en uitleningen. Gegevens staan enkel in de cockpit; klanten
+ * Interventies (dringend), losse werkjes (als er eens tijd is) en uitleningen. Gegevens staan enkel in de cockpit; klanten
  * worden opgezocht in Teamleader (contacts.list / companies.list met zoekterm).
  * Alles enkel vanaf de cockpit-origin (zelfde regel als de offerte-opvolging).
  */
@@ -101,27 +101,28 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     return out;
   }));
 
-  // ---------- Interventies ----------
-  router.get('/interventions', wrap(async (req) => {
+  // ---------- Interventies (dringend) en losse werkjes: zelfde tabel, kolom kind ----------
+  const ivRoutes = (path, kind) => {
+  router.get(`/${path}`, wrap(async (req) => {
     const all = req.query.status === 'all';
     return (await pool.query(
-      `SELECT * FROM interventions ${all ? '' : "WHERE status IN ('open','ingepland')"}
-       ORDER BY CASE urgency WHEN 'dringend' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`)).rows;
+      `SELECT * FROM interventions WHERE kind = $1 ${all ? '' : "AND status IN ('open','ingepland')"}
+       ORDER BY CASE urgency WHEN 'dringend' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`, [kind])).rows;
   }));
-  router.post('/interventions', wrap(async (req) => {
+  router.post(`/${path}`, wrap(async (req) => {
     const b = req.body || {};
     const c = customerFields(b.customer);
     const description = text(b.description, 1000);
     if (!description) throw fail(400, 'Omschrijving ontbreekt.');
     const urgency = URGENCY.includes(b.urgency) ? b.urgency : 'normaal';
     const r = await pool.query(
-      `INSERT INTO interventions (customer_type, customer_id, customer_name, customer_phone, customer_address, description, urgency, planned_date, status, note, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING *`,
+      `INSERT INTO interventions (customer_type, customer_id, customer_name, customer_phone, customer_address, description, urgency, planned_date, status, note, created_by, updated_by, kind)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12) RETURNING *`,
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, description, urgency,
-        date(b.plannedDate, 'ingepland op'), b.plannedDate ? 'ingepland' : 'open', text(b.note), author(b)]);
+        date(b.plannedDate, 'ingepland op'), b.plannedDate ? 'ingepland' : 'open', text(b.note), author(b), kind]);
     return r.rows[0];
   }));
-  router.post('/interventions/:id', wrap(async (req) => {
+  router.post(`/${path}/:id`, wrap(async (req) => {
     const id = parseInt(req.params.id, 10);
     if (!(id > 0)) throw fail(400, 'Ongeldig ID.');
     const b = req.body || {};
@@ -144,10 +145,14 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     if ('note' in b) set('note', text(b.note));
     if (!sets.length) throw fail(400, 'Niets te wijzigen.');
     set('updated_by', author(b)); sets.push('updated_at = now()');
-    const r = await pool.query(`UPDATE interventions SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, vals);
+    vals.push(kind);
+    const r = await pool.query(`UPDATE interventions SET ${sets.join(', ')} WHERE id = $1 AND kind = $${vals.length} RETURNING *`, vals);
     if (!r.rows.length) throw fail(404, 'Niet gevonden.');
     return r.rows[0];
   }));
+  };
+  ivRoutes('interventions', 'interventie');
+  ivRoutes('werkjes', 'werkje');
 
   // ---------- Uitleningen ----------
   router.get('/loans', wrap(async (req) => {
