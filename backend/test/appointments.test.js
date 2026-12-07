@@ -7,7 +7,7 @@ assert.strictEqual(brusselsToUtc('2026-12-10', '08:00'), '2026-12-10T07:00:00+00
 assert.strictEqual(brusselsToUtc('2026-07-10', '08:00'), '2026-07-10T06:00:00+00:00');
 assert.throws(() => validateSlot({ date: '' }), /uitvoeringsdatum/);
 assert.throws(() => validateSlot({ date: '2026-12-10', start: '12:00', end: '10:00' }), /einduur/);
-assert.deepStrictEqual(validateSlot({ date: '2026-12-10' }), { date: '2026-12-10', start: '08:00', end: '17:00' });
+assert.deepStrictEqual(validateSlot({ date: '2026-12-10' }), { date: '2026-12-10', start: '08:00', end: '17:00', endDate: null });
 
 // --- mailteksten ---
 assert.ok(T.MAIL_PHASES.some((p) => p.code === '05v'));
