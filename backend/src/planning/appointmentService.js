@@ -21,6 +21,13 @@ const LOOKUP_TTL_MS = 60 * 60 * 1000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const PROPOSAL_TAG = ' (voorstel)';
+const DESC_PROPOSED = 'Datum voorgesteld aan de klant via de Ecofinity-cockpit — wacht op bevestiging.';
+const FMT_DAY = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' });
+/** Beschrijving van de afspraak in Teamleader na bevestiging. */
+function confirmedDescription(author, at = new Date()) {
+  const via = author === 'klant via mail' ? ' (antwoord per mail)' : author ? ` (aangevinkt door ${author})` : '';
+  return `Datum bevestigd door de klant op ${FMT_DAY.format(at)}${via}.`;
+}
 
 const FMT_PARTS = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -138,7 +145,7 @@ class AppointmentService {
     if (createEvent !== false) {
       const body = {
         title: ctx.title + PROPOSAL_TAG,
-        description: 'Datum voorgesteld aan de klant via de Ecofinity-cockpit — wacht op bevestiging.',
+        description: DESC_PROPOSED,
         starts_at: brusselsToUtc(slot.date, slot.start),
         ends_at: brusselsToUtc(slot.date, slot.end),
         attendees: users.map((id) => ({ type: 'user', id })),
@@ -200,12 +207,16 @@ class AppointmentService {
     await this.pool.query(
       'UPDATE project_appointments SET confirmed_at = $2, confirmed_by = $3 WHERE project_id = $1',
       [projectId, confirmed ? new Date().toISOString() : null, confirmed ? author : null]);
-    // titel in Teamleader: "(voorstel)" weg na bevestiging, terug bij intrekken
+    // titel + beschrijving in Teamleader: "(voorstel)"/"wacht op bevestiging" weg na bevestiging, terug bij intrekken
     let event = null;
     if (ap.event_id) {
       try {
         const ctx = await this._eventContext(projectId);
-        await this.client.call('events.update', { id: ap.event_id, title: ctx.title + (confirmed ? '' : PROPOSAL_TAG) });
+        await this.client.call('events.update', {
+          id: ap.event_id,
+          title: ctx.title + (confirmed ? '' : PROPOSAL_TAG),
+          description: confirmed ? confirmedDescription(author) : DESC_PROPOSED,
+        });
         event = { updated: true };
       } catch (err) { event = { error: err.message }; console.warn('[planning] titel afspraak bijwerken:', err.message); }
     }

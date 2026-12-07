@@ -64,6 +64,8 @@ assert.deepStrictEqual(T.missingFields(c), []);
   assert.ok(db.appointments.get('p1').confirmed_at);
   const upd = calls.filter((x) => x.ep === 'events.update').pop().body;
   assert.ok(!/voorstel/.test(upd.title));
+  assert.ok(/^Datum bevestigd door de klant op \d{2}\/\d{2}\/\d{4} \(aangevinkt door Steven\)\.$/.test(upd.description), upd.description);
+  assert.ok(!/wacht op bevestiging/.test(upd.description));
 
   // nieuwe datum: afspraak verzet (geen tweede afspraak), bevestiging terug weg
   const r2 = await svc.propose('p1', { date: '2026-12-14', start: '09:00', end: '12:00', author: 'Steven' });
