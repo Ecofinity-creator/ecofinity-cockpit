@@ -8,7 +8,10 @@
  *   PDF in het projectdossier op SharePoint (submap "Veiligheid"), notitie op de deal in Teamleader.
  * - Resultaat (berekend op de server): ok | measures | stop.
  */
+const fs = require('fs');
+const path = require('path');
 const PDFDocument = require('pdfkit');
+const Sig = require('../mail/mailSignature');
 const T = require('../mail/mailTemplates');
 
 const SETTINGS_KEY = 'lmra_checklist';
@@ -119,18 +122,47 @@ function dataUrlToBuffer(v, maxBytes, label) {
   return buf;
 }
 
+const LOGO_PATH = path.join(__dirname, '..', 'mail', 'assets', 'ecofinity-logo.png');
+let logoCache;
+function pdfLogo() {
+  if (logoCache === undefined) { try { logoCache = fs.readFileSync(LOGO_PATH); } catch (e) { logoCache = null; } }
+  return logoCache;
+}
+
+/** Huisstijl: logo bovenaan, oranje lijn + bedrijfsgegevens + paginanummer onderaan (op elke pagina). */
+function decoratePages(doc, company, title) {
+  const logo = pdfLogo();
+  const range = doc.bufferedPageRange();
+  const W = doc.page.width; const H = doc.page.height;
+  const contact = [company.phone, company.email, company.website].filter(Boolean).join('  ·  ');
+  for (let i = range.start; i < range.start + range.count; i += 1) {
+    doc.switchToPage(i);
+    const bottom = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0; // anders maakt tekst in de voet een nieuwe pagina
+    if (logo) { try { doc.image(logo, 40, 26, { fit: [120, 52] }); } catch (e) { /* geen logo */ } }
+    else doc.fontSize(16).fillColor('#6BA82E').text('Ecofinity', 40, 40, { lineBreak: false });
+    doc.fontSize(8.5).fillColor('#888888').text(title, W - 260, 50, { width: 220, align: 'right', lineBreak: false });
+    doc.moveTo(40, 86).lineTo(W - 40, 86).lineWidth(0.5).strokeColor('#dddddd').stroke();
+    doc.moveTo(40, H - 58).lineTo(W - 40, H - 58).lineWidth(1).strokeColor('#F7941D').stroke();
+    if (company.address) doc.fontSize(8).fillColor('#555555').text(company.address, 40, H - 50, { width: W - 140, lineBreak: false });
+    if (contact) doc.fontSize(8).fillColor('#555555').text(contact, 40, H - 38, { width: W - 140, lineBreak: false });
+    doc.fontSize(8).fillColor('#888888').text(`Pagina ${i - range.start + 1} van ${range.count}`, W - 140, H - 50, { width: 100, align: 'right', lineBreak: false });
+    doc.page.margins.bottom = bottom;
+  }
+}
+
 /** PDF-rapport (Buffer). */
-function buildPdf(a, { checklist, photos = [] }) {
+function buildPdf(a, { checklist, photos = [], company = null }) {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `LMRA ${a.customer || ''}`, Author: 'Ecofinity cockpit' } });
+    const comp = Sig.normalizeSignature(company);
+    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: 104, bottom: 76, left: 40, right: 40 }, info: { Title: `LMRA ${a.customer || ''}`, Author: 'Ecofinity BV' } });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
     const green = '#3f8f1f'; const orange = '#c2780c'; const red = '#b3261e'; const grey = '#666666';
     const color = a.result === 'stop' ? red : a.result === 'measures' ? orange : green;
-    doc.fontSize(18).fillColor('#222').text('Laatste-minuut-risicoanalyse (LMRA)');
-    doc.moveDown(0.3).fontSize(10).fillColor(grey).text('Ecofinity BV');
+    doc.fontSize(18).fillColor('#5a9a23').text('Laatste-minuut-risicoanalyse (LMRA)');
     doc.moveDown(0.8).fillColor('#222').fontSize(11);
     doc.text(`Klant: ${a.customer || '-'}`);
     doc.text(`Project: ${a.project_title || '-'}`);
@@ -146,7 +178,7 @@ function buildPdf(a, { checklist, photos = [] }) {
       doc.moveDown(0.4).fontSize(12).fillColor('#222').text(b.label, { underline: true });
       doc.moveDown(0.2);
       for (const r of rows) {
-        if (doc.y > 760) doc.addPage();
+        if (doc.y > 730) doc.addPage();
         const ans = labels[r.answer];
         const ansColor = r.answer === 'nee' ? (r.stop && !r.resolved ? red : orange) : r.answer === 'ja' ? green : grey;
         const y = doc.y;
@@ -164,21 +196,22 @@ function buildPdf(a, { checklist, photos = [] }) {
     if (photos.length) {
       doc.addPage().fontSize(12).fillColor('#222').text("Foto's", { underline: true }).moveDown(0.4);
       for (const p of photos) {
-        if (doc.y > 560) doc.addPage();
+        if (doc.y > 530) doc.addPage();
         try { doc.image(p.buffer, { fit: [250, 190] }); } catch (e) { doc.fontSize(9).text('(foto kon niet getoond worden)'); }
         doc.fontSize(9).fillColor(grey).text(p.caption || '', { width: 460 }).moveDown(0.5).fillColor('#222');
       }
     }
-    if (doc.y > 600) doc.addPage();
+    if (doc.y > 580) doc.addPage();
     doc.moveDown(0.8).fontSize(12).fillColor('#222').text('Aanwezigen en handtekeningen', 40, doc.y, { underline: true }).moveDown(0.4);
     for (const s of a.signatures || []) {
-      if (doc.y > 700) doc.addPage();
+      if (doc.y > 680) doc.addPage();
       const y = doc.y;
       doc.fontSize(10).fillColor('#222').text(s.name, 40, y + 20, { width: 180 });
       doc.fontSize(8).fillColor(grey).text(s.at ? FMT_DT.format(new Date(s.at)) : '', 40, y + 34, { width: 180 });
       try { doc.image(Buffer.from(String(s.png).split(',')[1] || '', 'base64'), 230, y, { fit: [200, 60] }); } catch (e) { /* lege handtekening */ }
       doc.y = y + 70; doc.x = 40;
     }
+    decoratePages(doc, comp, `LMRA · ${a.customer || ''}`);
     doc.end();
   });
 }
@@ -335,7 +368,9 @@ class LmraService {
     // 2. PDF in het projectdossier (submap Veiligheid)
     if (!a.pdf_url && this.documents && this.documents.configured) {
       try {
-        const pdf = await buildPdf(a, { checklist, photos: pdfPhotos });
+        let company = null;
+        try { const r = await this.pool.query("SELECT value FROM settings WHERE key = 'customer_mail'"); company = r.rows[0] && r.rows[0].value && r.rows[0].value.signature; } catch (e) { /* standaardgegevens */ }
+        const pdf = await buildPdf(a, { checklist, photos: pdfPhotos, company });
         const folder = await this.documents.ensureProjectFolder(a.project_id);
         const { driveId } = await this.documents.drive();
         const sub = await this.documents._ensureChild(driveId, folder.id, 'Veiligheid');
