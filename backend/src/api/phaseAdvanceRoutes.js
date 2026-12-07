@@ -265,6 +265,11 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if (b.action === 'confirm' || b.action === 'unconfirm') {
         result = await appointments.setConfirmed(projectId, { confirmed: b.action === 'confirm', author });
         if (b.action === 'confirm') mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05' }, author);
+      } else if (b.action === 'reschedule') {
+        // klant belde: nieuwe datum, meteen bevestigd (agenda verzetten, geen voorstel)
+        await appointments.propose(projectId, { ...(b.appointment || {}), author });
+        result = await appointments.setConfirmed(projectId, { confirmed: true, author });
+        mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05' }, author);
       } else if (b.action === 'propose') {
         result = await appointments.propose(projectId, { ...(b.appointment || {}), author });
         mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05v' }, author);
