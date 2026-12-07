@@ -925,6 +925,19 @@ const IV_KINDS = {
   chores:{api:'werkjes', title:'Losse werkjes', desc:'Kleine klussen bij klanten die kunnen gebeuren als er eens wat tijd is — zodat niets vergeten wordt. Dringende eerst, daarna de oudste.', btn:'+ Nieuw werkje', none:'losse werkjes'},
 };
 const isIv = k => !!IV_KINDS[k];
+/* Soort werk: wie welke werkjes kan uitvoeren (Instellingen → Soort werk). */
+const wtypes = {list:null, users:[], loading:false, error:null, edit:null, busy:false, msg:null, filter:''};
+async function loadWorkTypes(force){
+  if(wtypes.loading || (wtypes.list && !force)) return;
+  wtypes.loading = true;
+  try{
+    if(!state.connected){ wtypes.list = wtypes.list || [{id:1, name:'Elektriciteit', user_ids:[2], active:true},{id:2, name:'Warmtepompen & airco', user_ids:[1,2], active:true}]; wtypes.users = [{id:1,name:'Jonas'},{id:2,name:'Tom'},{id:3,name:'Isabel'}]; }
+    else{ const r = await fetch(state.apiBase + '/api/werk/soorten'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); wtypes.list = d.types; wtypes.users = d.users; }
+    wtypes.error = null;
+  }catch(err){ wtypes.error = err.message; wtypes.list = wtypes.list || []; }
+  wtypes.loading = false; render();
+}
+const wtypeName = id => { const t = (wtypes.list||[]).find(x=>x.id===id); return t ? t.name : null; };
 const workPath = k => IV_KINDS[k] ? IV_KINDS[k].api : k;
 const URGENCY_LABELS = {normaal:'Normaal', dringend:'Dringend'};
 const IV_STATUS_LABELS = {open:'Open', ingepland:'Ingepland', afgewerkt:'Afgewerkt', geannuleerd:'Geannuleerd'};
@@ -1070,6 +1083,8 @@ function workForm(kind){
       <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
         <div>${lbl('URGENTIE')}<select id="wUrg" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${Object.entries(URGENCY_LABELS).map(([k,l])=>`<option value="${k}" ${v.urgency===k?'selected':''}>${l}</option>`).join('')}</select></div>
         <div>${lbl('INGEPLAND OP (OPTIONEEL)')}${inp('wPlanned','date',v.planned_date)}</div>
+        <div>${lbl('SOORT WERK')}${(()=>{ if(!wtypes.list){ setTimeout(loadWorkTypes,0); return '<div class="sub">Laden…</div>'; }
+          return `<select id="wType" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);"><option value="">— iedereen —</option>${wtypes.list.filter(t=>t.active || t.id===v.work_type_id).map(t=>`<option value="${t.id}" ${v.work_type_id===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`; })()}</div>
         ${f.id ? `<div>${lbl('STATUS')}<select id="wStatus" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${Object.entries(IV_STATUS_LABELS).map(([k,l])=>`<option value="${k}" ${v.status===k?'selected':''}>${l}</option>`).join('')}</select></div>` : '<div></div>'}
       </div>` : `
       ${lbl('WAT WERD UITGELEEND?')}${inp('wItem','text',v.item,'maxlength="300" placeholder="bv. bouwdroger, elektrische verwarming, ladder…"')}
@@ -1122,7 +1137,7 @@ async function saveWork(){
   const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
   const customer = {type:f.customer.type||null, id:f.customer.id||null, name:f.customer.name, phone:f.customer.phone||null, address:f.customer.address||null};
   const body = isIv(f.kind)
-    ? {customer, description:val('wDesc'), urgency:val('wUrg'), plannedDate:val('wPlanned')||null, note:val('wNote')||null, author, ...(f.id ? {status:val('wStatus')} : {})}
+    ? {customer, description:val('wDesc'), urgency:val('wUrg'), plannedDate:val('wPlanned')||null, note:val('wNote')||null, author, ...(val('wType')!==undefined ? {workTypeId: val('wType') ? Number(val('wType')) : null} : {}), ...(f.id ? {status:val('wStatus')} : {})}
     : {customer:{...customer, email:(val('wEmail')||'').trim()||null}, remindersEnabled: !!(document.getElementById('wRemind')||{checked:true}).checked,
        ...(f.id ? {} : {sendConfirmation: !!(document.getElementById('wConfirm')||{checked:false}).checked}), item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
        ...(val('wLoanedBy')!==undefined ? {loanedById: val('wLoanedBy')||null} : {}),
@@ -1130,7 +1145,7 @@ async function saveWork(){
   if(isIv(f.kind) && body.plannedDate && body.status==='open') body.status = 'ingepland';
   if(f.kind==='loans' && f.id && body.returnedOn && !body.receivedById){ f.error = 'Kies wie het teruggebrachte materiaal aangenomen heeft.'; render(); return; }
   if(f.kind==='loans'){ f.values.customer_email = body.customer.email; f.values.reminders_enabled = body.remindersEnabled; f.values.send_confirmation = body.sendConfirmation; }
-  f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status};
+  f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status, ...('workTypeId' in body ? {work_type_id: body.workTypeId} : {})};
   f.busy = true; f.error = null; render();
   try{
     const saved = await workWrite(f.kind, f.id, body);
@@ -1152,7 +1167,7 @@ async function workWrite(kind, id, body){
     const list = work[kind] || (work[kind] = []);
     const row = id ? list.find(x=>x.id===id) : null;
     const mapped = {customer_name: body.customer ? body.customer.name : undefined, customer_phone: body.customer ? body.customer.phone : undefined, customer_address: body.customer ? body.customer.address : undefined, customer_type: body.customer ? body.customer.type : undefined,
-      description: body.description, urgency: body.urgency, status: body.status, planned_date: body.plannedDate, note: body.note,
+      description: body.description, urgency: body.urgency, status: body.status, planned_date: body.plannedDate, note: body.note, work_type_id: 'workTypeId' in body ? body.workTypeId : undefined,
       customer_email: body.customer && 'email' in body.customer ? body.customer.email : undefined, reminders_enabled: body.remindersEnabled,
       item: body.item, loaned_on: body.loanedOn, expected_back: body.expectedBack, returned_on: body.returnedOn,
       loaned_by_id: body.loanedById, loaned_by_name: body.loanedById!==undefined ? ((work.users||[]).find(u=>u.id===body.loanedById)||{}).name||null : undefined,
@@ -1177,7 +1192,10 @@ function viewWork(kind){
   if(work[kind]!==null && work.source && work.source[kind] && work.source[kind]!==src){ work[kind] = null; }
   if(work[kind]===null){ setTimeout(()=>loadWork(kind), 0); return `<div class="pagehead"><h1>${isIv(kind)?IV_KINDS[kind].title:'Uitleningen'}</h1><div class="desc">Laden…</div></div>`; }
   const showAll = !!work.showAll[kind];
-  const rows = (work[kind] || []).filter(r => showAll || (isIv(kind) ? ['open','ingepland'].includes(r.status) : !r.returned_on));
+  if(isIv(kind) && !wtypes.list) setTimeout(loadWorkTypes, 0);
+  const tf = isIv(kind) ? wtypes.filter : '';
+  const rows = (work[kind] || []).filter(r => showAll || (isIv(kind) ? ['open','ingepland'].includes(r.status) : !r.returned_on))
+    .filter(r => !tf || (tf==='none' ? !r.work_type_id : String(r.work_type_id)===tf));
   const head = isIv(kind)
     ? {...IV_KINDS[kind], toggle:'toon ook afgewerkte en geannuleerde'}
     : {title:'Uitleningen', desc:'Wat werd uitgeleend aan klanten, en wanneer het terug moet zijn. Rood = niet tijdig terug.', btn:'+ Nieuwe uitlening', toggle:'toon ook teruggebrachte'};
@@ -1188,7 +1206,7 @@ function viewWork(kind){
       const old = i.status==='open' && d>=14;
       return `<tr>
         <td style="min-width:220px;">${custView(i)}</td>
-        <td style="max-width:320px; white-space:normal;">${esc(i.description)}${i.note?`<div class="sub">${esc(i.note)}</div>`:''}</td>
+        <td style="max-width:320px; white-space:normal;">${esc(i.description)}${i.note?`<div class="sub">${esc(i.note)}</div>`:''}${(i.work_type_name||wtypeName(i.work_type_id)) ? `<div style="margin-top:3px;"><span class="op-chip" style="background:#EAF5E2; color:#2f6417; border-color:#bfe0a8;">${esc(i.work_type_name||wtypeName(i.work_type_id))}</span></div>` : ''}${i.open_points_key ? '<div class="sub">📌 openstaande punten van een project</div>' : ''}</td>
         <td>${i.urgency==='dringend' ? '<span class="badge late">Dringend</span>' : '<span class="sub">Normaal</span>'}</td>
         <td>${i.status==='ingepland' ? `<b>Ingepland</b><div class="sub">${fmt(isoDay(i.planned_date))}</div>` : esc(IV_STATUS_LABELS[i.status]||i.status)}
           ${['afgewerkt','geannuleerd'].includes(i.status) && i.done_at ? `<div class="sub">op ${new Date(i.done_at).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}${i.done_by?' · '+esc(i.done_by):''}</div><div class="sub">${(()=>{ const n = Math.round((new Date(i.done_at)-new Date(i.created_at))/864e5); return i.status==='afgewerkt' ? (n<=0 ? 'zelfde dag als melding' : n+' d. na melding') : ''; })()}</div>` : ''}</td>
@@ -1226,6 +1244,7 @@ function viewWork(kind){
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
       ${work.form && work.form.kind===kind ? '' : `<button class="q-btn" data-wnew>${head.btn}</button>`}
       <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-wall ${showAll?'checked':''}> ${head.toggle}</label>
+      ${isIv(kind) && wtypes.list && wtypes.list.length ? `<select data-wtfilter style="font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);"><option value="">Alle soorten werk</option>${wtypes.list.map(t=>`<option value="${t.id}" ${wtypes.filter===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="none" ${wtypes.filter==='none'?'selected':''}>Zonder soort</option></select>` : ''}
       ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
     </div>
     ${kind==='loans' && work.notice ? `<div class="warnbox ${work.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(work.notice.text)} <button class="backlink" data-wnoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
@@ -3138,7 +3157,7 @@ function opBlock(p){
     <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
       ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
       ${visits.length ? visits.map(v=>`<div class="sub" style="margin-bottom:6px;">📅 Volgend bezoek: <b>${fmt(v.date)} ${esc(v.start||'')}</b> — ${esc(v.title||'')}${v.users ? ' ('+esc(v.users)+')' : ''}. De punten staan in de beschrijving van die Teamleader-afspraak${v.remindedAt ? '; herinnering verstuurd' : ' en de ploeg krijgt de avond voordien een mail'}.${v.descError ? ` <span style="color:#b5502b;">⚠ afspraak bijwerken mislukt: ${esc(v.descError)}</span>` : ''}</div>`).join('')
-        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">⚠ Nog geen bezoek in de Teamleader-agenda om deze punten op te lossen.</div>' : ''}
+        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">Nog geen bezoek in de Teamleader-agenda: er staat een kaart bij "Losse werkjes".</div>' : ''}
       ${open.length || closed.length ? `<ul class="op-list">${open.map(x=>opPointLi(x, p.projectId, true)).join('')}${closed.slice(-5).map(x=>opPointLi(x, p.projectId, true)).join('')}</ul>` : '<div class="sub">Geen openstaande punten bij dit project.</div>'}
       ${others.length ? `<div class="sub" style="margin-top:10px;"><b>Ook open bij deze klant (andere projecten):</b></div><ul class="op-list">${others.map(x=>opPointLi(x, p.projectId, false)).join('')}</ul>` : ''}`}
       <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
@@ -6074,8 +6093,51 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'],
 ];
+function workTypesPanel(){
+  if(!wtypes.list){ setTimeout(loadWorkTypes, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
+  const manage = !auth.user || auth.user.role!=='user';
+  const e = wtypes.edit;
+  const userBoxes = sel => wtypes.users.map(u=>`<label style="display:inline-flex; gap:5px; align-items:center; margin:0 14px 6px 0; font-size:12.5px; cursor:pointer;"><input type="checkbox" data-wtuser="${u.id}" ${sel.includes(u.id)?'checked':''} ${manage?'':'disabled'}> ${esc(u.name)}</label>`).join('');
+  return `<div class="section-title">SOORT WERK — WIE VOERT WAT UIT</div>
+    <div class="panel" style="font-size:12.5px; margin-bottom:18px;">
+      <div class="sub" style="margin-bottom:10px;">Geef een los werkje of een interventie een soort werk. Gebruikers zien dan enkel de werkjes van de soorten waarvoor ze hieronder aangeduid zijn (en de werkjes zonder soort). Supervisors en beheerders zien in de cockpit alles; in de app ziet iedereen enkel zijn eigen soorten.</div>
+      ${wtypes.error ? `<div class="warnbox">${esc(wtypes.error)}</div>` : ''}
+      <table class="ledger"><thead><tr><th>Soort werk</th><th>Wie kan dit uitvoeren?</th><th></th></tr></thead><tbody>
+      ${wtypes.list.map(t=>`<tr style="${t.active?'':'opacity:.55;'}"><td><b>${esc(t.name)}</b>${t.active?'':' <span class="sub">(niet meer gebruikt)</span>'}</td>
+        <td style="white-space:normal;">${t.user_ids.map(id=>esc((wtypes.users.find(u=>u.id===id)||{}).name||'?')).join(', ') || '<span class="sub" style="color:#b5502b;">nog niemand</span>'}</td>
+        <td style="white-space:nowrap;">${manage ? `<button class="backlink" data-wtedit="${t.id}" style="margin:0; font-family:inherit; font-size:12px;">bewerken</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="3" class="sub" style="padding:12px;">Nog geen soorten werk.</td></tr>'}
+      </tbody></table>
+      ${manage ? (e ? `<div style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;">
+          <div class="lbl">${e.id ? 'SOORT WERK BEWERKEN' : 'NIEUWE SOORT WERK'}</div>
+          <input type="text" class="op-input" id="wtName" value="${esc(e.name||'')}" placeholder="bv. Elektriciteit, Warmtepompen, Dakwerk" style="max-width:360px;">
+          <div class="lbl" style="margin-top:10px;">WIE KAN DIT UITVOEREN?</div>
+          <div>${userBoxes(e.user_ids||[])}</div>
+          ${e.id ? `<label style="display:flex; gap:6px; align-items:center; margin-top:6px;"><input type="checkbox" id="wtActive" ${e.active!==false?'checked':''}> in gebruik</label>` : ''}
+          <div style="margin-top:10px; display:flex; gap:8px; align-items:center;"><button class="q-btn" data-wtsave ${wtypes.busy?'disabled':''}>${wtypes.busy?'Bezig…':'Bewaren'}</button><button class="q-btn ghost" data-wtcancel>Annuleren</button>
+          ${wtypes.msg ? `<span class="q-msg ${wtypes.msg.ok?'ok':'err'}">${esc(wtypes.msg.text)}</span>` : ''}</div></div>`
+        : `<div style="margin-top:12px;"><button class="q-btn" data-wtnew>+ Soort werk</button>${wtypes.msg && wtypes.msg.ok ? ` <span class="q-msg ok">${esc(wtypes.msg.text)}</span>` : ''}</div>`) : ''}
+    </div>`;
+}
+function bindWorkTypes(main){
+  main.querySelectorAll('[data-wtnew]').forEach(b=>b.addEventListener('click', ()=>{ wtypes.edit = {name:'', user_ids:[]}; wtypes.msg = null; render(); }));
+  main.querySelectorAll('[data-wtedit]').forEach(b=>b.addEventListener('click', ()=>{ const t = wtypes.list.find(x=>String(x.id)===b.dataset.wtedit); wtypes.edit = {...t, user_ids:[...t.user_ids]}; wtypes.msg = null; render(); }));
+  main.querySelectorAll('[data-wtcancel]').forEach(b=>b.addEventListener('click', ()=>{ wtypes.edit = null; wtypes.msg = null; render(); }));
+  main.querySelectorAll('[data-wtuser]').forEach(b=>b.addEventListener('change', ()=>{ if(!wtypes.edit) return; const id = Number(b.dataset.wtuser); const s2 = new Set(wtypes.edit.user_ids); b.checked ? s2.add(id) : s2.delete(id); wtypes.edit.user_ids = [...s2]; }));
+  main.querySelectorAll('[data-wtsave]').forEach(b=>b.addEventListener('click', async ()=>{
+    const e = wtypes.edit; if(!e) return;
+    e.name = (document.getElementById('wtName')||{}).value || ''; const act = document.getElementById('wtActive'); if(act) e.active = act.checked;
+    if(!e.name.trim()){ wtypes.msg = {ok:false, text:'Geef een naam.'}; render(); return; }
+    wtypes.busy = true; wtypes.msg = null; render();
+    try{
+      if(state.connected){ const r = await fetch(state.apiBase + '/api/werk/soorten', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id:e.id||undefined, name:e.name, userIds:e.user_ids, active:e.active!==false})}); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); }
+      else { if(e.id) Object.assign(wtypes.list.find(x=>x.id===e.id), {name:e.name, user_ids:e.user_ids, active:e.active!==false}); else wtypes.list.push({id:Date.now(), name:e.name, user_ids:e.user_ids, active:true}); }
+      wtypes.edit = null; wtypes.msg = {ok:true, text:'✓ Bewaard.'}; wtypes.busy = false; await loadWorkTypes(true);
+    }catch(err){ wtypes.busy = false; wtypes.msg = {ok:false, text:err.message}; render(); }
+  }));
+  main.querySelectorAll('[data-wtfilter]').forEach(b=>b.addEventListener('change', ()=>{ wtypes.filter = b.value; render(); }));
+}
 function settingsTab(){
   if(!state.settingsTab){ try{ state.settingsTab = localStorage.getItem('ecofinity_settings_tab') || 'algemeen'; }catch(e){ state.settingsTab = 'algemeen'; } }
   return SETTINGS_TABS.some(t=>t[0]===state.settingsTab) ? state.settingsTab : 'algemeen';
@@ -6089,6 +6151,7 @@ function viewSettings(){
   if(tab==='documenten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${docsSettingsSection()}`;
   if(tab==='leveranciers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${leverRappelPanel()}`;
   if(tab==='keuringen') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${inspSettingsPanel()}`;
+  if(tab==='soorten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${workTypesPanel()}`;
   if(tab==='werf') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${lmraSettingsPanel() || '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>'}`;
   return viewSettingsGeneral(tabs);
 }
@@ -7129,6 +7192,7 @@ function render(){
   bindAppointment(main);
   bindLmra(main);
   bindOpenPoints(main);
+  bindWorkTypes(main);
   bindInsp(main);
   bindLeverRappels(main);
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));

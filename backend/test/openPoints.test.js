@@ -86,6 +86,7 @@ const { descriptionBlock, stripBlock, withBlock, matchVisits, MARK_START, OpenPo
   assert.strictEqual(r1.visits, 2);
   assert.ok(descs.e1.startsWith('Uitvoering Jan Janssens\n\n' + MARK_START), descs.e1);
   assert.ok(descs.e1.includes('Omvormer instellen'));
+  assert.strictEqual(r1.interventionsCreated, 0); // beide klanten hebben een bezoek
   const updatesAfter1 = calls.filter((c) => c.ep === 'events.update').length;
   await svc.syncRound(evs, new Map());
   assert.strictEqual(calls.filter((c) => c.ep === 'events.update').length, updatesAfter1, 'geen nieuwe update als de lijst niet wijzigt');
@@ -110,12 +111,22 @@ const { descriptionBlock, stripBlock, withBlock, matchVisits, MARK_START, OpenPo
   await svc.refreshDescriptions({ keys: ['contact:c1'] });
   assert.strictEqual(descs.e1, 'Uitvoering Jan Janssens', 'blok weg als alles opgelost is');
 
-  // Peeters: punten maken nooit een kaart in interventies/losse werkjes; opgelost -> bezoek vergeten
+  // Peeters: bezoek verdwijnt uit de agenda -> interventiekaart; daarna opgelost -> kaart afgewerkt
+  const r2 = await svc.syncRound([], new Map());
+  assert.strictEqual(r2.interventionsCreated, 1);
+  let iv = (await pool.query("SELECT * FROM interventions WHERE kind = 'werkje' AND open_points_key = 'naam:familie peeters'")).rows;
+  assert.strictEqual(iv.length, 1); assert.strictEqual(iv[0].status, 'open'); assert.ok(iv[0].description.includes('Condensafvoer'));
   await svc.syncRound([], new Map());
+  assert.strictEqual((await pool.query("SELECT count(*)::int AS n FROM interventions")).rows[0].n, 1, 'geen tweede kaart');
+  // bezoek ingepland -> kaart op ingepland
   await svc.syncRound([evs[1]], new Map());
-  assert.strictEqual((await pool.query('SELECT count(*)::int AS n FROM interventions')).rows[0].n, 0);
+  iv = (await pool.query("SELECT * FROM interventions WHERE kind = 'werkje' AND open_points_key = 'naam:familie peeters'")).rows;
+  assert.strictEqual(iv[0].status, 'ingepland'); assert.ok(iv[0].planned_date);
   await svc.resolve(p3.id, { outcome: 'opgelost' }, { name: 'Tom' });
-  await svc.syncRound([evs[1]], new Map());
+  const r3 = await svc.syncRound([evs[1]], new Map());
+  assert.strictEqual(r3.interventionsClosed, 1);
+  iv = (await pool.query("SELECT * FROM interventions WHERE kind = 'werkje' AND open_points_key = 'naam:familie peeters'")).rows;
+  assert.strictEqual(iv[0].status, 'afgewerkt');
   assert.strictEqual((await pool.query('SELECT count(*)::int AS n FROM open_point_visits')).rows[0].n, 0);
 
   // overzicht + heropenen

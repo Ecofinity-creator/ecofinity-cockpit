@@ -747,5 +747,12 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS open_points_key TEXT;
 -- Bestaande kaarten (van vóór de opsplitsing) zijn losse werkjes.
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS kind TEXT;
 UPDATE interventions SET kind = 'werkje' WHERE kind IS NULL;
--- openstaande punten maken geen kaarten meer (ze staan bij het project)
-DELETE FROM interventions WHERE open_points_key IS NOT NULL;
+-- Soort werk: wie welke losse werkjes/interventies kan uitvoeren (gebruikers van de cockpit/app).
+CREATE TABLE IF NOT EXISTS work_types (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  user_ids   INTEGER[] NOT NULL DEFAULT '{}',
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS work_type_id INTEGER REFERENCES work_types(id) ON DELETE SET NULL;
