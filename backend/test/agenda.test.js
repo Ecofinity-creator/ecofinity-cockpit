@@ -1,0 +1,100 @@
+const assert = require('assert');
+const { AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, overlaps } = require('../src/planning/agendaService');
+
+// --- invoer ---
+assert.throws(() => validateEventInput({}), /titel/);
+assert.throws(() => validateEventInput({ title: 'x', date: '2026-12-10', userIds: [] , activityTypeId: 't1' }), /medewerker/);
+assert.throws(() => validateEventInput({ title: 'x', date: '2026-12-10', userIds: ['u1'] }), /soort afspraak/);
+assert.throws(() => validateEventInput({ title: 'x', date: '2026-12-10', start: '10:00', end: '09:00', userIds: ['u1'], activityTypeId: 't1' }), /einduur/);
+assert.throws(() => validateEventInput({ title: 'x', date: '2026-12-10', endDate: '2026-12-09', userIds: ['u1'], activityTypeId: 't1' }), /einddatum/);
+const ok = validateEventInput({ title: '  Plaatsen  warmtepomp ', date: '2026-12-10', endDate: '2026-12-11', start: '08:00', end: '12:00', userIds: ['u1', 'bad id!'], activityTypeId: 't1', customer: { type: 'contact', id: 'c1' }, dealId: 'd1' });
+assert.deepStrictEqual(ok.userIds, ['u1']);
+assert.strictEqual(ok.title, 'Plaatsen warmtepomp');
+assert.deepStrictEqual(ok.links, [{ type: 'contact', id: 'c1' }, { type: 'deal', id: 'd1' }]);
+// meerdaags mag een vroeger einduur hebben dan het beginuur
+assert.ok(validateEventInput({ title: 'x', date: '2026-12-10', endDate: '2026-12-11', start: '14:00', end: '10:00', userIds: ['u1'], activityTypeId: 't1' }));
+// bij wijzigen is het soort afspraak niet verplicht
+assert.ok(validateEventInput({ title: 'x', date: '2026-12-10', userIds: ['u1'] }, { requireType: false }));
+assert.throws(() => validateRange('2026-12-10', '2026-12-01'), /voor het begin/);
+assert.throws(() => validateRange('2026-01-01', '2026-06-01'), /Maximaal/);
+
+// --- Teamleader-event -> agenda-item (Brusselse tijd) ---
+const it = toItem({ id: 'e1', title: 'Uitvoering Peeters (voorstel)', starts_at: '2026-12-10T07:00:00+00:00', ends_at: '2026-12-10T15:30:00+00:00',
+  attendees: [{ type: 'user', id: 'u1' }, { type: 'contact', id: 'x' }], links: [{ type: 'contact', id: 'c1' }, { type: 'deal', id: 'd1' }], activity_type: { id: 't1' } });
+assert.strictEqual(it.date, '2026-12-10');
+assert.strictEqual(it.start, '08:00');
+assert.strictEqual(it.end, '16:30');
+assert.deepStrictEqual(it.userIds, ['u1']);
+assert.strictEqual(it.dealId, 'd1');
+assert.strictEqual(it.customer.id, 'c1');
+assert.strictEqual(it.proposal, true);
+assert.ok(overlaps(it, '2026-12-07', '2026-12-13'));
+assert.ok(!overlaps(it, '2026-12-14', '2026-12-20'));
+// over middernacht (UTC) -> juiste Belgische dag
+assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', ends_at: '2026-12-10T00:30:00+00:00' }).date, '2026-12-10');
+
+// --- service met nep-Teamleader ---
+(async () => {
+  const calls = [];
+  const events = [
+    { id: 'e1', title: 'Plaatsen', starts_at: '2026-12-08T07:00:00+00:00', ends_at: '2026-12-08T11:00:00+00:00', attendees: [{ type: 'user', id: 'u1' }], links: [{ type: 'contact', id: 'c1' }] },
+    { id: 'e2', title: 'Oud', starts_at: '2021-03-01T07:00:00+00:00', ends_at: '2021-03-01T08:00:00+00:00', attendees: [], links: [] },
+    { id: 'e3', title: 'Bedrijf', starts_at: '2026-12-09T07:00:00+00:00', ends_at: '2026-12-09T08:00:00+00:00', attendees: [{ type: 'user', id: 'u2' }], links: [{ type: 'company', id: 'co1' }] },
+  ];
+  const client = {
+    async listAll(res, opts) {
+      calls.push([`${res}.list`, opts]);
+      if (res === 'events') return events; // filter genegeerd: de service moet zelf filteren
+      if (res === 'users') return [{ id: 'u2', first_name: 'Tom' }, { id: 'u1', first_name: 'Jonas', last_name: 'V' }];
+      if (res === 'activityTypes') return [{ id: 't1', name: 'Plaatsing' }];
+      return [];
+    },
+    async call(action, body) {
+      calls.push([action, body]);
+      if (action === 'companies.list') return { data: [{ id: 'co1', name: 'Bakkerij Bv' }] };
+      if (action === 'contacts.list') return { data: [] };
+      if (action === 'events.create') return { data: { id: 'new1' } };
+      return {};
+    },
+  };
+  const db = [];
+  const pool = { async query(sql, p) { db.push([sql, p]); if (/FROM deals/.test(sql)) return { rows: [{ customer_tl_id: 'c1', customer: 'Familie Peeters' }] }; return { rows: [] }; } };
+  const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
+  const w = await agenda.week('2026-12-07', '2026-12-13');
+  assert.deepStrictEqual(w.events.map((e) => e.id), ['e1', 'e3']);
+  assert.strictEqual(w.events[0].customer.name, 'Familie Peeters'); // uit de eigen database
+  assert.strictEqual(w.events[1].customer.name, 'Bakkerij Bv'); // uit Teamleader
+  assert.ok(!calls.some(([a, b]) => a === 'contacts.list')); // contact al gekend -> geen aanroep
+  assert.deepStrictEqual(w.users.map((u) => u.name), ['Jonas V', 'Tom']);
+  const listCall = calls.find(([a]) => a === 'events.list');
+  assert.strictEqual(listCall[1].filter.ends_after, '2026-12-05T23:00:00+00:00');
+  assert.strictEqual(listCall[1].pageSize, 100);
+  // cache: tweede keer geen nieuwe events.list
+  const before = calls.filter(([a]) => a === 'events.list').length;
+  await agenda.week('2026-12-07', '2026-12-13');
+  assert.strictEqual(calls.filter(([a]) => a === 'events.list').length, before);
+
+  // aanmaken -> events.create met Brusselse tijd en koppelingen; cache leeg
+  const r = await agenda.create({ title: 'Nazicht', date: '2026-12-10', start: '09:00', end: '10:30', userIds: ['u1'], activityTypeId: 't1', customer: { type: 'company', id: 'co1' } }, 'Steven');
+  assert.strictEqual(r.id, 'new1');
+  const cr = calls.find(([a]) => a === 'events.create')[1];
+  assert.strictEqual(cr.starts_at, '2026-12-10T08:00:00+00:00');
+  assert.strictEqual(cr.ends_at, '2026-12-10T09:30:00+00:00');
+  assert.deepStrictEqual(cr.attendees, [{ type: 'user', id: 'u1' }]);
+  assert.deepStrictEqual(cr.links, [{ type: 'company', id: 'co1' }]);
+  assert.strictEqual(agenda._cache.size, 0);
+
+  // wijzigen -> events.update + uitvoeringsafspraak in de cockpit mee verzet
+  await agenda.update('e1', { title: 'Plaatsen', date: '2026-12-11', start: '08:00', end: '16:00', userIds: ['u1', 'u2'] }, 'Steven');
+  const up = calls.find(([a]) => a === 'events.update')[1];
+  assert.strictEqual(up.id, 'e1');
+  assert.ok(!('activity_type_id' in up));
+  assert.ok(db.some(([sql, p]) => /UPDATE project_appointments/.test(sql) && p[0] === 'e1' && p[1] === '2026-12-11'));
+
+  // annuleren -> events.cancel
+  await agenda.cancel('e3', 'Steven');
+  assert.deepStrictEqual(calls.find(([a]) => a === 'events.cancel')[1], { id: 'e3' });
+  await assert.rejects(() => agenda.cancel('x y'), /Ongeldige/);
+
+  console.log('agenda.test.js OK');
+})().catch((e) => { console.error(e); process.exit(1); });

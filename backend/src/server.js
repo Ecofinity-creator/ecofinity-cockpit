@@ -28,7 +28,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -252,6 +252,10 @@ async function main() {
     });
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints });
+    // Planning: weekrooster per medewerker (voorlopig met de Teamleader-agenda als bron)
+    const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
+    const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, allowedOrigins: config.allowedOrigins }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
     inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
     app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));
