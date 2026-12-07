@@ -794,3 +794,6 @@ CREATE TABLE IF NOT EXISTS agenda_event_extras (
   member_id   INTEGER NOT NULL REFERENCES agenda_members(id) ON DELETE CASCADE,
   PRIMARY KEY (tl_event_id, member_id)
 );
+-- Cockpitgebruikers zonder Teamleader-account komen automatisch als extra teamlid in de Planning
+ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS removed BOOLEAN NOT NULL DEFAULT FALSE;

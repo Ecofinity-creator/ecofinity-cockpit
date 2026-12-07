@@ -297,9 +297,26 @@ class AgendaService {
   }
 
   // ---------- extra teamleden (enkel in de cockpit) ----------
+  /** Cockpitgebruikers (login) zonder Teamleader-account automatisch als extra teamlid; max. 1x per minuut. */
+  async _syncCockpitUsers() {
+    if (!this.pool || (this._syncedAt && Date.now() - this._syncedAt < 60 * 1000)) return;
+    const tl = ((this._lookups || {}).users) || [];
+    if (!tl.length) return; // zonder Teamleader-lijst niet gokken wie al in Teamleader zit
+    this._syncedAt = Date.now();
+    const emails = tl.map((u) => String(u.email || '').toLowerCase()).filter(Boolean);
+    try {
+      await this._q(`INSERT INTO agenda_members (name, user_id, created_by)
+        SELECT u.name, u.id, 'cockpitgebruiker' FROM users u
+         WHERE u.active AND lower(u.email) <> ALL($1::text[]) AND NOT EXISTS (SELECT 1 FROM agenda_members m WHERE m.user_id = u.id)`, [emails]);
+      await this._q(`UPDATE agenda_members m SET name = u.name, active = (u.active AND lower(u.email) <> ALL($1::text[]) AND NOT m.removed)
+          FROM users u WHERE m.user_id = u.id`, [emails]);
+    } catch (e) { console.warn('[agenda] cockpitgebruikers:', e.message); }
+  }
+
   async members({ all = false } = {}) {
-    const r = await this._q(`SELECT id, name, role, active FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
-    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || null, active: m.active, extra: true }));
+    await this._syncCockpitUsers();
+    const r = await this._q(`SELECT id, name, role, active, user_id FROM agenda_members ${all ? '' : 'WHERE active'} ORDER BY name`);
+    return r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, role: m.role || (m.user_id ? 'cockpitgebruiker' : null), active: m.active, extra: true }));
   }
 
   async addMember(body, author) {
@@ -317,7 +334,7 @@ class AgendaService {
     const role = body.role == null ? null : (String(body.role).trim().slice(0, 80) || '');
     const active = typeof body.active === 'boolean' ? body.active : null;
     const r = await this._q(`UPDATE agenda_members SET name = COALESCE($2, name), role = CASE WHEN $3::text IS NULL THEN role ELSE NULLIF($3, '') END,
-      active = COALESCE($4, active) WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active]);
+      active = COALESCE($4, active), removed = CASE WHEN $4::boolean IS NULL THEN removed ELSE NOT $4 END WHERE id = $1 RETURNING id`, [Number(String(id).slice(1)), name, role, active]);
     if (!r.rows.length) throw fail(404, 'Teamlid niet gevonden.');
     return { ok: true };
   }
