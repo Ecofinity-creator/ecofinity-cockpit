@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './core/auth';
 import { Link, match, navigate, usePath } from './core/router';
 import { Button, Empty, ErrorBox, Field, Input, Page, Spinner } from './core/ui';
 import { QrScanner } from './core/QrScanner';
+import { manualIdFromScan, manualPath } from './modules/handleidingen/api';
 import { processQueue, queued, removeQueued, retryQueued, startQueueWorker, subscribeQueue, type QueuedPhoto } from './core/photos';
 import { startOutboxWorker } from './core/outbox';
 import { api } from './core/api';
@@ -89,7 +90,7 @@ function Home({ modules }: { modules: AppModule[] }) {
           </button>
         ))}
         <button className="tile" onClick={() => navigate('/scan')}>
-          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel</span>
+          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel of een toestel</span>
         </button>
       </div>
       <InstallHint />
@@ -110,9 +111,11 @@ function Scan() {
   const [state, setState] = useState<{ busy?: boolean; error?: string; text?: string }>({});
   const [key, setKey] = useState(0);
   const lookup = async (raw: string) => {
+    const manualId = manualIdFromScan(raw.trim());
+    if (manualId) { navigate(manualPath(manualId), true); return; }
     const text = raw.trim().toUpperCase();
     setState({ busy: true, text });
-    if (!/^HST-\d{4}-\d+$/.test(text)) { setState({ error: `"${raw}" is geen herstellabel (HST-…).`, text }); return; }
+    if (!/^HST-\d{4}-\d+$/.test(text)) { setState({ error: `"${raw}" is geen herstellabel (HST-…) of QR-code van een toestel.`, text }); return; }
     try {
       const list = await api<Repair[]>(`/api/herstel/repairs?status=all&q=${encodeURIComponent(text)}`);
       const hit = list.find((r) => r.ref.toUpperCase() === text);

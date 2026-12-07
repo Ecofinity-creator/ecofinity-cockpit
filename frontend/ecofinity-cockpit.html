@@ -7320,6 +7320,10 @@ function search2Focus(){
 (async function init(){
   // QR-code van een handleiding: #handleiding=<id> -> rechtstreeks naar dat toestel (na aanmelden)
   const hm = /^#handleiding=([A-Za-z0-9!_-]{5,100})$/.exec(location.hash || '');
+  // op een gsm (camera-app scant het label): naar de Ecofinity-app, die is daarvoor gemaakt
+  if(hm && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(max-width: 820px)').matches)){
+    location.replace(appUrl() + '#/handleiding/' + encodeURIComponent(hm[1])); return;
+  }
   if(hm){ state.view = 'manuals'; man.pendingId = hm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
   let saved = null;
   try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); }catch(e){ /* privénavigatie o.i.d. */ }
