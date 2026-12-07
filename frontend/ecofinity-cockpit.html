@@ -2683,6 +2683,7 @@ async function loadApOptions(o){
   }catch(err){ o.optsError = err.message; }
   o.optsLoading = false; render();
 }
+function addDaysIso(iso, n){ const d = new Date(String(iso).slice(0,10)+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function apFields(o, withAgenda){
   const ap = o.ap, op = o.opts;
   const dis = o.busy ? 'disabled' : '';
@@ -2693,6 +2694,10 @@ function apFields(o, withAgenda){
       <span class="sub">van</span><input type="time" data-apf="start" value="${esc(ap.start||'')}" step="900" ${dis}>
       <span class="sub">tot</span><input type="time" data-apf="end" value="${esc(ap.end||'')}" step="900" ${dis}>
     </div>
+    <label style="display:flex; gap:8px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-apmulti ${ap.endDate?'checked':''} ${dis}> <span>Over meerdere dagen</span></label>
+    ${ap.endDate ? `<div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin:4px 0 0 24px;">
+      <span class="sub">tot en met</span><input type="date" data-apf="endDate" value="${esc(ap.endDate)}" min="${esc(ap.date||todayIso())}" ${dis}>
+      <span class="sub">${ap.date && ap.endDate > ap.date ? `${Math.round((Date.parse(ap.endDate)-Date.parse(ap.date))/864e5)+1} dagen, telkens van ${esc(ap.start||'')} tot ${esc(ap.end||'')}` : 'kies de laatste dag'}</span></div>` : ''}
     ${withAgenda ? `
     <label style="display:flex; gap:8px; align-items:center; margin-top:8px; cursor:pointer;"><input type="checkbox" data-apcb="createEvent" ${ap.createEvent?'checked':''} ${dis}> <span>Afspraak in de <b>Teamleader-agenda van de gekozen mensen</b> zetten (gekoppeld aan deal en klant)</span></label>
     ${ap.createEvent ? (o.optsLoading ? '<div class="sub" style="margin:4px 0 0 24px;">Agenda-instellingen laden…</div>' : o.optsError ? `<div class="sub" style="margin:4px 0 0 24px; color:#b5502b;">Kon Teamleader-gegevens niet laden (${esc(o.optsError)}).</div>` : op ? `
@@ -2708,11 +2713,11 @@ function apMissingUsers(o){ return !!(o && o.ap && o.ap.createEvent && !(o.ap.us
 function apMailUrl(projectId, code, ap, p, withDate){
   const types = p ? typeKeys(p).join(',') : '';
   let u = state.apiBase + '/api/mail/preview/' + encodeURIComponent(projectId) + '?phase=' + code + '&types=' + encodeURIComponent(types);
-  if((code==='05v' || withDate) && ap) u += '&date=' + encodeURIComponent(ap.date||'') + (ap.start?'&start='+encodeURIComponent(ap.start):'') + (ap.end?'&end='+encodeURIComponent(ap.end):'');
+  if((code==='05v' || withDate) && ap) u += '&date=' + encodeURIComponent(ap.date||'') + (ap.endDate && ap.endDate!==ap.date ? '&enddate='+encodeURIComponent(ap.endDate) : '') + (ap.start?'&start='+encodeURIComponent(ap.start):'') + (ap.end?'&end='+encodeURIComponent(ap.end):'');
   return u;
 }
 function demoApMail(code, ap, p){
-  const when = ap && ap.date ? fmt(ap.date)+(ap.start?` van ${ap.start}`+(ap.end?` tot ${ap.end}`:''):'') : (p && p.installation ? fmt(p.installation.date) : '[uitvoeringsdatum invullen]');
+  const when = ap && ap.date ? fmt(ap.date)+(ap.endDate&&ap.endDate!==ap.date?' tot en met '+fmt(ap.endDate)+(ap.start?', telkens':''):'')+(ap.start?` van ${ap.start}`+(ap.end?` tot ${ap.end}`:''):'') : (p && p.installation ? fmt(p.installation.date) : '[uitvoeringsdatum invullen]');
   return code==='05v'
     ? {applicable:true, enabled:true, demo:true, to:['klant@voorbeeld.be'], subject:'Voorstel uitvoeringsdatum – '+(p?(p.projectTitle||p.type||''):''), body:`Beste klant,\n\nWij stellen voor om de werken uit te voeren op ${when}.\n\nPast deze datum voor u? Laat het ons even weten door op deze mail te antwoorden.\n\n(Demo-modus: tekst uit Instellingen → Klantmails.)`, missing:[]}
     : {applicable:true, enabled:true, demo:true, to:['klant@voorbeeld.be'], subject:'Bevestiging uitvoeringsdatum – '+(p?(p.projectTitle||p.type||''):''), body:`Beste klant,\n\nBedankt voor uw bevestiging. De uitvoering is definitief ingepland op ${when}.\n\n(Demo-modus: tekst uit Instellingen → Klantmails.)`, missing:[]};
@@ -2725,7 +2730,7 @@ function openApDlg(projectId){
   const confirmed = !!(ap && ap.confirmedAt);
   const cur = ap || inst || {};
   state.apDlg = {projectId, mode: confirmed ? 'menu' : 'confirm', busy:false, error:null,
-    ap:{date: cur.date||'', start: cur.start||'08:00', end: cur.end||'16:00', activityTypeId:'', userIds:(ap && ap.userIds)||[], createEvent:true}};
+    ap:{date: cur.date||'', endDate: cur.endDate||'', start: cur.start||'08:00', end: cur.end||'16:00', activityTypeId:'', userIds:(ap && ap.userIds)||[], createEvent:true}};
   if(state.apDlg.mode==='confirm') loadApMail(state.apDlg);
   render();
 }
@@ -2777,7 +2782,7 @@ function apModal(){
   const p = PROJECTS.find(x=>x.projectId===d.projectId); if(!p) return '';
   const ap = p.appointment, inst = p.installation, s = apStatus(p);
   const cur = ap || inst;
-  const when = cur && cur.date ? `${fmt(cur.date)}${cur.start?' '+esc(cur.start)+(cur.end?'–'+esc(cur.end):''):''}` : 'nog geen datum';
+  const when = cur && cur.date ? `${fmt(cur.date)}${cur.endDate && cur.endDate!==cur.date ? ' t/m '+fmt(cur.endDate) : ''}${cur.start?' '+esc(cur.start)+(cur.end?'–'+esc(cur.end):''):''}` : 'nog geen datum';
   const tab = (m, label) => `<button class="q-chip ${d.mode===m?'active':''}" data-apmode="${m}" ${d.busy?'disabled':''}>${label}</button>`;
   return `<div class="modal-back" data-apcancel>
     <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
@@ -2854,7 +2859,14 @@ function bindAppointment(main){
   main.querySelectorAll('[data-apf]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return;
     const k = el.getAttribute('data-apf'); o.ap[k] = el.value;
-    if(['date','start','end'].includes(k)){ if(o===state.apDlg) loadApMail(o); else loadMailPreview(o); }
+    if(k==='date' && o.ap.endDate && o.ap.endDate <= o.ap.date) o.ap.endDate = addDaysIso(o.ap.date, 1);
+    if(['date','start','end','endDate'].includes(k)){ if(k==='endDate') render(); if(o===state.apDlg) loadApMail(o); else loadMailPreview(o); }
+  }));
+  main.querySelectorAll('[data-apmulti]').forEach(el=>el.addEventListener('change', ()=>{
+    const o = target(); if(!o) return;
+    o.ap.endDate = el.checked ? addDaysIso(o.ap.date || todayIso(), 1) : '';
+    if(o===state.apDlg) loadApMail(o); else loadMailPreview(o);
+    render();
   }));
   main.querySelectorAll('[data-apcb]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return; o.ap[el.getAttribute('data-apcb')] = el.checked; if(el.checked) loadApOptions(o); render();
@@ -3575,7 +3587,7 @@ async function confirmKanbanAdvance(){
   if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
-  const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
+  const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
   a.busy = true; a.error = null; render();
   const mailInfo = r => !mailPayload ? '' : !state.connected ? ' ✉ (demo: geen mail verstuurd)'
     : !r ? '' : r.sent ? ` ✉ Mail verstuurd naar ${r.to.join(', ')}.` : ` ⚠ Mail niet verstuurd: ${r.error || 'onbekende reden'}.`;
@@ -4141,7 +4153,7 @@ function viewKanban(){
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
-                ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
+                ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
               </div>`).join('')}
           </div>

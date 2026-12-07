@@ -222,7 +222,7 @@ class LiveDataProvider {
       deadlines,
       workOverview,
       installation: install
-        ? { date: toDateStr(install.install_date), start: install.start_time ? String(install.start_time).slice(0, 5) : null, end: install.end_time ? String(install.end_time).slice(0, 5) : null, team: install.team_label, title: install.event_title || null }
+        ? { date: toDateStr(install.install_date), endDate: install.end_date ? toDateStr(install.end_date) : null, start: install.start_time ? String(install.start_time).slice(0, 5) : null, end: install.end_time ? String(install.end_time).slice(0, 5) : null, team: install.team_label, title: install.event_title || null }
         : null,
       appointment: appointmentView(ctx._apByProject ? ctx._apByProject.get(project.project_id) : null),
       lmra: ctx._lmraByProject ? ctx._lmraByProject.get(project.project_id) || null : null,

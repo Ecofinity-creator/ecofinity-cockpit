@@ -34,7 +34,7 @@ const PLACEHOLDERS = [
   { key: 'fase', help: 'naam van de nieuwe fase' },
   { key: 'leverdatum', help: 'bevestigde leverdatum (ingevuld op de Kanban)' },
   { key: 'vorigeleverdatum', help: 'de vorige leverdatum (mail "Leverdatum gewijzigd")' },
-  { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend)' },
+  { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend); bij meerdere dagen "8 december 2026 tot en met 10 december 2026"' },
   { key: 'keuringsdatum', help: 'voorgestelde keuringsdag (eerstvolgende keuringsdag met vrije plaats)' },
   { key: 'keuringslink', help: 'persoonlijke link naar het formulier (datum bevestigen, rijksregisternummer, EAN)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
