@@ -25,20 +25,22 @@ class LiveDataProvider {
       this.pool.query(`SELECT deal_id, quotation_id, total_excl, purchase_price, error FROM deal_financials`).catch(() => ({ rows: [] })),
     ]);
     const apRes = await this.pool.query(`SELECT * FROM project_appointments`).catch(() => ({ rows: [] }));
-    this._apByProject = new Map(apRes.rows.map((a) => [a.project_id, a]));
+    const ctx = {};
+    ctx._apByProject = new Map(apRes.rows.map((a) => [a.project_id, a]));
     const lmraRes = await this.pool.query(
       `SELECT DISTINCT ON (project_id) project_id, id, result, performed_at FROM site_assessments ORDER BY project_id, performed_at DESC`).catch(() => ({ rows: [] }));
-    this._lmraByProject = new Map(lmraRes.rows.map((x) => [x.project_id, { id: x.id, result: x.result, at: x.performed_at }]));
-    await this._loadOpenPoints();
+    ctx._lmraByProject = new Map(lmraRes.rows.map((x) => [x.project_id, { id: x.id, result: x.result, at: x.performed_at }]));
+    ctx._opByProject = await this._loadOpenPoints();
     const insRes = await this.pool.query('SELECT project_id, status, proposed_day, chosen_day, rrn_ok, ean_ok, responded_at, tl_error, customer_note FROM inspection_requests').catch(() => ({ rows: [] }));
     const d10 = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
-    this._insByProject = new Map(insRes.rows.map((x) => [x.project_id, { status: x.status, proposedDay: d10(x.proposed_day), chosenDay: d10(x.chosen_day), rrnOk: x.rrn_ok, eanOk: x.ean_ok, respondedAt: x.responded_at, tlError: x.tl_error, note: x.customer_note }]));
+    ctx._insByProject = new Map(insRes.rows.map((x) => [x.project_id, { status: x.status, proposedDay: d10(x.proposed_day), chosenDay: d10(x.chosen_day), rrnOk: x.rrn_ok, eanOk: x.ean_ok, respondedAt: x.responded_at, tlError: x.tl_error, note: x.customer_note }]));
     // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
     // rij met enkel een fout (nooit gelukt) = nog niet gekend -> niet opnemen (costPending)
-    this._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
+    ctx._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
       ? { totalExcl: f.total_excl != null ? Number(f.total_excl) : null, purchasePrice: f.purchase_price != null ? Number(f.purchase_price) : null }
       : { noQuote: true }]));
 
+    Object.assign(this, ctx); // laatste volledige stand, als terugval voor getProject
     const projectByDeal = new Map(projectsRes.rows.map((p) => [p.deal_id, p]));
     const phasesByProject = new Map();
     for (const row of phaseRes.rows) {
@@ -57,7 +59,7 @@ class LiveDataProvider {
 
     return relevant.map((deal) => {
       try {
-        return this._buildView(deal, projectByDeal, phasesByProject, installByProject);
+        return this._buildView(deal, projectByDeal, phasesByProject, installByProject, ctx);
       } catch (err) {
         // Eén onvolledige/inconsistente rij (bv. een deal die halverwege een mislukte sync
         // zit) mag nooit de volledige cockpit voor alle andere, wél correcte deals platleggen.
@@ -97,6 +99,7 @@ class LiveDataProvider {
     const projRes = await this.pool.query(`SELECT * FROM projects WHERE deal_id = $1`, [dealId]);
     const project = projRes.rows[0];
     const projectByDeal = new Map(project ? [[dealId, project]] : []);
+    const ctx = { _apByProject: new Map(), _lmraByProject: this._lmraByProject, _insByProject: this._insByProject, _finByDeal: this._finByDeal, _opByProject: this._opByProject };
 
     let phasesByProject = new Map();
     let installByProject = new Map();
@@ -106,13 +109,13 @@ class LiveDataProvider {
         this.pool.query(`SELECT * FROM project_installations WHERE project_id = $1`, [project.project_id]),
         this.pool.query(`SELECT * FROM project_appointments WHERE project_id = $1`, [project.project_id]).catch(() => ({ rows: [] })),
       ]);
-      this._apByProject = new Map([...(this._apByProject || new Map()), ...apRes.rows.map((a) => [a.project_id, a])]);
-      await this._loadOpenPoints();
+      ctx._apByProject = new Map(apRes.rows.map((a) => [a.project_id, a]));
+      ctx._opByProject = await this._loadOpenPoints();
       phasesByProject = new Map([[project.project_id, phaseRes.rows]]);
       installByProject = new Map(installRes.rows.map((i) => [i.project_id, i]));
     }
 
-    return this._buildView(deal, projectByDeal, phasesByProject, installByProject);
+    return this._buildView(deal, projectByDeal, phasesByProject, installByProject, ctx);
   }
 
   /** Open punten per project: eigen punten + alle open punten van dezelfde klant. */
@@ -125,10 +128,11 @@ class LiveDataProvider {
         FROM projects p JOIN deals d ON d.deal_id = p.deal_id JOIN k ON k.customer_key = ${KEY_SQL}
         LEFT JOIN pp ON pp.project_id = p.project_id`).catch(() => ({ rows: [] }));
     this._opByProject = new Map(r.rows.map((x) => [x.project_id, { own: x.own, customer: x.customer }]));
+    return this._opByProject;
   }
 
   /** Bouwt één ProjectView op uit reeds opgehaalde (in-memory) tabeldata — geen eigen queries meer. */
-  _buildView(deal, projectByDeal, phasesByProject, installByProject) {
+  _buildView(deal, projectByDeal, phasesByProject, installByProject, ctx = this) {
     if (!deal.has_linked_project && !projectByDeal.get(deal.deal_id)) {
       return {
         dealId: deal.deal_id,
@@ -220,10 +224,10 @@ class LiveDataProvider {
       installation: install
         ? { date: toDateStr(install.install_date), start: install.start_time ? String(install.start_time).slice(0, 5) : null, end: install.end_time ? String(install.end_time).slice(0, 5) : null, team: install.team_label, title: install.event_title || null }
         : null,
-      appointment: appointmentView(this._apByProject ? this._apByProject.get(project.project_id) : null),
-      lmra: this._lmraByProject ? this._lmraByProject.get(project.project_id) || null : null,
-      openPoints: this._opByProject ? this._opByProject.get(project.project_id) || null : null,
-      inspection: this._insByProject ? this._insByProject.get(project.project_id) || null : null,
+      appointment: appointmentView(ctx._apByProject ? ctx._apByProject.get(project.project_id) : null),
+      lmra: ctx._lmraByProject ? ctx._lmraByProject.get(project.project_id) || null : null,
+      openPoints: ctx._opByProject ? ctx._opByProject.get(project.project_id) || null : null,
+      inspection: ctx._insByProject ? ctx._insByProject.get(project.project_id) || null : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       missingProject: false,
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,
@@ -243,7 +247,7 @@ class LiveDataProvider {
    * costPending = offerte nog niet opgehaald.
    */
   _financialsFor(deal) {
-    const f = this._finByDeal && this._finByDeal.get(deal.deal_id);
+    const f = ctx._finByDeal && ctx._finByDeal.get(deal.deal_id);
     const dealValue = deal.estimated_value != null ? Number(deal.estimated_value) : null;
     // source: 'quote' = aanvaarde offerte (total.tax_exclusive), 'deal' = dealwaarde uit Teamleader
     if (f && !f.noQuote) return { totalExcl: f.totalExcl != null ? f.totalExcl : dealValue, purchasePrice: f.purchasePrice, source: f.totalExcl != null ? 'quote' : 'deal' };
