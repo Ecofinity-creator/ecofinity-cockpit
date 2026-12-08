@@ -28,7 +28,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -39,6 +39,7 @@ async function main() {
   let lmraService = null;
   let inspections = null;
   let loanReminders = null;
+  let invoiceHolds = null;
   let supplierReminders = null;
   let repairService = null;
   let timeService = null;
@@ -227,6 +228,10 @@ async function main() {
     mailboxWatcher = new MailboxWatcher({ mailer: mailService.mailer, mailbox: config.mail.watchMailbox, pool, quoteService, client });
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });
+    // Facturatie uitstellen per project + herinnering als het uitstel verlopen is
+    const { InvoiceHoldService } = require('./billing/invoiceHoldService');
+    invoiceHolds = new InvoiceHoldService({ pool, billing, projectsRepo, mailService });
+    app.use('/api/invoice-holds', require('./api/invoiceHoldRoutes')({ holds: invoiceHolds, allowedOrigins: config.allowedOrigins }));
     // rappels naar leveranciers bij een verstreken leverdatum
     supplierReminders = new (require('./mail/supplierReminderService').SupplierReminderService)({ pool, mailService });
     app.use('/api/werk/leverrappels', require('./api/supplierReminderRoutes')({ reminders: supplierReminders, allowedOrigins: config.allowedOrigins }));
@@ -501,6 +506,7 @@ async function main() {
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
+      if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (inspections) inspections.retryPending().catch(() => {});

@@ -799,3 +799,11 @@ ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS user_id INTEGER UNIQUE REFER
 ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS removed BOOLEAN NOT NULL DEFAULT FALSE;
 -- Vaste werkdagen van een extra teamlid (0 = maandag … 6 = zondag); NULL = maandag t/m vrijdag
 ALTER TABLE agenda_members ADD COLUMN IF NOT EXISTS work_days INTEGER[];
+
+-- Facturatie uitstellen (bv. klant wacht op goedkeuring van een lening): geen factuur tot die datum,
+-- daarna een herinnering aan wie het uitstel ingaf.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_until DATE;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_reason TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_by TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_email TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_reminded_at TIMESTAMPTZ;

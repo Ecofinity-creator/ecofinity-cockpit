@@ -2735,12 +2735,22 @@ async function loadInvoicePreview(a){
       a.preview = data;
     }
     a.invoiceOn = !!(a.preview && a.preview.installment && !a.preview.blocked);
+    const ihp = PROJECTS.find(x=>x.projectId===a.projectId);
+    if(ihp && ihp.invoiceHold && !ihp.invoiceHold.expired) a.invoiceOn = false; // facturatie uitgesteld
   }catch(err){ a.preview = {installment:null, error:err.message}; a.invoiceOn = false; }
   a.previewLoading = false;
   if(state.kAdvance===a) render();
 }
 
-function invoicePreviewBlock(a){
+function invoiceHoldNote(a){
+  const p = PROJECTS.find(x=>x.projectId===a.projectId);
+  if(!p || !p.invoiceHold || !a.preview || !a.preview.installment || a.preview.blocked) return '';
+  const h = p.invoiceHold;
+  return `<div class="warnbox" style="margin-top:10px;">🧾 ${h.expired ? 'Uitstel facturatie verlopen sinds' : 'Facturatie uitgesteld tot'} <b>${fmt(h.until)}</b>: ${esc(h.reason||'')}.
+    ${h.expired ? '' : 'Het vinkje staat daarom uit; vink aan om toch nu te factureren. De factuur maak je later vanop de projectpagina.'}</div>`;
+}
+function invoicePreviewBlock(a){ return invoiceHoldNote(a) + invoicePreviewBlockInner(a); }
+function invoicePreviewBlockInner(a){
   if(!canFin()){
     const pv = a.preview;
     if(a.previewLoading || !pv || !pv.installment || pv.blocked || pv.error) return pv && pv.installment && pv.blocked ? `<div class="sub" style="margin-top:10px;">🧾 ${esc(pv.reason||'Geen factuur voor deze stap.')}</div>` : '';
@@ -4195,6 +4205,95 @@ async function localProjectPost(projectId, path, body){
   if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
   return data;
 }
+/* ---------- Facturatie uitstellen (bv. wacht op goedkeuring lening) ---------- */
+function ihState(p){ if(!state.ih || state.ih.projectId!==p.projectId) state.ih = {projectId:p.projectId, open:false, busy:false, error:null, pending:null, pendingLoading:false}; return state.ih; }
+async function ihLoadPending(p){
+  const st = ihState(p); st.pendingLoading = true;
+  try{
+    if(!state.connected) st.pending = {scheme: p.billingScheme||'30/70', items: p.currentPhaseCode!=='01' ? [{key:'bestelling', phase:'01', label:'Voorschot 30% bij bestelling'}] : []};
+    else{
+      const r = await fetch(state.apiBase + '/api/invoice-holds/' + encodeURIComponent(p.projectId) + '/pending');
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+      st.pending = d;
+    }
+  }catch(err){ st.pending = {items:[], error: err.message}; }
+  st.pendingLoading = false; if(state.view==='detail') render();
+}
+function ihSiblings(p){ return PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId && x.customer===p.customer && !x.closed); }
+function invoiceHoldBlock(p){
+  if(!p.projectId) return '';
+  const st = ihState(p), h = p.invoiceHold;
+  if(!st.pending && !st.pendingLoading) setTimeout(()=>ihLoadPending(p), 0);
+  const sib = ihSiblings(p);
+  const items = (st.pending && st.pending.items) || [];
+  const form = st.open ? `<div class="ih-form" style="display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin-top:10px;">
+      <div><div class="k">UITSTELLEN TOT</div><input type="date" id="ihUntil" value="${esc(st.until || (h&&h.until) || '')}" style="padding:5px 8px; border:1px solid var(--line-strong);"></div>
+      <div style="flex:1; min-width:220px;"><div class="k">REDEN</div><input type="text" id="ihReason" maxlength="300" value="${esc(st.reason || (h&&h.reason) || '')}" placeholder="bv. klant wacht op goedkeuring verbouwlening" style="width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid var(--line-strong);"></div>
+      ${sib.length ? `<label class="sub" style="flex-basis:100%; display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ihAlso" ${st.also!==false?'checked':''}> ook voor de ${sib.length} andere lopende project${sib.length>1?'en':''} van ${esc(p.customer)} (${sib.map(x=>esc(x.type||x.projectTitle||'')).join(', ')})</label>` : ''}
+      <button class="q-btn" data-ihsave ${st.busy?'disabled':''}>${st.busy?'Bezig…':'Bewaren'}</button><button class="q-btn ghost" data-ihcancel>Annuleren</button>
+    </div>` : '';
+  return `<div class="panel" style="margin-bottom:18px; ${h ? `border-left:4px solid ${h.expired?'#e08a3c':'#8E988A'};` : ''}">
+    <h3>Facturatie</h3>
+    ${h ? `<div style="font-size:13px;">${h.expired ? '⏰ <b>Uitstel verlopen</b> sinds' : '🧾 <b>Facturatie uitgesteld</b> tot'} <b>${fmt(h.until)}</b> — ${esc(h.reason||'')}${h.by?` <span class="sub">(${esc(h.by)})</span>`:''}</div>
+         <div class="sub" style="margin-top:3px;">${h.expired ? 'Kijk na of er nu gefactureerd mag worden, of verleng het uitstel.' : 'Bij het doorschuiven staat "factuur aanmaken" uit. Op de vervaldag krijg je een herinneringsmail.'}</div>`
+       : '<div class="sub">Facturen worden gemaakt bij het doorschuiven op de Kanban. Vraagt de klant om te wachten (bv. tot zijn lening goedgekeurd is), stel de facturatie dan hier uit.</div>'}
+    ${!st.open ? `<div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+        <button class="q-btn ${h?'ghost':''}" data-ihopen>${h ? 'Uitstel wijzigen / verlengen' : 'Facturatie uitstellen…'}</button>
+        ${h ? `<button class="q-btn ghost" data-ihclear ${st.busy?'disabled':''}>Uitstel opheffen</button>` : ''}</div>` : form}
+    ${st.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>` : ''}
+    ${st.pendingLoading ? '<div class="sub" style="margin-top:10px;">Openstaande facturen controleren…</div>'
+      : items.length ? `<div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
+          <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
+          ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
+            <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
+          <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
+      : (st.pending && st.pending.error ? `<div class="sub" style="margin-top:8px;">⚠ ${esc(st.pending.error)}</div>` : '')}
+    ${st.msg ? `<div class="sub" style="margin-top:8px; color:var(--steel-dark);">✓ ${esc(st.msg)}</div>` : ''}
+  </div>`;
+}
+async function ihPost(p, path, body){
+  const r = await fetch(state.apiBase + '/api/invoice-holds/' + encodeURIComponent(p.projectId) + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author: (typeof quoteAuthor==='function'?quoteAuthor():null)})});
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+}
+function bindInvoiceHold(main){
+  const p = state.view==='detail' ? PROJECTS.find(x=>x.id===state.selectedId) : null;
+  if(!p || !p.projectId) return;
+  const st = ihState(p);
+  const q = sel => main.querySelectorAll(sel);
+  q('[data-ihopen]').forEach(b=>b.addEventListener('click', ()=>{ st.open = true; st.error = null; st.msg = null; render(); }));
+  q('[data-ihcancel]').forEach(b=>b.addEventListener('click', ()=>{ st.open = false; st.error = null; render(); }));
+  q('[data-ihsave]').forEach(b=>b.addEventListener('click', async ()=>{
+    st.until = (main.querySelector('#ihUntil')||{}).value || ''; st.reason = (main.querySelector('#ihReason')||{}).value || '';
+    const alsoEl = main.querySelector('#ihAlso'); st.also = alsoEl ? alsoEl.checked : false;
+    if(!st.until){ st.error = 'Kies tot wanneer.'; return render(); }
+    if(!st.reason.trim()){ st.error = 'Geef een reden.'; return render(); }
+    const also = st.also ? ihSiblings(p).map(x=>x.projectId) : [];
+    st.busy = true; st.error = null; render();
+    try{
+      if(state.connected) await ihPost(p, '', {until: st.until, reason: st.reason, alsoProjectIds: also});
+      const today = todayIso();
+      [p, ...ihSiblings(p).filter(x=>also.includes(x.projectId))].forEach(x=>{ x.invoiceHold = {until: st.until, reason: st.reason.trim(), by: (typeof quoteAuthor==='function'?quoteAuthor():null), expired: st.until <= today}; });
+      st.open = false; st.msg = `Facturatie uitgesteld tot ${fmt(st.until)}${also.length ? ` (ook voor ${also.length} ander${also.length>1?'e':''} project${also.length>1?'en':''})` : ''}.`;
+    }catch(err){ st.error = 'Bewaren mislukt: ' + err.message; }
+    st.busy = false; render();
+  }));
+  q('[data-ihclear]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!confirm('Uitstel van de facturatie opheffen voor dit project?')) return;
+    st.busy = true; render();
+    try{ if(state.connected) await ihPost(p, '/clear', {}); p.invoiceHold = null; st.msg = 'Uitstel opgeheven.'; }catch(err){ st.error = err.message; }
+    st.busy = false; render();
+  }));
+  q('[data-ihinvoice]').forEach(b=>b.addEventListener('click', async ()=>{
+    const it = ((st.pending||{}).items||[]).find(i=>i.phase===b.dataset.ihinvoice);
+    if(!confirm(`Conceptfactuur maken in Teamleader: ${it ? it.label : ''}?`)) return;
+    st.busy = true; st.error = null; render();
+    try{
+      if(state.connected) await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice});
+      st.msg = `Conceptfactuur gemaakt: ${it ? it.label : ''}.`; st.pending = null;
+    }catch(err){ st.error = 'Factuur maken mislukt: ' + err.message; }
+    st.busy = false; render();
+  }));
+}
 function bindLocalProject(main){
   const p = id => PROJECTS.find(x=>x.projectId===id);
   main.querySelectorAll('[data-lpscheme]').forEach(b=>b.addEventListener('click', async ()=>{
@@ -4273,6 +4372,7 @@ function viewKanban(){
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
+                ${p.invoiceHold ? `<div class="kc-flagline" title="${esc(p.invoiceHold.reason||'')}">${p.invoiceHold.expired ? '⏰ uitstel facturatie verlopen' : '🧾 factuur uitgesteld tot '+fmt(p.invoiceHold.until)}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
                 ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
@@ -6449,6 +6549,7 @@ function viewDetail(){
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
     ${localProjectBlock(p)}
+    ${invoiceHoldBlock(p)}
     ${agendaDiagBlock(p)}
     ${p.installation ? `
       <div class="panel" style="margin-bottom:18px;">
@@ -7976,6 +8077,7 @@ function render(){
   bindMailFolders(main);
   bindMailArchive(main);
   bindLocalProject(main);
+  bindInvoiceHold(main);
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
