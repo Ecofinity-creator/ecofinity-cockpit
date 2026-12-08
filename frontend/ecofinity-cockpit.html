@@ -4500,14 +4500,14 @@ function bindUsers(main){
   const af = main.querySelector('#userAddForm');
   if(af) af.addEventListener('submit', async e=>{
     e.preventDefault(); const d = Object.fromEntries(new FormData(af).entries());
-    try{ await authPost('users', d); auth.msg.users = `✓ ${d.name} toegevoegd.`; auth.users = null; }
+    try{ await authPost('users', d); auth.msg.users = `✓ ${d.name} toegevoegd.`; auth.users = null; wtypes.list = null; }
     catch(err){ auth.msg.users = '⚠ ' + err.message; }
     render();
   });
   main.querySelectorAll('[data-urole]').forEach(sel=>sel.addEventListener('change', async ()=>{
     const id = Number(sel.getAttribute('data-urole'));
-    try{ await authPost('users/' + id, {role: sel.value}); auth.msg.users = '✓ Rol gewijzigd.'; auth.users = null; }
-    catch(err){ auth.msg.users = '⚠ ' + err.message; auth.users = null; }
+    try{ await authPost('users/' + id, {role: sel.value}); auth.msg.users = '✓ Rol gewijzigd.'; auth.users = null; wtypes.list = null; }
+    catch(err){ auth.msg.users = '⚠ ' + err.message; auth.users = null; wtypes.list = null; }
     render();
   }));
   main.querySelectorAll('[data-uact]').forEach(b=>b.addEventListener('click', async ()=>{
@@ -4516,7 +4516,7 @@ function bindUsers(main){
     if(act==='pw'){ const pw = prompt(`Nieuw wachtwoord voor ${u.name} (minstens 10 tekens):`); if(!pw) return; body = {password:pw}; }
     if(act==='role') body = {role: u.role==='admin' ? 'user' : 'admin'};
     if(act==='active'){ if(u.active && !confirm(`${u.name} uitschakelen? Die kan zich dan niet meer aanmelden.`)) return; body = {active: !u.active}; }
-    try{ await authPost('users/' + id, body); auth.msg.users = '✓ Bijgewerkt.'; auth.users = null; }
+    try{ await authPost('users/' + id, body); auth.msg.users = '✓ Bijgewerkt.'; auth.users = null; wtypes.list = null; }
     catch(err){ auth.msg.users = '⚠ ' + err.message; }
     render();
   }));
