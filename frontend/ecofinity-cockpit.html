@@ -6744,6 +6744,94 @@ function fmtDateTime(s){ if(!s) return '—'; const d=new Date(s); return isNaN(
 const FOLLOW_BADGE = {late:'late', today:'due', soon:'warn', later:'ok', none:'hold'};
 const QUOTE_STATUS_NL = {open:'Open', accepted:'Aanvaard', expired:'Vervallen', rejected:'Geweigerd', closed:'Afgesloten'};
 
+/* ---------- Bezoeken uit de agenda als offerte-opvolging ---------- */
+async function loadQuoteVisits(){
+  try{
+    if(!state.connected){
+      if(!quotes.visitsLoaded){
+        const q = (quotes.items||[]).filter(x=>x.customer).slice(0,2);
+        const y = new Date(Date.now()-864e5).toISOString().slice(0,10);
+        quotes.visits = q.length ? [{eventId:'demo-v1', date:y, start:'10:00', end:'11:00', title:'Bezoek '+q[0].customer, who:['Steven'], customer:{name:q[0].customer}, deals:q.filter(x=>x.customer===q[0].customer).map(x=>({dealId:x.dealId, title:x.title}))}] : [];
+      }
+    }else{
+      const r = await fetch(state.apiBase + '/api/quote-visits');
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+      quotes.visits = d.items || [];
+    }
+    quotes.visitsLoaded = true; quotes.visitsError = null;
+  }catch(err){ quotes.visitsError = err.message; }
+  if(state.view==='quotes') render();
+}
+function quoteVisitsBlock(){
+  const v = quotes.visits || [];
+  if(!v.length) return quotes.visitsError ? `<div class="sub" style="margin-bottom:8px;">⚠ Bezoeken uit de agenda konden niet geladen worden: ${esc(quotes.visitsError)}</div>` : '';
+  const dayName = d => ['zo','ma','di','wo','do','vr','za'][new Date(d+'T12:00:00Z').getUTCDay()];
+  return `<div class="panel" style="margin-bottom:12px; border-left:4px solid var(--steel);">
+    <h3 style="margin:0 0 4px;">📅 Bezoeken bij klanten met een openstaande offerte</h3>
+    <div class="sub" style="margin-bottom:8px;">Uit de agenda. Registreer het bezoek als opvolging, of klik weg als het over iets anders ging.</div>
+    ${v.map(x=>`<div style="display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--line); flex-wrap:wrap; font-size:13px;">
+      <span style="min-width:150px;" class="sub">${dayName(x.date)} ${fmt(x.date)} ${esc(x.start)}${x.who && x.who.length ? ' · '+esc(x.who.join(', ')) : ''}</span>
+      <span style="flex:1; min-width:220px;"><b>${esc(x.customer.name||'')}</b> — ${x.deals.length} openstaande offerte${x.deals.length>1?'s':''}: ${x.deals.map(d=>esc(d.title||d.reference||'')).join(', ')}</span>
+      <button class="q-btn" data-qvreg="${esc(x.eventId)}">Registreren als opvolging</button>
+      <button class="q-btn ghost" data-qvdis="${esc(x.eventId)}" title="Het bezoek ging niet over de offerte">Niet over de offerte</button>
+    </div>`).join('')}
+  </div>`;
+}
+function quoteVisitDialog(){
+  const d = quotes.visitDlg; if(!d) return '';
+  const x = (quotes.visits||[]).find(v=>v.eventId===d.eventId); if(!x) return '';
+  return `<div class="modal-back" data-qvclose><div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+    <h3>Bezoek registreren als opvolging</h3>
+    <div class="sub" style="margin-bottom:10px;">🚗 ${esc(x.customer.name||'')} · ${fmt(x.date)} ${esc(x.start)}–${esc(x.end)}${x.who && x.who.length ? ' · '+esc(x.who.join(', ')) : ''}</div>
+    <div class="k" style="margin-bottom:4px;">OFFERTES</div>
+    ${x.deals.map(dl=>`<label style="display:flex; gap:8px; align-items:center; font-size:13px; margin-bottom:3px; cursor:pointer;"><input type="checkbox" data-qvdeal="${esc(dl.dealId)}" ${d.dealIds.includes(dl.dealId)?'checked':''}> ${esc(dl.title||dl.reference||dl.dealId)}</label>`).join('')}
+    <div class="k" style="margin:10px 0 4px;">WAT WERD ER BESPROKEN?</div>
+    <textarea id="qvText" rows="4" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px;" placeholder="bv. klant twijfelt nog tussen 8 en 10 panelen, beslist na de feestdagen">${esc(d.text||'')}</textarea>
+    <div class="k" style="margin:10px 0 4px;">GEVOEL BIJ HET GESPREK</div>
+    <div style="display:flex; gap:6px;">${QUOTE_MOODS.map(m=>`<button type="button" class="q-mood ${d.mood===m.key?'on':''}" data-qvmood="${m.key}" title="${esc(m.label)}">${m.icon}</button>`).join('')}</div>
+    <div class="k" style="margin:10px 0 4px;">VOLGENDE OPVOLGING</div>
+    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;"><input type="date" id="qvFollow" value="${esc(d.followDate||'')}">
+      ${[['+3 d',plusDays(3)],['+1 week',plusDays(7)],['+2 weken',plusDays(14)],['+1 maand',plusDays(30)]].map(([l,v])=>`<button class="q-chip ${d.followDate===v?'on':''}" data-qvdate="${v}">${l}</button>`).join('')}</div>
+    ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+    <div class="row" style="justify-content:flex-end; gap:8px; margin-top:14px;">
+      <button class="q-btn ghost" data-qvclose ${d.busy?'disabled':''}>Annuleren</button>
+      <button class="q-btn" data-qvsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Registreren'}</button></div>
+    <div class="sub" style="margin-top:6px;">Wordt een notitie op elke gekozen deal in Teamleader en telt mee als opvolging.</div>
+  </div></div>`;
+}
+function qvCapture(){ const d = quotes.visitDlg; if(!d) return; const t = document.getElementById('qvText'); if(t) d.text = t.value; const f = document.getElementById('qvFollow'); if(f) d.followDate = f.value; const b = document.querySelectorAll('[data-qvdeal]'); if(b.length) d.dealIds = [...b].filter(x=>x.checked).map(x=>x.dataset.qvdeal); }
+function bindQuoteVisits(main){
+  const q = s2 => main.querySelectorAll(s2);
+  q('[data-qvreg]').forEach(b=>b.addEventListener('click', ()=>{ const x = quotes.visits.find(v=>v.eventId===b.dataset.qvreg); quotes.visitDlg = {eventId:x.eventId, dealIds:x.deals.map(d=>d.dealId), text:'', mood:null, followDate:'', busy:false, error:null}; render(); }));
+  q('[data-qvclose]').forEach(b=>b.addEventListener('click', ()=>{ if(quotes.visitDlg && quotes.visitDlg.busy) return; quotes.visitDlg = null; render(); }));
+  q('[data-qvmood]').forEach(b=>b.addEventListener('click', ()=>{ qvCapture(); const d = quotes.visitDlg; d.mood = d.mood===b.dataset.qvmood ? null : b.dataset.qvmood; render(); }));
+  q('[data-qvdate]').forEach(b=>b.addEventListener('click', ()=>{ qvCapture(); quotes.visitDlg.followDate = b.dataset.qvdate; render(); }));
+  q('[data-qvdis]').forEach(b=>b.addEventListener('click', async ()=>{
+    const id = b.dataset.qvdis;
+    try{ if(state.connected){ const r = await fetch(state.apiBase+'/api/quote-visits/'+encodeURIComponent(id)+'/dismiss', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}); if(!r.ok) throw new Error('HTTP '+r.status); }
+      quotes.visits = quotes.visits.filter(v=>v.eventId!==id); }
+    catch(err){ quotes.msg = {ok:false, text:'Wegklikken mislukt: '+err.message}; }
+    render();
+  }));
+  q('[data-qvsave]').forEach(b=>b.addEventListener('click', async ()=>{
+    qvCapture(); const d = quotes.visitDlg, x = quotes.visits.find(v=>v.eventId===d.eventId);
+    if(!d.dealIds.length){ d.error = 'Kies minstens één offerte.'; return render(); }
+    d.busy = true; d.error = null; render();
+    try{
+      if(state.connected){
+        const r = await fetch(state.apiBase+'/api/quote-visits/'+encodeURIComponent(d.eventId)+'/register', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({dealIds:d.dealIds, date:x.date, content:d.text, mood:d.mood, followDate:d.followDate||null, author: quoteAuthor()})});
+        const j = await r.json().catch(()=>({}));
+        if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+        if(j.errors && j.errors.length) throw new Error(`${j.done.length} gelukt, ${j.errors.length} mislukt: ${j.errors.map(e=>e.error).join('; ')}`);
+      }else d.dealIds.forEach(id=>demoRecord(id, 'note', '🚗 Bezoek '+fmt(x.date)+(d.text?': '+d.text:'')));
+      quotes.visits = quotes.visits.filter(v=>v.eventId!==d.eventId); quotes.visitDlg = null;
+      quotes.msg = {ok:true, text:`Bezoek bij ${x.customer.name||'de klant'} geregistreerd als opvolging op ${d.dealIds.length} offerte${d.dealIds.length>1?'s':''}${state.connected?' (notitie in Teamleader)':' (demo)'}.`};
+      if(state.connected) loadQuotes(false); else render();
+    }catch(err){ d.busy = false; d.error = 'Registreren mislukt: '+err.message; render(); }
+  }));
+}
 async function loadQuotes(refresh){
   quotes.loading = true; quotes.error = null;
   if(state.view==='quotes') render();
@@ -6772,6 +6860,7 @@ async function loadQuotes(refresh){
     }
     if(!quotes.bulkInfo) quotes.bulkInfo = 'Geen reactie op offerte — afgesloten via cockpit-opvolging';
     loadQuoteStats();
+    loadQuoteVisits();
     quotes.retries = 0;
   }catch(err){
     // netwerkfout (server even onbereikbaar, bv. bij een herstart): de lijst blijft staan, automatisch opnieuw proberen
@@ -7020,6 +7109,7 @@ function viewQuotes(){
     ${quotes.filter==='viewed' ? `<div class="sub" style="margin-bottom:10px;">Offertes die de klant de voorbije 7 dagen online bekeek (melding van Teamleader/CloudSign). Een goed moment om te bellen — zeker als hij bekeken werd <b>na het laatste contact</b>.</div>` : ''}
     ${quotes.filter==='close' ? bulkBar(list) : ''}
     ${quotes.msg && !quotes.selectedId ? `<div class="q-msg ${quotes.msg.ok?'ok':'err'}" style="margin-bottom:10px;">${esc(quotes.msg.text)}</div>`:''}
+    ${quoteVisitsBlock()}${quoteVisitDialog()}
     ${quotes.error ? `<div class="warnbox crit">Kon offertes niet ophalen: ${esc(quotes.error)}</div>` : ''}
     ${quotes.syncError && !quotes.error ? `<div class="warnbox">Laatste ophaling uit Teamleader mislukte (${esc(quotes.syncError)}) — je ziet de vorige stand.</div>` : ''}
     <table class="ledger">
@@ -7273,6 +7363,8 @@ function quoteDrawer(){
         <div class="row" style="flex-wrap:wrap; margin-top:8px;">
           <button class="q-btn" data-qcall="reached" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum. Telt als opgevolgd.">📞 Bereikt</button>
           <button class="q-btn ghost" data-qcall="noanswer" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum">📞 Niet bereikt</button>
+          <button class="q-btn ghost" data-qcall="visit" ${dis} title="Bezoek bij de klant: notitie in Teamleader + volgende opvolging. Telt als opgevolgd.">🚗 Bezoek</button>
+          <button class="q-btn ghost" data-qcall="mail" ${dis} title="Gemaild met de klant: notitie in Teamleader + volgende opvolging. Telt als opgevolgd.">✉️ Mail</button>
           <button class="q-btn ghost" data-qsave ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum">Enkel notitie</button>
           <button class="q-btn ghost" data-qfollow ${dis} title="Enkel de opvolgdatum aanpassen, zonder notitie">Enkel datum</button>
         </div>
@@ -7317,6 +7409,7 @@ function quoteDrawer(){
 }
 
 function bindQuotes(main){
+  bindQuoteVisits(main);
   main.querySelectorAll('[data-qfilter]').forEach(b=>b.addEventListener('click',()=>{ quotes.filter=b.dataset.qfilter; render(); }));
   main.querySelectorAll('[data-qopen]').forEach(r=>r.addEventListener('click',()=>openQuote(r.dataset.qopen)));
   const on = (sel, ev, fn)=>{ const el=main.querySelector(sel); if(el) el.addEventListener(ev, ()=>fn(el)); };
@@ -7346,6 +7439,8 @@ function bindQuotes(main){
   main.querySelectorAll('[data-qdate]').forEach(b=>b.addEventListener('click',()=>{ quotes.callAgain = b.dataset.qdate; render(); }));
   main.querySelectorAll('[data-qcall]').forEach(b=>b.addEventListener('click',()=>{
     const d = /^\d{4}-\d{2}-\d{2}$/.test(quotes.callAgain) ? quotes.callAgain : null;
+    if(b.dataset.qcall==='visit') return saveQuoteFeedback('🚗 Bezoek', d);
+    if(b.dataset.qcall==='mail') return saveQuoteFeedback('✉️ Mail', d);
     if(b.dataset.qcall==='reached') saveQuoteFeedback('📞 Gebeld — bereikt', d);
     else saveQuoteFeedback('📞 Gebeld — niet bereikt', d || nextWorkday());
   }));
