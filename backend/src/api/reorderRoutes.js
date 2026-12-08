@@ -24,7 +24,7 @@ function buildReorderRouter({ reorders, allowedOrigins }) {
   router.get('/counts', wrap(() => reorders.counts()));
   router.get('/requests', wrap((req) => reorders.list({ all: req.query.status === 'all', q: req.query.q })));
   router.post('/requests', wrap((req) => reorders.create(req.body || {}, who(req))));
-  router.post('/requests/ordered', wrap((req) => reorders.orderMany((req.body || {}).ids, (req.body || {}).orderRef, who(req))));
+  router.post('/requests/ordered', wrap((req) => reorders.orderMany((req.body || {}).ids, (req.body || {}).orderRef, who(req), (req.body || {}).expectedDate)));
   router.get('/requests/:id', wrap((req) => reorders.get(req.params.id)));
   router.post('/requests/:id', wrap((req) => reorders.update(req.params.id, req.body || {}, who(req))));
   router.post('/requests/:id/ref', wrap((req) => reorders.setRef(req.params.id, (req.body || {}).ref, who(req))));

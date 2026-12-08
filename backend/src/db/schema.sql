@@ -816,3 +816,6 @@ CREATE TABLE IF NOT EXISTS quote_visit_handled (
   author     TEXT,
   handled_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Te bestellen: wanneer de bestelling ongeveer verwacht wordt
+ALTER TABLE reorder_requests ADD COLUMN IF NOT EXISTS expected_date DATE;
