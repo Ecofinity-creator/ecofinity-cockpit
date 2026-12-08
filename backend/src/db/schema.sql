@@ -807,3 +807,12 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_reason TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_by TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_email TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS invoice_hold_reminded_at TIMESTAMPTZ;
+
+-- Offerte-opvolging via een bezoek uit de agenda: voorstel geregistreerd of weggeklikt (komt niet terug)
+CREATE TABLE IF NOT EXISTS quote_visit_handled (
+  event_id   TEXT PRIMARY KEY,
+  status     TEXT NOT NULL CHECK (status IN ('registered','dismissed')),
+  deal_ids   TEXT[] NOT NULL DEFAULT '{}',
+  author     TEXT,
+  handled_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

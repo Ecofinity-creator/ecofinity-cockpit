@@ -55,6 +55,7 @@ function buildListItem(deal, { included, lookups, feedback, views = null, now })
     title: deal.title || '',
     reference: deal.reference || null,
     customer: resolveCustomerName(deal, included) || 'Onbekende klant',
+    customerRef: deal.lead && deal.lead.customer ? { type: deal.lead.customer.type, id: deal.lead.customer.id } : null,
     createdAt: deal.created_at || null,
     daysOpen: created ? daysBetween(created, now) : null,
     estimatedValue: deal.estimated_value || null,
