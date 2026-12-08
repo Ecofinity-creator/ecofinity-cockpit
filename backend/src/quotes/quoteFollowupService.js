@@ -412,6 +412,7 @@ class QuoteFollowupService {
     const w = { cur: week(), prev: week() };
     for (const r of logRows) {
       if (r.action !== 'note' || !/^📞 Gebeld/.test(String(r.content || ''))) continue;
+      if (r.extra && (typeof r.extra === 'string' ? /"sameCall":true/.test(r.extra) : r.extra.sameCall)) continue; // zelfde telefoontje, andere offerte
       const d = addDaysIso(r.created_at, 0);
       const bucket = d >= thisMon ? w.cur : d >= lastMon ? w.prev : null;
       if (!bucket) continue;
@@ -478,14 +479,16 @@ class QuoteFollowupService {
     }
   }
 
-  async addFeedback(dealId, { content, author, mood = null }) {
+  async addFeedback(dealId, { content, author, mood = null, sameCall = false }) {
     const text = sanitizeText(content, 5000);
     if (!text) throw badRequest('Feedback mag niet leeg zijn.');
     const who = sanitizeText(author, 80);
     if (mood != null && !MOODS[mood]) throw badRequest('Onbekend gevoel.');
     const m = mood ? MOODS[mood] : null;
     await this.api.addDealNote(dealId, `Opvolging offerte${who ? ` (${who})` : ''} via cockpit:\n${text}${m ? `\n\nGevoel bij het gesprek: ${m.icon} ${m.label}` : ''}`);
-    await this._log(dealId, 'note', text, who, mood ? { mood } : null);
+    // sameCall: hetzelfde telefoontje, ook genoteerd op een andere offerte van dezelfde klant (telt niet als extra belpoging)
+    const extra = { ...(mood ? { mood } : {}), ...(sameCall ? { sameCall: true } : {}) };
+    await this._log(dealId, 'note', text, who, Object.keys(extra).length ? extra : null);
     return { ok: true };
   }
 

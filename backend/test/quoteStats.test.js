@@ -81,6 +81,8 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
   const f = s2._funnel({ deals: [{ id: 'x', created_at: '2026-07-01', estimated_value: { amount: 9000 } }, { id: 'y', created_at: '2026-09-15' }], openIds: new Set(['x', 'y']), firstReal: new Map(), lostViaCockpit: new Set(), outcomes: new Map(), now, logRows: [
     { deal_id: 'x', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-24T09:00:00+01:00' },
     { deal_id: 'y', action: 'note', content: '📞 Gebeld — niet bereikt', created_at: '2026-11-24T09:10:00+01:00' },
+    // zelfde telefoontje, ook gezet op een andere offerte van dezelfde klant: geen extra belpoging
+    { deal_id: 'z', action: 'note', content: '📞 Gebeld — niet bereikt', extra: { sameCall: true }, created_at: '2026-11-24T09:10:01+01:00' },
     { deal_id: 'x', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-27T14:00:00+01:00' },
     { deal_id: 'y', action: 'note', content: 'Mail gestuurd', created_at: '2026-11-27T14:00:00+01:00' },
     { deal_id: 'y', action: 'note', content: '📞 Gebeld — bereikt', created_at: '2026-11-18T10:00:00+01:00' },
