@@ -229,6 +229,9 @@ class LiveDataProvider {
       openPoints: ctx._opByProject ? ctx._opByProject.get(project.project_id) || null : null,
       inspection: ctx._insByProject ? ctx._insByProject.get(project.project_id) || null : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
+      invoiceHold: project.invoice_hold_until ? (() => { const until = toDateStr(project.invoice_hold_until);
+        return { until, reason: project.invoice_hold_reason, by: project.invoice_hold_by || null,
+          expired: until <= new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()) }; })() : null,
       missingProject: false,
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,
       cockpitPhase: cockpitOnly ? { code: project.cockpit_phase_code, base: cp.base, since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null } : null,

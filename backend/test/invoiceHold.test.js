@@ -1,0 +1,50 @@
+const assert = require('assert');
+const { InvoiceHoldService, passedInstallments, validateHold } = require('../src/billing/invoiceHoldService');
+
+// schijven waarvan de fase voorbij is
+assert.deepStrictEqual(passedInstallments('30/70', '01', false).map((i) => i.key), []);
+assert.deepStrictEqual(passedInstallments('30/70', '02', false).map((i) => i.key), ['bestelling']);
+assert.deepStrictEqual(passedInstallments('30/30/30/10', '05', false).map((i) => i.key), ['bestelling', 'levering']);
+assert.deepStrictEqual(passedInstallments('30/30/30/10', '06', false).map((i) => i.key), ['bestelling', 'levering', 'plaatsing']);
+assert.deepStrictEqual(passedInstallments('30/30/30/10', '06a', false).map((i) => i.key), ['bestelling', 'levering', 'plaatsing', 'afwerking']);
+assert.deepStrictEqual(passedInstallments('30/70', '07', true).map((i) => i.key), ['bestelling', 'afwerking']);
+assert.throws(() => validateHold({ until: '2027-01-15' }), /reden/);
+assert.throws(() => validateHold({ reason: 'lening' }), /tot wanneer/);
+
+(async () => {
+  const q = [];
+  const rows = { p1: { project_id: 'p1', deal_id: 'd1', local_only: true, billing_scheme: '30/70', cockpit_phase_code: '02', closed: false } };
+  const pool = { async query(sql, p) {
+    q.push([sql, p]);
+    if (/FROM cockpit_invoices/.test(sql)) return { rows: [] };
+    if (/invoice_hold_until <= \$1/.test(sql)) return { rows: [
+      { project_id: 'p1', project_title: 'Zonnepanelen', invoice_hold_until: '2026-12-01', invoice_hold_reason: 'wacht op lening', invoice_hold_by: 'Steven dG', invoice_hold_email: 'steven@ecofinity.eu', customer: 'Mehmet Tozlu' },
+      { project_id: 'p2', project_title: 'Batterij', invoice_hold_until: '2026-12-01', invoice_hold_reason: 'wacht op lening', invoice_hold_by: 'Steven dG', invoice_hold_email: 'steven@ecofinity.eu', customer: 'Mehmet Tozlu' }] };
+    if (/UPDATE projects SET invoice_hold_until = \$2/.test(sql)) return { rows: p[0].map((id) => ({ project_id: id })) };
+    return { rows: [] };
+  } };
+  const sent = [];
+  const created = [];
+  const holds = new InvoiceHoldService({
+    pool, projectsRepo: { getProjectRow: async (id) => rows[id] || null },
+    billing: { createDraft: async (id, phase, a) => { created.push([id, phase, a]); return { created: true, installment: { label: 'Voorschot' } }; } },
+    mailService: { configured: true, mailer: { send: async (m) => { sent.push(m); } } },
+  });
+  const r = await holds.set(['p1', 'p2', 'p1'], { until: '2027-01-15', reason: 'Wacht op goedkeuring verbouwlening' }, { name: 'Steven dG', email: 'steven@ecofinity.eu' });
+  assert.deepStrictEqual(r.projectIds, ['p1', 'p2']);
+  const up = q.find(([s]) => /UPDATE projects SET invoice_hold_until = \$2/.test(s))[1];
+  assert.deepStrictEqual(up.slice(1), ['2027-01-15', 'Wacht op goedkeuring verbouwlening', 'Steven dG', 'steven@ecofinity.eu']);
+  // project staat in fase 02 -> voorschot (fase 01) staat nog open
+  const pend = await holds.pending('p1');
+  assert.deepStrictEqual(pend.items.map((i) => i.key), ['bestelling']);
+  await holds.createNow('p1', '01', { name: 'Steven dG' });
+  assert.deepStrictEqual(created, [['p1', '01', 'Steven dG']]);
+  await assert.rejects(() => holds.createNow('p1', '06', {}), /niet \(meer\) open/);
+  // herinnering: één mail per ingever, met beide projecten
+  const due = await holds.runDue();
+  assert.strictEqual(due.sent, 1);
+  assert.deepStrictEqual(sent[0].to, ['steven@ecofinity.eu']);
+  assert.ok(/Mehmet Tozlu/.test(sent[0].subject) && /Batterij/.test(sent[0].html) && /wacht op lening/.test(sent[0].html));
+  assert.ok(q.some(([s, p]) => /invoice_hold_reminded_at = now\(\)/.test(s) && p[0].length === 2));
+  console.log('invoiceHold.test.js OK');
+})().catch((e) => { console.error(e); process.exit(1); });
