@@ -156,3 +156,8 @@ textarea.input { min-height: 90px; resize: vertical; }
 .result-box { border-radius: 12px; padding: 14px; font-weight: 700; font-size: 17px; margin: 8px 0 12px; }
 .result-ok { background: #EAF5E2; color: #2f6417; } .result-measures { background: #FFF3E0; color: #8a4b0f; } .result-stop { background: #FCE4E1; color: #8e1b12; }
 .small { font-size: 12px; }
+
+/* App delen: QR-code */
+.qr-box { display: flex; justify-content: center; align-items: center; min-height: 260px; margin: 8px auto 4px; }
+.qr-svg { width: 260px; height: 260px; background: #fff; border-radius: 12px; padding: 10px; box-sizing: border-box; border: 1px solid #e3e8dd; }
+.qr-svg svg { width: 100%; height: 100%; display: block; }

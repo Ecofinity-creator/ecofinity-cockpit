@@ -26,6 +26,7 @@ function Shell() {
   if (path === '/') content = <Home modules={modules} />;
   else if (path === '/scan') content = <Scan />;
   else if (path === '/wachtrij') content = <QueuePage />;
+  else if (path === '/delen') content = <ShareApp />;
   else {
     for (const m of modules) for (const r of m.routes) {
       const p = match(r.path, path);
@@ -91,6 +92,9 @@ function Home({ modules }: { modules: AppModule[] }) {
         <button className="tile" onClick={() => navigate('/scan')}>
           <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel</span>
         </button>
+        <button className="tile" onClick={() => navigate('/delen')}>
+          <span className="tile-icon">📲</span><span className="tile-label">App delen</span><span className="tile-desc">QR-code om de app op een andere gsm te zetten</span>
+        </button>
       </div>
       <InstallHint />
     </Page>
@@ -103,6 +107,48 @@ function InstallHint() {
   if (standalone) return null;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   return <div className="hint">📲 <b>Tip:</b> zet de app op je beginscherm — {ios ? 'tik in Safari op Delen (□↑) → "Zet op beginscherm".' : 'open het menu (⋮) van je browser → "App installeren" of "Toevoegen aan startscherm".'}</div>;
+}
+
+/** Adres van de app zelf (zonder #/pad), bv. https://…/ecofinity-cockpit/app/ */
+function appUrl(): string { return location.origin + location.pathname.replace(/[^/]*$/, ''); }
+
+/** QR-code tonen zodat een collega de app op zijn gsm kan zetten (zelfde code als in de cockpit). */
+function ShareApp() {
+  const url = appUrl();
+  const [svg, setSvg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    api<{ svg: string }>(`/api/app/qr?url=${encodeURIComponent(url)}`).then((d) => setSvg(d.svg)).catch((e) => setError((e as Error).message));
+  }, [url]);
+  const share = async () => {
+    try { await navigator.share({ title: 'Ecofinity-app', text: 'Zet de Ecofinity-app op je gsm en meld aan met je cockpit-account.', url }); } catch { /* geannuleerd */ }
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError('Kopiëren lukte niet; houd de link hieronder ingedrukt.'); }
+  };
+  return (
+    <Page title="App delen" backTo="/">
+      <p className="muted" style={{ textAlign: 'center' }}>Laat je collega deze code scannen met de camera van zijn gsm.</p>
+      <div className="qr-box">
+        {/* SVG komt van onze eigen backend (qrcode-bibliotheek), niet van een gebruiker */}
+        {svg ? <div className="qr-svg" dangerouslySetInnerHTML={{ __html: svg }} /> : error ? null : <Spinner text="QR-code maken…" />}
+      </div>
+      <ErrorBox error={error} />
+      <p className="small" style={{ textAlign: 'center', wordBreak: 'break-all' }}><a href={url}>{url}</a></p>
+      <div className="form">
+        {typeof navigator.share === 'function' ? <Button className="btn-block" onClick={() => void share()}>Link delen (WhatsApp, mail…)</Button> : null}
+        <Button variant="ghost" className="btn-block" onClick={() => void copy()}>{copied ? '✓ Gekopieerd' : 'Link kopiëren'}</Button>
+      </div>
+      <div className="hint">
+        <b>Installeren op de andere gsm</b><br />
+        1. Scan de code en open de link.<br />
+        2. Meld aan met je cockpit-account.<br />
+        3. iPhone: in Safari op <b>Delen</b> (□↑) → <b>Zet op beginscherm</b>.<br />
+        Android: menu (⋮) → <b>App installeren</b> of <b>Toevoegen aan startscherm</b>.
+      </div>
+    </Page>
+  );
 }
 
 function Scan() {
