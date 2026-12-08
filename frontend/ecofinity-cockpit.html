@@ -2041,7 +2041,7 @@ const REO_DEMO = (()=>{
     {id:2, material_item_id:2, description:'Isolatietape zwart', status:'te_bestellen', requested_by:'Pieter', requested_at:ago(2), eff_supplier_id:2, supplier_ref:'1234567', supplier_name:'Cebeo', supplier_kind:'groothandel', supplier_webshop:'https://www.cebeo.be', supplier_source:'groothandel', photo_count:0},
     {id:3, material_item_id:3, description:'PU-schuim pistool', status:'te_bestellen', requested_by:'Jonas', requested_at:ago(0), eff_supplier_id:null, supplier_name:null, photo_count:1},
     {id:4, material_item_id:null, description:'Siliconenspray', quantity:'3 bussen', status:'te_bestellen', requested_by:'Tom', requested_at:ago(0), eff_supplier_id:null, supplier_name:null, photo_count:0},
-    {id:5, material_item_id:5, description:'Schroeven 4x40 inox', status:'besteld', order_ref:'WEB-88213', requested_by:'Jonas', requested_at:ago(6), ordered_at:ago(4), ordered_by:'Isabel', eff_supplier_id:1, supplier_name:'Würth', supplier_kind:'leverancier', photo_count:0},
+    {id:5, material_item_id:5, description:'Schroeven 4x40 inox', status:'besteld', order_ref:'WEB-88213', expected:new Date(Date.now()-2*864e5).toISOString().slice(0,10), requested_by:'Jonas', requested_at:ago(6), ordered_at:ago(4), ordered_by:'Isabel', eff_supplier_id:1, supplier_name:'Würth', supplier_kind:'leverancier', photo_count:0},
   ];
   return {suppliers, items};
 })();
@@ -2124,6 +2124,7 @@ function viewReorders(){
       ${manage ? `<div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
         <button class="q-btn ghost" data-rcopy="${sid}" ${selIds.length ? '' : 'disabled'} title="Artikelnummers + aantallen om te plakken in 'Bestel snel' op de webshop" style="margin-right:auto;">📋 Bestellijst kopiëren</button>
         <input type="text" data-rref="${sid}" value="${esc(reo.refs[sid]||'')}" placeholder="bestelnr. / ref. (optioneel)" style="font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong); width:200px;">
+        <label class="sub" style="display:flex; align-items:center; gap:5px;">verwacht <input type="date" data-rexp="${sid}" value="${esc((reo.exp||{})[sid]||'')}" title="Wanneer wordt de levering ongeveer verwacht? (optioneel)" style="font-family:'Open Sans'; font-size:12.5px; padding:5px 6px; border:1px solid var(--line-strong);"></label>
         <button class="q-btn" data-rorder="${sid}" ${selIds.length && !reo.busy[sid] ? '' : 'disabled'}>${reo.busy[sid] ? 'Bezig…' : `✓ ${selIds.length} als besteld markeren`}</button>
       </div>` : ''}
     </div>`;
@@ -2150,10 +2151,16 @@ function viewReorders(){
       </tbody></table></div>` : ''}
     ${groups || (!missing.length ? '<div class="sub" style="margin:10px 0 18px;">Niets te bestellen. 👍</div>' : '')}
     ${ordered.length ? `<h3 style="font-size:15px; margin:18px 0 8px;">Besteld — wacht op levering (${ordered.length})</h3>
-      <table class="ledger"><thead><tr><th>Materiaal</th><th>Leverancier</th><th>Besteld</th><th></th></tr></thead><tbody>
-      ${ordered.map(r=>`<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${esc(r.supplier_name||'—')}</td>
-        <td>${reoDate(r.ordered_at)}<div class="sub">${esc(r.ordered_by||'')}${r.order_ref?' · ref. '+esc(r.order_ref):''}</div></td>
-        <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)} <button class="q-btn" data-rrecv="${r.id}">✓ Ontvangen</button></td></tr>`).join('')}
+      <table class="ledger"><thead><tr><th>Materiaal</th><th>Leverancier</th><th>Besteld</th><th>Bestelnr.</th><th>Verwacht</th><th></th></tr></thead><tbody>
+      ${ordered.sort((a,b)=>(a.expected||'9999').localeCompare(b.expected||'9999')).map(r=>{
+        const late = r.expected && r.expected < todayIso(), today = r.expected && r.expected === todayIso();
+        const inp = 'font-family:\'Open Sans\'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);';
+        return `<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${esc(r.supplier_name||'—')}</td>
+        <td>${reoDate(r.ordered_at)}<div class="sub">${esc(r.ordered_by||'')}</div></td>
+        <td>${manage ? `<input type="text" data-rorderref="${r.id}" value="${esc(r.order_ref||'')}" placeholder="invullen" maxlength="120" style="${inp} width:130px;">` : esc(r.order_ref||'—')}</td>
+        <td>${manage ? `<input type="date" data-rexpected="${r.id}" value="${esc(r.expected||'')}" style="${inp}${late?' border-color:#C8412F; color:#C8412F;':''}">` : (r.expected ? fmt(r.expected) : '—')}
+          ${late ? `<div class="sub" style="color:#C8412F;">⏰ ${Math.round((Date.parse(todayIso())-Date.parse(r.expected))/864e5)} d. te laat</div>` : today ? '<div class="sub" style="color:var(--steel-dark);">vandaag</div>' : ''}</td>
+        <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)} <button class="q-btn" data-rrecv="${r.id}">✓ Ontvangen</button></td></tr>`; }).join('')}
       </tbody></table>` : ''}
     ${reo.showAll && done.length ? `<h3 style="font-size:15px; margin:18px 0 8px;">Afgesloten</h3>
       <table class="ledger"><thead><tr><th>Materiaal</th><th>Leverancier</th><th>Status</th><th></th></tr></thead><tbody>
@@ -2261,8 +2268,17 @@ function bindReorders(main){
     const sid = b.dataset.rorder;
     const ids = reo.items.filter(r=>r.status==='te_bestellen' && String(r.eff_supplier_id)===sid && reo.sel[r.id]!==false).map(r=>r.id);
     reo.busy[sid] = true; render();
-    reoDo(()=>reoApi('/requests/ordered', {ids, orderRef: reo.refs[sid] || null}), x=>`✓ ${x.updated} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy[sid]; delete reo.refs[sid]; });
+    reoDo(()=>reoApi('/requests/ordered', {ids, orderRef: reo.refs[sid] || null, expectedDate: (reo.exp||{})[sid] || null}), x=>`✓ ${x.updated} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy[sid]; delete reo.refs[sid]; if(reo.exp) delete reo.exp[sid]; });
   });
+  on('[data-rexp]', b=>{ reo.exp = reo.exp || {}; reo.exp[b.dataset.rexp] = b.value; }, 'change');
+  on('[data-rorderref]', b=>{
+    const id = b.dataset.rorderref, r = reo.items.find(x=>String(x.id)===id); if(!r || (r.order_ref||'')===b.value.trim()) return;
+    reoDo(()=>reoApi('/requests/' + id, {orderRef: b.value.trim()}), x=>`✓ Bestelnr. ${x.order_ref||'(leeg)'} bewaard.`);
+  }, 'change');
+  on('[data-rexpected]', b=>{
+    const id = b.dataset.rexpected, r = reo.items.find(x=>String(x.id)===id); if(!r || (r.expected||'')===b.value) return;
+    reoDo(()=>reoApi('/requests/' + id, {expectedDate: b.value || null}), x=>x.expected ? `✓ Verwacht op ${fmt(x.expected)}.` : '✓ Verwachte datum gewist.');
+  }, 'change');
   on('[data-rartnr]', b=>{
     const id = b.dataset.rartnr, r = reo.items.find(x=>String(x.id)===id); if(!r || (r.supplier_ref||'')===b.value.trim()) return;
     reoDo(()=>reoApi('/requests/' + id + '/ref', {ref: b.value.trim()}), x=>`✓ Artikelnummer ${x.supplier_ref||'(leeg)'} bewaard bij "${x.material_name||x.description}".`);

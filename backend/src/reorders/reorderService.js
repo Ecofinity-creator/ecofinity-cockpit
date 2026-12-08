@@ -12,8 +12,15 @@ const txt = (v, max) => (v == null ? null : String(v).trim().slice(0, max) || nu
 const intOrNull = (v) => (v === '' || v == null ? null : (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : NaN));
 
 /** Velden voor de lijst: aanvraag + materiaal + "effectieve" leverancier (keuze kantoor > leverancier > groothandel). */
+/** 'YYYY-MM-DD' -> datum; leeg -> null; iets anders -> fout. */
+function dateOrNull(v) {
+  if (v == null || v === '') return null;
+  const d = String(v);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d))) throw fail(400, 'Ongeldige datum.');
+  return d;
+}
 const SELECT = `
-  SELECT r.*, m.name AS material_name, m.grp AS material_group, m.url AS material_url, m.lead_time,
+  SELECT r.*, to_char(r.expected_date, 'YYYY-MM-DD') AS expected, m.name AS material_name, m.grp AS material_group, m.url AS material_url, m.lead_time,
          COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id) AS eff_supplier_id,
          CASE WHEN r.supplier_id IS NOT NULL THEN 'gekozen' WHEN m.supplier_id IS NOT NULL THEN 'leverancier'
               WHEN m.wholesaler_id IS NOT NULL THEN 'groothandel' ELSE NULL END AS supplier_source,
@@ -91,6 +98,7 @@ class ReorderService {
     if ('quantity' in b) set('quantity', txt(b.quantity, 60));
     if ('note' in b) set('note', txt(b.note, 500));
     if ('orderRef' in b) set('order_ref', txt(b.orderRef, 120));
+    if ('expectedDate' in b) set('expected_date', dateOrNull(b.expectedDate));
     if ('supplierId' in b) {
       const sid = intOrNull(b.supplierId);
       if (Number.isNaN(sid)) throw fail(400, 'Ongeldige leverancier.');
@@ -145,12 +153,13 @@ class ReorderService {
   }
 
   /** Alles van één bestelling (bv. bij één leverancier) in één keer op "besteld". */
-  async orderMany(ids, orderRef, author) {
+  async orderMany(ids, orderRef, author, expectedDate = null) {
     const list = (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
     if (!list.length) throw fail(400, 'Niets gekozen.');
     const r = await this.pool.query(
-      `UPDATE reorder_requests SET status = 'besteld', ordered_at = now(), ordered_by = $2, order_ref = COALESCE($3, order_ref), updated_at = now()
-       WHERE id = ANY($1::int[]) AND status = 'te_bestellen' RETURNING id`, [list, author || null, txt(orderRef, 120)]);
+      `UPDATE reorder_requests SET status = 'besteld', ordered_at = now(), ordered_by = $2, order_ref = COALESCE($3, order_ref),
+         expected_date = COALESCE($4::date, expected_date), updated_at = now()
+       WHERE id = ANY($1::int[]) AND status = 'te_bestellen' RETURNING id`, [list, author || null, txt(orderRef, 120), dateOrNull(expectedDate)]);
     return { updated: r.rows.length };
   }
 
