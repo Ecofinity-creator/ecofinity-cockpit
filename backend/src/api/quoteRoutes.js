@@ -47,7 +47,7 @@ function buildQuoteRouter(service, { allowedOrigins }) {
 
   router.options('/:dealId/*splat', writeCors);
   router.post('/:dealId/notes', writeCors, guardWrite, wrap((req) =>
-    service.addFeedback(req.params.dealId, { content: req.body.content, author: req.body.author, mood: req.body.mood || null })));
+    service.addFeedback(req.params.dealId, { content: req.body.content, author: req.body.author, mood: req.body.mood || null, sameCall: req.body.sameCall === true })));
   router.put('/:dealId/follow-up', writeCors, guardWrite, wrap((req) =>
     service.setFollowUpDate(req.params.dealId, { date: req.body.date, author: req.body.author })));
   router.post('/:dealId/lose', writeCors, guardWrite, wrap((req) =>

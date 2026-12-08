@@ -6934,7 +6934,14 @@ function demoRecord(dealId, action, content){
   (quotes.demoLog[dealId] = quotes.demoLog[dealId] || []).push({action, content, author:quoteAuthor()||null, at:new Date().toISOString()});
 }
 
-async function saveQuoteFeedback(prefix, followDate){
+/** Andere openstaande offertes van dezelfde klant (zelfde contact/bedrijf in Teamleader). */
+function quoteSiblings(dealId){
+  const it = (quotes.items||[]).find(q=>q.dealId===dealId);
+  if(!it) return [];
+  const key = it.customerRef && it.customerRef.id ? it.customerRef.id : null;
+  return (quotes.items||[]).filter(q=>q.dealId!==dealId && (key ? (q.customerRef && q.customerRef.id===key) : (!q.customerRef && q.customer && q.customer===it.customer && it.customer!=='Onbekende klant')));
+}
+async function saveQuoteFeedback(prefix, followDate, opts){
   const id = quotes.selectedId;
   const draft = quotes.draft.trim();
   const text = prefix ? (prefix + (draft ? ': '+draft : '')) : draft;
@@ -6952,7 +6959,23 @@ async function saveQuoteFeedback(prefix, followDate){
       else demoRecord(id, 'follow_up', 'Volgende opvolging: '+followDate);
       if(item){ item.estimatedClosingDate = followDate; item.followUp = demoFollow(daysBetween(state.connected? new Date(new Date().setHours(0,0,0,0)) : REF_DATE, pd(followDate))); }
     }
-    const msg = {ok:true, text: (state.connected ? 'Notitie opgeslagen op de deal in Teamleader' : 'Demo: notitie lokaal bewaard (niet naar Teamleader)') + (followDate ? ` — opnieuw opvolgen op ${fmt(followDate)}.` : '.')};
+    // "niet bereikt" geldt voor de klant: ook op zijn andere offertes (enkel de vermelding + datum; eigen notities blijven per offerte)
+    let sib = [], sibFail = 0;
+    if(opts && opts.allForCustomer){
+      sib = quoteSiblings(id);
+      for(const o of sib){
+        try{
+          if(state.connected){
+            await quoteWrite(encodeURIComponent(o.dealId)+'/notes', 'POST', {content:prefix, author:quoteAuthor(), sameCall:true});
+            if(followDate) await quoteWrite(encodeURIComponent(o.dealId)+'/follow-up', 'PUT', {date:followDate, author:quoteAuthor()});
+          }else{ demoRecord(o.dealId, 'note', prefix); if(followDate) demoRecord(o.dealId, 'follow_up', 'Volgende opvolging: '+followDate); }
+          o.lastFeedback = {action:'note', content:prefix, author:quoteAuthor()||null, at:new Date().toISOString(), daysAgo:0};
+          if(followDate){ o.estimatedClosingDate = followDate; o.followUp = demoFollow(daysBetween(state.connected? new Date(new Date().setHours(0,0,0,0)) : REF_DATE, pd(followDate))); }
+        }catch(err){ sibFail += 1; }
+      }
+    }
+    const sibTxt = sib.length ? ` Ook gezet op ${sib.length - sibFail} andere offerte${sib.length - sibFail===1?'':'s'} van deze klant${sibFail ? ` (${sibFail} mislukt)` : ''}.` : '';
+    const msg = {ok:!sibFail, text: (state.connected ? 'Notitie opgeslagen op de deal in Teamleader' : 'Demo: notitie lokaal bewaard (niet naar Teamleader)') + (followDate ? ` — opnieuw opvolgen op ${fmt(followDate)}.` : '.') + sibTxt};
     quotes.busy = false;
     await openQuote(id); // herlaadt de notities uit Teamleader (en wist het concept)
     quotes.msg = msg; render();
@@ -7362,12 +7385,13 @@ function quoteDrawer(){
         </div>
         <div class="row" style="flex-wrap:wrap; margin-top:8px;">
           <button class="q-btn" data-qcall="reached" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum. Telt als opgevolgd.">📞 Bereikt</button>
-          <button class="q-btn ghost" data-qcall="noanswer" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum">📞 Niet bereikt</button>
+          <button class="q-btn ghost" data-qcall="noanswer" ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum${quoteSiblings(quotes.selectedId).length ? ' — ook op de andere offertes van deze klant' : ''}">📞 Niet bereikt${quoteSiblings(quotes.selectedId).length ? ` <span style="font-size:11px; opacity:.8;">(+${quoteSiblings(quotes.selectedId).length} offerte${quoteSiblings(quotes.selectedId).length>1?'s':''})</span>` : ''}</button>
           <button class="q-btn ghost" data-qcall="visit" ${dis} title="Bezoek bij de klant: notitie in Teamleader + volgende opvolging. Telt als opgevolgd.">🚗 Bezoek</button>
           <button class="q-btn ghost" data-qcall="mail" ${dis} title="Gemaild met de klant: notitie in Teamleader + volgende opvolging. Telt als opgevolgd.">✉️ Mail</button>
           <button class="q-btn ghost" data-qsave ${dis} title="Notitie in Teamleader + volgende opvolging op de gekozen datum">Enkel notitie</button>
           <button class="q-btn ghost" data-qfollow ${dis} title="Enkel de opvolgdatum aanpassen, zonder notitie">Enkel datum</button>
         </div>
+        ${quoteSiblings(quotes.selectedId).length ? `<div class="sub" style="margin-top:6px;">📞 <b>Niet bereikt</b> geldt voor de klant: het wordt ook gezet op ${quoteSiblings(quotes.selectedId).map(q=>esc(q.title||q.reference||'')).join(', ')} (zelfde datum). Je notitie, het gevoel en de andere knoppen blijven enkel voor deze offerte.</div>` : ''}
         <div class="sub" style="margin-top:6px;">Elke knop zet de volgende opvolging op ${quotes.callAgain ? '<b>'+fmt(quotes.callAgain)+'</b>' : 'de gekozen datum'}; tot dan staat de offerte niet meer bij "Te bellen". Enkel "Bereikt" (of verloren mét toelichting) telt als opgevolgd in het scorebord.</div>
       </div>
     </div>
@@ -7442,7 +7466,7 @@ function bindQuotes(main){
     if(b.dataset.qcall==='visit') return saveQuoteFeedback('🚗 Bezoek', d);
     if(b.dataset.qcall==='mail') return saveQuoteFeedback('✉️ Mail', d);
     if(b.dataset.qcall==='reached') saveQuoteFeedback('📞 Gebeld — bereikt', d);
-    else saveQuoteFeedback('📞 Gebeld — niet bereikt', d || nextWorkday());
+    else saveQuoteFeedback('📞 Gebeld — niet bereikt', d || nextWorkday(), {allForCustomer:true});
   }));
   on('[data-qcfg]','click', ()=>{ quotes.showCfg=!quotes.showCfg; render(); });
   main.querySelectorAll('[data-qcfgfield]').forEach(inp=>inp.addEventListener('change',()=>{
