@@ -7,5 +7,7 @@ export interface Chore {
 }
 /** Enkel de werkjes van mijn soorten werk (en die zonder soort). */
 export const myChores = () => api<Chore[]>('/api/werk/werkjes?mine=1');
+/** Alle openstaande werkjes (supervisor/beheerder; de server beperkt dit voor gewone gebruikers). */
+export const allChores = () => api<Chore[]>('/api/werk/werkjes');
 export const finishChore = (c: Chore, note: string) =>
   api<Chore>(`/api/werk/werkjes/${c.id}`, { body: { status: 'afgewerkt', ...(note.trim() ? { note: [c.note, note.trim()].filter(Boolean).join('\n') } : {}) } });
