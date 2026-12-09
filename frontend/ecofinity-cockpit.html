@@ -3620,7 +3620,7 @@ function bindLeverRappels(main){
 }
 
 /* ---------- Klantmail bij de faseovergang (vinkje standaard aan) ---------- */
-function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : isPlanStep(a) ? '05v' : (a.mode==='overlay-set' && a.to==='06a') ? 'kp' : a.to; }
+function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : isPlanStep(a) ? '05v' : (a.mode==='overlay-set' && a.to==='06a') ? 'kp' : (a.mode==='advance' && a.from==='05' && a.keuring) ? 'kp' : a.to; }
 async function loadMailPreview(a){
   const code = mailPhaseFor(a);
   if(!a || !code) return;
@@ -3769,7 +3769,7 @@ async function confirmKanbanAdvance(){
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked), mail: mailPayload || undefined, appointment: appointmentPayload || undefined}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked), mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){
@@ -3777,6 +3777,7 @@ async function confirmKanbanAdvance(){
         throw new Error(data.error || ('HTTP '+res.status));
       }
       newCode = data.currentPhaseCode || a.to;
+      a.keuringRes = data.keuring || null;
       a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
@@ -3794,12 +3795,13 @@ async function confirmKanbanAdvance(){
     }
     // 05 -> 06 met "Keuring noodzakelijk": meteen door naar Keuring in te plannen (enkel in de cockpit)
     if(a.mode==='advance' && a.from==='05' && a.keuring){
-      a.overlay = '06a';
-      try{
-        await cockpitPhase('set'); newCode = '06a';
+      // de backend zet de cockpitfase "Keuring in te plannen" in dezelfde stap (één klantmail: de keuringsmail)
+      const kr = a.keuringRes;
+      if(!state.connected || (kr && kr.ok)){
+        newCode = '06a';
         if(p){ p.cockpitPhase = {code:'06a', base:'06'}; if(p.history) p.history['06a'] = {done:false, cockpitOnly:true}; }
         a.keuringInfo = ' → Keuring in te plannen.';
-      }catch(err){ a.keuringInfo = ` ⚠ Uitvoering afgewerkt staat op klaar, maar "Keuring in te plannen" lukte niet: ${err.message}. Sleep de kaart zelf naar die kolom.`; }
+      }else a.keuringInfo = ` ⚠ Uitvoering afgewerkt staat op klaar, maar "Keuring in te plannen" lukte niet${kr && kr.error ? ': '+kr.error : ''}. Sleep de kaart zelf naar die kolom.`;
     }
     if(a.mode==='advance+overlay'){
       await cockpitPhase('set'); newCode = '03b';
@@ -3915,7 +3917,7 @@ function bindKanban(main){
       await loadInvoicePreview(a);
     }catch(err){ a.schemeBusy = false; a.schemeError = err.message; render(); }
   }));
-  main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.keuring = el.checked; }));
+  main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; loadMailPreview(a); }));
   main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
   main.querySelectorAll('[data-kmailf]').forEach(el=>el.addEventListener('input', ()=>{
     const a = state.kAdvance; if(!a || !a.mail) return;

@@ -70,6 +70,28 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
   };
 
   /**
+   * "Uitvoering ingepland" op klaar met "Keuring noodzakelijk": in dezelfde stap door naar de cockpitfase
+   * "Keuring in te plannen" (Teamleader blijft op "Uitvoering afgewerkt"). Zo krijgt de klant enkel de
+   * keuringsmail, niet eerst nog "uw installatie is afgewerkt". Fout hier draait de fasewijziging niet terug.
+   */
+  const keuringAfterClose = async (projectId, closedCode, body, author) => {
+    if (closedCode !== '05' || body.keuring !== true) return null;
+    try {
+      await projectsRepo.setCockpitPhase(projectId, '06a', author);
+      await pool.query(`INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
+        [projectId, 'cockpit:set', '06a', author]);
+      console.log(`[fase] ${projectId}: meteen door naar keuring in te plannen (${author || 'onbekend'})`);
+      return { ok: true };
+    } catch (err) {
+      console.error('[keuring] doorschuiven mislukt:', err.message);
+      return { ok: false, error: err.message };
+    }
+  };
+  const markKeuringSent = async (projectId, keuring, mail) => {
+    if (keuring && keuring.ok && inspections && mail && mail.sent) await inspections.markSent(projectId).catch((e) => console.warn('[keuring]', e.message));
+  };
+
+  /**
    * "Uitvoering in te plannen" op klaar met een voorgestelde datum: afspraak in de Teamleader-agenda
    * + status "wacht op bevestiging klant". Fout hier draait de fasewijziging niet terug.
    */
@@ -350,13 +372,15 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
           try { invoice = await billing.createDraft(projectId, from, author); } catch (err) { invoice = { created: false, error: err.message }; console.error('[factuur] aanmaken mislukt:', err.message); }
         }
         const appointment = await proposeAfterClose(projectId, from, body.appointment, author);
+        const keuring = await keuringAfterClose(projectId, from, body, author);
         const mail = await sendCustomerMail(projectId, body.mail, author);
+        await markKeuringSent(projectId, keuring, mail);
         try {
           const legacy = await projectsRepo.getLegacyProjectId(projectId);
           if (legacy) await syncEngine.syncByLegacyProjectId(legacy); else await syncEngine.syncOneDeal(row.deal_id);
         } catch (err) { console.error('[fase] herberekenen mislukt:', err.message); }
         const after = await projectsRepo.getProjectRow(projectId);
-        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: after ? after.current_phase_code : null, closed: after ? after.closed : null, deal: null, invoice, mail, appointment });
+        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: keuring && keuring.ok ? '06a' : (after ? after.current_phase_code : null), closed: after ? after.closed : null, deal: null, invoice, mail, appointment, keuring });
       }
 
       const legacyId = await projectsRepo.getLegacyProjectId(projectId);
@@ -404,10 +428,12 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       }
 
       const appointment = await proposeAfterClose(projectId, current.code, body.appointment, author);
+      const keuring = await keuringAfterClose(projectId, current.code, body, author);
       const mail = await sendCustomerMail(projectId, body.mail, author);
+      await markKeuringSent(projectId, keuring, mail);
 
       const derived = await syncEngine.syncByLegacyProjectId(legacyId);
-      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: derived ? derived.currentPhaseCode : null, closed: derived ? derived.closed : null, deal, invoice, mail, appointment });
+      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: keuring && keuring.ok ? '06a' : (derived ? derived.currentPhaseCode : null), closed: derived ? derived.closed : null, deal, invoice, mail, appointment, keuring });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);
