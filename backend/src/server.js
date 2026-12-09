@@ -256,10 +256,10 @@ async function main() {
       getOpenCustomers: async () => { const { deals, included } = await quoteService._getOpenDeals(false); return deals.map((d) => customerNameOf(d, included)); },
     });
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
-    const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints });
     // Planning: weekrooster per medewerker (voorlopig met de Teamleader-agenda als bron)
     const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
     const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
+    const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints, agenda });
     // Offerte-opvolging: afgelopen bezoeken uit de agenda voorstellen als opvolging
     const { QuoteVisitService } = require('./quotes/quoteVisitService');
     app.use('/api/quote-visits', require('./api/quoteVisitRoutes')({ visits: new QuoteVisitService({ pool, quoteService, agenda }), allowedOrigins: config.allowedOrigins }));
