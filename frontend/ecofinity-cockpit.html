@@ -2820,7 +2820,7 @@ async function loadApOptions(o){
   if(o.opts || o.optsLoading) return;
   o.optsLoading = true;
   try{
-    if(!state.connected){ o.opts = {activityTypes:[{id:'demo',name:'Uitvoering'}], users:[{id:'u1',name:'Technieker 1'},{id:'u2',name:'Technieker 2'}], activityTypeId:'demo', userIds:[]}; }
+    if(!state.connected){ o.opts = {activityTypes:[{id:'demo',name:'Uitvoering'}], users:[{id:'u1',name:'Technieker 1'},{id:'u2',name:'Technieker 2'},{id:'x1',name:'Koen',extra:true}], activityTypeId:'demo', userIds:[]}; }
     else{
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(o.projectId) + '/appointment-options');
       const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
@@ -2851,7 +2851,8 @@ function apFields(o, withAgenda){
       <div style="margin:6px 0 0 24px;">
         <span class="sub">Soort afspraak</span> <select data-apf="activityTypeId" ${dis}>${(op.activityTypes||[]).map(t=>`<option value="${esc(t.id)}" ${ap.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
         <div style="margin-top:8px;"><b>Inplannen voor</b> <span class="sub">(verplicht — de afspraak komt in hun agenda)</span></div>
-        <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}</label>`).join('')}</div>
+        <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;" ${u.extra?'title="Geen Teamleader-account: komt in de cockpit-planning"':''}><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>
+        ${(op.users||[]).some(u=>u.extra) ? '<div class="sub" style="margin-top:4px;">Teamleden met <i>(cockpit)</i> hebben geen Teamleader-account: zij komen enkel in de Planning van de cockpit. Kies je enkel zulke mensen, dan staat de afspraak niet in Teamleader.</div>' : ''}
       </div>` : '') : ''}` : ''}
     <div class="sub" style="margin-top:6px;">Het project staat daarna op <b>"wacht op bevestiging klant"</b> (⏳ op de Kanban). Bevestigt de klant, klik dan op de kaart op ⏳ en vink "bevestigd" aan.</div>
   </div>`;

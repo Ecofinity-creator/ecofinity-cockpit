@@ -67,12 +67,17 @@ function validateSlot({ date, start, end, endDate }) {
   return { date: String(date), start: s, end: e || '17:00', endDate: last };
 }
 
+const EXTRA_ID = /^x\d{1,9}$/; // extra teamlid zonder Teamleader-account
+const LOCAL_ID = /^L\d{1,9}$/; // afspraak die enkel in de cockpit-agenda staat
+
 class AppointmentService {
-  constructor({ pool, client, projectsRepo, openPoints = null }) {
+  constructor({ pool, client, projectsRepo, openPoints = null, agenda = null }) {
     this.pool = pool;
     this.client = client;
     this.projectsRepo = projectsRepo;
     this.openPoints = openPoints;
+    // extra teamleden zonder Teamleader-account (stagiairs, Koen, Miel …) via de cockpit-agenda
+    this.agenda = agenda;
     this._lookups = null;
   }
 
@@ -120,7 +125,14 @@ class AppointmentService {
         || this._lookups.activityTypes[0];
       activityTypeId = guess ? guess.id : null;
     }
-    return { activityTypes: this._lookups.activityTypes, users: this._lookups.users, activityTypeId, userIds: def.userIds };
+    const extras = await this._extras();
+    return { activityTypes: this._lookups.activityTypes, users: [...this._lookups.users, ...extras], activityTypeId, userIds: def.userIds };
+  }
+
+  /** Extra teamleden uit de cockpit (id "x<nummer>"); fout of geen agenda -> geen extra's. */
+  async _extras() {
+    if (!this.agenda) return [];
+    try { return (await this.agenda.members()).map((m) => ({ id: m.id, name: m.name, extra: true })); } catch (e) { console.warn('[planning] extra teamleden:', e.message); return []; }
   }
 
   /** Namen van Teamleader-gebruikers (uit de gecachete lijst), voor Kanban en projectpagina. */
@@ -128,6 +140,7 @@ class AppointmentService {
     if (!ids.length) return '';
     let users = (this._lookups && this._lookups.users) || null;
     if (!users) { try { users = (await this.options()).users; } catch (e) { users = []; } }
+    if (ids.some((id) => EXTRA_ID.test(id))) users = [...users, ...(await this._extras())];
     return ids.map((id) => (users.find((u) => u.id === id) || {}).name).filter(Boolean).join(', ');
   }
 
@@ -144,7 +157,7 @@ class AppointmentService {
     if (row.deal_id) links.push({ type: 'deal', id: row.deal_id });
     if (deal.customer_tl_id && ['contact', 'company'].includes(deal.customer_tl_type)) links.push({ type: deal.customer_tl_type, id: deal.customer_tl_id });
     const title = `Uitvoering ${deal.customer || ''} – ${row.project_title || deal.title || ''}`.replace(/\s+/g, ' ').trim().slice(0, 180);
-    return { row, links, title };
+    return { row, links, title, customer: deal.customer || null };
   }
 
   /**
@@ -155,7 +168,7 @@ class AppointmentService {
   async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null }) {
     const slot = validateSlot({ date, start, end, endDate });
     const current = await this.get(projectId);
-    let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 10);
+    let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
     // niets gekozen bij een nieuwe datum: dezelfde mensen als bij het vorige voorstel
     if (!users.length && current && Array.isArray(current.user_ids)) users = current.user_ids;
     // de afspraak hoort in de agenda van wie de werken uitvoert, niet in die van de Teamleader-koppeling
@@ -164,13 +177,48 @@ class AppointmentService {
     const names = await this._userNames(users);
     let event = null;
     let eventId = current ? current.event_id : null;
-    if (createEvent !== false) {
+    const tlUsers = users.filter((id) => !EXTRA_ID.test(id));
+    const extraUsers = users.filter((id) => EXTRA_ID.test(id));
+    if (extraUsers.length && !this.agenda) throw fail(400, 'Extra teamleden kunnen hier niet ingepland worden.');
+    if (createEvent !== false && this.agenda) {
+      // verlof en vaste werkdagen (bv. Koen enkel ma-wo) blokkeren de planning
+      const { validateEventInput } = require('./agendaService');
+      const chk = validateEventInput({ title: ctx.title, date: slot.date, endDate: slot.endDate || slot.date, start: slot.start, end: slot.end, userIds: users }, { requireType: false });
+      await this.agenda._assertNoLeave(chk, eventId);
+    }
+    if (createEvent !== false && (!tlUsers.length || LOCAL_ID.test(eventId || ''))) {
+      // enkel extra teamleden, of een afspraak die nu enkel in de cockpit staat: via de cockpit-agenda
+      // (die verhuist ze naar Teamleader zodra er een Teamleader-gebruiker bij komt, en omgekeerd)
+      const cust = ctx.links.find((l) => l.type === 'contact' || l.type === 'company');
+      const deal = ctx.links.find((l) => l.type === 'deal');
+      const body = {
+        kind: 'afspraak', title: ctx.title + PROPOSAL_TAG,
+        description: await this._withPoints(projectId, DESC_PROPOSED + multiDayNote(slot)),
+        date: slot.date, endDate: slot.endDate || slot.date, start: slot.start, end: slot.end, userIds: users,
+        activityTypeId: activityTypeId || (await this._defaults()).activityTypeId || null,
+        customer: cust ? { type: cust.type, id: cust.id, name: ctx.customer || null } : null, dealId: deal ? deal.id : null,
+      };
+      try {
+        const r = eventId ? await this.agenda.update(eventId, body, author) : await this.agenda.create(body, author);
+        event = eventId ? { updated: true, id: r.id } : { created: true, id: r.id };
+        eventId = r.id;
+        if (event.updated && r.id !== current.event_id) {
+          await this.pool.query('UPDATE project_appointments SET event_id = $2 WHERE project_id = $1', [projectId, eventId]).catch(() => {});
+          await this.pool.query('UPDATE project_installations SET event_id = $2 WHERE project_id = $1', [projectId, eventId]).catch(() => {});
+        }
+      } catch (err) {
+        if (err.status === 409) throw err;
+        console.error('[planning] afspraak in de agenda mislukt:', err.message);
+        event = { error: err.message };
+      }
+      await this._saveDefaults({ activityTypeId: activityTypeId || (await this._defaults()).activityTypeId, userIds: users });
+    } else if (createEvent !== false) {
       const body = {
         title: ctx.title + PROPOSAL_TAG,
         description: await this._withPoints(projectId, DESC_PROPOSED + multiDayNote(slot)),
         starts_at: brusselsToUtc(slot.date, slot.start),
         ends_at: brusselsToUtc(slot.endDate || slot.date, slot.end),
-        attendees: users.map((id) => ({ type: 'user', id })),
+        attendees: tlUsers.map((id) => ({ type: 'user', id })),
         links: ctx.links,
       };
       try {
@@ -186,6 +234,9 @@ class AppointmentService {
       } catch (err) {
         console.error('[planning] afspraak in Teamleader mislukt:', err.message);
         event = { error: err.message };
+      }
+      if (this.agenda && eventId && !(event && event.error)) {
+        try { await this.agenda._setExtras(eventId, extraUsers.map((id) => Number(id.slice(1)))); this.agenda.invalidate(); } catch (e) { console.warn('[planning] extra teamleden koppelen:', e.message); }
       }
       await this._saveDefaults({ activityTypeId: activityTypeId || (await this._defaults()).activityTypeId, userIds: users });
     }
@@ -231,7 +282,16 @@ class AppointmentService {
       [projectId, confirmed ? new Date().toISOString() : null, confirmed ? author : null]);
     // titel + beschrijving in Teamleader: "(voorstel)"/"wacht op bevestiging" weg na bevestiging, terug bij intrekken
     let event = null;
-    if (ap.event_id) {
+    if (ap.event_id && LOCAL_ID.test(ap.event_id)) {
+      // afspraak staat enkel in de cockpit-agenda (enkel extra teamleden)
+      try {
+        const ctx = await this._eventContext(projectId);
+        await this.pool.query('UPDATE agenda_local_events SET title = $2, description = $3, updated_at = now() WHERE id = $1',
+          [Number(ap.event_id.slice(1)), ctx.title + (confirmed ? '' : PROPOSAL_TAG), confirmed ? confirmedDescription(author) : DESC_PROPOSED]);
+        if (this.agenda) this.agenda.invalidate();
+        event = { updated: true };
+      } catch (err) { event = { error: err.message }; console.warn('[planning] titel afspraak bijwerken:', err.message); }
+    } else if (ap.event_id) {
       try {
         const ctx = await this._eventContext(projectId);
         await this.client.call('events.update', {

@@ -79,5 +79,36 @@ assert.deepStrictEqual(T.missingFields(c), []);
 
   const view = appointmentView({ install_date: new Date('2026-12-14T00:00:00Z'), start_time: '09:00:00', end_time: '12:00:00', proposal_count: 2, confirmed_at: null });
   assert.deepStrictEqual([view.date, view.start, view.end, view.confirmedAt], ['2026-12-14', '09:00', '12:00', null]);
+  // --- extra teamleden zonder Teamleader-account (Koen = x7) ---
+  const agCalls = [];
+  const agenda = {
+    async members() { return [{ id: 'x7', name: 'Koen', extra: true }]; },
+    async _assertNoLeave(ev) { agCalls.push(['check', ev.extraIds]); if (ev.date === '2026-12-17') { const e = new Error('Koen werkt niet op donderdag'); e.status = 409; throw e; } },
+    async create(b) { agCalls.push(['create', b]); return { ok: true, id: 'L5' }; },
+    async update(id, b) { agCalls.push(['update', id, b]); return { ok: true, id: b.userIds.some((u) => !/^x/.test(u)) ? 'ev9' : id }; },
+    async _setExtras(id, nums) { agCalls.push(['extras', id, nums]); },
+    invalidate() {},
+  };
+  const svc2 = new AppointmentService({ pool, client, projectsRepo, agenda });
+  const opt2 = await svc2.options();
+  assert.ok(opt2.users.some((u) => u.id === 'x7' && u.extra));
+  // Tom (Teamleader) + Koen: Teamleader-afspraak enkel met Tom, Koen gekoppeld in de cockpit
+  calls.length = 0;
+  await svc2.propose('p2', { date: '2026-12-15', activityTypeId: 'a2', userIds: ['u1', 'x7'], author: 'Steven' });
+  assert.deepStrictEqual(calls.find((x) => x.ep === 'events.create').body.attendees, [{ type: 'user', id: 'u1' }]);
+  assert.deepStrictEqual(agCalls.find((x) => x[0] === 'extras'), ['extras', 'ev1', [7]]);
+  assert.strictEqual(db.appointments.get('p2').user_names, 'Tom Tech, Koen');
+  // enkel Koen: afspraak in de cockpit-agenda, niets in Teamleader
+  calls.length = 0;
+  await svc2.propose('p3', { date: '2026-12-16', activityTypeId: 'a2', userIds: ['x7'], author: 'Steven' });
+  assert.ok(!calls.some((x) => x.ep === 'events.create'));
+  const cr = agCalls.find((x) => x[0] === 'create')[1];
+  assert.deepStrictEqual(cr.userIds, ['x7']);
+  assert.deepStrictEqual(cr.customer, { type: 'contact', id: 'c1', name: 'Jan Peeters' });
+  assert.strictEqual(cr.dealId, 'd1');
+  assert.strictEqual(db.appointments.get('p3').event_id, 'L5');
+  // vaste werkdagen: Koen werkt niet op donderdag -> geweigerd, niets weggeschreven
+  await assert.rejects(svc2.propose('p4', { date: '2026-12-17', activityTypeId: 'a2', userIds: ['x7'] }), /donderdag/);
+  assert.ok(!db.appointments.has('p4'));
   console.log('APPOINTMENT TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
