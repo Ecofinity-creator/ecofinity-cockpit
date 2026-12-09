@@ -8,7 +8,7 @@
  * Lokaal bewaren we enkel een log van wat via de cockpit gebeurde (wie/wanneer/wat), zodat de
  * lijst "laatste feedback" kan tonen zonder per deal de notities op te halen.
  */
-const { buildListItem, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo, addDaysIso, isRealFollowUp, daysBetween } = require('./quoteHelpers');
+const { buildListItem, resolveCustomerName, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo, addDaysIso, isRealFollowUp, daysBetween } = require('./quoteHelpers');
 
 const AUTO_FOLLOW_DAYS = 3; // opvolgdatum = offertedatum + 3 dagen
 const AUTO_MAX_PER_RUN = 10; // Teamleader-client is gethrottled; nieuwe deals zijn er per ronde maar enkele
@@ -322,7 +322,8 @@ class QuoteFollowupService {
    * daarna gewonnen werd (afloop één keer opgezocht in Teamleader en bewaard).
    */
   async getStats({ callAfterDays = 3, now = new Date() } = {}) {
-    const { deals } = await this._getOpenDeals(false);
+    const openList = await this._getOpenDeals(false);
+    const { deals } = openList;
     const openIds = new Set(deals.map((d) => d.id));
     const logRows = (await this.pool.query(
       `SELECT deal_id, action, content, extra, created_at FROM quote_followup_log ORDER BY created_at ASC`)).rows;
@@ -357,7 +358,7 @@ class QuoteFollowupService {
     }
     // Bestelling via een ándere deal van dezelfde klant (bv. offerte geactualiseerd in een nieuwe deal)
     // binnen 120 dagen na de eerste opvolging telt ook mee.
-    const extra = await this._wonViaOtherDeal({ deals, firstReal }).catch((err) => { console.warn('[offertes] bestellingen via andere deal:', err.message); return []; });
+    const extra = await this._wonViaOtherDeal({ deals, firstReal, included: openList.included || null }).catch((err) => { console.warn('[offertes] bestellingen via andere deal:', err.message); return []; });
     for (const x of extra) { wonCount += 1; wonValue += Number(x.value) || 0; }
     const funnel = this._funnel({ deals, openIds, firstReal, lostViaCockpit, outcomes, logRows, now });
     const day = addDaysIso(now, 0);
@@ -466,30 +467,40 @@ class QuoteFollowupService {
    * Gewonnen deals (cockpit-tabel deals) van klanten die opgevolgd werden, maar op een andere deal
    * dan de opgevolgde offerte. Klant per opgevolgde deal wordt bewaard zolang de offerte open is.
    */
-  async _wonViaOtherDeal({ deals, firstReal }) {
+  async _wonViaOtherDeal({ deals, firstReal, included = null }) {
     const rows = deals.filter((d) => firstReal.has(d.id) && d.lead && d.lead.customer && d.lead.customer.id)
-      .map((d) => [d.id, String(d.lead.customer.id)]);
+      .map((d) => [d.id, String(d.lead.customer.id), (resolveCustomerName(d, Array.isArray(included) ? included : null) || '').trim() || null]);
     if (rows.length) {
       await this.pool.query(
-        `INSERT INTO quote_deal_customers (deal_id, customer_tl_id)
-         SELECT * FROM unnest($1::text[], $2::text[])
-         ON CONFLICT (deal_id) DO UPDATE SET customer_tl_id = EXCLUDED.customer_tl_id, updated_at = now()`,
-        [rows.map((r) => r[0]), rows.map((r) => r[1])]);
+        `INSERT INTO quote_deal_customers (deal_id, customer_tl_id, customer_name)
+         SELECT * FROM unnest($1::text[], $2::text[], $3::text[])
+         ON CONFLICT (deal_id) DO UPDATE SET customer_tl_id = EXCLUDED.customer_tl_id,
+           customer_name = COALESCE(EXCLUDED.customer_name, quote_deal_customers.customer_name), updated_at = now()`,
+        [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2])]);
     }
     const ids = [...firstReal.keys()];
     if (!ids.length) return [];
-    const custOf = (await this.pool.query('SELECT deal_id, customer_tl_id FROM quote_deal_customers WHERE deal_id = ANY($1::text[])', [ids])).rows;
+    const custOf = (await this.pool.query('SELECT deal_id, customer_tl_id, customer_name FROM quote_deal_customers WHERE deal_id = ANY($1::text[])', [ids])).rows;
     const firstByCust = new Map();
+    const nameToCust = new Map();
+    const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     for (const r of custOf) {
       const t = new Date(firstReal.get(r.deal_id)).getTime();
       if (!firstByCust.has(r.customer_tl_id) || t < firstByCust.get(r.customer_tl_id)) firstByCust.set(r.customer_tl_id, t);
+      if (r.customer_name) nameToCust.set(norm(r.customer_name), r.customer_tl_id);
     }
     if (!firstByCust.size) return [];
+    // de klant-ID staat niet altijd bij de gewonnen deal in de cockpit: dan op klantnaam
     const won = (await this.pool.query(
-      `SELECT deal_id, customer_tl_id, to_char(deal_closed_at, 'YYYY-MM-DD') AS closed, estimated_value
-         FROM deals WHERE customer_tl_id = ANY($1::text[]) AND NOT (deal_id = ANY($2::text[]))`, [[...firstByCust.keys()], ids])).rows;
+      `SELECT deal_id, customer_tl_id, customer, to_char(deal_closed_at, 'YYYY-MM-DD') AS closed, estimated_value
+         FROM deals WHERE (customer_tl_id = ANY($1::text[]) OR COALESCE(customer_tl_id, '') = '')
+          AND deal_closed_at >= $3::date AND NOT (deal_id = ANY($2::text[]))`,
+      [[...firstByCust.keys()], ids, new Date(Math.min(...firstByCust.values())).toISOString().slice(0, 10)])).rows;
     const out = [];
     for (const w of won) {
+      const cust = w.customer_tl_id || nameToCust.get(norm(w.customer));
+      if (!cust) continue;
+      w.customer_tl_id = cust;
       const first = firstByCust.get(w.customer_tl_id);
       const firstDay = new Date(first).toISOString().slice(0, 10);
       const limit = new Date(first + 120 * 864e5).toISOString().slice(0, 10);
