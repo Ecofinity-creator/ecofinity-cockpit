@@ -995,6 +995,7 @@ const NAV = [
   {group:'service', n:'☎', label:'Service', items:[
     {key:'interventions', label:'Interventies'},
     {key:'chores', label:'Losse werkjes'},
+    {key:'openpoints', label:'Open punten'},
     {key:'loans', label:'Uitleningen'},
     {key:'repairs', label:'Herstellingen'},
     {key:'reorders', label:'Te bestellen'},
@@ -1020,10 +1021,10 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadOpOverview(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
-  const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : workBadge(key);
+  const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => !(item.key==='finance' || item.key==='margins' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
@@ -3367,6 +3368,60 @@ function opBlock(p){
       </div>
     </div>`;
 }
+/* ---------- Overzicht open punten (alle klanten) ---------- */
+const opOv = {data:null, loading:false, error:null, open:{}, detail:{}, q:''};
+function opOvBadge(){ const n = opOv.data ? opOv.data.customers.reduce((a,c)=>a+c.open,0) : 0; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; }
+async function loadOpOverview(){
+  if(!state.connected || opOv.loading) return;
+  opOv.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/werk/punten/overzicht'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); opOv.data = d; opOv.error = null; }
+  catch(err){ opOv.error = err.message; }
+  opOv.loading = false; render();
+}
+async function loadOpCustomer(key){
+  try{ const r = await fetch(state.apiBase + '/api/werk/punten/klant/' + encodeURIComponent(key)); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); opOv.detail[key] = d; }
+  catch(err){ opOv.detail[key] = {error: err.message}; }
+  render();
+}
+function viewOpenPoints(){
+  if(!state.connected) return `<div class="pagehead"><h1>Open punten</h1><div class="desc">Enkel beschikbaar met de Teamleader-koppeling (live).</div></div>`;
+  if(!opOv.data && !opOv.loading && !opOv.error) setTimeout(loadOpOverview, 0);
+  const d = opOv.data;
+  const q = opOv.q.trim().toLowerCase();
+  const custs = d ? d.customers.filter(c=>!q || String(c.customer||'').toLowerCase().includes(q)) : [];
+  const total = d ? d.customers.reduce((a,c)=>a+c.open,0) : 0;
+  const visit = v => v ? `📅 ${fmt(v.date)} ${esc(v.start||'')}${v.users ? ' · '+esc(v.users) : ''}` : '<span style="color:#b5502b;">nog geen bezoek gepland</span>';
+  const row = c => {
+    const open = !!opOv.open[c.customerKey]; const det = opOv.detail[c.customerKey];
+    const pts = det && det.points ? det.points.filter(x=>x.status==='open') : [];
+    return `<tr class="clickrow" data-opovtoggle="${esc(c.customerKey)}"><td><b>${open?'▾':'▸'} ${esc(c.customer||'Onbekende klant')}</b></td><td class="mono">${c.open}</td>
+        <td>${c.withMaterial ? `${c.withMaterial} met materiaal` : '—'}</td><td>${opWhen(c.oldest)}</td><td>${visit(c.nextVisit)}</td></tr>
+      ${open ? `<tr><td colspan="5" style="background:#fafbf8; white-space:normal;">${!det ? '<div class="sub">Laden…</div>' : det.error ? `<div class="warnbox">${esc(det.error)}</div>`
+        : `<ul class="op-list">${pts.map(x=>{ const pr = PROJECTS.find(y=>y.projectId===x.projectId);
+            return opPointLi({...x, projectTitle: x.projectTitle || (pr && (pr.type || pr.title)) || null}, x.projectId, true).replace('<div class="op-main">', `<div class="op-main">${pr ? `<div class="sub"><a href="#" data-open="${pr.id}">Project: ${esc(x.projectTitle || pr.type || pr.title || '')} →</a></div>` : ''}`); }).join('') || '<li class="sub">Geen open punten meer.</li>'}</ul>`}</td></tr>` : ''}`;
+  };
+  return `<div class="pagehead"><h1>Open punten</h1>
+      <div class="desc">Losse eindjes bij klanten, gemeld in de cockpit of via de app. Ze verschijnen bij het volgende bezoek in de app en in de Teamleader-afspraak. Nieuwe punten voeg je toe op de projectpagina.</div></div>
+    ${d && d.soon && d.soon.length ? `<div class="warnbox" style="margin-bottom:14px;">📅 <b>Bezoek vandaag of morgen:</b> ${d.soon.map(c=>`${esc(c.customer)} (${fmt(c.nextVisit.date)} ${esc(c.nextVisit.start||'')}, ${c.open} punt${c.open===1?'':'en'})`).join(' · ')}</div>` : ''}
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
+      <input type="text" id="opOvSearch" value="${esc(opOv.q)}" placeholder="Zoek klant" style="font-family:'Open Sans'; font-size:13px; padding:7px 10px; border:1px solid var(--line-strong); width:280px;">
+      <button class="pill-btn" data-opovreload>↻ Vernieuwen</button>
+      <span class="sub">${d ? `${total} open punt${total===1?'':'en'} bij ${d.customers.length} klant${d.customers.length===1?'':'en'}` : ''}</span></div>
+    ${opOv.error ? `<div class="warnbox crit">${esc(opOv.error)}</div>` : !d ? '<div class="sub">Laden…</div>'
+      : !custs.length ? `<div class="sub">${q ? 'Geen klant gevonden.' : 'Er staan geen punten open. 👍'}</div>`
+      : `<div class="tablewrap"><table class="ledger"><thead><tr><th>Klant</th><th>Open</th><th>Materiaal</th><th>Oudste</th><th>Volgend bezoek</th></tr></thead><tbody>${custs.map(row).join('')}</tbody></table></div>`}`;
+}
+function bindOpenPointsOverview(main){
+  if(state.view!=='openpoints') return;
+  main.querySelectorAll('[data-opovtoggle]').forEach(el=>el.addEventListener('click', e=>{
+    if(e.target.closest('a,button')) return;
+    const k = el.dataset.opovtoggle; opOv.open[k] = !opOv.open[k];
+    if(opOv.open[k]) loadOpCustomer(k); else render();
+  }));
+  main.querySelectorAll('[data-opovreload]').forEach(el=>el.addEventListener('click', ()=>{ opOv.detail = {}; loadOpOverview(); Object.keys(opOv.open).filter(k=>opOv.open[k]).forEach(loadOpCustomer); }));
+  const s = main.querySelector('#opOvSearch');
+  if(s) s.addEventListener('input', ()=>{ opOv.q = s.value; render(); const n = document.getElementById('opOvSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
+}
 /** Waarschuwing in de doorschuif-popup naar "Administratie afgewerkt". */
 function opMoveWarning(a){
   const p = PROJECTS.find(x=>x.projectId===a.projectId);
@@ -3422,6 +3477,7 @@ function bindOpenPoints(main){
       if(outcome==='heropen') opAdjustCount(projectId, +1);
     }catch(err){ alert('Mislukt: ' + err.message); }
     delete opState.byProject[projectId]; render(); loadOpenPoints(projectId, true);
+    if(state.view==='openpoints'){ loadOpOverview(); Object.keys(opOv.open).filter(k=>opOv.open[k]).forEach(loadOpCustomer); }
   }));
   main.querySelectorAll('[data-kopack]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.opAck = el.checked; state.kAdvance.error = null; } }));
 }
@@ -8184,6 +8240,7 @@ function render(){
       case 'loans': html = viewWork('loans'); break;
       case 'repairs': html = viewRepairs(); break;
       case 'reorders': html = viewReorders(); break;
+      case 'openpoints': html = viewOpenPoints(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
@@ -8228,6 +8285,7 @@ function render(){
   bindAppointment(main);
   bindLmra(main);
   bindOpenPoints(main);
+  bindOpenPointsOverview(main);
   bindWorkTypes(main);
   bindInsp(main);
   bindLeverRappels(main);
