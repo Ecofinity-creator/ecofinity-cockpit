@@ -2833,7 +2833,7 @@ async function loadApOptions(o){
   }catch(err){ o.optsError = err.message; }
   o.optsLoading = false; render();
 }
-function addDaysIso(iso, n){ const d = new Date(String(iso).slice(0,10)+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
+function addDaysIso(iso, n){ let d = new Date(String(iso).slice(0,10)+'T12:00:00Z'); if(isNaN(d)) d = new Date(); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function apFields(o, withAgenda){
   const ap = o.ap, op = o.opts;
   const dis = o.busy ? 'disabled' : '';
@@ -3205,7 +3205,7 @@ function bindMailArchive(main){
 /* ---------- Werfrisicoanalyse (LMRA) — ingevuld in de app ---------- */
 const LMRA_RESULT = {ok:{label:'Veilig, start', icon:'🦺', cls:'ok'}, measures:{label:'Start met maatregelen', icon:'🦺', cls:'warn'}, stop:{label:'STOP – niet starten', icon:'🛑', cls:'stop'}};
 const lmraState = {byProject:{}, loading:{}, recentStops:null, checklist:null, clLoading:false, clBusy:false, clMsg:null, clEdit:null};
-const isTodayIso = iso => iso && new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date(iso)) === new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date());
+const isTodayIso = iso => { if(!iso) return false; const d = new Date(iso); if(isNaN(d)) return false; return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(d) === new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date()); };
 function lmraChip(p){
   const l = p.lmra; if(!l || !isTodayIso(l.at)) return '';
   const r = LMRA_RESULT[l.result] || LMRA_RESULT.ok;
@@ -6751,7 +6751,7 @@ function money(v){
   catch(e){ return v.amount+' '+(v.currency||''); }
 }
 function viewWhen(s){
-  const d=new Date(s); if(isNaN(d)) return '—';
+  const d=new Date(s); if(!s || isNaN(d)) return '—';
   const t=d.toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'});
   const day=x=>{const y=new Date(x); y.setHours(0,0,0,0); return y.getTime();};
   const diff=Math.round((day(new Date())-day(d))/86400000);
@@ -7532,7 +7532,7 @@ const ag = (()=>{
 })();
 function agSavePrefs(){ try{ localStorage.setItem(AG_PREFS_KEY, JSON.stringify({mode:ag.mode, full:ag.full, showWeekend:ag.showWeekend, sideOpen:ag.sideOpen, order:ag.order, hidden:ag.hidden, typeId:ag.typeId})); }catch(e){} }
 
-const agAdd = (iso, n) => { const d = new Date(iso+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); };
+const agAdd = (iso, n) => { let d = new Date(String(iso).slice(0,10)+'T12:00:00Z'); if(isNaN(d)) d = new Date(); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); };
 const agMonday = iso => { const d = new Date(iso+'T12:00:00Z'); const wd = (d.getUTCDay()+6)%7; return agAdd(iso, -wd); };
 const agDow = iso => (new Date(iso+'T12:00:00Z').getUTCDay()+6)%7;
 function agWeekNo(iso){ const d = new Date(iso+'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay()+6)%7); const y = new Date(Date.UTC(d.getUTCFullYear(),0,4)); return 1 + Math.round(((d - y)/864e5 - 3 + (y.getUTCDay()+6)%7)/7); }
@@ -8182,6 +8182,7 @@ function render(){
     console.error('[cockpit] weergave mislukt:', err);
     html = `<div class="pagehead"><h1>Er ging iets mis</h1></div>
       <div class="warnbox crit">Deze pagina kon niet getoond worden: ${String(err && err.message || err).replace(/[<>&]/g,'')}.
+      <span class="sub" style="display:block; margin-top:4px;">Plaats: ${String((err && err.stack || '').split('\n').slice(1,4).map(l=>l.trim().replace(/https?:\/\/[^\s)]*\//g,'')).join(' · ')).replace(/[<>&]/g,'') || '—'}</span>
       Probeer een andere pagina of herlaad (Ctrl+F5). Blijft het, geef deze melding door.</div>`;
   }
   // Scrollpositie van het detailpaneel en de focus bewaren: anders springt het paneel bij elke
