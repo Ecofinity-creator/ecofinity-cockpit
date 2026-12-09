@@ -25,10 +25,10 @@ export function LmraList() {
           {o.error ? <div className="field-hint err">{o.error} <button className="linkbtn" onClick={() => void removeOutbox(o.id)}>verwijderen</button></div> : <button className="linkbtn" onClick={() => void processOutbox().then(load)}>nu opnieuw proberen</button>}
         </Card>
       ))}
-      <div className="section-title">Laatste risicoanalyses</div>
+      <div className="section-title">Risicoanalyses van vandaag</div>
       <ErrorBox error={error} onRetry={load} />
       {!items && !error ? <Spinner /> : null}
-      {items && !items.length ? <Empty>Nog geen risicoanalyses.</Empty> : null}
+      {items && !items.length ? <Empty>Vandaag nog geen risicoanalyses.</Empty> : null}
       {(items || []).map((a) => (
         <Card key={a.id} tone={a.result === 'stop' ? 'late' : undefined}>
           <div className="card-top"><b>{a.customer}</b><Badge tone={RESULT[a.result].tone}>{RESULT[a.result].icon} {RESULT[a.result].label}</Badge></div>

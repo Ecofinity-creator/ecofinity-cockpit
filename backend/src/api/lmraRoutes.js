@@ -35,7 +35,7 @@ function buildLmraRouter({ lmra, allowedOrigins }) {
   router.get('/checklist', wrap(() => lmra.getChecklist()));
   router.post('/checklist', wrap((req) => { manager(req); return lmra.saveChecklist({ ...(req.body || {}), author: req.user && req.user.name }); }));
   router.get('/projects', wrap((req) => lmra.projects({ search: req.query.q, user: req.user })));
-  router.get('/', wrap((req) => lmra.list({ projectId: req.query.projectId ? String(req.query.projectId).slice(0, 64) : null, limit: req.query.limit })));
+  router.get('/', wrap((req) => lmra.list({ projectId: req.query.projectId ? String(req.query.projectId).slice(0, 64) : null, limit: req.query.limit, today: req.query.today === '1' })));
   router.post('/', wrap(async (req) => {
     const r = await lmra.create(req.body || {}, req.user);
     const a = r.assessment;

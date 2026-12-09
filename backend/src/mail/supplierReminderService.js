@@ -2,6 +2,7 @@
  * Rappels naar leveranciers als de bevestigde leverdatum van een project verstreken is.
  *
  * - Per project: leverancier + (optioneel) bestelreferentie + leverdatum (📦-chip op de Kanban).
+ * - Ook bestellingen uit "Te bestellen" (verbruiksmateriaal) met een verwachte leverdatum.
  * - Bij de leverancier: e-mailadres voor rappels (Materiaal & leveranciers).
  * - Automatisch, op werkdagen tijdens de kantooruren: één mail per leverancier met alle bestellingen
  *   die over tijd zijn, met de vraag om een update van de leverdatum. Daarna om de x dagen opnieuw,
@@ -38,6 +39,22 @@ const intIn = (v, min, max, def) => { const n = parseInt(v, 10); return Number.i
 const isoDay = (d) => (d instanceof Date ? FMT_BE_DATE.format(d) : (d ? String(d).slice(0, 10) : null));
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5);
 const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/** Moet deze bestelling uit "Te bestellen" nu een rappel krijgen? (pure functie, getest) */
+function isDueReorder(r, cfg, today) {
+  if (!cfg.enabled || r.status !== 'besteld' || !r.expected || !r.eff_supplier_id) return false;
+  const count = Number(r.reminder_count) || 0;
+  if (count >= cfg.maxReminders) return false;
+  if (daysBetween(r.expected, today) < cfg.firstAfterDays) return false;
+  if (!r.last_reminder_at) return true;
+  return daysBetween(isoDay(new Date(r.last_reminder_at)), today) >= cfg.repeatEveryDays;
+}
+
+function reorderLine(r) {
+  const ref = r.order_ref ? `Bestelling ${r.order_ref}` : 'Bestelling';
+  const what = [r.description, r.quantity].filter(Boolean).join(' – ');
+  return `- ${ref}${what ? ` (${what})` : ''}: voorziene levering ${T.fmtDate(r.expected)}`;
+}
 
 /** Moet dit project nu een rappel krijgen? (pure functie, getest) */
 function isDue(p, cfg, today) {
@@ -111,18 +128,28 @@ class SupplierReminderService {
        ORDER BY p.delivery_date`, params)).rows;
   }
 
+  /** Bestelde verbruiksmaterialen (Te bestellen) met een verwachte leverdatum en een leverancier. */
+  async _reorderRows(where = '', params = []) {
+    return (await this.pool.query(
+      `SELECT r.id, r.description, r.quantity, r.order_ref, r.status, to_char(r.expected_date, 'YYYY-MM-DD') AS expected,
+              r.reminder_count, r.last_reminder_at, COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id) AS eff_supplier_id
+       FROM reorder_requests r LEFT JOIN material_items m ON m.id = r.material_item_id
+       WHERE r.status = 'besteld' AND r.expected_date IS NOT NULL AND COALESCE(r.supplier_id, m.supplier_id, m.wholesaler_id) IS NOT NULL ${where}
+       ORDER BY r.expected_date`, params)).rows;
+  }
+
   async _supplier(id) {
     const s = (await this.pool.query('SELECT * FROM suppliers WHERE id = $1', [id])).rows[0];
     if (!s) throw fail(404, 'Leverancier niet gevonden.');
     return s;
   }
 
-  compose(supplier, projects, cfg) {
+  compose(supplier, projects, cfg, reorders = []) {
     const vars = {
       leverancier: supplier.name,
       contact: supplier.contact_name ? `Beste ${String(supplier.contact_name).trim().split(/\s+/)[0]}` : 'Beste',
       klantnummer: supplier.customer_number ? ` (klantnr. ${supplier.customer_number})` : '',
-      bestellingen: projects.map(orderLine).join('\n'),
+      bestellingen: [...projects.map(orderLine), ...reorders.map(reorderLine)].join('\n'),
     };
     return { subject: render(cfg.subject, vars).replace(/\s+/g, ' ').trim(), body: render(cfg.body, vars) };
   }
@@ -142,30 +169,41 @@ class SupplierReminderService {
         last: p.delivery_last_reminder_at || null, due: isDue(p, cfg, today),
       };
     });
+    for (const x of (await this._reorderRows()).filter((x) => x.expected < today)) {
+      const s = sup.get(x.eff_supplier_id) || {};
+      overdue.push({
+        reorderId: x.id, customer: 'Te bestellen', project: [x.description, x.quantity].filter(Boolean).join(' – '), supplier: s.name || null, supplierId: x.eff_supplier_id,
+        reminderEmail: s.reminder_email || null, deliveryDate: x.expected, ref: x.order_ref || null,
+        daysLate: daysBetween(x.expected, today), count: Number(x.reminder_count) || 0, last: x.last_reminder_at || null, due: isDueReorder(x, cfg, today),
+      });
+    }
     const log = (await this.pool.query(
-      `SELECT r.id, r.to_email, r.subject, r.status, r.error, r.auto, r.author, r.sent_at, cardinality(r.project_ids) AS n, s.name AS supplier
+      `SELECT r.id, r.to_email, r.subject, r.status, r.error, r.auto, r.author, r.sent_at, cardinality(r.project_ids) + COALESCE(cardinality(r.reorder_ids), 0) AS n, s.name AS supplier
        FROM supplier_reminders r LEFT JOIN suppliers s ON s.id = r.supplier_id ORDER BY r.sent_at DESC LIMIT 30`)).rows;
     return { configured: this.configured, config: cfg, placeholders: PLACEHOLDERS, overdue, log };
   }
 
-  async _send(supplier, projects, { to, subject, body, auto, author }) {
+  async _send(supplier, projects, { to, subject, body, auto, author, reorders = [] }) {
     const recipients = (Array.isArray(to) ? to : String(to || '').split(/[;,]/)).map((x) => String(x).trim()).filter(Boolean);
     if (!recipients.length) throw fail(400, `Geen e-mailadres voor rappels bij ${supplier.name}. Vul het in bij Materiaal & leveranciers.`);
     if (recipients.length > 5 || recipients.some((a) => !EMAIL_RE.test(a))) throw fail(400, 'Ongeldig e-mailadres.');
     const s = String(subject || '').trim().slice(0, 200); const b = String(body || '').trim().slice(0, 8000);
     if (!s || !b) throw fail(400, 'Onderwerp en tekst zijn verplicht.');
     const ids = projects.map((p) => p.project_id);
+    const rids = reorders.map((r) => r.id);
     const log = (status, error) => this.pool.query(
-      `INSERT INTO supplier_reminders (supplier_id, project_ids, to_email, subject, body, status, error, auto, author) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [supplier.id, ids, recipients.join(', '), s, b, status, error, !!auto, author || null]);
+      `INSERT INTO supplier_reminders (supplier_id, project_ids, to_email, subject, body, status, error, auto, author, reorder_ids) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [supplier.id, ids, recipients.join(', '), s, b, status, error, !!auto, author || null, rids]);
     const bcc = CustomerMailService.bccList(await this.mailService.getSettings());
     try {
       await this.mailService.mailer.send({ to: recipients, bcc, subject: s, ...(await this.mailService._compose(b)) });
     } catch (err) { await log('failed', String(err.message).slice(0, 500)); throw err; }
     await log('sent', null);
-    await this.pool.query(
+    if (ids.length) await this.pool.query(
       'UPDATE projects SET delivery_reminder_count = delivery_reminder_count + 1, delivery_last_reminder_at = now() WHERE project_id = ANY($1::text[])', [ids]);
-    return { sent: true, to: recipients, projects: ids.length };
+    if (rids.length) await this.pool.query(
+      'UPDATE reorder_requests SET reminder_count = reminder_count + 1, last_reminder_at = now() WHERE id = ANY($1::int[])', [rids]);
+    return { sent: true, to: recipients, projects: ids.length, reorders: rids.length };
   }
 
   /** Popup "Rappel nu" vanuit de leverdatum: alle bestellingen over tijd bij die leverancier. */
@@ -202,25 +240,35 @@ class SupplierReminderService {
       if (!cfg.enabled || cfg.maxReminders === 0) return { sent: 0 };
       const today = FMT_BE_DATE.format(now);
       const due = (await this._rows()).filter((p) => isDue(p, cfg, today));
+      const dueReorders = (await this._reorderRows()).filter((r) => isDueReorder(r, cfg, today));
       const bySupplier = new Map();
-      for (const p of due) { if (!bySupplier.has(p.delivery_supplier_id)) bySupplier.set(p.delivery_supplier_id, []); bySupplier.get(p.delivery_supplier_id).push(p); }
-      for (const [sid, projects] of bySupplier) {
+      const slot = (sid) => { if (!bySupplier.has(sid)) bySupplier.set(sid, { projects: [], reorders: [] }); return bySupplier.get(sid); };
+      for (const p of due) slot(p.delivery_supplier_id).projects.push(p);
+      for (const r of dueReorders) slot(r.eff_supplier_id).reorders.push(r);
+      for (const [sid, { projects, reorders }] of bySupplier) {
         // eslint-disable-next-line no-await-in-loop
         const supplier = await this._supplier(sid).catch(() => null);
         if (!supplier || !supplier.reminder_email) continue; // geen rappeladres: niets automatisch
         // claim tegen dubbel versturen bij twee gelijktijdige rondes
         // eslint-disable-next-line no-await-in-loop
-        const claim = await this.pool.query(
+        const claim = projects.length ? await this.pool.query(
           `UPDATE projects SET delivery_last_reminder_at = now() WHERE project_id = ANY($1::text[])
              AND (delivery_last_reminder_at IS NULL OR delivery_last_reminder_at < now() - interval '12 hours') RETURNING project_id`,
-          [projects.map((p) => p.project_id)]);
+          [projects.map((p) => p.project_id)]) : { rows: [] };
         const claimed = new Set(claim.rows.map((r) => r.project_id));
         const list = projects.filter((p) => claimed.has(p.project_id));
-        if (!list.length) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const rclaim = reorders.length ? await this.pool.query(
+          `UPDATE reorder_requests SET last_reminder_at = now() WHERE id = ANY($1::int[])
+             AND (last_reminder_at IS NULL OR last_reminder_at < now() - interval '12 hours') RETURNING id`,
+          [reorders.map((r) => r.id)]) : { rows: [] };
+        const rclaimed = new Set(rclaim.rows.map((r) => Number(r.id)));
+        const rlist = reorders.filter((r) => rclaimed.has(Number(r.id)));
+        if (!list.length && !rlist.length) continue;
         try {
-          const { subject, body } = this.compose(supplier, list, cfg);
+          const { subject, body } = this.compose(supplier, list, cfg, rlist);
           // eslint-disable-next-line no-await-in-loop
-          await this._send(supplier, list, { to: [supplier.reminder_email], subject, body, auto: true, author: 'automatisch' });
+          await this._send(supplier, list, { to: [supplier.reminder_email], subject, body, auto: true, author: 'automatisch', reorders: rlist });
           sent += 1;
         } catch (err) { errors.push(`${supplier.name}: ${err.message}`); }
       }
@@ -230,4 +278,4 @@ class SupplierReminderService {
   }
 }
 
-module.exports = { SupplierReminderService, isDue, orderLine, render, PLACEHOLDERS, DEFAULTS };
+module.exports = { SupplierReminderService, isDue, isDueReorder, orderLine, reorderLine, render, PLACEHOLDERS, DEFAULTS };

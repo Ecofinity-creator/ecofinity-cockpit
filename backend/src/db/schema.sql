@@ -819,3 +819,28 @@ CREATE TABLE IF NOT EXISTS quote_visit_handled (
 
 -- Te bestellen: wanneer de bestelling ongeveer verwacht wordt
 ALTER TABLE reorder_requests ADD COLUMN IF NOT EXISTS expected_date DATE;
+
+-- Te bestellen: rappel naar de leverancier als de verwachte leverdatum verstreken is
+ALTER TABLE reorder_requests ADD COLUMN IF NOT EXISTS reminder_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reorder_requests ADD COLUMN IF NOT EXISTS last_reminder_at TIMESTAMPTZ;
+ALTER TABLE supplier_reminders ADD COLUMN IF NOT EXISTS reorder_ids INTEGER[];
+
+-- Werfrisicoanalyse: herinnering als er 2 uur na de start van een ingeplande uitvoering nog geen analyse is
+CREATE TABLE IF NOT EXISTS lmra_reminders (
+  project_id TEXT NOT NULL,
+  day        DATE NOT NULL,
+  to_email   TEXT,
+  status     TEXT NOT NULL,           -- sent | failed | no_recipient | done
+  error      TEXT,
+  sent_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, day)
+);
+
+-- Offerte-opvolging: klant (Teamleader contact/bedrijf) per opgevolgde deal, om een bestelling via
+-- een nieuwe deal van dezelfde klant ook als "besteld na opvolging" te tellen.
+CREATE TABLE IF NOT EXISTS quote_deal_customers (
+  deal_id        TEXT PRIMARY KEY,
+  customer_tl_id TEXT NOT NULL,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_quote_deal_customers_cust ON quote_deal_customers(customer_tl_id);
