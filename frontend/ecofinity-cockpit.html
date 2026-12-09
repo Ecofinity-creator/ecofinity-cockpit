@@ -3369,7 +3369,9 @@ function opBlock(p){
     </div>`;
 }
 /* ---------- Overzicht open punten (alle klanten) ---------- */
-const opOv = {data:null, loading:false, error:null, open:{}, detail:{}, q:''};
+const opOv = {data:null, loading:false, error:null, open:{}, detail:{}, q:'', add:{project:'', text:'', material:''}, busy:false, msg:null};
+const opProjLabel = p => `${p.customer} — ${p.type || p.title || 'project'}${p.priority ? ' (#'+String(p.priority).padStart(3,'0')+')' : ''}`;
+function opFindProject(label){ const v = String(label||'').trim(); return v ? PROJECTS.find(p=>p.projectId && opProjLabel(p)===v) : null; }
 function opOvBadge(){ const n = opOv.data ? opOv.data.customers.reduce((a,c)=>a+c.open,0) : 0; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; }
 async function loadOpOverview(){
   if(!state.connected || opOv.loading) return;
@@ -3401,7 +3403,19 @@ function viewOpenPoints(){
             return opPointLi({...x, projectTitle: x.projectTitle || (pr && (pr.type || pr.title)) || null}, x.projectId, true).replace('<div class="op-main">', `<div class="op-main">${pr ? `<div class="sub"><a href="#" data-open="${pr.id}">Project: ${esc(x.projectTitle || pr.type || pr.title || '')} →</a></div>` : ''}`); }).join('') || '<li class="sub">Geen open punten meer.</li>'}</ul>`}</td></tr>` : ''}`;
   };
   return `<div class="pagehead"><h1>Open punten</h1>
-      <div class="desc">Losse eindjes bij klanten, gemeld in de cockpit of via de app. Ze verschijnen bij het volgende bezoek in de app en in de Teamleader-afspraak. Nieuwe punten voeg je toe op de projectpagina.</div></div>
+      <div class="desc">Losse eindjes bij klanten, gemeld in de cockpit of via de app. Ze verschijnen bij het volgende bezoek in de app en in de Teamleader-afspraak. Een punt toevoegen kan hieronder of op de projectpagina.</div></div>
+    <div class="panel" style="margin-bottom:16px; font-size:12.5px;">
+      <div class="lbl">NIEUW PUNT</div>
+      <div style="display:grid; grid-template-columns: minmax(260px,1.2fr) 2fr 1fr auto; gap:8px; align-items:start;">
+        <div><input type="text" class="op-input" id="opAddProject" list="opProjList" value="${esc(opOv.add.project)}" placeholder="Klant of project zoeken…" autocomplete="off">
+          <datalist id="opProjList">${PROJECTS.filter(p=>p.projectId).sort((a,b)=>String(a.customer).localeCompare(String(b.customer))).map(p=>`<option value="${esc(opProjLabel(p))}"></option>`).join('')}</datalist>
+          ${opOv.add.project && !opFindProject(opOv.add.project) ? '<div class="sub" style="color:#b5502b;">Kies een project uit de lijst.</div>' : ''}</div>
+        <textarea class="op-input" id="opAddText" rows="2" placeholder="Wat moet er nog gebeuren?">${esc(opOv.add.text)}</textarea>
+        <input type="text" class="op-input" id="opAddMat" value="${esc(opOv.add.material)}" placeholder="Mee te nemen materiaal (optioneel)">
+        <button class="q-btn" data-opovadd ${opOv.busy?'disabled':''}>${opOv.busy?'Bezig…':'+ Toevoegen'}</button>
+      </div>
+      ${opOv.msg ? `<div class="q-msg ${opOv.msg.ok?'ok':'err'}" style="margin-top:6px;">${esc(opOv.msg.text)}</div>` : ''}
+    </div>
     ${d && d.soon && d.soon.length ? `<div class="warnbox" style="margin-bottom:14px;">📅 <b>Bezoek vandaag of morgen:</b> ${d.soon.map(c=>`${esc(c.customer)} (${fmt(c.nextVisit.date)} ${esc(c.nextVisit.start||'')}, ${c.open} punt${c.open===1?'':'en'})`).join(' · ')}</div>` : ''}
     <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
       <input type="text" id="opOvSearch" value="${esc(opOv.q)}" placeholder="Zoek klant" style="font-family:'Open Sans'; font-size:13px; padding:7px 10px; border:1px solid var(--line-strong); width:280px;">
@@ -3419,6 +3433,27 @@ function bindOpenPointsOverview(main){
     if(opOv.open[k]) loadOpCustomer(k); else render();
   }));
   main.querySelectorAll('[data-opovreload]').forEach(el=>el.addEventListener('click', ()=>{ opOv.detail = {}; loadOpOverview(); Object.keys(opOv.open).filter(k=>opOv.open[k]).forEach(loadOpCustomer); }));
+  const keep = (id, f) => { const el = main.querySelector('#'+id); if(el) el.addEventListener('input', ()=>{ opOv.add[f] = el.value; }); };
+  keep('opAddText','text'); keep('opAddMat','material');
+  const ap = main.querySelector('#opAddProject');
+  if(ap) ap.addEventListener('change', ()=>{ opOv.add.project = ap.value; opOv.msg = null; render(); });
+  main.querySelectorAll('[data-opovadd]').forEach(el=>el.addEventListener('click', async ()=>{
+    const apEl = main.querySelector('#opAddProject'); if(apEl) opOv.add.project = apEl.value;
+    const pr = opFindProject(opOv.add.project);
+    if(!pr){ opOv.msg = {ok:false, text:'Kies eerst het project (begin te typen en kies uit de lijst).'}; render(); return; }
+    if(!String(opOv.add.text||'').trim()){ opOv.msg = {ok:false, text:'Beschrijf wat er nog moet gebeuren.'}; render(); return; }
+    opOv.busy = true; opOv.msg = null; render();
+    try{
+      await opPost('', {projectId: pr.projectId, text: opOv.add.text, material: opOv.add.material || null, author: quoteAuthor()});
+      opAdjustCount(pr.projectId, +1); delete opState.byProject[pr.projectId];
+      opOv.msg = {ok:true, text:`✓ Punt toegevoegd bij ${pr.customer}.`};
+      opOv.add = {project:'', text:'', material:''};
+      opOv.detail = {}; await loadOpOverview();
+      const c = opOv.data && opOv.data.customers.find(x=>x.customer===pr.customer);
+      if(c){ opOv.open[c.customerKey] = true; loadOpCustomer(c.customerKey); }
+    }catch(err){ opOv.msg = {ok:false, text: err.message}; }
+    opOv.busy = false; render();
+  }));
   const s = main.querySelector('#opOvSearch');
   if(s) s.addEventListener('input', ()=>{ opOv.q = s.value; render(); const n = document.getElementById('opOvSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
 }
