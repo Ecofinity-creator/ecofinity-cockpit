@@ -801,6 +801,9 @@ function mapLiveProject(item){
 }
 
 const LOCAL_STORAGE_KEY = 'ecofinity_cockpit_api_base';
+// standaard-backend: wordt automatisch gebruikt als de browser nog geen (of geen meer) adres onthouden heeft
+const DEFAULT_API_BASE = 'https://ecofinity-cockpit-backend.onrender.com';
+const DEMO_CHOSEN_KEY = 'ecofinity_cockpit_demo';
 
 /* ============================================================
    AANMELDEN — token (geen wachtwoord) in deze browser; elke aanvraag naar de backend krijgt
@@ -917,7 +920,7 @@ async function connectToBackend(rawUrl){
     setRefDate();
     quotes.loaded = false; quotes.items = []; quotes.selectedId = null; quotes.picked.clear(); // offertes opnieuw ophalen bij (her)verbinden
     setTimeout(()=>loadQuotes(false), 0); // op de achtergrond: voedt de "te bellen"-teller in het menu en de ochtendbriefing
-    try{ localStorage.setItem(LOCAL_STORAGE_KEY, url); }catch(e){ /* privénavigatie o.i.d. -- geen probleem, gewoon niet onthouden */ }
+    try{ localStorage.setItem(LOCAL_STORAGE_KEY, url); localStorage.removeItem(DEMO_CHOSEN_KEY); }catch(e){ /* privénavigatie o.i.d. -- geen probleem, gewoon niet onthouden */ }
   }catch(err){
     state.connected = false;
     state.connectionError = err.message || 'Onbekende fout bij verbinden.';
@@ -970,7 +973,7 @@ function disconnectFromBackend(){
   setRefDate();
   quotes.loaded = false; quotes.items = []; quotes.selectedId = null;
   state.connectionError = null;
-  try{ localStorage.removeItem(LOCAL_STORAGE_KEY); }catch(e){}
+  try{ localStorage.removeItem(LOCAL_STORAGE_KEY); localStorage.setItem(DEMO_CHOSEN_KEY, '1'); }catch(e){}
   render();
 }
 
@@ -6454,8 +6457,8 @@ function viewSettingsGeneral(tabs){
           jullie <span class="mono">ecofinity-integration</span>-backend draait om over te schakelen op echte Teamleader-data.
         </div>
         <div style="display:flex; gap:10px;">
-          <input type="text" id="backendUrlInput" placeholder="bv. http://localhost:4000 of https://cockpit-api.ecofinity.be"
-            value="${state.apiBase}" ${state.connecting?'disabled':''}
+          <input type="text" id="backendUrlInput" placeholder="${DEFAULT_API_BASE}"
+            value="${esc(state.apiBase || DEFAULT_API_BASE)}" ${state.connecting?'disabled':''}
             style="flex:1; font-family:'IBM Plex Mono'; font-size:12.5px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
           <button class="pill-btn" data-connect ${state.connecting?'disabled':''}>${state.connecting ? 'Bezig met verbinden…' : 'Verbinden'}</button>
         </div>
@@ -8339,7 +8342,11 @@ function search2Focus(){
   const hm = /^#handleiding=([A-Za-z0-9!_-]{5,100})$/.exec(location.hash || '');
   if(hm){ state.view = 'manuals'; man.pendingId = hm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
   let saved = null;
-  try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); }catch(e){ /* privénavigatie o.i.d. */ }
+  let demoChosen = false;
+  try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); demoChosen = localStorage.getItem(DEMO_CHOSEN_KEY) === '1'; }catch(e){ /* privénavigatie o.i.d. */ }
+  // niets onthouden (nieuwe browser, gewiste cache …): meteen met de standaard-backend verbinden,
+  // behalve lokaal of als iemand bewust "Verbinding verbreken" koos (demo)
+  if(!saved && !demoChosen && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.protocol !== 'file:') saved = DEFAULT_API_BASE;
   if(saved){
     state.connecting = true;
     render();
