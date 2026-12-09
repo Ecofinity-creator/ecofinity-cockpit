@@ -3,7 +3,8 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Page, Sheet, Spinner, Text
 import { navigate } from '../../core/router';
 import { fmtDate, daysSince } from '../../core/format';
 import { customerPath } from '../punten/api';
-import { finishChore, myChores, type Chore } from './api';
+import { useAuth } from '../../core/auth';
+import { allChores, finishChore, myChores, type Chore } from './api';
 
 export function ChoreList() {
   const [items, setItems] = useState<Chore[] | null>(null);
@@ -13,8 +14,12 @@ export function ChoreList() {
   const [busy, setBusy] = useState(false);
   const [sheetErr, setSheetErr] = useState<string | null>(null);
   const [toast, showToast] = useToast();
-  const load = () => { myChores().then((r) => { setItems(r); setError(null); }).catch((e) => setError((e as Error).message)); };
-  useEffect(load, []);
+  const { user } = useAuth();
+  const manager = !!user && (user.role === 'admin' || user.role === 'supervisor');
+  // supervisor/beheerder: standaard alle werkjes, met de keuze om enkel de eigen te zien
+  const [all, setAll] = useState(manager);
+  const load = () => { (all ? allChores() : myChores()).then((r) => { setItems(r); setError(null); }).catch((e) => setError((e as Error).message)); };
+  useEffect(load, [all]);
   const finish = async () => {
     if (!open) return;
     setBusy(true); setSheetErr(null);
@@ -22,18 +27,24 @@ export function ChoreList() {
     setBusy(false);
   };
   return (
-    <Page title="Losse werkjes" sub="Als er eens wat tijd is" backTo="/">
+    <Page title="Losse werkjes" sub={all ? 'Alle openstaande werkjes' : 'Als er eens wat tijd is'} backTo="/">
       {toast}
+      {manager ? (
+        <div className="chips" style={{ marginBottom: 10 }}>
+          <button className={`chip${all ? ' on' : ''}`} onClick={() => { setItems(null); setAll(true); }}>Alle werkjes</button>
+          <button className={`chip${!all ? ' on' : ''}`} onClick={() => { setItems(null); setAll(false); }}>Enkel mijn soort werk</button>
+        </div>
+      ) : null}
       <ErrorBox error={error} onRetry={load} />
       {!items && !error ? <Spinner /> : null}
-      {items && !items.length ? <Empty>Geen losse werkjes voor jou. 👍</Empty> : null}
+      {items && !items.length ? <Empty>{all ? 'Er staan geen losse werkjes open. 👍' : 'Geen losse werkjes voor jou. 👍'}</Empty> : null}
       {(items || []).map((c) => (
         <Card key={c.id} onClick={() => { setOpen(c); setNote(''); setSheetErr(null); }} tone={c.urgency === 'dringend' ? 'warn' : undefined}>
           <div className="card-top"><b>{c.customer_name}</b>{c.urgency === 'dringend' ? <Badge tone="red">Dringend</Badge> : c.status === 'ingepland' ? <Badge tone="blue">📅 {fmtDate(c.planned_date)}</Badge> : null}</div>
           <div style={{ whiteSpace: 'pre-wrap' }}>{c.description}</div>
           <div className="card-meta">
             <span>{c.work_type_name ? <Badge tone="green">{c.work_type_name}</Badge> : null}{c.open_points_key ? ' 📌 open punten' : ''}</span>
-            <span className="muted small">{daysSince(c.created_at)} d. geleden</span>
+            <span className="muted small">{daysSince(c.created_at)} d. geleden{all && c.created_by ? ` · ${c.created_by}` : ''}</span>
           </div>
         </Card>
       ))}

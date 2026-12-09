@@ -8,7 +8,7 @@ const werkjes: AppModule = {
   label: 'Losse werkjes',
   short: 'Werkjes',
   icon: '🧰',
-  description: 'Kleine klussen bij klanten voor als er eens tijd is (enkel jouw soort werk)',
+  description: 'Kleine klussen bij klanten voor als er eens tijd is (supervisors zien ze allemaal)',
   home: '/werkjes',
   routes: [{ path: '/werkjes', render: () => createElement(ChoreList) }],
   badge: async () => {
