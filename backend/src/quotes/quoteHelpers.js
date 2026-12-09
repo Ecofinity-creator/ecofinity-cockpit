@@ -141,4 +141,4 @@ function isRealFollowUp(action, content) {
   return !/^📞 Gebeld — niet bereikt/.test(String(content || ''));
 }
 
-module.exports = { addDaysIso, isRealFollowUp, findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };
+module.exports = { resolveCustomerName, addDaysIso, isRealFollowUp, findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };

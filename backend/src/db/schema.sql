@@ -844,3 +844,4 @@ CREATE TABLE IF NOT EXISTS quote_deal_customers (
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_quote_deal_customers_cust ON quote_deal_customers(customer_tl_id);
+ALTER TABLE quote_deal_customers ADD COLUMN IF NOT EXISTS customer_name TEXT;
