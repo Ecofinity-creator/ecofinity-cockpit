@@ -2088,6 +2088,14 @@ function reoSupplierSelect(r){
     <optgroup label="Groothandels">${opt('groothandel')}</optgroup><optgroup label="Leveranciers">${opt('leverancier')}</optgroup><optgroup label="Fabrikanten">${opt('fabrikant')}</optgroup>
     <option value="__new">+ Nieuwe leverancier of groothandel…</option></select>`;
 }
+/** Leverancier/groothandel van één aanvraag wijzigen (enkel voor deze bestelling; de materiaallijst blijft). */
+function reoChangeSupplier(r){
+  const cur = String(r.eff_supplier_id||'');
+  const opt = kind => (reo.suppliers||[]).filter(s=>s.kind===kind).map(s=>`<option value="${s.id}" ${cur===String(s.id)?'selected':''}>${esc(s.name)}</option>`).join('');
+  return `<select data-rchsup="${r.id}" title="Andere leverancier of groothandel voor deze bestelling (de materiaallijst verandert niet)" style="font-family:'Open Sans'; font-size:12px; padding:3px 4px; border:1px solid var(--line-strong); max-width:170px;">
+    ${cur && !(reo.suppliers||[]).some(s=>String(s.id)===cur) ? `<option value="${cur}" selected>${esc(r.supplier_name||'')}</option>` : ''}
+    <optgroup label="Groothandels">${opt('groothandel')}</optgroup><optgroup label="Leveranciers">${opt('leverancier')}</optgroup><optgroup label="Fabrikanten">${opt('fabrikant')}</optgroup></select>`;
+}
 function reoMaterialName(r){
   return `<b>${esc(r.description)}</b>${r.material_url ? ` <a href="${esc(r.material_url)}" target="_blank" rel="noopener" title="Webshoplink van dit artikel">↗</a>` : ''}
     ${r.quantity ? `<div class="sub">${esc(r.quantity)}</div>` : ''}${r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}
@@ -2116,12 +2124,13 @@ function viewReorders(){
           ${s.email ? `<a class="backlink" href="mailto:${esc(s.email)}" style="font-size:12px;">${esc(s.email)}</a>` : ''}${s.phone ? `<span class="sub">${esc(s.phone)}</span>` : ''}
         </span>
       </div>
-      <table class="ledger"><thead><tr>${manage?'<th style="width:28px;"></th>':''}<th>Materiaal</th><th>Artikelnr.</th><th>Gemeld</th><th></th></tr></thead><tbody>
+      <table class="ledger"><thead><tr>${manage?'<th style="width:28px;"></th>':''}<th>Materiaal</th><th>Artikelnr.</th><th>Gemeld</th>${manage?'<th>Bestellen bij</th>':''}<th></th></tr></thead><tbody>
       ${rows.map(r=>`<tr>
         ${manage ? `<td><input type="checkbox" data-rsel="${r.id}" ${reo.sel[r.id]!==false?'checked':''}></td>` : ''}
         <td style="white-space:normal;">${reoMaterialName(r)}${r.supplier_source==='gekozen' ? '<div class="sub">leverancier gekozen door kantoor</div>' : ''}</td>
         <td>${manage && r.material_item_id ? `<input type="text" data-rartnr="${r.id}" value="${esc(r.supplier_ref||'')}" placeholder="invullen" maxlength="60" title="Artikelnummer bij ${esc(s.name||'de leverancier')} — wordt bewaard bij het materiaal" style="width:120px; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid ${r.supplier_ref?'var(--line-strong)':'#e9b8a3'};">` : `<span class="mono">${esc(r.supplier_ref||'—')}</span>`}</td>
         <td>${reoDate(r.requested_at)}<div class="sub">${esc(r.requested_by||'')}</div></td>
+        ${manage ? `<td>${reoChangeSupplier(r)}</td>` : ''}
         <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)}${manage ? `<button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
       </tbody></table>
       ${manage ? `<div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
@@ -2132,7 +2141,7 @@ function viewReorders(){
       </div>` : ''}
     </div>`;
   }).join('');
-  return `<div class="pagehead"><h1>Te bestellen</h1><div class="desc">Verbruiksmateriaal dat op is: gemeld via de app ("laatste genomen") of hier. Per leverancier gegroepeerd; de leverancier komt uit <a href="#" data-gomaterials>Materiaal &amp; leveranciers</a>.</div></div>
+  return `<div class="pagehead"><h1>Te bestellen</h1><div class="desc">Verbruiksmateriaal dat op is: gemeld via de app ("laatste genomen") of hier. Per leverancier gegroepeerd; de leverancier komt uit <a href="#" data-gomaterials>Materiaal &amp; leveranciers</a> en kan per bestelling gewijzigd worden. Is de verwachte leverdatum verstreken, dan krijgt de leverancier automatisch een rappel (instellingen: Leveranciers).</div></div>
     ${reo.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(reo.error)}</div>` : ''}
     ${reo.notice ? `<div class="warnbox ${reo.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(reo.notice.text)} <button class="backlink" data-reonoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
@@ -2158,7 +2167,8 @@ function viewReorders(){
       ${ordered.sort((a,b)=>(a.expected||'9999').localeCompare(b.expected||'9999')).map(r=>{
         const late = r.expected && r.expected < todayIso(), today = r.expected && r.expected === todayIso();
         const inp = 'font-family:\'Open Sans\'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);';
-        return `<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${esc(r.supplier_name||'—')}</td>
+        return `<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${manage ? reoChangeSupplier(r) : esc(r.supplier_name||'—')}
+          ${r.reminder_count ? `<div class="sub">📨 ${r.reminder_count}× gerappelleerd${r.last_reminder_at ? ' · '+reoDate(r.last_reminder_at) : ''}</div>` : late && !r.supplier_reminder_email ? '<div class="sub" style="color:#b5502b;" title="Vul het e-mailadres voor rappels in bij Materiaal &amp; leveranciers">geen rappeladres</div>' : late ? '<div class="sub">rappel volgt automatisch</div>' : ''}</td>
         <td>${reoDate(r.ordered_at)}<div class="sub">${esc(r.ordered_by||'')}</div></td>
         <td>${manage ? `<input type="text" data-rorderref="${r.id}" value="${esc(r.order_ref||'')}" placeholder="invullen" maxlength="120" style="${inp} width:130px;">` : esc(r.order_ref||'—')}</td>
         <td>${manage ? `<input type="date" data-rexpected="${r.id}" value="${esc(r.expected||'')}" style="${inp}${late?' border-color:#C8412F; color:#C8412F;':''}">` : (r.expected ? fmt(r.expected) : '—')}
@@ -2274,6 +2284,10 @@ function bindReorders(main){
     reoDo(()=>reoApi('/requests/ordered', {ids, orderRef: reo.refs[sid] || null, expectedDate: (reo.exp||{})[sid] || null}), x=>`✓ ${x.updated} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy[sid]; delete reo.refs[sid]; if(reo.exp) delete reo.exp[sid]; });
   });
   on('[data-rexp]', b=>{ reo.exp = reo.exp || {}; reo.exp[b.dataset.rexp] = b.value; }, 'change');
+  on('[data-rchsup]', b=>{
+    const id = b.dataset.rchsup, r = reo.items.find(x=>String(x.id)===id); if(!r || String(r.eff_supplier_id||'')===b.value) return;
+    reoDo(()=>reoApi('/requests/' + id, {supplierId: Number(b.value)}), x=>`✓ ${x.description}: bestellen bij ${x.supplier_name}.`);
+  }, 'change');
   on('[data-rorderref]', b=>{
     const id = b.dataset.rorderref, r = reo.items.find(x=>String(x.id)===id); if(!r || (r.order_ref||'')===b.value.trim()) return;
     reoDo(()=>reoApi('/requests/' + id, {orderRef: b.value.trim()}), x=>`✓ Bestelnr. ${x.order_ref||'(leeg)'} bewaard.`);
@@ -4382,7 +4396,9 @@ function viewKanban(){
     ${kanbanOffBoard(live)}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
-        const items = live.filter(p=>p.currentPhaseCode===ph.code && matchesSearch(p)).sort((a,b)=>a.priority-b.priority);
+        // facturatie uitgesteld (en nog niet verlopen) -> onderaan, zodat nieuwe bestellingen bovenaan staan
+        const parked = p => p.invoiceHold && !p.invoiceHold.expired ? 1 : 0;
+        const items = live.filter(p=>p.currentPhaseCode===ph.code && matchesSearch(p)).sort((a,b)=>parked(a)-parked(b) || a.priority-b.priority);
         return `
         <div class="kcol" data-drop="${ph.code}">
           <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>

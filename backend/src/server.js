@@ -237,7 +237,7 @@ async function main() {
     app.use('/api/werk/leverrappels', require('./api/supplierReminderRoutes')({ reminders: supplierReminders, allowedOrigins: config.allowedOrigins }));
     // werfrisicoanalyse (LMRA) uit de app: PDF in het projectdossier + notitie op de deal (vóór /api/werk: eigen JSON-limiet)
     const { LmraService } = require('./safety/lmraService');
-    lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client), client });
+    lmraService = new LmraService({ pool, documents, photos, notes: new QuotesApi(client), client, mailService, appUrl: process.env.APP_URL || undefined });
     app.use('/api/werk/lmra', require('./api/lmraRoutes')({ lmra: lmraService, allowedOrigins: config.allowedOrigins }));
     // openstaande punten (losse eindjes): cockpit + app, mail de avond voordien, blok in de Teamleader-afspraak
     const { OpenPointsService } = require('./planning/openPointsService');
@@ -509,6 +509,7 @@ async function main() {
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
+      if (lmraService) lmraService.runReminders().catch((err) => console.warn(`[${source}] herinneringen risicoanalyse mislukt:`, err.message));
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));

@@ -15,7 +15,8 @@ export const RESULT: Record<Result, { label: string; tone: 'green' | 'orange' | 
 
 export const getChecklist = () => api<Checklist>('/api/werk/lmra/checklist');
 export const findProjects = (q = '') => api<{ mine: LmraProject[]; others: LmraProject[] }>(`/api/werk/lmra/projects${q ? `?q=${encodeURIComponent(q)}` : ''}`);
-export const listAssessments = () => api<Assessment[]>('/api/werk/lmra?limit=30');
+/** Enkel de risicoanalyses van vandaag (om na te kijken of er voor een werf al een is). */
+export const listAssessments = () => api<Assessment[]>('/api/werk/lmra?today=1&limit=60');
 export const submitAssessment = (b: unknown) => api<{ id: number; result: Result; duplicate: boolean }>('/api/werk/lmra', { body: b });
 
 /** Zelfde beoordeling als op de server, om het resultaat al te tonen vóór het versturen. */

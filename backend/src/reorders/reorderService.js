@@ -27,7 +27,7 @@ const SELECT = `
          CASE WHEN r.supplier_id IS NOT NULL THEN CASE WHEN r.supplier_id = m.wholesaler_id THEN m.wholesaler_ref WHEN r.supplier_id = m.supplier_id THEN m.supplier_ref END
               WHEN m.supplier_id IS NOT NULL THEN m.supplier_ref ELSE m.wholesaler_ref END AS supplier_ref,
          s.name AS supplier_name, s.kind AS supplier_kind, s.webshop_url AS supplier_webshop, s.email AS supplier_email,
-         s.phone AS supplier_phone, s.customer_number AS supplier_customer_number, s.icon AS supplier_icon,
+         s.phone AS supplier_phone, s.customer_number AS supplier_customer_number, s.icon AS supplier_icon, s.reminder_email AS supplier_reminder_email,
          (SELECT count(*)::int FROM photos p WHERE p.kind = 'bestelling' AND p.entity_id = r.id) AS photo_count
     FROM reorder_requests r
     LEFT JOIN material_items m ON m.id = r.material_item_id
@@ -98,11 +98,17 @@ class ReorderService {
     if ('quantity' in b) set('quantity', txt(b.quantity, 60));
     if ('note' in b) set('note', txt(b.note, 500));
     if ('orderRef' in b) set('order_ref', txt(b.orderRef, 120));
-    if ('expectedDate' in b) set('expected_date', dateOrNull(b.expectedDate));
+    if ('expectedDate' in b) {
+      const d = dateOrNull(b.expectedDate);
+      set('expected_date', d);
+      // nieuwe leverdatum: rappels opnieuw vanaf nul
+      if (d !== (cur.expected || null)) sets.push('reminder_count = 0', 'last_reminder_at = NULL');
+    }
     if ('supplierId' in b) {
       const sid = intOrNull(b.supplierId);
       if (Number.isNaN(sid)) throw fail(400, 'Ongeldige leverancier.');
       if (sid && !(await this.pool.query('SELECT 1 FROM suppliers WHERE id = $1', [sid])).rows.length) throw fail(400, 'Onbekende leverancier.');
+      if (Number(sid) !== Number(cur.eff_supplier_id) && !sets.some((x) => x.startsWith('reminder_count'))) sets.push('reminder_count = 0', 'last_reminder_at = NULL');
       if (sid && b.linkToMaterial && cur.material_item_id) {
         await this._linkSupplierToItem(cur.material_item_id, sid, author);
         set('supplier_id', null); // volgt voortaan uit de materiaallijst

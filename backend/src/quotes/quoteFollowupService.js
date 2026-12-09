@@ -355,6 +355,10 @@ class QuoteFollowupService {
       wonCount += 1;
       wonValue += Number(o.value) || 0;
     }
+    // Bestelling via een ándere deal van dezelfde klant (bv. offerte geactualiseerd in een nieuwe deal)
+    // binnen 120 dagen na de eerste opvolging telt ook mee.
+    const extra = await this._wonViaOtherDeal({ deals, firstReal }).catch((err) => { console.warn('[offertes] bestellingen via andere deal:', err.message); return []; });
+    for (const x of extra) { wonCount += 1; wonValue += Number(x.value) || 0; }
     const funnel = this._funnel({ deals, openIds, firstReal, lostViaCockpit, outcomes, logRows, now });
     const day = addDaysIso(now, 0);
     await this.pool.query(
@@ -456,6 +460,42 @@ class QuoteFollowupService {
     if (this._lastSnapshot && Date.now() - this._lastSnapshot < 60 * 60 * 1000) return;
     this._lastSnapshot = Date.now();
     await this.getStats({ callAfterDays });
+  }
+
+  /**
+   * Gewonnen deals (cockpit-tabel deals) van klanten die opgevolgd werden, maar op een andere deal
+   * dan de opgevolgde offerte. Klant per opgevolgde deal wordt bewaard zolang de offerte open is.
+   */
+  async _wonViaOtherDeal({ deals, firstReal }) {
+    const rows = deals.filter((d) => firstReal.has(d.id) && d.lead && d.lead.customer && d.lead.customer.id)
+      .map((d) => [d.id, String(d.lead.customer.id)]);
+    if (rows.length) {
+      await this.pool.query(
+        `INSERT INTO quote_deal_customers (deal_id, customer_tl_id)
+         SELECT * FROM unnest($1::text[], $2::text[])
+         ON CONFLICT (deal_id) DO UPDATE SET customer_tl_id = EXCLUDED.customer_tl_id, updated_at = now()`,
+        [rows.map((r) => r[0]), rows.map((r) => r[1])]);
+    }
+    const ids = [...firstReal.keys()];
+    if (!ids.length) return [];
+    const custOf = (await this.pool.query('SELECT deal_id, customer_tl_id FROM quote_deal_customers WHERE deal_id = ANY($1::text[])', [ids])).rows;
+    const firstByCust = new Map();
+    for (const r of custOf) {
+      const t = new Date(firstReal.get(r.deal_id)).getTime();
+      if (!firstByCust.has(r.customer_tl_id) || t < firstByCust.get(r.customer_tl_id)) firstByCust.set(r.customer_tl_id, t);
+    }
+    if (!firstByCust.size) return [];
+    const won = (await this.pool.query(
+      `SELECT deal_id, customer_tl_id, to_char(deal_closed_at, 'YYYY-MM-DD') AS closed, estimated_value
+         FROM deals WHERE customer_tl_id = ANY($1::text[]) AND NOT (deal_id = ANY($2::text[]))`, [[...firstByCust.keys()], ids])).rows;
+    const out = [];
+    for (const w of won) {
+      const first = firstByCust.get(w.customer_tl_id);
+      const firstDay = new Date(first).toISOString().slice(0, 10);
+      const limit = new Date(first + 120 * 864e5).toISOString().slice(0, 10);
+      if (w.closed >= firstDay && w.closed <= limit) out.push({ dealId: w.deal_id, value: w.estimated_value });
+    }
+    return out;
   }
 
   async _resolveOutcomes(ids) {

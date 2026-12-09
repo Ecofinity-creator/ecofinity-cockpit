@@ -20,6 +20,8 @@ const FMT_DT = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, day: '2-digit', 
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 const RESULT_LABEL = { ok: 'Veilig, start', measures: 'Start met maatregelen', stop: 'STOP – niet starten' };
 const MAX_PHOTOS = 8;
+const escHtml = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const REMINDER_AFTER_HOURS = 2; // herinnering als er zoveel uur na de start nog geen analyse is
 const MAX_PHOTO_BYTES = 1.5 * 1024 * 1024;
 const MAX_SIG_BYTES = 200 * 1024;
 
@@ -217,8 +219,10 @@ function buildPdf(a, { checklist, photos = [], company = null }) {
 }
 
 class LmraService {
-  constructor({ pool, documents = null, photos = null, notes = null, client = null }) {
+  constructor({ pool, documents = null, photos = null, notes = null, client = null, mailService = null, appUrl = null }) {
     this.pool = pool;
+    this.mailService = mailService; // herinnering "risicoanalyse vergeten?"
+    this.appUrl = appUrl || 'https://ecofinity-creator.github.io/ecofinity-cockpit/app/';
     this.client = client; // Teamleader: gebruikers (wie is de aangemelde medewerker in de agenda)
     this.documents = documents; // DocumentService (projectdossier SharePoint)
     this.photos = photos; // PhotoService (soort 'risico')
@@ -403,12 +407,103 @@ class LmraService {
     return { ok: !errors.length, errors };
   }
 
-  async list({ projectId = null, limit = 50 } = {}) {
+  async list({ projectId = null, limit = 50, today = false } = {}) {
+    const where = []; const vals = [];
+    if (projectId) { vals.push(projectId); where.push(`project_id = $${vals.length}`); }
+    // app: enkel de analyses van vandaag (om na te kijken of er voor een werf al een is)
+    if (today) where.push(`(performed_at AT TIME ZONE '${TZ}')::date = (now() AT TIME ZONE '${TZ}')::date`);
     const r = await this.pool.query(
       `SELECT id, project_id, deal_id, customer, project_title, result, team, created_by, performed_at, pdf_url, pdf_error, note_at, note_error, answers, checklist_version
-       FROM site_assessments ${projectId ? 'WHERE project_id = $1' : ''} ORDER BY performed_at DESC LIMIT ${Math.min(200, Number(limit) || 50)}`,
-      projectId ? [projectId] : []);
+       FROM site_assessments ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY performed_at DESC LIMIT ${Math.min(200, Number(limit) || 50)}`,
+      vals);
     return r.rows;
+  }
+
+  /**
+   * Herinnering: uitvoering vandaag ingepland (start + 2 uur voorbij) en nog geen risicoanalyse voor dat
+   * project vandaag -> mail naar de ingeplande medewerkers. Eén keer per project per dag.
+   */
+  async runReminders({ now = new Date(), afterHours = REMINDER_AFTER_HOURS } = {}) {
+    if (!this.mailService || !this.mailService.configured) return { sent: 0, skipped: true };
+    if (this._remRunning) return { sent: 0, skipped: true };
+    this._remRunning = true;
+    let sent = 0;
+    try {
+      const today = FMT_DAY.format(now);
+      const hm = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
+      const nowMin = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+      if (nowMin < 7 * 60 || nowMin > 19 * 60) return { sent: 0 };
+      const rows = (await this.pool.query(
+        `SELECT p.project_id, p.project_title, d.customer, d.title AS deal_title,
+                COALESCE(a.start_time, i.start_time) AS start_time, a.user_ids, COALESCE(a.user_names, i.team_label) AS users
+           FROM projects p JOIN deals d ON d.deal_id = p.deal_id
+           LEFT JOIN project_appointments a ON a.project_id = p.project_id
+           LEFT JOIN project_installations i ON i.project_id = p.project_id
+          WHERE COALESCE(p.closed, FALSE) = FALSE
+            AND $1::date BETWEEN COALESCE(a.install_date, i.install_date) AND COALESCE(a.end_date, i.end_date, a.install_date, i.install_date)
+            AND NOT EXISTS (SELECT 1 FROM site_assessments s WHERE s.project_id = p.project_id
+                              AND (s.performed_at AT TIME ZONE '${TZ}')::date = $1::date)
+            AND NOT EXISTS (SELECT 1 FROM lmra_reminders r WHERE r.project_id = p.project_id AND r.day = $1::date)`, [today])).rows;
+      for (const x of rows) {
+        const st = x.start_time ? String(x.start_time).slice(0, 5) : '08:00';
+        const startMin = Number(st.slice(0, 2)) * 60 + Number(st.slice(3, 5));
+        if (nowMin < startMin + afterHours * 60) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const to = await this._recipients(x);
+        // claim: nooit twee keer dezelfde dag
+        // eslint-disable-next-line no-await-in-loop
+        const claim = await this.pool.query(
+          `INSERT INTO lmra_reminders (project_id, day, to_email, status) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING project_id`,
+          [x.project_id, today, to.join(', ') || null, to.length ? 'sent' : 'no_recipient']);
+        if (!claim.rows.length || !to.length) continue;
+        const what = [x.customer, x.project_title || x.deal_title].filter(Boolean).join(' – ');
+        const html = `<p>Hallo,</p>
+          <p>Voor de werf <b>${escHtml(what)}</b> (vandaag ingepland vanaf ${st}) werd nog geen risicoanalyse (LMRA) ingevuld.</p>
+          <p>Vergeet ze niet: open de Ecofinity-app → <b>Werf</b> → <b>🦺 Nieuwe risicoanalyse</b>.</p>
+          <p><a href="${this.appUrl}#/werf/nieuw">Risicoanalyse invullen</a></p>
+          <p style="color:#777; font-size:12px;">Al gedaan op papier of bij een andere werf ingevuld? Dan mag je deze mail negeren.</p>`;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await this.mailService.mailer.send({ to, subject: `Risicoanalyse vergeten? ${x.customer || ''}`.trim(), html });
+          sent += 1;
+        } catch (err) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(`UPDATE lmra_reminders SET status = 'failed', error = $3 WHERE project_id = $1 AND day = $2`, [x.project_id, today, String(err.message).slice(0, 300)]);
+          console.warn('[lmra] herinnering mislukt:', err.message);
+        }
+      }
+    } finally { this._remRunning = false; }
+    if (sent) console.log(`[lmra] ${sent} herinnering(en) risicoanalyse verstuurd`);
+    return { sent };
+  }
+
+  /** E-mailadressen van de ingeplande mensen: Teamleader-gebruikers, extra teamleden met cockpit-account, of op naam. */
+  async _recipients(x) {
+    const out = new Set();
+    const ids = Array.isArray(x.user_ids) ? x.user_ids : [];
+    const tl = ids.filter((id) => !/^x\d+$/.test(id));
+    if (tl.length || x.users) {
+      await this._tlUser({ email: '', name: '' }).catch(() => null); // laadt de Teamleader-gebruikers
+      const list = (this._tlUsers && this._tlUsers.list) || [];
+      for (const id of tl) { const u = list.find((y) => y.id === id); if (u && u.email) out.add(u.email); }
+    }
+    const extras = ids.filter((id) => /^x\d+$/.test(id)).map((id) => Number(id.slice(1)));
+    if (extras.length) {
+      const r = await this.pool.query(
+        'SELECT u.email FROM agenda_members m JOIN users u ON u.id = m.user_id WHERE m.id = ANY($1::int[]) AND u.active', [extras]).catch(() => ({ rows: [] }));
+      r.rows.forEach((y) => y.email && out.add(String(y.email).toLowerCase()));
+    }
+    if (!out.size && x.users) {
+      // geen ID's (bv. uitvoering uit een Teamleader-afspraak): op naam zoeken bij de cockpit-gebruikers en in Teamleader
+      const names = String(x.users).split(',').map(normPerson).filter(Boolean);
+      const users = (await this.pool.query('SELECT name, email FROM users WHERE active').catch(() => ({ rows: [] }))).rows;
+      const list = (this._tlUsers && this._tlUsers.list) || [];
+      for (const n of names) {
+        const u = users.find((y) => normPerson(y.name) === n) || list.find((y) => normPerson(y.name) === n);
+        if (u && u.email) out.add(String(u.email).toLowerCase());
+      }
+    }
+    return [...out];
   }
 
   async get(id) {
