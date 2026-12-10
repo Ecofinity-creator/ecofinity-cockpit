@@ -4264,6 +4264,18 @@ function projectFin(p){
   const v = 4000 + (p.priority * 1379) % 14000;
   return {totalExcl: v, purchasePrice: Math.round(v * 0.58)};
 }
+/** Wat ontbreekt er financieel? 'bedrag' | 'kostprijs' | null (ook null zolang het nog laadt). */
+function finGap(p){
+  const f = canFin() ? projectFin(p) : null;
+  if(!f) return null;
+  if(f.totalExcl == null) return f.costPending ? null : 'bedrag';
+  return !f.purchasePrice && !f.costPending ? 'kostprijs' : null;
+}
+function kanbanGapButton(live){
+  const n = live.filter(p=>finGap(p)==='kostprijs' && PHASES.some(ph=>ph.code===p.currentPhaseCode)).length;
+  if(!n && !state.kNoCost) return '';
+  return `<button class="pill-btn" data-knocost style="white-space:nowrap; ${state.kNoCost?'background:#b5502b; color:#fff; border-color:#b5502b;':'color:#b5502b; border-color:#b5502b;'}">${state.kNoCost ? '✕ Toon alle projecten' : `⚠ ${n} zonder kostprijs`}</button>`;
+}
 function kanbanTotals(items){
   if(!canFin()) return '';
   let sell = 0, cost = 0, missing = 0, noQuote = 0, noCost = 0, costPending = 0;
@@ -4695,12 +4707,13 @@ function kanbanOffBoard(live){
 }
 function viewKanban(){
   const live = activeProjects();
+  const kShown = p => matchesSearch(p) && (!state.kNoCost || finGap(p)==='kostprijs');
   return `
     <div class="pagehead">
       <h1>Kanban</h1>
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "Keuring in te plannen" en "Keuring ingepland" bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
     </div>
-    ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(p=>matchesSearch(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
+    ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGapButton(live)}${kanbanGrandTotal(live.filter(p=>kShown(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
     ${kanbanModal()}${closeModal()}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
@@ -4709,7 +4722,7 @@ function viewKanban(){
       ${PHASES.map((ph,i)=>{
         // facturatie uitgesteld (en nog niet verlopen) -> onderaan, zodat nieuwe bestellingen bovenaan staan
         const parked = p => p.invoiceHold && !p.invoiceHold.expired ? 1 : 0;
-        const items = live.filter(p=>p.currentPhaseCode===ph.code && matchesSearch(p)).sort((a,b)=>parked(a)-parked(b) || a.priority-b.priority);
+        const items = live.filter(p=>p.currentPhaseCode===ph.code && kShown(p)).sort((a,b)=>parked(a)-parked(b) || a.priority-b.priority);
         return `
         <div class="kcol" data-drop="${ph.code}">
           <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
@@ -4725,6 +4738,7 @@ function viewKanban(){
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
                 ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
+                ${finGap(p) ? `<div class="kc-flagline" data-xcopen="${esc(p.id)}" title="Klik om de kostprijs in te geven">⚠ geen ${finGap(p)==='bedrag'?'bedrag':'kostprijs'}${finGap(p)==='kostprijs'?' <u>invullen</u>':''}</div>` : ''}
                 ${ph.code==='07' && p.projectId ? `<button class="pill-btn" data-pclose="${esc(p.projectId)}" style="width:100%; box-sizing:border-box; text-align:center; margin-top:7px;">✓ Afsluiten</button>` : ''}
               </div>`).join('')}
           </div>
@@ -6019,6 +6033,44 @@ function finDetail(key, title, rows, note){
       <tr class="tot"><td></td><td>Totaal</td><td></td><td class="r">${eur0(sumOf(rows,'sell'))}</td><td class="r">${eur0(sumOf(rows,'cost'))}</td><td class="r">${eur0(sumOf(rows,'invoiced'))}</td><td class="r">${eur0(sumOf(rows,'drafts'))}</td><td class="r">${eur0(sumOf(rows,'open'))}</td></tr>
       </tbody></table>` : ''}`;
 }
+/* Kostprijs rechtstreeks in de lijst invullen (bijkomende kostprijs, enkel cockpit) */
+const costDraft = {}; // dealId -> {v, busy, error}
+function costInput(p){
+  const d = costDraft[p.dealId] || {v:''};
+  return `€ <input type="text" inputmode="decimal" data-ci="${esc(p.dealId)}" value="${esc(d.v)}" placeholder="0,00" aria-label="Kostprijs ${esc(p.customer)}" style="width:90px; text-align:right;" ${d.busy?'disabled':''}> <button class="pill-btn" data-cisave="${esc(p.dealId)}" ${d.busy?'disabled':''}>${d.busy?'…':'Bewaren'}</button>${d.error?`<div class="sub" style="color:#b5502b; white-space:normal;">${esc(d.error)}</div>`:''}`;
+}
+async function postExtraCost(dealId, amount, note){
+  const r = await fetch(state.apiBase + '/api/finance/extra-cost', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dealId, amount, note, author:quoteAuthor()||null})});
+  const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j.extraCost;
+}
+async function saveCostInput(dealId){
+  const d = costDraft[dealId]; const p = PROJECTS.find(x=>x.dealId===dealId);
+  if(!p || !d || d.busy || !d.v.trim()) return;
+  const ids = [...document.querySelectorAll('[data-ci]')].map(x=>x.dataset.ci), next = ids[ids.indexOf(dealId)+1];
+  d.busy = true; d.error = null; render();
+  const n = next && document.querySelector(`[data-ci="${CSS.escape(next)}"]`); if(n) n.focus(); // meteen verder typen bij het volgende project
+  try{
+    const x = await postExtraCost(dealId, d.v);
+    if(!x) throw new Error('Geef een bedrag groter dan 0 in.');
+    p.financials = {...(p.financials||{}), purchasePrice: x.amount};
+    delete costDraft[dealId]; if(state.fin) delete state.fin[p.projectId]; if(typeof mg!=='undefined') mg.data = null;
+  }catch(err){ d.busy = false; d.error = err.message; }
+  const a = document.activeElement, keep = a && a.dataset && a.dataset.ci, pos = keep ? a.selectionStart : 0;
+  render();
+  if(keep){ const el = document.querySelector(`[data-ci="${CSS.escape(keep)}"]`); if(el){ el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){} } }
+}
+function bindCostInputs(main){
+  main.querySelectorAll('[data-ci]').forEach(i=>{
+    i.addEventListener('input', ()=>{ costDraft[i.dataset.ci] = {v:i.value}; });
+    i.addEventListener('keydown', e=>{ if(e.key==='Enter') saveCostInput(i.dataset.ci); });
+  });
+  main.querySelectorAll('[data-cisave]').forEach(b=>b.addEventListener('click', ()=>saveCostInput(b.dataset.cisave)));
+  const open = id => { state.xcFocus = true; openProject(id); };
+  main.querySelectorAll('[data-xcopen]').forEach(el=>el.addEventListener('click', e=>{ e.stopPropagation(); open(el.dataset.xcopen); }));
+  main.querySelectorAll('[data-xcproject]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); open(el.dataset.xcproject); }));
+  main.querySelectorAll('[data-knocost]').forEach(el=>el.addEventListener('click', ()=>{ state.kNoCost = !state.kNoCost; render(); }));
+}
 /** Projecten waarvan in Teamleader gegevens ontbreken (blijvend, tot ze aangevuld worden). */
 function finTodoSection(all){
   const settled = r => { const f = r.p.financials; return !state.connected || (f && !f.costPending); };
@@ -6026,13 +6078,14 @@ function finTodoSection(all){
   const loading = !state.connected ? 0 : all.filter(r=>{ const f = r.p.financials; return !f || f.costPending; }).length;
   const reason = r => r.noSell ? 'Geen bedrag: geen aanvaarde offerte en geen dealwaarde' : r.fromDeal && !r.noCost ? 'Geen aanvaarde offerte: verkoop = dealwaarde' : r.fromDeal ? 'Geen aanvaarde offerte: verkoop = dealwaarde, geen kostprijs' : 'Aanvaarde offerte zonder aankoopprijzen';
   const isOpen = !!fin.open.todo;
-  return `<div class="fin-sec" id="finTodo"><h2>Aan te vullen in Teamleader</h2><span class="sub">${todo.length} project${todo.length===1?'':'en'} met ontbrekende gegevens${loading?` · ${loading} nog aan het laden (niet in deze lijst)`:''}</span>
+  return `<div class="fin-sec" id="finTodo"><h2>Ontbrekende bedragen</h2><span class="sub">${todo.length} project${todo.length===1?'':'en'} met ontbrekende gegevens${loading?` · ${loading} nog aan het laden (niet in deze lijst)`:''}</span>
       <button class="pill-btn" data-fintoggle="todo" style="margin-left:auto;">${isOpen?'Verbergen':'Toon projecten'}</button></div>
-    ${isOpen ? `<div class="sub" style="margin-bottom:6px;">Vul in Teamleader de aankoopprijzen in de offerte aan, of zet de juiste offerte op "aanvaard". De cockpit haalt de nieuwe bedragen binnen 12 uur op (aanvaarde offertes: binnen 7 dagen, of meteen via de projectpagina).</div>
-      <table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th></th></tr></thead><tbody>
-      ${todo.map(r=>`<tr><td class="mono">${String(r.p.priority).padStart(3,'0')}</td><td>${esc(r.p.customer)}<div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
+    ${isOpen ? `<div class="sub" style="margin-bottom:6px;">Vul de kostprijs (excl. btw) hier in: ze wordt enkel in de cockpit bewaard, de offerte in Teamleader blijft ongewijzigd. Ontbreekt de aanvaarde offerte, zet die dan in Teamleader op "aanvaard".</div>
+      <table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th class="r">Kostprijs</th><th></th></tr></thead><tbody>
+      ${todo.map(r=>`<tr><td class="mono">${String(r.p.priority).padStart(3,'0')}</td><td><a href="#" data-xcproject="${esc(r.p.id)}" style="color:inherit;">${esc(r.p.customer)}</a><div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
         <td>${esc(phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '')}</td><td>${esc(reason(r))}</td><td class="r">${eur0(r.sell)}</td>
-        <td>${dealTlUrl(r.p) ? `<a href="${esc(dealTlUrl(r.p))}" target="teamleader" data-qtl title="Open de deal in Teamleader om de offerte aan te vullen">Teamleader ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Niets aan te vullen.</td></tr>'}
+        <td class="r" style="white-space:nowrap;">${!r.cost && state.connected ? costInput(r.p) : eur0(r.cost)}</td>
+        <td>${dealTlUrl(r.p) ? `<a href="${esc(dealTlUrl(r.p))}" target="teamleader" data-qtl title="Open de deal in Teamleader om de offerte aan te vullen">Teamleader ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="sub">Niets aan te vullen.</td></tr>'}
       </tbody></table>` : ''}`;
 }
 /* Diagnose agenda-koppeling (supervisor/beheerder): waarom wordt er geen afspraak gevonden? */
@@ -6869,14 +6922,14 @@ function extraCostBlock(p, fin){
 function bindExtraCost(main){
   const b = main.querySelector('[data-xcsave]'); if(!b) return;
   const a = main.querySelector('#xcAmount'), n = main.querySelector('#xcNote'), id = b.dataset.xcsave;
+  if(state.xcFocus){ state.xcFocus = false; setTimeout(()=>{ const el = document.getElementById('xcAmount'); if(el){ el.scrollIntoView({block:'center'}); el.focus(); } }, 50); }
   const keep = () => { state.xc = {id, amount:a.value, note:n.value, busy:false, error:null}; };
   a.addEventListener('input', keep); n.addEventListener('input', keep);
   const save = async () => {
     keep(); const d = state.xc, p = PROJECTS.find(x=>x.projectId===id); if(!p) return;
     d.busy = true; render();
     try{
-      const r = await fetch(state.apiBase + '/api/finance/extra-cost', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dealId:p.dealId, amount:d.amount, note:d.note, author:quoteAuthor()||null})});
-      const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      await postExtraCost(p.dealId, d.amount, d.note);
       if(state.xc===d) state.xc = null;
       await loadFinancials(id); if(typeof mg!=='undefined') mg.data = null;
       setTimeout(refreshCockpitData, 800);
@@ -8620,6 +8673,7 @@ function render(){
   bindInvoiceHold(main);
   bindProjectClose(main);
   bindExtraCost(main);
+  bindCostInputs(main);
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
