@@ -114,12 +114,13 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     return n;
   };
   const ivRoutes = (path, kind) => {
+  // open_points_key: oude automatische kaarten van openstaande punten; die horen enkel bij "Open punten"
   router.get(`/${path}`, wrap(async (req) => {
     const all = req.query.status === 'all';
     const uid = limitToUser(req);
     return (await pool.query(
       `SELECT i.*, w.name AS work_type_name FROM interventions i LEFT JOIN work_types w ON w.id = i.work_type_id
-        WHERE i.kind = $1 ${all ? '' : "AND i.status IN ('open','ingepland')"} ${uid != null ? `AND ${VISIBLE_SQL(2)}` : ''}
+        WHERE i.kind = $1 AND i.open_points_key IS NULL ${all ? '' : "AND i.status IN ('open','ingepland')"} ${uid != null ? `AND ${VISIBLE_SQL(2)}` : ''}
        ORDER BY CASE i.urgency WHEN 'dringend' THEN 0 ELSE 1 END, i.created_at ASC LIMIT 500`, uid != null ? [kind, uid] : [kind])).rows;
   }));
   router.post(`/${path}`, wrap(async (req) => {
