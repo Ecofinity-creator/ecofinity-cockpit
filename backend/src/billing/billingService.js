@@ -1,3 +1,4 @@
+const { addCost, getExtraCost } = require('./extraCost');
 const plan = require('./billingPlan');
 
 const CACHE_MS = 60 * 60 * 1000;
@@ -63,8 +64,9 @@ class BillingService {
 
   /** Totaal / kostprijs / marge uit de aanvaarde offerte (in de DB gecachet, max. 6 uur oud). */
   async getFinancials(dealId, { refresh = false } = {}) {
+    const extra = await getExtraCost(this.pool, dealId);
     const cached = (await this.pool.query('SELECT * FROM deal_financials WHERE deal_id = $1', [dealId])).rows[0];
-    if (cached && !cached.error && !refresh && Date.now() - new Date(cached.fetched_at).getTime() < FIN_MAX_AGE_MS) return this._finOut(cached);
+    if (cached && !cached.error && !refresh && Date.now() - new Date(cached.fetched_at).getTime() < FIN_MAX_AGE_MS) return this._finOut(cached, extra);
     const { deal, quotation } = await this._dealWithAcceptedQuotation(dealId);
     const row = {
       deal_id: dealId,
@@ -82,7 +84,7 @@ class BillingService {
          total_excl = EXCLUDED.total_excl, purchase_price = EXCLUDED.purchase_price, taxes = EXCLUDED.taxes, error = NULL,
          scheme = EXCLUDED.scheme, fetched_at = now()`,
       [row.deal_id, row.quotation_id, row.quotation_name, row.total_excl, row.purchase_price, row.taxes, row.scheme]);
-    return this._finOut({ ...row, taxes: JSON.parse(row.taxes), fetched_at: new Date() });
+    return this._finOut({ ...row, taxes: JSON.parse(row.taxes), fetched_at: new Date() }, extra);
   }
 
   /**
@@ -152,12 +154,13 @@ class BillingService {
     }
   }
 
-  _finOut(r) {
+  _finOut(r, extra = null) {
     const total = r.total_excl != null ? Number(r.total_excl) : null;
-    const cost = r.purchase_price != null ? Number(r.purchase_price) : null;
+    const quoteCost = r.purchase_price != null ? Number(r.purchase_price) : null;
+    const cost = addCost(quoteCost, extra && extra.amount);
     const margin = total != null && cost != null ? plan.round2(total - cost) : null;
     return {
-      quotationName: r.quotation_name, totalExcl: total, purchasePrice: cost, margin,
+      quotationName: r.quotation_name, totalExcl: total, purchasePrice: cost, quoteCost, extraCost: extra, margin,
       marginPct: margin != null && total ? Math.round((margin / total) * 1000) / 10 : null,
       taxes: typeof r.taxes === 'string' ? JSON.parse(r.taxes) : r.taxes || [], scheme: r.scheme || plan.DEFAULT_SCHEME,
       hasAcceptedQuotation: !!r.quotation_id, fetchedAt: r.fetched_at,

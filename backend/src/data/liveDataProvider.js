@@ -1,6 +1,8 @@
 const { PHASES, COCKPIT_PHASES } = require('../phases/phaseModel');
 const { appointmentView } = require('../planning/appointmentService');
 
+const { addCost } = require('../billing/extraCost');
+
 /**
  * Leest exact hetzelfde "ProjectView"-contract als MockDataProvider, maar dan vanuit de
  * Postgres-tabellen die de sync-engine vult (zie src/sync/syncEngine.js + db/schema.sql).
@@ -39,6 +41,9 @@ class LiveDataProvider {
     ctx._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
       ? { totalExcl: f.total_excl != null ? Number(f.total_excl) : null, purchasePrice: f.purchase_price != null ? Number(f.purchase_price) : null }
       : { noQuote: true }]));
+
+    const xcRes = await this.pool.query('SELECT deal_id, amount FROM deal_extra_cost').catch(() => ({ rows: [] }));
+    ctx._extraByDeal = new Map(xcRes.rows.map((x) => [x.deal_id, Number(x.amount)]));
 
     Object.assign(this, ctx); // laatste volledige stand, als terugval voor getProject
     const projectByDeal = new Map(projectsRes.rows.map((p) => [p.deal_id, p]));
@@ -250,6 +255,14 @@ class LiveDataProvider {
    * costPending = offerte nog niet opgehaald.
    */
   _financialsFor(deal, ctx = this) {
+    const base = this._quoteFinancials(deal, ctx);
+    const extra = ctx._extraByDeal && ctx._extraByDeal.get(deal.deal_id); // in de cockpit ingegeven kostprijs
+    if (!extra) return base;
+    const b = base || { totalExcl: null, costPending: true };
+    return { ...b, purchasePrice: addCost(b.purchasePrice, extra) };
+  }
+
+  _quoteFinancials(deal, ctx) {
     const f = ctx._finByDeal && ctx._finByDeal.get(deal.deal_id);
     const dealValue = deal.estimated_value != null ? Number(deal.estimated_value) : null;
     // source: 'quote' = aanvaarde offerte (total.tax_exclusive), 'deal' = dealwaarde uit Teamleader

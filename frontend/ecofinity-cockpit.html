@@ -6291,7 +6291,7 @@ function viewMargins(){
         <td><b>${esc(p.customer||'')}</b><div class="sub">${esc(p.title||'')}${p.closed?' · afgewerkt':''}</div></td>
         <td>${fmt(p.orderedOn)}</td>
         <td style="text-align:right;">${p.sale==null?(p.noQuote?'<span class="sub">geen offerte</span>':'<span class="sub">nog te laden</span>'):eur0(p.sale)}</td>
-        <td style="text-align:right;">${eur0(p.material)}</td>
+        <td style="text-align:right;">${eur0(p.material)}${p.extraCost?`<div class="sub">waarvan ${eur0(p.extraCost)} cockpit</div>`:''}</td>
         <td style="text-align:right;">${hrs(p.hours)}${p.estHours?`<div class="sub" style="${p.hours>p.estHours*1.15?'color:#b5502b;':''}">begroot ${hrs(p.estHours)}</div>`:''}</td>
         <td style="text-align:right;">${eur0(p.labor)}</td>
         <td style="text-align:right;">${eur0(p.margin)}</td>
@@ -6853,6 +6853,38 @@ function followupBlock(p){
     </div>`;
 }
 
+/** Bijkomende kostprijs: enkel in de cockpit, telt op bij de kostprijs van de aanvaarde offerte. */
+function extraCostBlock(p, fin){
+  const x = fin && fin.extraCost, d = state.xc && state.xc.id===p.projectId ? state.xc : null;
+  const amt = d ? d.amount : x ? x.amount.toLocaleString('nl-BE', {minimumFractionDigits:2, maximumFractionDigits:2}) : '';
+  return `<div class="panel" style="margin-bottom:18px; padding:12px 14px;">
+    <div style="font-size:13px; margin-bottom:8px;"><b>Bijkomende kostprijs</b> <span class="sub">excl. btw · wordt opgeteld bij de kostprijs uit Teamleader, de offerte blijft ongewijzigd</span></div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      € <input type="text" inputmode="decimal" id="xcAmount" value="${esc(amt)}" placeholder="0,00" style="width:110px; text-align:right;" ${d&&d.busy?'disabled':''}>
+      <input type="text" id="xcNote" value="${esc(d ? d.note : (x && x.note) || '')}" placeholder="Waarvoor? (niet verplicht)" maxlength="300" style="flex:1; min-width:180px;" ${d&&d.busy?'disabled':''}>
+      <button class="q-btn" data-xcsave="${esc(p.projectId)}" ${d&&d.busy?'disabled':''}>${d&&d.busy?'Bezig…':'Bewaren'}</button></div>
+    ${x && !d ? `<div class="sub" style="margin-top:6px;">Ingegeven op ${fmt(String(x.at).slice(0,10))}${x.by?' door '+esc(x.by):''}. Maak het veld leeg om te wissen.</div>` : ''}
+    ${d && d.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(d.error)}</div>` : ''}</div>`;
+}
+function bindExtraCost(main){
+  const b = main.querySelector('[data-xcsave]'); if(!b) return;
+  const a = main.querySelector('#xcAmount'), n = main.querySelector('#xcNote'), id = b.dataset.xcsave;
+  const keep = () => { state.xc = {id, amount:a.value, note:n.value, busy:false, error:null}; };
+  a.addEventListener('input', keep); n.addEventListener('input', keep);
+  const save = async () => {
+    keep(); const d = state.xc, p = PROJECTS.find(x=>x.projectId===id); if(!p) return;
+    d.busy = true; render();
+    try{
+      const r = await fetch(state.apiBase + '/api/finance/extra-cost', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dealId:p.dealId, amount:d.amount, note:d.note, author:quoteAuthor()||null})});
+      const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      if(state.xc===d) state.xc = null;
+      await loadFinancials(id); if(typeof mg!=='undefined') mg.data = null;
+      setTimeout(refreshCockpitData, 800);
+    }catch(err){ d.busy = false; d.error = err.message; render(); }
+  };
+  b.addEventListener('click', save);
+  [a,n].forEach(el=>el.addEventListener('keydown', e=>{ if(e.key==='Enter') save(); }));
+}
 function financialBlock(p){
   if(!canFin()) return '';
   if(!p.projectId || !state.connected) return '';
@@ -6862,15 +6894,16 @@ function financialBlock(p){
   if(f.loading) return '<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Laden…</div>';
   if(f.error) return `<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Niet beschikbaar: ${esc(f.error)}</div>`;
   const fin = f.data.financials, inv = f.data.invoices || [];
-  if(!fin || !fin.hasAcceptedQuotation) return '<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:20px;">Geen aanvaarde offerte gevonden bij de deal.</div>';
+  if(!fin || !fin.hasAcceptedQuotation) return `<div class="section-title">FINANCIEEL</div><div class="sub" style="margin-bottom:10px;">Geen aanvaarde offerte gevonden bij de deal.</div>${extraCostBlock(p, fin)}`;
   const cell = (k, v, sub='') => `<div><div class="k">${k}</div><div class="v">${v}</div>${sub?`<div class="sub">${sub}</div>`:''}</div>`;
   return `<div class="section-title">FINANCIEEL (AANVAARDE OFFERTE)</div>
     <div class="detail-grid" style="margin-bottom:${inv.length?'10':'22'}px;">
       ${cell('TOTAAL EXCL. BTW', eur2(fin.totalExcl), esc(fin.quotationName||''))}
-      ${cell('KOSTPRIJS', eur2(fin.purchasePrice), fin.purchasePrice ? '' : 'geen aankoopprijzen op de offerte')}
+      ${cell('KOSTPRIJS', eur2(fin.purchasePrice), fin.extraCost ? `offerte ${eur2(fin.quoteCost||0)} + cockpit ${eur2(fin.extraCost.amount)}` : fin.purchasePrice ? '' : 'geen aankoopprijzen op de offerte')}
       ${cell('MARGE', eur2(fin.margin), fin.marginPct!=null ? fin.marginPct.toLocaleString('nl-BE')+'%' : '')}
       ${cell('FACTURATIESCHEMA', esc(fin.scheme), (fin.taxes||[]).map(t=>'btw '+Math.round(t.rate*100)+'%').join(' · '))}
     </div>
+    ${extraCostBlock(p, fin)}
     ${inv.length ? `<div class="sub" style="margin-bottom:22px;">Conceptfacturen via de cockpit: ${inv.map(i=>`${esc(i.label)} ${eur2(Number(i.amount_excl))} (${fmt(String(i.created_at).slice(0,10))}${i.author?', '+esc(i.author):''})`).join(' · ')}</div>` : ''}`;
 }
 
@@ -8586,6 +8619,7 @@ function render(){
   bindLocalProject(main);
   bindInvoiceHold(main);
   bindProjectClose(main);
+  bindExtraCost(main);
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
