@@ -197,6 +197,13 @@ async function main() {
       }
     });
 
+    // Controle (enkel lezen): project afgesloten, deal nog niet op "Afgewerkt"
+    const openDeals = new (require('./phases/openDealsReport').OpenDealsReport)({ client, projectsApi, pool });
+    app.get('/api/deals/nog-open', (req, res) => {
+      if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
+      return res.set('Cache-Control', 'no-store').json(openDeals.get());
+    });
+
     const LiveProjectSync = require('./sync/liveProjectSync');
     const liveSync = new LiveProjectSync({ client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo });
     // De oude wachtrij-aanpak is vervangen door de live sync: een eventueel achtergebleven
