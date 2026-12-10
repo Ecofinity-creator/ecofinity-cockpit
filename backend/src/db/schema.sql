@@ -845,3 +845,21 @@ CREATE TABLE IF NOT EXISTS quote_deal_customers (
 );
 CREATE INDEX IF NOT EXISTS idx_quote_deal_customers_cust ON quote_deal_customers(customer_tl_id);
 ALTER TABLE quote_deal_customers ADD COLUMN IF NOT EXISTS customer_name TEXT;
+
+-- Telefonie: telefoonnummers van Teamleader-klanten (contacten + bedrijven), zodat een inkomende
+-- oproep meteen aan de juiste klant gekoppeld kan worden. phone_key = cijfers in E.164 zonder "+".
+CREATE TABLE IF NOT EXISTS customer_phones (
+  customer_type TEXT NOT NULL,          -- contact | company
+  customer_id   TEXT NOT NULL,
+  phone_key     TEXT NOT NULL,
+  customer_name TEXT,
+  web_url       TEXT,
+  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (customer_type, customer_id, phone_key)
+);
+CREATE INDEX IF NOT EXISTS idx_customer_phones_key ON customer_phones(phone_key);
+CREATE TABLE IF NOT EXISTS customer_phones_state (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  full_at     TIMESTAMPTZ,              -- start van de laatste geslaagde volledige ronde
+  partial_at  TIMESTAMPTZ               -- start van de laatste geslaagde ronde "enkel gewijzigd"
+);

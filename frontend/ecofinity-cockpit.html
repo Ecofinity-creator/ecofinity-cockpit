@@ -232,6 +232,12 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .kcard.dragging{opacity:.45;}
 .kcol.drop-ok{outline:2px dashed var(--steel); outline-offset:-3px; background:var(--green-tint);}
 .kcol.drop-no{outline:2px dashed var(--slate); outline-offset:-3px;}
+.call-panel{position:fixed; bottom:14px; left:242px; z-index:60; width:min(390px,calc(100vw - 28px)); max-height:calc(100vh - 28px); overflow:auto; background:var(--paper-raised); border:1px solid var(--line-strong); border-left:5px solid var(--green,#6BA42C); border-radius:10px; padding:12px 14px; box-shadow:0 8px 30px rgba(0,0,0,.18); font-size:13px;}
+@media (max-width:900px){.call-panel{left:14px;}}
+.call-panel .head{display:flex; gap:8px; align-items:flex-start;}
+.call-panel .head b{font-size:14.5px;}
+.call-panel .x{margin-left:auto; border:0; background:none; cursor:pointer; font-size:15px; padding:2px 6px;}
+.call-panel h4{margin:10px 0 3px; font-size:11px; letter-spacing:.05em; color:var(--ink-soft);}
 .modal-back{position:fixed; inset:0; background:rgba(30,40,25,.35); display:flex; align-items:center; justify-content:center; z-index:50;}
 .modal{background:var(--paper-raised); border-radius:12px; padding:20px 22px; width:min(460px,92vw); box-shadow:0 10px 40px rgba(0,0,0,.18);}
 .modal.wide{width:min(640px,94vw); max-height:90vh; overflow:auto;}
@@ -554,6 +560,7 @@ body.ag-full .ag-scroll, body.ag-full .ag-side{max-height:calc(100vh - 110px);}
     <div class="footnote">Fasen &amp; data komen rechtstreeks<br>uit Teamleader.</div>
   </div>
   <main id="main"></main>
+  <div id="callPanel" role="status" aria-live="polite"></div>
 </div>
 
 <script>
@@ -851,6 +858,7 @@ async function loadMe(base){
 function needLogin(base){
   if(auth.need) return;
   auth.need = true; auth.url = base; auth.user = null; auth.error = null;
+  renderCall();
   loadAuthStatus(base).then(()=>render());
   render();
 }
@@ -931,9 +939,127 @@ async function connectToBackend(rawUrl){
     state.connected = false;
     state.connectionError = err.message || 'Onbekende fout bij verbinden.';
     console.error('[cockpit] verbinden mislukt:', err);
+    if(call.pending){ call.pending = false; call.error = 'Geen verbinding met de server. Herlaad de pagina en zoek de klant zelf op.'; renderCall(); }
   }
   state.connecting = false;
   render();
+  if(state.connected && call.pending) lookupCall();
+}
+
+/* ============================================================
+   TELEFONIE — Bubble (Red Cactus) opent de cockpit met #bel=<nummer> zodra iemand opneemt.
+   Precies één open offerte of lopend project: meteen openen. Anders een keuzelijst linksonder.
+   ============================================================ */
+const call = {raw:null, pending:false, loading:false, error:null, result:null, q:'', opened:null, seq:0};
+function callFromHash(){
+  const m = /^#bel=([^&]*)/.exec(location.hash || '');
+  if(!m) return null;
+  let v = m[1]; try{ v = decodeURIComponent(v); }catch(e){}
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} // herladen mag de oproep niet herhalen
+  return v.trim().slice(0, 60) || '?';
+}
+function startCall(raw){
+  Object.assign(call, {raw, pending:true, loading:false, error:null, result:null, q:'', opened:null, seq:call.seq+1});
+  renderCall();
+  if(state.connected) lookupCall();
+  else if(!state.connecting && !auth.need && !state.apiBase){ call.pending = false; call.error = 'Enkel mogelijk als de cockpit met Teamleader verbonden is.'; renderCall(); }
+}
+function closeCall(){ Object.assign(call, {raw:null, pending:false, loading:false, error:null, result:null, opened:null, seq:call.seq+1}); renderCall(); }
+/** Is er iemand iets aan het invullen? Dan nooit automatisch van scherm wisselen. */
+function callUserBusy(){
+  const a = document.activeElement;
+  return !!(document.querySelector('.modal-back') || quotes.draft || work.form || state.kAdvance || state.fuEdit
+    || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id!=='callTest' && document.getElementById('main').contains(a)));
+}
+async function lookupCall(){
+  const seq = call.seq;
+  call.pending = false; call.loading = true; call.error = null; renderCall();
+  try{
+    const res = await fetch(state.apiBase + '/api/oproep', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({number: call.raw})});
+    const data = await res.json().catch(()=>({}));
+    if(seq !== call.seq) return;
+    if(res.status === 401){ call.pending = true; call.loading = false; renderCall(); return; } // na het aanmelden opnieuw
+    if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    call.result = data; call.loading = false;
+    const sure = callTargets(data).filter(t=>!t.byName && !t.closed);
+    const all = callTargets(data).filter(t=>!t.closed);
+    if(sure.length === 1 && all.length === 1 && !callUserBusy()) await openCallTarget(sure[0].kind, sure[0].dealId);
+  }catch(err){ if(seq !== call.seq) return; call.loading = false; call.error = err.message; }
+  renderCall();
+}
+function callTargets(r){
+  // enkel dossiers die in de cockpit staan
+  const inCockpit = id => PROJECTS.find(p=>p.id===id);
+  const quoteIds = new Set((r.quotes||[]).map(q=>q.dealId));
+  return [...(r.quotes||[]).map(q=>({...q, kind:'quote'})),
+    ...(r.projects||[]).filter(p=>inCockpit(p.dealId) && !quoteIds.has(p.dealId)).map(p=>({...p, kind:'project', closed:!!inCockpit(p.dealId).closed}))];
+}
+async function openCallTarget(kind, dealId){
+  const seq = call.seq;
+  if(kind === 'project'){ call.opened = dealId; openProject(dealId); renderCall(); return; }
+  call.opened = null; call.error = null;
+  goTo('quotes');
+  // de offertelijst kan nog aan het laden zijn (eerste keer uit Teamleader duurt even)
+  for(let i=0; i<240 && !quotes.loaded && !quotes.error; i++) await new Promise(r=>setTimeout(r,250));
+  if(seq !== call.seq || state.view !== 'quotes') return;
+  if(!quotes.items.some(q=>q.dealId===dealId)){ call.error = quotes.loaded ? 'Deze offerte staat niet meer bij de open offertes.' : 'De offertes konden niet geladen worden. Probeer opnieuw.'; renderCall(); return; }
+  call.opened = dealId; renderCall();
+  openQuote(dealId);
+}
+function callRow(t){
+  const p = t.kind==='project' ? PROJECTS.find(x=>x.id===t.dealId) : null;
+  const sub = t.kind==='quote' ? ['offerte', t.reference] : [p && p.missingProject ? 'besteld, nog geen project' : t.closed ? 'afgewerkt' : p ? phaseLabelOf(p) : '', t.byName ? 'zelfde naam, controleer' : ''];
+  return `<button class="w-res" data-callopen="${esc(t.kind)}" data-calldeal="${esc(t.dealId)}" ${call.opened===t.dealId?'style="background:#EEF5E6;"':''}>${t.kind==='quote'?'✎':'▦'} ${esc(t.title || t.customer || 'Zonder titel')}<div class="sub">${[t.customer && t.title ? t.customer : '', ...sub].filter(Boolean).map(esc).join(' · ')}</div></button>`;
+}
+function callSearchRows(){
+  const q = call.q.trim().toLowerCase(); if(q.length < 2) return '';
+  const hit = x => [x.customer, x.title, x.type, x.reference].filter(Boolean).join(' ').toLowerCase().includes(q);
+  const rows = [...quotes.items.filter(hit).map(x=>({kind:'quote', dealId:x.dealId, title:x.title, customer:x.customer, reference:x.reference})),
+    ...PROJECTS.filter(hit).sort((a,b)=>a.closed-b.closed).map(p=>({kind:'project', dealId:p.id, title:p.type, customer:p.customer, closed:p.closed}))].slice(0,10);
+  return rows.map(callRow).join('') || '<div class="sub" style="padding:6px 0;">Niets gevonden in de cockpit.</div>';
+}
+function renderCall(){
+  const el = document.getElementById('callPanel'); if(!el) return;
+  if(!call.raw){ el.innerHTML = ''; return; }
+  const r = call.result;
+  const names = r ? [...new Set(r.customers.map(c=>c.name).filter(Boolean))] : [];
+  const shown = r && r.number ? r.number : /^\+?[\d\s().\/-]+$/.test(call.raw) ? call.raw : '';
+  const search = `<input type="text" id="callQ" placeholder="Zoek klant in de cockpit…" value="${esc(call.q)}" autocomplete="off" style="width:100%; margin-top:8px;"><div id="callRes">${callSearchRows()}</div>`;
+  let body;
+  if(call.loading || call.pending) body = `<div class="sub" style="margin-top:6px;">${auth.need ? 'Meld je aan om de beller op te zoeken.' : 'Klant opzoeken…'}</div>`;
+  else if(!r) body = '';
+  else if(!r.number) body = `<div class="sub" style="margin-top:6px;">Geen geldig nummer ontvangen: anonieme of interne oproep.</div>${search}`;
+  else if(!r.customers.length) body = `<div class="sub" style="margin-top:6px;">${!r.indexReady ? 'Niet gevonden. De nummers uit Teamleader worden nog ingelezen, probeer het straks opnieuw.' : r.searchFailed ? 'Niet gevonden, en Teamleader antwoordde niet op tijd.' : 'Dit nummer staat niet bij een klant in Teamleader.'}</div>${search}`;
+  else{
+    const t = callTargets(r), open = t.filter(x=>!x.closed), closed = t.filter(x=>x.closed);
+    body = `${open.length ? `<h4>${open.length===1?'OPEN DOSSIER':'WAAROVER BELT DE KLANT?'}</h4>${open.map(callRow).join('')}` : '<div class="sub" style="margin-top:6px;">Geen open offerte of lopend project.</div>'}
+      ${r.quotesReady ? '' : '<div class="sub" style="margin-top:4px;">De offertes konden nog niet nagekeken worden.</div>'}
+      ${closed.length ? `<h4>AFGEWERKT</h4>${closed.slice(0,5).map(callRow).join('')}` : ''}
+      <div style="margin-top:8px;">${r.customers.filter(c=>/^https:\/\/[a-z0-9.-]*teamleader\.eu\//i.test(c.webUrl||'')).slice(0,3).map(c=>`<a class="backlink" href="${esc(c.webUrl)}" target="teamleader" style="margin:0 10px 0 0;">↗ ${names.length>1?esc(c.name)+' in':'Klant in'} Teamleader</a>`).join('')}</div>`;
+  }
+  el.innerHTML = `<div class="call-panel"><div class="head"><span>📞</span><div><b>${names.length ? names.map(esc).join(' / ') : r && !call.loading ? 'Onbekende beller' : 'Oproep'}</b><div class="sub">${esc(shown)}</div></div><button class="x" data-callclose aria-label="Sluiten">✕</button></div>
+    ${call.error ? `<div class="warnbox" style="margin-top:8px;">${esc(call.error)} ${!r && state.connected ? '<button class="pill-btn" data-callretry>Opnieuw</button>' : ''}</div>` : ''}${body}</div>`;
+  const bindRows = () => el.querySelectorAll('[data-callopen]').forEach(b=>b.addEventListener('click', ()=>openCallTarget(b.dataset.callopen, b.dataset.calldeal)));
+  bindRows();
+  el.querySelector('[data-callclose]').addEventListener('click', closeCall);
+  const rt = el.querySelector('[data-callretry]'); if(rt) rt.addEventListener('click', lookupCall);
+  const q = el.querySelector('#callQ');
+  if(q) q.addEventListener('input', ()=>{ call.q = q.value; el.querySelector('#callRes').innerHTML = callSearchRows(); bindRows(); });
+}
+window.addEventListener('hashchange', ()=>{ const n = callFromHash(); if(n) startCall(n); });
+function callSettingsBlock(){
+  const url = location.origin + location.pathname + '#bel=${number_E164}';
+  return `<div class="section-title">TELEFONIE (BUBBLE)</div>
+    <div class="panel" style="margin-bottom:24px;"><h3>Klant openen bij een oproep</h3>
+      <div style="font-size:13px; color:var(--ink-soft);">Laat Bubble dit adres openen bij een beantwoorde, inkomende oproep (Automations → startvoorwaarde <b>Call is answered</b>):</div>
+      <input type="text" readonly value="${esc(url)}" onclick="this.select()" style="width:100%; margin:8px 0; font-family:'IBM Plex Mono'; font-size:12px;">
+      <div style="display:flex; gap:8px;"><input type="text" id="callTest" placeholder="Telefoonnummer om te testen" style="flex:1; max-width:260px;"><button class="pill-btn" data-calltest ${state.connected?'':'disabled'}>Test oproep</button></div></div>`;
+}
+function bindCallSettings(main){
+  const b = main.querySelector('[data-calltest]'); if(!b) return;
+  const go = () => { const v = main.querySelector('#callTest').value.trim(); if(v) startCall(v); };
+  b.addEventListener('click', go);
+  main.querySelector('#callTest').addEventListener('keydown', e=>{ if(e.key==='Enter' && state.connected) go(); });
 }
 
 /** Stil verversen van projectdata (Kanban, wachtrijen, dashboard) zodat fasewijzigingen
@@ -6613,6 +6739,7 @@ function viewSettingsGeneral(tabs){
     </table>
 
 
+    ${callSettingsBlock()}
     <div class="section-title">DEADLINE-ALERTS — GRENSWAARDEN</div>
     <div class="panel">
       <h3>Aandacht-drempel</h3>
@@ -8395,6 +8522,7 @@ function render(){
   bindDocs(main);
   bindManuals(main);
   bindUsers(main);
+  bindCallSettings(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-koff]').forEach(b=>b.addEventListener('click', ()=>{ state.kOffOpen = !state.kOffOpen; render(); }));
   main.querySelectorAll('[data-open]').forEach(el=>{
@@ -8505,6 +8633,7 @@ function search2Focus(){
   // QR-code van een handleiding: #handleiding=<id> -> rechtstreeks naar dat toestel (na aanmelden)
   const hm = /^#handleiding=([A-Za-z0-9!_-]{5,100})$/.exec(location.hash || '');
   if(hm){ state.view = 'manuals'; man.pendingId = hm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
+  const belNr = callFromHash(); // oproep via Bubble: #bel=<nummer>
   let saved = null;
   let demoChosen = false;
   try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); demoChosen = localStorage.getItem(DEMO_CHOSEN_KEY) === '1'; }catch(e){ /* privénavigatie o.i.d. */ }
@@ -8514,10 +8643,12 @@ function search2Focus(){
   if(saved){
     state.connecting = true;
     render();
+    if(belNr) startCall(belNr);
     await connectToBackend(saved);
   }else{
     render();
     loadQuotes(false); // demo-offertes, zodat teller + briefing ook in demo-modus werken
+    if(belNr) startCall(belNr);
   }
 })();
 </script>
