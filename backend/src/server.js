@@ -28,7 +28,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/quote-visits') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/quote-visits') || req.path.startsWith('/oproep') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -43,6 +43,7 @@ async function main() {
   let supplierReminders = null;
   let repairService = null;
   let timeService = null;
+  let callService = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -263,6 +264,9 @@ async function main() {
     // Offerte-opvolging: afgelopen bezoeken uit de agenda voorstellen als opvolging
     const { QuoteVisitService } = require('./quotes/quoteVisitService');
     app.use('/api/quote-visits', require('./api/quoteVisitRoutes')({ visits: new QuoteVisitService({ pool, quoteService, agenda }), allowedOrigins: config.allowedOrigins }));
+    // Telefonie: inkomende oproep (Bubble opent de cockpit met #bel=<nummer>) -> klant, offertes, projecten
+    callService = new (require('./calls/callService').CallService)({ pool, client, quoteService });
+    app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, allowedOrigins: config.allowedOrigins }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
     inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
@@ -513,6 +517,7 @@ async function main() {
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
+      if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
       if (inspections) inspections.retryPending().catch(() => {});
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
