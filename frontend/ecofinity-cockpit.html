@@ -438,6 +438,12 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-ev:hover{filter:brightness(1.07); z-index:3;}
 .ag-ev.done{background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58)); color:#2F3A2A; box-shadow:none;}
 .ag-ev.done .tag{background:rgba(0,0,0,.08);}
+.ag-people{display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px;}
+.ag-pchip{font-family:'Open Sans'; font-size:12px; display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:14px; border:1px solid var(--line-strong); background:#fff; color:#8a9186; cursor:pointer; user-select:none;}
+.ag-pchip i{width:9px; height:9px; border-radius:50%; background:#c9cdc3;}
+.ag-pchip.on{color:var(--ink, #222); border-color:var(--c); background:color-mix(in srgb, var(--c) 12%, #fff);}
+.ag-pchip.on i{background:var(--c);}
+.ag-pchip.all{color:var(--green, #5b9b2a); border-style:dashed;}
 .ag-legend{display:flex; gap:14px; align-items:center; font-size:11.5px; color:var(--ink-soft); margin:-4px 0 8px;}
 .ag-legend i{display:inline-block; width:22px; height:10px; border-radius:3px; background:var(--steel); vertical-align:middle; margin-right:5px;}
 .ag-ev .t{font-family:'IBM Plex Mono'; font-size:9.5px; opacity:.9;}
@@ -7968,6 +7974,9 @@ function viewAgenda(){
       <button class="q-btn" data-agnew>+ Afspraak</button>
     </div>
     ${legend}
+    ${m.all.length > 1 ? `<div class="ag-people">${m.all.map(u=>{ const on = !ag.hidden.includes(u.id);
+        return `<button class="ag-pchip ${on?'on':''}" data-agpchip="${esc(u.id)}" style="--c:${m.color[u.id]}" title="Klik: tonen/verbergen · dubbelklik: enkel ${esc(u.name)}"><i></i>${esc(u.name)}</button>`; }).join('')}
+      ${ag.hidden.length ? `<button class="ag-pchip all" data-agall="1">Iedereen</button>` : ''}<span class="sub">dubbelklik = enkel die persoon</span></div>` : ''}
     ${ag.data && ag.data.leaveError ? `<div class="warnbox" style="margin:0 0 10px;">⚠ ${esc(ag.data.leaveError)}</div>` : ''}
     ${!state.connected ? '<div class="warnbox" style="margin:0 0 10px;">Demomodus: voorbeeldafspraken. Wijzigingen worden niet bewaard.</div>' : ''}
     <div class="ag-wrap">
@@ -8227,6 +8236,11 @@ function bindAgenda(main){
   q('[data-agteam]').forEach(b=>b.addEventListener('click', ()=>{ ag.teamOpen = true; render(); }));
   q('[data-agteamclose]').forEach(b=>b.addEventListener('click', ()=>{ ag.teamOpen = false; render(); }));
   q('[data-agvis]').forEach(c=>c.addEventListener('change', ()=>{ const id = c.dataset.agvis; ag.hidden = c.checked ? ag.hidden.filter(x=>x!==id) : [...ag.hidden, id]; agSavePrefs(); render(); }));
+  q('[data-agpchip]').forEach(b=>{
+    let t = null;
+    b.addEventListener('click', ()=>{ clearTimeout(t); t = setTimeout(()=>{ const id = b.dataset.agpchip; ag.hidden = ag.hidden.includes(id) ? ag.hidden.filter(x=>x!==id) : [...ag.hidden, id]; agSavePrefs(); render(); }, 220); });
+    b.addEventListener('dblclick', ()=>{ clearTimeout(t); const id = b.dataset.agpchip; ag.hidden = agMembers().all.map(u=>u.id).filter(x=>x!==id); agSavePrefs(); render(); });
+  });
   q('[data-agall]').forEach(b=>b.addEventListener('click', ()=>{ ag.hidden = b.dataset.agall==='1' ? [] : agMembers().all.map(u=>u.id); agSavePrefs(); render(); }));
   q('[data-agmv]').forEach(b=>b.addEventListener('click', ()=>{
     const [i, dir] = b.dataset.agmv.split('|').map(Number); const ids = agMembers().all.map(u=>u.id); const j = i + dir;
