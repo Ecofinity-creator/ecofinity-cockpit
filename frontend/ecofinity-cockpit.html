@@ -6184,6 +6184,11 @@ function yukiSection(year, corr){
   if(!D.configured) return head + `<div class="panel" style="margin-bottom:18px; font-size:13px;">Nog niet gekoppeld. Maak in Yuki een <b>administratie-API-sleutel</b> aan (Instellingen → Integraties → Webservices) en zet in Render de variabelen <span class="mono">YUKI_API_KEY</span> en <span class="mono">YUKI_ADMIN_ID</span>. Daarna verschijnen hier omzet, marges en ratio's per week, maand en jaar.</div>`;
   if(!D.ytd) return head + `<div class="panel" style="margin-bottom:18px; font-size:13px;">Gegevens worden opgehaald uit Yuki… ${D.total ? `(${D.total - D.missing} van ${D.total} datums)` : ''}${D.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(D.error)}</div>` : ''}</div>`;
   const y = D.ytd, b = D.balance || {};
+  // Klanten- en leverancierssaldo staan in de boekhouding incl. btw: omrekenen naar excl.
+  // klanten: gemiddelde btw op de facturen van het jaar; leveranciers: 21% (raming)
+  const vf = (fin.data && fin.data.yearSummary && fin.data.yearSummary.vatFactor) || 1.21, VL = 1.21;
+  const exV = (v, f) => v==null ? null : v / f;
+  const vatTip = `Excl. btw omgerekend uit de boekhouding. Klanten: gemiddeld ${((vf-1)*100).toLocaleString('nl-BE',{maximumFractionDigits:1})}% btw. Leveranciers: 21% btw (raming; medecontractant en buitenland hebben geen btw).`;
   const pct = v => v==null ? '—' : String(v).replace('.',',') + '%';
   const col = v => v==null ? '' : v < 0 ? 'color:#b5502b;' : '';
   const kpi = (num, label, sub, style='') => `<div class="kpi"><div class="num" style="${style}">${num}</div><div class="lbl">${label}</div>${sub?`<div class="sub2">${sub}</div>`:''}</div>`;
@@ -6198,10 +6203,10 @@ function yukiSection(year, corr){
       ${kpi(pct(y.grossPct), 'Brutomarge', 'omzet − aankopen (60)', col(y.grossPct))}
       ${kpi(pct(y.ebitdaPct), 'EBITDA-marge', `${eur0(y.ebitda)} · na diensten, lonen en andere kosten`, col(y.ebitdaPct))}
       ${kpi(pct(y.netPct), 'Nettomarge', `${eur0(y.net)} · na afschrijvingen, financieel en belastingen`, col(y.netPct))}
-      ${kpi(eur0(b.cash), 'Liquide middelen', `klanten ${eur0(b.receivables)} · leveranciers ${eur0(b.payables)}`)}
+      ${kpi(eur0(b.cash), 'Liquide middelen', `<span title="${esc(vatTip)}">klanten ± ${eur0(exV(b.receivables, vf))} · leveranciers ± ${eur0(exV(b.payables, VL))}</span>`)}
       ${kpi(b.currentRatio==null?'—':String(b.currentRatio).replace('.',','), 'Liquiditeit (current ratio)', `quick ratio ${b.quickRatio==null?'—':String(b.quickRatio).replace('.',',')} · gezond vanaf ± 1,2`)}
       ${kpi(pct(b.solvency), 'Solvabiliteit', 'eigen vermogen ÷ balanstotaal')}
-      ${kpi(b.dso==null?'—':b.dso+' d.', 'Klantenkrediet (DSO)', `leverancierskrediet ${b.dpo==null?'—':b.dpo+' d.'} · indicatief (incl. btw)`)}
+      ${kpi(b.dso==null?'—':Math.round(exV(b.dso, vf))+' d.', 'Klantenkrediet (DSO)', `<span title="${esc(vatTip)}">leverancierskrediet ${b.dpo==null?'—':Math.round(exV(b.dpo, VL))+' d.'} · indicatief</span>`)}
     </div>
     ${corr && Number(year)===new Date().getFullYear() && yk.fs && yk.fs.standardStock!=null ? (()=>{
       const C = yukiCorrected(y, b, corr, yk.fs.standardStock);

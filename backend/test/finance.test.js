@@ -8,6 +8,9 @@ const s = FinanceService.summarizeProjectInvoices([inv('a', '2026-03-01', 'match
 assert.deepEqual([s.invoicedExcl, s.draftsExcl, s.paidExcl, s.count], [4000, 7000, 3000, 3]);
 
 // per jaar: concepten inbegrepen, ander jaar niet, creditnota's apart
+const vy = FinanceService.summarizeYear(2026, [{ id: 'a', status: 'matched', invoice_date: '2026-02-01', total: { tax_exclusive: { amount: 100 }, tax_inclusive: { amount: 106 } } }, { id: 'b', status: 'outstanding', invoice_date: '2026-02-01', total: { tax_exclusive: { amount: 100 }, tax_inclusive: { amount: 121 } } }], [], null);
+assert.strictEqual(vy.vatFactor, 1.135);
+assert.strictEqual(FinanceService.summarizeYear(2026, [], [], null).vatFactor, null);
 const y = FinanceService.summarizeYear(2026,
   [inv('a', '2026-01-15', 'matched', 1000), inv('b', '2026-11-03', 'outstanding', 500), inv('old', '2025-12-31', 'matched', 999)],
   [inv('d', '2026-11-30', 'draft', 200), inv('d2', null, 'draft', 50), inv('dOld', '2025-05-01', 'draft', 77)],
