@@ -21,7 +21,8 @@ class ProjectCloser {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) throw fail(404, 'Project niet gevonden.');
     if (row.closed) throw fail(409, 'Dit project is al afgesloten.');
-    if (row.current_phase_code !== '07') throw fail(409, `Enkel projecten op "${phaseByCode('07').label}" kunnen afgesloten worden.`);
+    // zonder herkende fase (oud sjabloon) staat het project niet op het bord: ook dan mag het dicht
+    if (row.current_phase_code && row.current_phase_code !== '07') throw fail(409, `Enkel projecten op "${phaseByCode('07').label}" kunnen afgesloten worden.`);
     return row;
   }
 

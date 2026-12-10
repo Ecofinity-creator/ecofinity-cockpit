@@ -184,6 +184,26 @@ class ProjectsRepo {
       [projectId, phaseCode, author || null]);
   }
 
+  async isPlaced(projectId) {
+    const res = await this.pool.query(`SELECT cockpit_placed FROM projects WHERE project_id = $1`, [projectId]);
+    return !!(res.rows[0] && res.rows[0].cockpit_placed);
+  }
+
+  /** Zet een project zonder herkende fasen op het bord: deze fasen zijn klaar, de rest niet. */
+  async placeOnBoard(projectId, doneCodes, author) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE projects SET cockpit_placed = TRUE WHERE project_id = $1', [projectId]);
+      await client.query('DELETE FROM local_phase_done WHERE project_id = $1', [projectId]);
+      for (const code of doneCodes) {
+        // eslint-disable-next-line no-await-in-loop
+        await client.query('INSERT INTO local_phase_done (project_id, phase_code, author) VALUES ($1,$2,$3)', [projectId, code, author || null]);
+      }
+      await client.query('COMMIT');
+    } catch (err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
+  }
+
   async getProjectRow(projectId) {
     const res = await this.pool.query(`SELECT * FROM projects WHERE project_id = $1`, [projectId]);
     return res.rows[0] || null;
