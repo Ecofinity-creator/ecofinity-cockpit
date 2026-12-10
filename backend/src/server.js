@@ -275,6 +275,7 @@ async function main() {
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService, appointments, inspections,
+      closer: new (require('./phases/projectCloser').ProjectCloser)({ client, dealsApi, projectsRepo, pool }),
     }));
     // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
     const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
