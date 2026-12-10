@@ -292,6 +292,9 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         await appointments.propose(projectId, { ...(b.appointment || {}), author });
         result = await appointments.setConfirmed(projectId, { confirmed: true, author });
         mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05' }, author);
+      } else if (b.action === 'team') {
+        // enkel het team wijzigen: zelfde datum, status blijft, geen mail
+        result = await appointments.changeTeam(projectId, { userIds: (b.appointment || {}).userIds, author });
       } else if (b.action === 'propose') {
         result = await appointments.propose(projectId, { ...(b.appointment || {}), author });
         mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05v' }, author);

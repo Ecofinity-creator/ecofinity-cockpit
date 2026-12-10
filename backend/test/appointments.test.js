@@ -32,6 +32,8 @@ assert.deepStrictEqual(T.missingFields(c), []);
         db.appointments.set(p[0], { project_id: p[0], install_date: p[1], start_time: p[2], end_time: p[3], event_id: p[4] || (cur && cur.event_id), proposal_count: cur ? cur.proposal_count + 1 : 1, confirmed_at: null, user_ids: p[6], user_names: p[7] });
         return { rows: [] };
       }
+      if (/UPDATE project_appointments SET proposed_at = \$2/.test(sql)) { Object.assign(db.appointments.get(p[0]), { proposed_at: p[1], proposal_count: p[3], confirmed_at: p[4], confirmed_by: p[5], reply_at: p[6] }); return { rows: [] }; }
+      if (/UPDATE project_appointments SET event_id/.test(sql)) return { rows: [] };
       if (/UPDATE project_appointments/.test(sql)) { Object.assign(db.appointments.get(p[0]), { confirmed_at: p[1], confirmed_by: p[2] }); return { rows: [] }; }
       if (/INTO project_installations/.test(sql)) { db.installs.set(p[0], { install_date: p[1], start_time: p[2] }); return { rows: [] }; }
       throw new Error('onverwachte query ' + sql);
@@ -110,5 +112,16 @@ assert.deepStrictEqual(T.missingFields(c), []);
   // vaste werkdagen: Koen werkt niet op donderdag -> geweigerd, niets weggeschreven
   await assert.rejects(svc2.propose('p4', { date: '2026-12-17', activityTypeId: 'a2', userIds: ['x7'] }), /donderdag/);
   assert.ok(!db.appointments.has('p4'));
+  // --- enkel team wijzigen: bevestiging blijft, Koen erbij ---
+  await svc2.setConfirmed('p2', { confirmed: true, author: 'Steven' });
+  const before = { ...db.appointments.get('p2') };
+  calls.length = 0; agCalls.length = 0;
+  await svc2.changeTeam('p2', { userIds: ['u1', 'x7'], author: 'Steven' });
+  const after = db.appointments.get('p2');
+  assert.ok(after.confirmed_at, 'bevestiging blijft');
+  assert.strictEqual(after.proposal_count, before.proposal_count);
+  assert.deepStrictEqual(after.user_ids, ['u1', 'x7']);
+  const lastUpd = calls.filter((x) => x.ep === 'events.update').pop();
+  assert.ok(lastUpd && !/voorstel/.test(lastUpd.body.title), 'titel zonder (voorstel)');
   console.log('APPOINTMENT TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

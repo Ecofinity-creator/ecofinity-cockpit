@@ -2960,8 +2960,15 @@ function apModal(){
         ${s.code!=='ok' ? tab('confirm','✅ Klant heeft bevestigd') : ''}
         ${tab('phone','📞 Klant belde: nieuwe datum (bevestigd)')}
         ${tab('propose','📅 Andere datum voorstellen')}
+        ${tab('team','👷 Team aanpassen')}
         ${s.code==='ok' ? tab('unconfirm','↩ Bevestiging intrekken') : ''}
       </div>
+      ${d.mode==='team' ? `<div style="font-size:12.5px; margin-top:6px;">Zelfde datum, ander team: de afspraak in de agenda wordt aangepast. De status${s.code==='ok' ? ' (bevestigd)' : ''} blijft en de klant krijgt geen mail.</div>
+        <div style="margin-top:10px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+          ${d.optsLoading ? '<div class="sub">Teamleden laden…</div>' : d.optsError ? `<div class="sub" style="color:#b5502b;">Kon de teamleden niet laden (${esc(d.optsError)}).</div>` : d.opts ? `
+          <b>Inplannen voor</b>
+          <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:4px;">${(d.opts.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${d.ap.userIds.includes(u.id)?'checked':''} ${d.busy?'disabled':''}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>` : ''}
+        </div>` : ''}
       ${d.mode==='confirm' ? `<div style="font-size:12.5px; margin-top:6px;">De afspraak wordt als <b>bevestigd</b> gemarkeerd (✅ op de Kanban)${ap && state.connected ? ' en in de Teamleader-agenda verdwijnt "(voorstel)" uit de titel' : ''}.</div>${apMailBlock(d)}` : ''}
       ${d.mode==='propose' ? `${apFields(d, true)}${ap && ap.proposalCount ? '<div class="sub" style="margin-top:6px;">De bestaande afspraak in de Teamleader-agenda wordt verzet naar de nieuwe datum.</div>' : ''}${apMailBlock(d)}` : ''}
       ${d.mode==='phone' ? `<div style="font-size:12.5px; margin-top:6px;">De klant gaf telefonisch een (nieuwe) datum door: de afspraak wordt verzet${state.connected ? ' (ook in de Teamleader-agenda)' : ''} en meteen als <b>bevestigd</b> gemarkeerd (✅ op de Kanban). Geen voorstel meer nodig.</div>${apFields(d, true)}${apMailBlock(d)}` : ''}
@@ -2969,7 +2976,7 @@ function apModal(){
       ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
       <div class="row">
         <button class="q-btn ghost" data-apcancel ${d.busy?'disabled':''}>Annuleren</button>
-        ${d.mode!=='menu' ? `<button class="q-btn" data-apsave ${d.busy||d.mailLoading?'disabled':''}>${d.busy?'Bezig…':d.mode==='confirm'?'Bevestiging opslaan':d.mode==='phone'?'Nieuwe datum opslaan (bevestigd)':d.mode==='propose'?'Nieuwe datum voorstellen':'Intrekken'}</button>` : ''}
+        ${d.mode!=='menu' ? `<button class="q-btn" data-apsave ${d.busy||d.mailLoading?'disabled':''}>${d.busy?'Bezig…':d.mode==='team'?'Team opslaan':d.mode==='confirm'?'Bevestiging opslaan':d.mode==='phone'?'Nieuwe datum opslaan (bevestigd)':d.mode==='propose'?'Nieuwe datum voorstellen':'Intrekken'}</button>` : ''}
       </div>
     </div>
   </div>`;
@@ -2987,7 +2994,8 @@ async function saveApDlg(){
   const p = PROJECTS.find(x=>x.projectId===d.projectId);
   if((d.mode==='propose' || d.mode==='phone') && !d.ap.date){ d.error = 'Kies een datum.'; render(); return; }
   if((d.mode==='propose' || d.mode==='phone') && apMissingUsers(d)){ d.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
-  const mp = d.mode==='unconfirm' ? {payload:null} : apMailPayload(d.mail, d.mailOn);
+  if(d.mode==='team' && !(d.ap.userIds||[]).length){ d.error = 'Kies minstens één persoon.'; render(); return; }
+  const mp = d.mode==='unconfirm' || d.mode==='team' ? {payload:null} : apMailPayload(d.mail, d.mailOn);
   if(mp.error){ d.error = mp.error; render(); return; }
   d.busy = true; d.error = null; render();
   const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
@@ -2996,7 +3004,7 @@ async function saveApDlg(){
     if(state.connected){
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(d.projectId) + '/appointment', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({action: d.mode==='phone' ? 'reschedule' : d.mode, confirm:true, author, appointment: d.mode==='propose' || d.mode==='phone' ? d.ap : undefined, mail: mp.payload || undefined}),
+        body: JSON.stringify({action: d.mode==='phone' ? 'reschedule' : d.mode, confirm:true, author, appointment: d.mode==='propose' || d.mode==='phone' ? d.ap : d.mode==='team' ? {userIds:d.ap.userIds} : undefined, mail: mp.payload || undefined}),
       });
       data = await r.json().catch(()=>({})); if(!r.ok) throw new Error(data.error || ('HTTP '+r.status));
       if(p) p.appointment = data.appointment || p.appointment;
@@ -3004,6 +3012,7 @@ async function saveApDlg(){
       const base = p.appointment || {date:(p.installation||{}).date, start:(p.installation||{}).start, end:(p.installation||{}).end, proposalCount:0};
       p.appointment = d.mode==='confirm' ? {...base, confirmedAt:new Date().toISOString(), confirmedBy:author}
         : d.mode==='unconfirm' ? {...base, confirmedAt:null, confirmedBy:null}
+        : d.mode==='team' ? {...base, userIds:d.ap.userIds, users:((d.opts&&d.opts.users)||[]).filter(u=>d.ap.userIds.includes(u.id)).map(u=>u.name).join(', ')||null}
         : d.mode==='phone' ? {...base, date:d.ap.date, start:d.ap.start, end:d.ap.end, confirmedAt:new Date().toISOString(), confirmedBy:author, userIds:d.ap.userIds}
         : {...base, date:d.ap.date, start:d.ap.start, end:d.ap.end, proposedAt:new Date().toISOString(), proposalCount:(base.proposalCount||0)+1, confirmedAt:null, userIds:d.ap.userIds, users:((d.opts&&d.opts.users)||[]).filter(u=>d.ap.userIds.includes(u.id)).map(u=>u.name).join(', ')||null};
     }
@@ -3011,7 +3020,7 @@ async function saveApDlg(){
     const mail = !mp.payload ? '' : !state.connected ? ' ✉ (demo: geen mail verstuurd)' : data.mail && data.mail.sent ? ` ✉ Mail verstuurd naar ${data.mail.to.join(', ')}.` : ` ⚠ Mail niet verstuurd: ${(data.mail && data.mail.error) || 'onbekende reden'}.`;
     const ev = data.result && data.result.event && data.result.event.error ? ` ⚠ Teamleader-agenda niet bijgewerkt: ${data.result.event.error}` : '';
     state.apDlg = null;
-    kanbanToast(`✓ ${p ? p.customer+': ' : ''}${d.mode==='confirm' ? 'afspraak bevestigd' : d.mode==='phone' ? 'afspraak verzet naar '+fmt(d.ap.date)+' en bevestigd' : d.mode==='unconfirm' ? 'bevestiging ingetrokken' : 'nieuwe datum '+fmt(d.ap.date)+' voorgesteld'}.${mail}${ev}`);
+    kanbanToast(`✓ ${p ? p.customer+': ' : ''}${d.mode==='team' ? 'team aangepast'+(p&&p.appointment&&p.appointment.users?' ('+p.appointment.users+')':'') : d.mode==='confirm' ? 'afspraak bevestigd' : d.mode==='phone' ? 'afspraak verzet naar '+fmt(d.ap.date)+' en bevestigd' : d.mode==='unconfirm' ? 'bevestiging ingetrokken' : 'nieuwe datum '+fmt(d.ap.date)+' voorgesteld'}.${mail}${ev}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
   }catch(err){ d.busy = false; d.error = err.message; render(); }
 }
@@ -3044,7 +3053,7 @@ function bindAppointment(main){
   main.querySelectorAll('[data-apcancel]').forEach(el=>el.addEventListener('click', e=>{ if(e.target!==el || (state.apDlg && state.apDlg.busy)) return; state.apDlg = null; render(); }));
   main.querySelectorAll('[data-apmode]').forEach(el=>el.addEventListener('click', ()=>{
     const d = state.apDlg; if(!d) return; d.mode = el.getAttribute('data-apmode'); d.error = null;
-    if(d.mode==='propose' || d.mode==='phone') loadApOptions(d);
+    if(d.mode==='propose' || d.mode==='phone' || d.mode==='team') loadApOptions(d);
     loadApMail(d); render();
   }));
   main.querySelectorAll('[data-apmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.apDlg){ state.apDlg.mailOn = el.checked; render(); } }));
