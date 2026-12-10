@@ -45,7 +45,7 @@ async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService, appointments = null, inspections = null }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService, appointments = null, inspections = null, closer = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -340,6 +340,26 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       res.status(status).json({ error: err.message });
     }
   });
+
+  /** Project definitief afsluiten (laatste kolom): Teamleader-project dicht + deal verzetten. */
+  const closeRoute = (fn) => async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Enkel vanuit de cockpit.');
+      if (!closer) throw fail(503, 'Afsluiten is niet beschikbaar.');
+      if (!idOk(req.params.projectId)) throw fail(400, 'Ongeldig project-ID.');
+      res.json(await fn(req));
+    } catch (err) { sendErr(res, err); }
+  };
+  router.get('/:projectId/close-preview', writeCors, closeRoute((req) => closer.preview(req.params.projectId)));
+  router.options('/:projectId/close', writeCors);
+  router.post('/:projectId/close', writeCors, express.json(), closeRoute((req) => {
+    const b = req.body || {};
+    if (b.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+    return closer.close(req.params.projectId, {
+      author: typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null,
+    });
+  }));
 
   router.options('/:projectId', writeCors);
   router.post('/:projectId', writeCors, express.json(), async (req, res) => {

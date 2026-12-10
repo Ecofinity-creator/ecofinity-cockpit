@@ -968,7 +968,7 @@ function closeCall(){ Object.assign(call, {raw:null, pending:false, loading:fals
 /** Is er iemand iets aan het invullen? Dan nooit automatisch van scherm wisselen. */
 function callUserBusy(){
   const a = document.activeElement;
-  return !!(document.querySelector('.modal-back') || quotes.draft || work.form || state.kAdvance || state.fuEdit
+  return !!(document.querySelector('.modal-back') || quotes.draft || work.form || state.kAdvance || state.pClose || state.fuEdit
     || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id!=='callTest' && document.getElementById('main').contains(a)));
 }
 async function lookupCall(){
@@ -1089,7 +1089,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = state.kAdvance || state.fuEdit || work.form || work.returnDlg || document.querySelector('.kcard.dragging');
+    const busy = state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
   finally{ REFRESH_BUSY = false; }
@@ -4101,6 +4101,64 @@ function moveMode(p, from, to){
   return i>=0 && i<phs.length-1 && to===phs[i+1].code ? 'advance' : (to===nextTL(from) ? 'advance' : null);
 }
 
+/* ---------- Project afsluiten (laatste kolom): Teamleader-project dicht + deal verzetten ---------- */
+async function openProjectClose(projectId){
+  const c = state.pClose = {projectId, loading:true, busy:false, error:null, pv:null};
+  render();
+  try{
+    if(!state.connected) c.pv = {deal:{current:'Materialen geleverd', target:'Afgewerkt', willMove:true}};
+    else{
+      const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/close-preview');
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+      c.pv = d;
+    }
+  }catch(err){ c.error = err.message; }
+  c.loading = false;
+  if(state.pClose===c) render();
+}
+function closeModal(){
+  const c = state.pClose; if(!c) return '';
+  const p = PROJECTS.find(x=>x.projectId===c.projectId); if(!p) return '';
+  const pts = opCounts(p), d = c.pv && c.pv.deal;
+  return `<div class="modal-back" data-pccancel><div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+    <h3>Project afsluiten?</h3>
+    <div style="font-size:13px; line-height:1.5;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle || p.type || '')}
+      <ul style="margin:8px 0 0 18px; padding:0;"><li>De kaart verdwijnt van het bord; het project blijft vindbaar bij de afgewerkte.</li>
+        <li>${c.pv && c.pv.localOnly ? 'Hoort er in Teamleader een project bij deze deal, dan wordt dat ook gesloten.' : 'Het <b>project in Teamleader</b> wordt gesloten, met al zijn fasen en taken.'}</li>${d && !d.problem ? `<li>${d.willMove ? `De <b>deal</b> gaat naar <b>"${esc(d.target)}"</b>${d.current ? ` (nu "${esc(d.current)}")` : ''}.` : `De <b>deal</b> ${esc(d.reason)}.`}</li>` : ''}</ul></div>
+    ${pts && pts.customer ? `<div class="warnbox" style="margin-top:10px;">📌 Er ${pts.customer===1?'staat nog 1 punt':'staan nog '+pts.customer+' punten'} open bij deze klant. Die blijven staan.</div>` : ''}
+    ${p.invoiceHold ? `<div class="warnbox" style="margin-top:10px;">🧾 De facturatie van dit project is uitgesteld tot ${fmt(p.invoiceHold.until)}.</div>` : ''}
+    ${c.loading ? '<div class="sub" style="margin-top:10px;">Deal opzoeken in Teamleader…</div>' : ''}
+    ${d && d.problem ? `<div class="warnbox" style="margin-top:10px;">De deal wordt niet verzet: ${esc(d.reason)}.</div>` : ''}
+    ${c.pv && c.pv.dealError ? `<div class="warnbox" style="margin-top:10px;">De deal kon niet opgezocht worden (${esc(c.pv.dealError)}) en blijft ongewijzigd.</div>` : ''}
+    ${state.connected ? '' : '<div class="sub" style="margin-top:8px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
+    ${c.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(c.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-pccancel ${c.busy?'disabled':''}>Annuleren</button>
+      <button class="q-btn" data-pcok ${c.busy||c.loading||!c.pv?'disabled':''}>${c.busy?'Bezig…':'Afsluiten'}</button></div>
+  </div></div>`;
+}
+async function confirmProjectClose(){
+  const c = state.pClose; if(!c || c.busy || !c.pv) return;
+  const p = PROJECTS.find(x=>x.projectId===c.projectId);
+  c.busy = true; c.error = null; render();
+  try{
+    let d = {deal:{}};
+    if(state.connected){
+      const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(c.projectId) + '/close', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({confirm:true, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})});
+      d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+    }
+    if(p) p.closed = true;
+    state.pClose = null; state.view = 'kanban';
+    kanbanToast(`✓ ${p ? p.customer+': ' : ''}project afgesloten.${d.deal && d.deal.moved ? ` Deal → "${d.deal.to}".` : d.deal && d.deal.error ? ` ⚠ Deal niet verzet: ${d.deal.error}.` : ''}`);
+    if(state.connected) setTimeout(refreshCockpitData, 1500);
+  }catch(err){ c.busy = false; c.error = err.message; render(); }
+}
+function bindProjectClose(main){
+  main.querySelectorAll('[data-pclose]').forEach(b=>b.addEventListener('click', e=>{ e.stopPropagation(); openProjectClose(b.dataset.pclose); }));
+  main.querySelectorAll('[data-pccancel]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b || (state.pClose && state.pClose.busy)) return; state.pClose = null; render(); }));
+  main.querySelectorAll('[data-pcok]').forEach(b=>b.addEventListener('click', confirmProjectClose));
+}
+
 function bindKanban(main){
   let dragFrom = null, dragId = null;
   main.querySelectorAll('[data-drag]').forEach(card=>{
@@ -4628,7 +4686,7 @@ function viewKanban(){
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "Keuring in te plannen" en "Keuring ingepland" bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
     </div>
     ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGrandTotal(live.filter(p=>matchesSearch(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
-    ${kanbanModal()}
+    ${kanbanModal()}${closeModal()}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     ${kanbanOffBoard(live)}
@@ -4652,6 +4710,7 @@ function viewKanban(){
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
                 ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
+                ${ph.code==='07' && p.projectId ? `<button class="pill-btn" data-pclose="${esc(p.projectId)}" style="width:100%; box-sizing:border-box; text-align:center; margin-top:7px;">✓ Afsluiten</button>` : ''}
               </div>`).join('')}
           </div>
         </div>`;
@@ -6825,6 +6884,7 @@ function viewDetail(){
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
+    ${!p.closed && p.projectId && p.currentPhaseCode==='07' ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
     ${localProjectBlock(p)}
     ${invoiceHoldBlock(p)}
     ${agendaDiagBlock(p)}
@@ -6846,7 +6906,7 @@ function viewDetail(){
     ${opBlock(p)}
     ${lmraBlock(p)}
     ${financialBlock(p)}
-    ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
+    ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}${closeModal()}
     <div class="section-title">${p.localOnly ? 'PROJECTVERLOOP (COCKPIT-PROJECT)' : 'WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)'}</div>
     ${renderWorkOverview(p)}
 
@@ -8510,6 +8570,7 @@ function render(){
   bindMailArchive(main);
   bindLocalProject(main);
   bindInvoiceHold(main);
+  bindProjectClose(main);
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
