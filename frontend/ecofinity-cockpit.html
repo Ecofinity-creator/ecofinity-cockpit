@@ -3029,6 +3029,12 @@ function bindAppointment(main){
     btn.addEventListener('mousedown', ev=>ev.stopPropagation());
     btn.addEventListener('click', ev=>{ ev.stopPropagation(); ev.preventDefault(); openApDlg(btn.getAttribute('data-ap')); });
   });
+  main.querySelectorAll('[data-apopen]').forEach(btn=>btn.addEventListener('click', ev=>{
+    ev.preventDefault(); openApDlg(btn.getAttribute('data-apopen'));
+    const d = state.apDlg; if(!d) return;
+    d.mode = btn.getAttribute('data-apopenmode'); d.error = null; d.mail = null; d.mailOn = false;
+    loadApOptions(d); loadApMail(d); render();
+  }));
   // velden: gedeeld door de Kanban-popup (voorstel bij "in te plannen" op klaar) en de afspraakpopup
   const target = () => state.apDlg || (isPlanStep(state.kAdvance) ? state.kAdvance : null);
   main.querySelectorAll('[data-apf]').forEach(el=>el.addEventListener('change', ()=>{
@@ -6696,10 +6702,12 @@ function viewDetail(){
           <div><div class="k">INSTALLATIEDATUM</div><div class="v">${fmt(p.installation.date)}</div></div>
           <div><div class="k">START</div><div class="v">${esc(p.installation.start||'—')}</div></div>
           <div><div class="k">EINDE</div><div class="v">${esc(p.installation.end||'—')}</div></div>
-          <div><div class="k">TEAM</div><div class="v" style="font-size:13px;">${esc(p.installation.team||'—')}</div></div>${p.installation.title ? `
+          <div><div class="k">TEAM</div><div class="v" style="font-size:13px;">${esc((p.appointment && p.appointment.users) || p.installation.team || '—')}</div></div>${p.installation.title ? `
           <div style="grid-column:1/-1;"><div class="k">AFSPRAAK IN TEAMLEADER</div><div class="v" style="font-size:13px;">${esc(p.installation.title)}</div></div>` : ''}
         </div>
-        ${p.currentPhaseCode==='05' && p.projectId ? `<div style="margin-top:10px; max-width:340px;">${apChip(p)}</div>` : ''}
+        ${p.currentPhaseCode==='05' && p.projectId ? `<div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;"><div style="max-width:340px;">${apChip(p)}</div>
+          <button class="pill-btn" data-apopen="${esc(p.projectId)}" data-apopenmode="team">👷 Team aanpassen</button>
+          <button class="pill-btn" data-apopen="${esc(p.projectId)}" data-apopenmode="propose">📅 Andere datum</button></div>` : ''}
       </div>` : ''}
     ${followupBlock(p)}
     ${opBlock(p)}
