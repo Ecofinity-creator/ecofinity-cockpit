@@ -17,5 +17,12 @@ assert.deepStrictEqual(out.items.map((x) => x.dealId).sort(), ['dicht', 'open', 
   await r._running;
   assert.strictEqual(r.get().items.length, 1);
   assert.deepStrictEqual(calls, ['dealPhases', 'deals.list'], 'enkel lezen');
+  // afwerken: enkel deals uit de controle, en maar één keer
+  const moved = [];
+  r.closer = { _moveDeal: async (id) => { moved.push(id); return { moved: true, to: 'Afgewerkt' }; } };
+  await assert.rejects(r.finish('vreemd'), (e) => e.status === 409);
+  assert.strictEqual((await r.finish('dicht', 'Steven')).moved, true);
+  await assert.rejects(r.finish('dicht'), (e) => e.status === 409);
+  assert.deepStrictEqual(moved, ['dicht']);
   console.log('openDealsReport.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -197,11 +197,20 @@ async function main() {
       }
     });
 
-    // Controle (enkel lezen): project afgesloten, deal nog niet op "Afgewerkt"
-    const openDeals = new (require('./phases/openDealsReport').OpenDealsReport)({ client, projectsApi, pool });
+    // Controle: project afgesloten, deal nog niet op "Afgewerkt"
+    const openDeals = new (require('./phases/openDealsReport').OpenDealsReport)({
+      client, projectsApi, pool, closer: new (require('./phases/projectCloser').ProjectCloser)({ client, dealsApi, projectsRepo, pool }),
+    });
     app.get('/api/deals/nog-open', (req, res) => {
       if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
       return res.set('Cache-Control', 'no-store').json(openDeals.get());
+    });
+    app.post('/api/deals/nog-open/:dealId/afwerken', express.json(), async (req, res) => {
+      if (req.user && !['admin', 'supervisor'].includes(req.user.role)) return res.status(403).json({ error: 'Enkel voor supervisors en beheerders.' });
+      const origin = req.get('origin');
+      if (origin && !config.allowedOrigins.includes(origin)) return res.status(403).json({ error: 'Enkel vanuit de cockpit.' });
+      if (!req.body || req.body.confirm !== true) return res.status(400).json({ error: 'Bevestiging ontbreekt.' });
+      try { return res.json(await openDeals.finish(req.params.dealId, req.user && req.user.name)); } catch (err) { return res.status(err.status || 502).json({ error: err.message }); }
     });
 
     const LiveProjectSync = require('./sync/liveProjectSync');
