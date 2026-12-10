@@ -262,6 +262,31 @@ class AppointmentService {
     return { ok: true, slot, event };
   }
 
+  /**
+   * Enkel het team wijzigen (zelfde datum): agenda bijwerken, status (bevestigd / voorstel, antwoord klant)
+   * blijft zoals ze was. Geen mail naar de klant.
+   */
+  async changeTeam(projectId, { userIds = [], author = null }) {
+    const ap = await this.get(projectId);
+    if (!ap || !ap.install_date) throw fail(409, 'Er is nog geen uitvoeringsafspraak voor dit project.');
+    const users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id));
+    if (!users.length) throw fail(400, 'Kies minstens één persoon.');
+    const v = appointmentView(ap);
+    const res = await this.propose(projectId, { date: v.date, endDate: v.endDate, start: v.start || '08:00', end: v.end || '16:00', userIds: users, author });
+    if (ap.confirmed_at) {
+      await this.setConfirmed(projectId, { confirmed: true, author: ap.confirmed_by || author });
+      await this.pool.query('UPDATE project_installations SET event_title = replace(event_title, $2, \'\') WHERE project_id = $1', [projectId, PROPOSAL_TAG]).catch(() => {});
+    }
+    // status van vóór de wijziging terugzetten
+    await this.pool.query(
+      `UPDATE project_appointments SET proposed_at = $2, proposed_by = $3, proposal_count = $4, confirmed_at = $5, confirmed_by = $6,
+         reply_at = $7, reply_from = $8, reply_text = $9, reply_status = $10 WHERE project_id = $1`,
+      [projectId, ap.proposed_at || null, ap.proposed_by || null, Number(ap.proposal_count) || 0, ap.confirmed_at || null, ap.confirmed_by || null,
+        ap.reply_at || null, ap.reply_from || null, ap.reply_text || null, ap.reply_status || null]);
+    console.log(`[planning] ${projectId}: team gewijzigd (${author || 'onbekend'})`);
+    return { ok: true, event: res.event };
+  }
+
   /** Klant heeft bevestigd (of bevestiging intrekken). */
   async setConfirmed(projectId, { confirmed = true, author = null }) {
     const row = await this.projectsRepo.getProjectRow(projectId);
