@@ -12,7 +12,7 @@ const canSeeFinance = (user) => !user || user.role === 'admin' || user.role === 
 // Sleutels met bedragen die nooit naar een gewone gebruiker gaan, waar ze ook in een antwoord staan.
 const FINANCE_KEYS = new Set([
   'financials', 'estimatedValue', 'estimated_value', 'wonValue', 'totalValue', 'totalExcl', 'total',
-  'purchasePrice', 'purchase_price', 'margin', 'marginPct', 'amount_excl', 'taxes', 'lines',
+  'purchasePrice', 'purchase_price', 'quoteCost', 'extraCost', 'margin', 'marginPct', 'amount_excl', 'taxes', 'lines',
   'existingInvoices', 'invoices', 'unit_price', 'budget', 'actuals', 'price',
 ]);
 

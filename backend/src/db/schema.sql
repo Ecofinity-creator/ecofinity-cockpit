@@ -867,3 +867,13 @@ CREATE TABLE IF NOT EXISTS customer_phones_state (
 -- Teamleader-project zonder herkende fasen (oud sjabloon) dat met de hand op de Kanban gezet is:
 -- de fasen worden voortaan in de cockpit beheerd.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_placed BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Bijkomende kostprijs per deal, ingegeven in de cockpit: een aanvaarde offerte kan in Teamleader niet
+-- meer aangepast worden zonder de handtekening te verliezen. Wordt opgeteld bij de kostprijs van de offerte.
+CREATE TABLE IF NOT EXISTS deal_extra_cost (
+  deal_id    TEXT PRIMARY KEY,
+  amount     NUMERIC NOT NULL,
+  note       TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

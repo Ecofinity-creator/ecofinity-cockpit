@@ -1,3 +1,5 @@
+const { addCost } = require('./extraCost');
+
 /**
  * Geregistreerde uren (Teamleader-app -> timeTracking.list) per project, voor de marge per project.
  *
@@ -175,20 +177,22 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
   const rows = (await this.pool.query(`
     SELECT p.project_id, p.deal_id, p.project_title, p.current_phase_code, p.closed, p.local_only,
            d.customer, d.title AS deal_title, d.deal_closed_at::text AS deal_closed_at, d.web_url AS deal_web_url,
-           f.total_excl, f.purchase_price, f.quotation_id,
+           f.total_excl, f.purchase_price, f.quotation_id, x.amount AS extra_cost,
            t.invoiced_excl, t.drafts_excl,
            (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done,
            COALESCE((SELECT sum(e.duration_seconds) FROM time_entries e WHERE COALESCE(e.manual_project_id, e.project_id) = p.project_id AND NOT (COALESCE(e.user_id, '') = ANY($2::text[]))), 0) AS seconds,
            (SELECT sum(h.time_estimated_seconds) FROM project_phase_history h WHERE h.project_id = p.project_id) AS est_seconds
       FROM projects p JOIN deals d ON d.deal_id = p.deal_id
       LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
+      LEFT JOIN deal_extra_cost x ON x.deal_id = p.deal_id
       LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
      WHERE ($1::text = 'all' OR ($1::text = 'open' AND NOT p.closed) OR ($1::text = 'closed' AND p.closed))
      ORDER BY d.deal_closed_at DESC`, [status, excludedUsers])).rows;
   const num = (x) => (x == null ? null : Number(x));
   const projects = rows.map((r) => {
     const sale = num(r.total_excl);
-    const material = num(r.purchase_price);
+    const extraCost = num(r.extra_cost) || 0; // in de cockpit ingegeven, bovenop de offerte
+    const material = addCost(num(r.purchase_price), extraCost);
     const hours = Math.round((Number(r.seconds) / 3600) * 100) / 100;
     const labor = Math.round(hours * laborCostPerHour * 100) / 100;
     const cost = material != null ? material + labor : null;
@@ -198,7 +202,7 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
       projectId: r.project_id, dealId: r.deal_id, customer: r.customer, title: r.project_title || r.deal_title,
       phaseCode: r.current_phase_code, closed: r.closed, localOnly: r.local_only,
       orderedOn: r.deal_closed_at, finishedOn: r.closed && r.last_done ? r.last_done : null, dealWebUrl: r.deal_web_url,
-      sale, material, hours, estHours: r.est_seconds ? Math.round((Number(r.est_seconds) / 3600) * 10) / 10 : null,
+      sale, material, extraCost, hours, estHours: r.est_seconds ? Math.round((Number(r.est_seconds) / 3600) * 10) / 10 : null,
       labor, cost, margin, marginPct: margin != null && sale ? margin / sale : null,
       quoteMargin, quoteMarginPct: quoteMargin != null && sale ? quoteMargin / sale : null,
       invoiced: r.invoiced_excl != null ? Number(r.invoiced_excl) + Number(r.drafts_excl || 0) : null,

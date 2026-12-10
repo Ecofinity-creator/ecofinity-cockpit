@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const { parseAmount, setExtraCost } = require('../billing/extraCost');
 
 /**
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
@@ -124,6 +125,19 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       if (!timeService) return res.json({ skipped: true });
       res.json(await timeService.run({ force: true }));
     } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
+  // Bijkomende kostprijs van een deal (leeg of 0 = wissen)
+  router.post('/extra-cost', express.json(), async (req, res) => {
+    try {
+      const { dealId, amount, note, author } = req.body || {};
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(String(dealId || ''))) return res.status(400).json({ error: 'Ongeldige deal.' });
+      const n = parseAmount(amount);
+      if (n === null) return res.status(400).json({ error: 'Geef een geldig bedrag in, bijvoorbeeld 1250,50.' });
+      const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) || null : null);
+      const extraCost = await setExtraCost(financeService.pool, dealId, { amount: n, note: text(note, 300), author: (req.user && req.user.name) || text(author, 80) });
+      return res.json({ ok: true, extraCost });
+    } catch (err) { return res.status(err.status || 502).json({ error: err.message }); }
   });
 
   // Bedrijfscijfers uit Yuki (week / maand / jaar + balansratio's)
