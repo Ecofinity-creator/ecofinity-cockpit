@@ -31,7 +31,7 @@ function buildReport({ deals, phases, projects, rows, included = null }) {
 }
 
 class OpenDealsReport {
-  constructor({ client, projectsApi, pool }) { Object.assign(this, { client, projectsApi, pool }); this._running = null; this._last = null; }
+  constructor({ client, projectsApi, pool, closer = null }) { Object.assign(this, { client, projectsApi, pool, closer }); this._running = null; this._last = null; }
 
   /** Meteen antwoord: {running:true} zolang de controle loopt, anders het resultaat. */
   get() {
@@ -42,6 +42,17 @@ class OpenDealsReport {
       .catch((err) => { console.error('[deals-controle]', err.message); this._last = { at: Date.now() - TTL_MS + 30000, data: { error: err.message } }; })
       .finally(() => { this._running = null; });
     return { running: true };
+  }
+
+  /** Eén deal uit een recente controle op "Afgewerkt" zetten. Andere deals worden geweigerd. */
+  async finish(dealId, author) {
+    const last = this._last && Date.now() - this._last.at < TTL_MS ? this._last.data : null;
+    const item = last && last.items && last.items.find((x) => x.dealId === dealId);
+    if (!item) throw Object.assign(new Error('Deze deal staat niet in de laatste controle. Voer de controle opnieuw uit.'), { status: 409 });
+    const r = await this.closer._moveDeal(dealId);
+    if (!r.error) last.items = last.items.filter((x) => x !== item);
+    console.log(`[deals-controle] ${item.customer} / ${item.title}: ${JSON.stringify(r)} door ${author || 'onbekend'}`);
+    return { customer: item.customer, title: item.title, ...r };
   }
 
   async _run() {
