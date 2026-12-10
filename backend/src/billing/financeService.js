@@ -168,6 +168,7 @@ class FinanceService {
     for (const i of [...invoices, ...drafts]) byId.set(i.id, i);
     const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, booked: 0, drafts: 0, credit: 0 }));
     let booked = 0; let draftTotal = 0; let paid = 0; let outstanding = 0; let nBooked = 0; let nDrafts = 0;
+    let vEx = 0; let vIn = 0; // gemiddelde btw op de geboekte facturen, om het klantensaldo excl. btw te ramen
     for (const i of byId.values()) {
       const dt = i.invoice_date ? String(i.invoice_date).slice(0, 10) : null;
       if (i.status !== 'draft' && (!dt || !dt.startsWith(String(year)))) continue;
@@ -176,6 +177,8 @@ class FinanceService {
       const m = dt && dt.startsWith(String(year)) ? Number(dt.slice(5, 7)) - 1 : new Date().getMonth();
       if (i.status === 'draft') { draftTotal += amt; nDrafts += 1; months[m].drafts += amt; } else {
         booked += amt; nBooked += 1; months[m].booked += amt;
+        const inc = i.total && i.total.tax_inclusive ? Number(i.total.tax_inclusive.amount) : NaN;
+        if (amt > 0 && inc >= amt) { vEx += amt; vIn += inc; }
         if (i.status === 'matched' || i.paid === true) paid += amt; else outstanding += amt;
       }
     }
@@ -195,6 +198,7 @@ class FinanceService {
       draftsExcl: round2(draftTotal), draftsCount: nDrafts,
       paidExcl: round2(paid), outstandingExcl: round2(outstanding),
       creditNotes: credit,
+      vatFactor: vEx > 0 ? Math.round((vIn / vEx) * 10000) / 10000 : null,
       netExcl: round2(total - (credit ? credit.totalExcl : 0)),
       months: months.map((x) => ({ month: x.month, booked: round2(x.booked), drafts: round2(x.drafts), credit: round2(x.credit), net: round2(x.booked + x.drafts - x.credit) })),
     };
