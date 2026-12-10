@@ -352,6 +352,24 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     } catch (err) { sendErr(res, err); }
   };
   router.get('/:projectId/close-preview', writeCors, closeRoute((req) => closer.preview(req.params.projectId)));
+  /** Project zonder herkende fasen (oud sjabloon) in een kolom zetten. Schrijft niets naar Teamleader, geen mail, geen factuur. */
+  router.options('/:projectId/place', writeCors);
+  router.post('/:projectId/place', writeCors, express.json(), closeRoute(async (req) => {
+    const { PHASES } = require('../phases/phaseModel');
+    const b = req.body || {}; const id = req.params.projectId;
+    if (b.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+    const main = PHASES.filter((ph) => !ph.optional).map((ph) => ph.code);
+    const idx = main.indexOf(b.phaseCode);
+    if (idx < 0) throw fail(400, 'Onbekende fase.');
+    const row = await projectsRepo.getProjectRow(id);
+    if (!row) throw fail(404, 'Project niet gevonden.');
+    if (row.closed) throw fail(409, 'Dit project is al afgesloten.');
+    if (row.current_phase_code) throw fail(409, 'Dit project staat al op het bord.');
+    const author = typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null;
+    await projectsRepo.placeOnBoard(id, main.slice(0, idx), author);
+    const derived = await syncEngine.saveProjectSnapshot(row.deal_id, { id, title: row.project_title, phases: [] }, null, { projectOpen: true, legacyProjectId: row.legacy_project_id });
+    return { ok: true, currentPhaseCode: derived.currentPhaseCode };
+  }));
   router.options('/:projectId/close', writeCors);
   router.post('/:projectId/close', writeCors, express.json(), closeRoute((req) => {
     const b = req.body || {};

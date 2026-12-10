@@ -863,3 +863,7 @@ CREATE TABLE IF NOT EXISTS customer_phones_state (
   full_at     TIMESTAMPTZ,              -- start van de laatste geslaagde volledige ronde
   partial_at  TIMESTAMPTZ               -- start van de laatste geslaagde ronde "enkel gewijzigd"
 );
+
+-- Teamleader-project zonder herkende fasen (oud sjabloon) dat met de hand op de Kanban gezet is:
+-- de fasen worden voortaan in de cockpit beheerd.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_placed BOOLEAN NOT NULL DEFAULT FALSE;

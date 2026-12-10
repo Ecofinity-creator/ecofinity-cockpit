@@ -68,6 +68,11 @@ function make(row, { legacyStatus = 'active', v2 = 'open', failOn = [], linked =
   assert.deepStrictEqual(t.calls.map((c) => c[1].id), ['a', 'd1']);
   assert.strictEqual(t.local.length, 7);
 
+  // oud sjabloon zonder herkende fase (staat niet op de Kanban)
+  t = make({ current_phase_code: null, legacy_project_id: 'L1' });
+  r = await t.closer.close('p1');
+  assert.deepStrictEqual([r.teamleader, r.deal.to], ['closed', 'Afgewerkt']);
+
   // niet in de laatste fase, al gesloten, onbekend
   await assert.rejects(make({ current_phase_code: '06' }).closer.close('p1'), (e) => e.status === 409);
   await assert.rejects(make({ closed: true }).closer.close('p1'), (e) => e.status === 409);

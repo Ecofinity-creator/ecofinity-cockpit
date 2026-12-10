@@ -328,7 +328,8 @@ class SyncEngine {
       }
     }
     let cockpitManaged = false;
-    if (Object.keys(billingHistory).length || localOnly) {
+    const placed = !localOnly && this.projectsRepo.isPlaced ? await this.projectsRepo.isPlaced(project.id) : false;
+    if (Object.keys(billingHistory).length || localOnly || placed) {
       // De fasen worden in de cockpit beheerd: alle 7 fasen, tussenliggende fasen worden in de cockpit
       // op klaar gezet. Een later afgewerkte fase (schijf in Teamleader of in de cockpit) betekent dat
       // alle vorige fasen ook klaar zijn.

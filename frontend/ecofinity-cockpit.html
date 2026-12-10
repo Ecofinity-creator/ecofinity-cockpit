@@ -4136,6 +4136,20 @@ function closeModal(){
       <button class="q-btn" data-pcok ${c.busy||c.loading||!c.pv?'disabled':''}>${c.busy?'Bezig…':'Afsluiten'}</button></div>
   </div></div>`;
 }
+async function placeOnBoard(projectId, code){
+  const p = PROJECTS.find(x=>x.projectId===projectId); if(!p || !code || state.placing) return;
+  state.placing = projectId; render();
+  try{
+    if(state.connected){
+      const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/place', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({confirm:true, phaseCode:code, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})});
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+      setTimeout(refreshCockpitData, 1500);
+    }
+    Object.assign(p, {currentPhaseCode:code, unknownPhase:null, dataIssue:null, cockpitManaged:true, phaseEnteredDate:new Date().toISOString().slice(0,10)});
+    state.placing = null; kanbanToast(`✓ ${p.customer}: staat in "${phaseByCode(code).label}".`);
+  }catch(err){ state.placing = null; kanbanToast('⚠ ' + err.message); }
+}
 async function confirmProjectClose(){
   const c = state.pClose; if(!c || c.busy || !c.pv) return;
   const p = PROJECTS.find(x=>x.projectId===c.projectId);
@@ -4156,6 +4170,7 @@ async function confirmProjectClose(){
 function bindProjectClose(main){
   main.querySelectorAll('[data-pclose]').forEach(b=>b.addEventListener('click', e=>{ e.stopPropagation(); openProjectClose(b.dataset.pclose); }));
   main.querySelectorAll('[data-pccancel]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b || (state.pClose && state.pClose.busy)) return; state.pClose = null; render(); }));
+  main.querySelectorAll('[data-pplace]').forEach(s=>s.addEventListener('change', ()=>placeOnBoard(s.dataset.pplace, s.value)));
   main.querySelectorAll('[data-pcok]').forEach(b=>b.addEventListener('click', confirmProjectClose));
 }
 
@@ -4672,10 +4687,10 @@ function kanbanOffBoard(live){
   return `<div class="panel" style="margin-bottom:12px; font-size:13px;">
     <div style="display:flex; gap:10px; align-items:center;">⚠ <b>${off.length} project${off.length===1?'':'en'}</b> ${off.length===1?'staat':'staan'} niet op het bord: in Teamleader is geen fase (mijlpaal) herkend.
       ${!filtered ? `<button class="pill-btn" data-koff style="margin-left:auto;">${open?'Verbergen':'Tonen'}</button>` : ''}</div>
-    ${open ? `<table class="ledger" style="margin-top:8px;"><thead><tr><th>Klant</th><th>Project</th><th>Besteld</th><th>Waarom</th></tr></thead><tbody>
+    ${open ? `<table class="ledger" style="margin-top:8px;"><thead><tr><th>Klant</th><th>Project</th><th>Besteld</th><th>Waarom</th><th></th></tr></thead><tbody>
       ${off.sort((a,b)=>a.priority-b.priority).map(p=>`<tr data-open="${p.id}" style="cursor:pointer;"><td><b>${esc(p.customer)}</b></td><td>${esc(p.type||'')}</td><td>${fmt(p.dealClosedAt)}</td>
-        <td class="sub">${esc(typeof p.dataIssue==='string' && p.dataIssue ? p.dataIssue : (p.dataIssue && p.dataIssue.message) || 'Het project heeft geen van de vaste fasen (Bij bestelling … Administratie afgewerkt) als mijlpaal in Teamleader.')}</td></tr>`).join('')}
-    </tbody></table><div class="sub" style="margin-top:6px;">Voeg in Teamleader de vaste fasen toe aan het project (of koppel afwijkende mijlpaalnamen in Instellingen), dan verschijnt het vanzelf op het bord.</div>` : ''}
+        <td class="sub">${esc(typeof p.dataIssue==='string' && p.dataIssue ? p.dataIssue : (p.dataIssue && p.dataIssue.message) || 'Het project heeft geen van de vaste fasen (Bij bestelling … Administratie afgewerkt) als mijlpaal in Teamleader.')}</td><td style="white-space:nowrap;">${p.projectId && !p.currentPhaseCode ? `<select data-pplace="${esc(p.projectId)}" onclick="event.stopPropagation()" ${state.placing===p.projectId?'disabled':''}><option value="">Op het bord zetten…</option>${PHASES.filter(x=>!x.optional && !x.cockpitOnly).map(x=>`<option value="${x.code}">${esc(x.label)}</option>`).join('')}</select> <button class="pill-btn" data-pclose="${esc(p.projectId)}" style="white-space:nowrap;">✓ Afsluiten</button>` : ''}</td></tr>`).join('')}
+    </tbody></table><div class="sub" style="margin-top:6px;">Kies een kolom om het project op het bord te zetten. De fasen beheer je dan verder in de cockpit; Teamleader verandert niet en er vertrekt geen mail of factuur.</div>` : ''}
   </div>`;
 }
 function viewKanban(){
@@ -6884,7 +6899,7 @@ function viewDetail(){
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
-    ${!p.closed && p.projectId && p.currentPhaseCode==='07' ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
+    ${!p.closed && p.projectId && (p.currentPhaseCode==='07' || !p.currentPhaseCode) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
     ${localProjectBlock(p)}
     ${invoiceHoldBlock(p)}
     ${agendaDiagBlock(p)}
