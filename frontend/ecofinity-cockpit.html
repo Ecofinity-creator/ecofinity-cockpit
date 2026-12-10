@@ -1479,7 +1479,7 @@ function viewWork(kind){
       const old = i.status==='open' && d>=14;
       return `<tr>
         <td style="min-width:220px;">${custView(i)}</td>
-        <td style="max-width:320px; white-space:normal;">${esc(i.description)}${i.note?`<div class="sub">${esc(i.note)}</div>`:''}${(i.work_type_name||wtypeName(i.work_type_id)) ? `<div style="margin-top:3px;"><span class="op-chip" style="background:#EAF5E2; color:#2f6417; border-color:#bfe0a8;">${esc(i.work_type_name||wtypeName(i.work_type_id))}</span></div>` : ''}${i.open_points_key ? '<div class="sub">📌 openstaande punten van een project</div>' : ''}</td>
+        <td style="max-width:320px; white-space:normal;">${esc(i.description)}${i.note?`<div class="sub">${esc(i.note)}</div>`:''}${(i.work_type_name||wtypeName(i.work_type_id)) ? `<div style="margin-top:3px;"><span class="op-chip" style="background:#EAF5E2; color:#2f6417; border-color:#bfe0a8;">${esc(i.work_type_name||wtypeName(i.work_type_id))}</span></div>` : ''}</td>
         <td>${i.urgency==='dringend' ? '<span class="badge late">Dringend</span>' : '<span class="sub">Normaal</span>'}</td>
         <td>${i.status==='ingepland' ? `<b>Ingepland</b><div class="sub">${fmt(isoDay(i.planned_date))}</div>` : esc(IV_STATUS_LABELS[i.status]||i.status)}
           ${['afgewerkt','geannuleerd'].includes(i.status) && i.done_at ? `<div class="sub">op ${new Date(i.done_at).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}${i.done_by?' · '+esc(i.done_by):''}</div><div class="sub">${(()=>{ const n = Math.round((new Date(i.done_at)-new Date(i.created_at))/864e5); return i.status==='afgewerkt' ? (n<=0 ? 'zelfde dag als melding' : n+' d. na melding') : ''; })()}</div>` : ''}</td>
@@ -3502,7 +3502,7 @@ function opBlock(p){
     <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
       ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
       ${visits.length ? visits.map(v=>`<div class="sub" style="margin-bottom:6px;">📅 Volgend bezoek: <b>${fmt(v.date)} ${esc(v.start||'')}</b> — ${esc(v.title||'')}${v.users ? ' ('+esc(v.users)+')' : ''}. De punten staan in de beschrijving van die Teamleader-afspraak${v.remindedAt ? '; herinnering verstuurd' : ' en de ploeg krijgt de avond voordien een mail'}.${v.descError ? ` <span style="color:#b5502b;">⚠ afspraak bijwerken mislukt: ${esc(v.descError)}</span>` : ''}</div>`).join('')
-        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">Nog geen bezoek in de Teamleader-agenda: er staat een kaart bij "Losse werkjes".</div>' : ''}
+        : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">Nog geen bezoek in de Teamleader-agenda.</div>' : ''}
       ${open.length || closed.length ? `<ul class="op-list">${open.map(x=>opPointLi(x, p.projectId, true)).join('')}${closed.slice(-5).map(x=>opPointLi(x, p.projectId, true)).join('')}</ul>` : '<div class="sub">Geen openstaande punten bij dit project.</div>'}
       ${others.length ? `<div class="sub" style="margin-top:10px;"><b>Ook open bij deze klant (andere projecten):</b></div><ul class="op-list">${others.map(x=>opPointLi(x, p.projectId, false)).join('')}</ul>` : ''}`}
       <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
