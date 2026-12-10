@@ -7647,7 +7647,7 @@ function bindQuotes(main){
    PLANNING (agenda: rijen = dagen, kolommen = medewerkers)
    Voorlopig gesynchroniseerd met de Teamleader-agenda (lezen + schrijven via /api/agenda).
    ============================================================ */
-let AG_START_H = 7, AG_END_H = 18; const AG_HOUR_PX = 40;
+let AG_START_H = 7, AG_END_H = 18; let AG_HOUR_PX = 40;
 let AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
 const AG_COLORS = ['#5a9a23','#2E7DB5','#f4860c','#8E5BB5','#C8412F','#1E8F7E','#B58A1E','#D45D96','#4F6D7A','#3E8E41','#7A5C3A','#2B5F8A'];
 const AG_DAYS = ['Ma','Di','Wo','Do','Vr','Za','Zo'];
@@ -7834,20 +7834,7 @@ function agTitle(){
 const agLabel = e => (e.customer && e.customer.name) ? e.customer.name : e.title;
 
 /* ---------- dagoverzicht: tijdrooster, medewerkers naast elkaar ---------- */
-function agTimeGrid(days, cols, events, orphans){
-  // uren 7–18, automatisch ruimer als er vroeger/later iets gepland staat
-  let lo = 7, hi = 18;
-  for(const day of days) for(const e of events){ const iv = agEventIv(e, day); if(iv){ lo = Math.min(lo, Math.floor(iv[0])); hi = Math.max(hi, Math.ceil(iv[1])); } }
-  AG_START_H = Math.max(5, Math.min(7, lo)); AG_END_H = Math.min(22, Math.max(18, hi)); AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
-  const today = todayIso();
-  const hourLabels = []; for(let h=AG_START_H+1; h<AG_END_H; h+=1) hourLabels.push(h);
-  const head = `<div class="ag-head corner">${ag.loading?'laden…':''}</div>` + cols.map(c=>`<div class="ag-head"><span class="ag-dot" style="background:${c.color}"></span>${esc(c.name)}${c.extra?' <span class="ag-xtag" title="Enkel in de cockpit, geen Teamleader-gebruiker">extra</span>':''}</div>`).join('');
-  const rows = days.map(day=>{
-    const dIdx = agDow(day), isT = day===today, we = dIdx>=5;
-    const lbl = `<div class="ag-day ${isT?'today':''}" style="height:${AG_DAY_PX+28}px">
-        <div class="dn">${AG_DAYS[dIdx].toUpperCase()}</div><div class="dd">${agFmt(day)}</div>
-        <div class="hrs" style="height:${AG_DAY_PX}px">${hourLabels.map(h=>`<span style="top:${(h-AG_START_H)*AG_HOUR_PX}px">${h}:00</span>`).join('')}</div></div>`;
-    const cells = cols.map(c=>{
+function agTimeCell(c, day, events, orphans, isT, we){
       const evs = c.id ? events.filter(e=>e.userIds.includes(c.id)) : orphans;
       const lines = Array.from({length:AG_END_H-AG_START_H},(_,i)=>`<div class="hl major" style="top:${28+i*AG_HOUR_PX}px"></div>`).join('');
       const blocks = agSegments(evs, day).map(sg=>{
@@ -7870,7 +7857,40 @@ function agTimeGrid(days, cols, events, orphans){
           title="${esc(l.label)}${pend?' (aangevraagd, nog niet goedgekeurd)':''}${l.source==='teamleader'?' — beheer in Teamleader':''}${l.source==='rooster'?' — vaste werkdagen, aan te passen via Team':''}"><b>${esc(l.label)}</b>${pend?'aangevraagd':(s<=AG_START_H && en>=AG_END_H ? '' : `${agHHMM(s)}–${agHHMM(en)}`)}</div>`;
       }).join('') : '';
       return `<div class="ag-cell ${isT?'today':''} ${we?'we':''}" data-agcell="${day}|${esc(c.id)}" style="height:${AG_DAY_PX+28}px">${lines}${off}${blocks}</div>`;
-    }).join('');
+}
+
+/* ---------- week, één persoon: dagen als kolommen, uren verticaal, hoogte past zich aan het scherm aan ---------- */
+function agWeekTimeGrid(days, c, events, orphans){
+  const evs = c.id ? events.filter(e=>e.userIds.includes(c.id)) : orphans;
+  let lo = 7, hi = 18;
+  for(const day of days) for(const e of evs){ const iv = agEventIv(e, day); if(iv){ lo = Math.min(lo, Math.floor(iv[0])); hi = Math.max(hi, Math.ceil(iv[1])); } }
+  AG_START_H = Math.max(5, Math.min(7, lo)); AG_END_H = Math.min(22, Math.max(18, hi));
+  const avail = Math.max(420, window.innerHeight - (ag.full ? 190 : 300));
+  AG_HOUR_PX = Math.max(34, Math.min(90, Math.floor((avail - 28) / (AG_END_H - AG_START_H))));
+  AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
+  const today = todayIso();
+  const hourLabels = []; for(let h=AG_START_H+1; h<AG_END_H; h+=1) hourLabels.push(h);
+  const head = `<div class="ag-head corner"><span class="ag-dot" style="background:${c.color}"></span></div>` + days.map(d=>`<div class="ag-head ${d===today?'today':''}" data-agday="${d}">${AG_DAYS[agDow(d)]} <b>${agFmt(d)}</b></div>`).join('');
+  const lbl = `<div class="ag-day" style="height:${AG_DAY_PX+28}px"><div class="dn">${esc(c.name.split(' ')[0])}</div>
+      <div class="hrs" style="height:${AG_DAY_PX}px">${hourLabels.map(h=>`<span style="top:${(h-AG_START_H)*AG_HOUR_PX}px">${h}:00</span>`).join('')}</div></div>`;
+  const cells = days.map(day=>{ const dIdx = agDow(day); return agTimeCell(c, day, events, orphans, day===today, dIdx>=5); }).join('');
+  return `<div class="ag-grid" style="grid-template-columns:78px repeat(${days.length}, minmax(120px,1fr));">${head}${lbl}${cells}</div>`;
+}
+function agTimeGrid(days, cols, events, orphans){
+  // uren 7–18, automatisch ruimer als er vroeger/later iets gepland staat
+  let lo = 7, hi = 18;
+  for(const day of days) for(const e of events){ const iv = agEventIv(e, day); if(iv){ lo = Math.min(lo, Math.floor(iv[0])); hi = Math.max(hi, Math.ceil(iv[1])); } }
+  AG_HOUR_PX = 40;
+  AG_START_H = Math.max(5, Math.min(7, lo)); AG_END_H = Math.min(22, Math.max(18, hi)); AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
+  const today = todayIso();
+  const hourLabels = []; for(let h=AG_START_H+1; h<AG_END_H; h+=1) hourLabels.push(h);
+  const head = `<div class="ag-head corner">${ag.loading?'laden…':''}</div>` + cols.map(c=>`<div class="ag-head"><span class="ag-dot" style="background:${c.color}"></span>${esc(c.name)}${c.extra?' <span class="ag-xtag" title="Enkel in de cockpit, geen Teamleader-gebruiker">extra</span>':''}</div>`).join('');
+  const rows = days.map(day=>{
+    const dIdx = agDow(day), isT = day===today, we = dIdx>=5;
+    const lbl = `<div class="ag-day ${isT?'today':''}" style="height:${AG_DAY_PX+28}px">
+        <div class="dn">${AG_DAYS[dIdx].toUpperCase()}</div><div class="dd">${agFmt(day)}</div>
+        <div class="hrs" style="height:${AG_DAY_PX}px">${hourLabels.map(h=>`<span style="top:${(h-AG_START_H)*AG_HOUR_PX}px">${h}:00</span>`).join('')}</div></div>`;
+    const cells = cols.map(c=>agTimeCell(c, day, events, orphans, isT, we)).join('');
     return lbl + cells;
   }).join('');
   return `<div class="ag-grid" style="grid-template-columns:78px repeat(${cols.length}, minmax(150px,1fr));">${head}${rows}</div>`;
@@ -7951,6 +7971,7 @@ function viewAgenda(){
     : !cols.length ? '<div class="sub" style="padding:20px">Geen medewerkers zichtbaar — kies er via "Team".</div>'
     : ag.mode==='dag' ? agTimeGrid(days, cols, events, orphans)
     : ag.mode==='maand' ? agMonthBoard(days, cols)
+    : cols.length===1 ? agWeekTimeGrid(days, cols[0], events, orphans)
     : agWeekBoard(days, cols, events, orphans);
 
   return `${ag.full ? '' : `<div class="pagehead"><h1>Planning</h1>
@@ -8204,6 +8225,8 @@ async function agCancelEvent(){
 }
 
 function agGo(anchor){ ag.anchor = anchor; agLoad(false); }
+let agResizeT = null;
+window.addEventListener('resize', ()=>{ clearTimeout(agResizeT); agResizeT = setTimeout(()=>{ if(state.view==='agenda' && ag.mode==='week') render(); }, 250); });
 function bindAgenda(main){
   document.body.classList.toggle('ag-full', state.view==='agenda' && ag.full);
   if(state.view!=='agenda') return;
