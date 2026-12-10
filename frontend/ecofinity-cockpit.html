@@ -7048,7 +7048,7 @@ function quoteVisitsBlock(){
   const dayName = d => ['zo','ma','di','wo','do','vr','za'][new Date(d+'T12:00:00Z').getUTCDay()];
   return `<div class="panel" style="margin-bottom:12px; border-left:4px solid var(--steel);">
     <h3 style="margin:0 0 4px;">📅 Bezoeken bij klanten met een openstaande offerte</h3>
-    <div class="sub" style="margin-bottom:8px;">Uit de agenda. Registreer het bezoek als opvolging, of klik weg als het over iets anders ging.</div>
+    <div class="sub" style="margin-bottom:8px;">Bezoeken uit de agenda van na de offerte. Registreer het bezoek als opvolging, of klik weg als het over iets anders ging.</div>
     ${v.map(x=>`<div style="display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--line); flex-wrap:wrap; font-size:13px;">
       <span style="min-width:150px;" class="sub">${dayName(x.date)} ${fmt(x.date)} ${esc(x.start)}${x.who && x.who.length ? ' · '+esc(x.who.join(', ')) : ''}</span>
       <span style="flex:1; min-width:220px;"><b>${esc(x.customer.name||'')}</b> — ${x.deals.length} openstaande offerte${x.deals.length>1?'s':''}: ${x.deals.map(d=>esc(d.title||d.reference||'')).join(', ')}</span>

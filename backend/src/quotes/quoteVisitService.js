@@ -2,19 +2,25 @@
  * Offerte-opvolging via een bezoek: afgelopen afspraken uit de agenda (Teamleader of cockpit) bij een
  * klant met openstaande offertes worden als voorstel getoond in Offertes. Eén klik registreert het
  * bezoek als opvolging op ALLE openstaande offertes van die klant (notitie in Teamleader, telt mee
- * in het scorebord). Nooit automatisch: een bezoek kan over iets anders gaan ("niet over de offerte").
+ * in het scorebord). Enkel bezoeken van ná de offerte: het plaatsbezoek waarna de offerte gemaakt werd
+ * is geen opvolging. Nooit automatisch: een bezoek kan over iets anders gaan ("niet over de offerte").
  */
 const { brusselsToUtc } = require('../planning/appointmentService');
 
 const LOOKBACK_DAYS = 14;
+const NO_QUOTE_TTL_MS = 10 * 60 * 1000;
 const FMT_BE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
 const FMT_BE_TIME = new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit', hour12: false });
 const addDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 
-/** Voorstellen opbouwen (pure functie, getest). */
-function buildSuggestions({ events, quotes, handled, users, now }) {
+/**
+ * Voorstellen opbouwen (pure functie, getest).
+ * quoteDates: Map dealId -> datum van de eerste offerte (null = nog geen offerte). Staat een deal er
+ * niet in, dan geldt de aanmaakdatum van de deal.
+ */
+function buildSuggestions({ events, quotes, handled, users, now, quoteDates = new Map() }) {
   const today = FMT_BE.format(now);
   const nowHm = FMT_BE_TIME.format(now);
   const byCustomer = new Map();
@@ -27,12 +33,17 @@ function buildSuggestions({ events, quotes, handled, users, now }) {
   const out = [];
   for (const e of events) {
     if (!e.customer || !e.customer.id || handled.has(String(e.id))) continue;
-    const open = byCustomer.get(e.customer.id);
-    if (!open || !open.length) continue;
+    const visitAt = new Date(brusselsToUtc(e.date, e.start));
+    const quotedBefore = (q) => {
+      const at = quoteDates.has(q.dealId) ? quoteDates.get(q.dealId) : (q.createdAt || 0);
+      return at !== null && new Date(at) <= visitAt;
+    };
+    const open = (byCustomer.get(e.customer.id) || []).filter(quotedBefore);
+    if (!open.length) continue;
     // enkel afgelopen afspraken (vandaag: als het einduur voorbij is)
     if (e.endDate > today || (e.endDate === today && e.end > nowHm)) continue;
     // al opgevolgd na het bezoek (bv. met de hand)? Dan niet meer voorstellen.
-    const notYet = open.filter((q) => !(q.lastFeedback && q.lastFeedback.at && new Date(q.lastFeedback.at) >= new Date(brusselsToUtc(e.date, e.start))));
+    const notYet = open.filter((q) => !(q.lastFeedback && q.lastFeedback.at && new Date(q.lastFeedback.at) >= visitAt));
     if (!notYet.length) continue;
     out.push({
       eventId: String(e.id), date: e.date, start: e.start, end: e.end, title: e.title,
@@ -48,11 +59,20 @@ function buildSuggestions({ events, quotes, handled, users, now }) {
 }
 
 class QuoteVisitService {
-  constructor({ pool, quoteService, agenda }) { this.pool = pool; this.quotes = quoteService; this.agenda = agenda; }
+  constructor({ pool, quoteService, agenda }) { this.pool = pool; this.quotes = quoteService; this.agenda = agenda; this._dates = new Map(); }
 
   async _handled() {
     const r = await this.pool.query(`SELECT event_id FROM quote_visit_handled WHERE handled_at > now() - interval '60 days'`);
     return new Set(r.rows.map((x) => x.event_id));
+  }
+
+  /** Datum van de eerste offerte; null = geen offerte, undefined = datum onbekend. */
+  async _firstQuoteDate(dealId) {
+    const c = this._dates.get(dealId);
+    if (c && (c.at || Date.now() - c.checked < NO_QUOTE_TTL_MS)) return c.at;
+    const at = await this.quotes.firstQuoteDate(dealId);
+    this._dates.set(dealId, { at, checked: Date.now() });
+    return at;
   }
 
   async list({ now = new Date() } = {}) {
@@ -62,7 +82,17 @@ class QuoteVisitService {
       this.quotes.listOpenQuotes(),
       this._handled(),
     ]);
-    return { items: buildSuggestions({ events: week.events || [], quotes: open.items || [], handled, users: week.users, now }) };
+    const args = { events: week.events || [], quotes: open.items || [], handled, users: week.users, now };
+    // enkel voor de kandidaten de offertedatum opzoeken in Teamleader (daarna onthouden)
+    const quoteDates = new Map();
+    for (const id of new Set(buildSuggestions(args).flatMap((s) => s.deals.map((d) => d.dealId)))) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const at = await this._firstQuoteDate(id);
+        if (at !== undefined) quoteDates.set(id, at);
+      } catch (err) { console.warn(`[offertes] offertedatum van deal ${id} niet opgehaald:`, err.message); }
+    }
+    return { items: buildSuggestions({ ...args, quoteDates }) };
   }
 
   async register(eventId, body, author) {

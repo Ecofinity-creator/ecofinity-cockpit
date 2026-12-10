@@ -183,6 +183,20 @@ class QuoteFollowupService {
     };
   }
 
+  /** Datum van de eerste offerte van een deal; null = geen offerte, undefined = datum onbekend. */
+  async firstQuoteDate(dealId) {
+    const { deal } = await this.api.getDealWithCustomer(dealId);
+    const refs = (deal.quotations || []).slice(0, 10);
+    if (!refs.length) return null;
+    const dates = [];
+    for (const ref of refs) {
+      // eslint-disable-next-line no-await-in-loop
+      const q = await this.api.getQuotation(ref.id);
+      if (q && q.created_at) dates.push(new Date(q.created_at).toISOString());
+    }
+    return dates.sort()[0];
+  }
+
   async getQuoteDetail(dealId) {
     const [{ deal, included }, lookups] = await Promise.all([this.api.getDealWithCustomer(dealId), this._getLookups()]);
     const { contact, contactError } = await this._contactFor(deal, included);
