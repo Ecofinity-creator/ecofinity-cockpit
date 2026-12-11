@@ -5997,7 +5997,35 @@ function demoFinance(year){
   const months = Array.from({length:12},(_,i)=>({month:i+1, booked: i<10 ? 60000+((i*7919)%40000) : 0, drafts: i===10 ? 18000 : 0}));
   const booked = months.reduce((t,m)=>t+m.booked,0), drafts = months.reduce((t,m)=>t+m.drafts,0);
   return {year, demo:true, projects, pendingProjects:0, generatedAt:new Date().toISOString(),
-    yearSummary:{year, totalExcl:booked+drafts, bookedExcl:booked, bookedCount:212, draftsExcl:drafts, draftsCount:6, paidExcl:Math.round(booked*0.86), outstandingExcl:Math.round(booked*0.14), creditNotes:{totalExcl:4200, count:3}, netExcl:booked+drafts-4200, months}};
+    yearSummary:{year, totalExcl:booked+drafts, bookedExcl:booked, bookedCount:212, draftsExcl:drafts, draftsCount:6, draftList:[{id:'dd1', date:`${year}-11-28`, customer:'Familie Peeters', totalExcl:5400}, {id:'dd2', date:null, createdAt:`${year}-08-02`, customer:'Familie Claeys', totalExcl:3200}, {id:'dd3', date:null, customer:null, totalExcl:9400}], paidExcl:Math.round(booked*0.86), outstandingExcl:Math.round(booked*0.14), creditNotes:{totalExcl:4200, count:3}, netExcl:booked+drafts-4200, months}};
+}
+/** Controle conceptfacturen: niet gekoppeld aan een lopend project (kans op dubbeltelling) of oud (kans op kladversie). */
+const DRAFT_MAX_AGE_DAYS = 30;
+function draftCheckSection(d){
+  const ys = d.yearSummary;
+  if(!ys || !Array.isArray(ys.draftList)) return '';
+  const linked = new Set();
+  for(const pr of Object.values(d.projects || {})) for(const i of (pr.invoices || [])) if(i.status==='draft') linked.add(i.id);
+  const today = new Date(todayIso()+'T12:00:00');
+  const ageOf = x => { const dt = x.date || x.createdAt; return dt ? Math.floor((today - new Date(dt+'T12:00:00'))/86400000) : null; };
+  const rows = ys.draftList.map(x => {
+    const age = ageOf(x), reasons = [];
+    if(!linked.has(x.id)) reasons.push('niet gekoppeld aan een lopend project');
+    if(age!=null && age > DRAFT_MAX_AGE_DAYS) reasons.push(`${age} dagen oud`);
+    return {x, age, reasons};
+  }).filter(r => r.reasons.length).sort((a,b) => (b.age||0) - (a.age||0));
+  const sum = rows.reduce((t,r)=>t+(r.x.totalExcl||0),0);
+  const fmtD = v => v ? v.split('-').reverse().join('/') : '—';
+  const note = d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald, de lijst kan nog korter worden` : '';
+  const head = `<div class="fin-sec"><h2>Controle conceptfacturen</h2><span class="sub">${ys.draftList.length} concepten in Teamleader · ${rows.length} na te kijken${note}</span></div>`;
+  if(!rows.length) return head + `<div class="sub" style="margin-bottom:8px;">✓ Alle concepten hangen aan een lopend project en zijn recent (max. ${DRAFT_MAX_AGE_DAYS} dagen).</div>`;
+  return head + `
+    <div class="warnbox" style="margin-bottom:8px;">Deze concepten tellen mee in de gecorrigeerde omzet (${eur0(sum)} excl. btw).
+      <b>Niet gekoppeld</b>: het bedrag wordt niet afgetrokken van "Uitgevoerd, nog te factureren" en kan dus dubbel tellen. Koppel het concept aan het project in Teamleader.
+      <b>Oud</b>: mogelijk een kladversie die niet verstuurd wordt. Verwijder het in Teamleader als het niet meer nodig is.</div>
+    <table class="ledger"><thead><tr><th>Klant</th><th>Datum</th><th class="r">Bedrag excl. btw</th><th>Na te kijken</th></tr></thead><tbody>
+      ${rows.map(r=>`<tr><td>${esc(r.x.customer || 'Onbekende klant')}</td><td>${fmtD(r.x.date || r.x.createdAt)}${r.x.date?'':' <span class="sub">(geen factuurdatum)</span>'}</td><td class="r">${eur0(r.x.totalExcl)}</td><td>${esc(r.reasons.join(' · '))}</td></tr>`).join('')}
+    </tbody></table>`;
 }
 function finRows(codes){
   const inv = (fin.data && fin.data.projects) || {};
@@ -6472,6 +6500,7 @@ function viewFinance(){
     </div>
 
     ${yukiSection(d.year, {executedOpen: sumOf(ex,'open'), executedN: ex.filter(r=>r.open>0).length, drafts: ys ? ys.draftsExcl : 0, draftsN: ys ? ys.draftsCount : 0, advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
+    ${draftCheckSection(d)}
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
       ${phaseRows.map(x=>`<tr><td>${esc(x.ph.label)}</td><td class="r">${x.n}</td><td class="r">${eur0(x.sell)}</td><td class="r">${eur0(x.cost)}</td><td class="r">${eur0(x.sell-x.cost)}${mPct(x.sell,x.cost)}</td><td class="r">${part(x.inv,x.pend)}</td><td class="r">${part(x.open,x.pend)}</td></tr>`).join('')}

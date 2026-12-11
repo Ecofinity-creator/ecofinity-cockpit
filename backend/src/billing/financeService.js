@@ -168,6 +168,7 @@ class FinanceService {
     for (const i of [...invoices, ...drafts]) byId.set(i.id, i);
     const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, booked: 0, drafts: 0, credit: 0 }));
     let booked = 0; let draftTotal = 0; let paid = 0; let outstanding = 0; let nBooked = 0; let nDrafts = 0;
+    const draftList = [];
     let vEx = 0; let vIn = 0; // gemiddelde btw op de geboekte facturen, om het klantensaldo excl. btw te ramen
     for (const i of byId.values()) {
       const dt = i.invoice_date ? String(i.invoice_date).slice(0, 10) : null;
@@ -175,7 +176,11 @@ class FinanceService {
       if (i.status === 'draft' && dt && !dt.startsWith(String(year))) continue;
       const amt = amountOf(i);
       const m = dt && dt.startsWith(String(year)) ? Number(dt.slice(5, 7)) - 1 : new Date().getMonth();
-      if (i.status === 'draft') { draftTotal += amt; nDrafts += 1; months[m].drafts += amt; } else {
+      if (i.status === 'draft') {
+        draftTotal += amt; nDrafts += 1; months[m].drafts += amt;
+        draftList.push({ id: i.id, date: dt, createdAt: i.created_at ? String(i.created_at).slice(0, 10) : null,
+          customer: (i.invoicee && i.invoicee.name) || null, totalExcl: round2(amt) });
+      } else {
         booked += amt; nBooked += 1; months[m].booked += amt;
         const inc = i.total && i.total.tax_inclusive ? Number(i.total.tax_inclusive.amount) : NaN;
         if (amt > 0 && inc >= amt) { vEx += amt; vIn += inc; }
@@ -195,7 +200,7 @@ class FinanceService {
       year,
       totalExcl: round2(total),
       bookedExcl: round2(booked), bookedCount: nBooked,
-      draftsExcl: round2(draftTotal), draftsCount: nDrafts,
+      draftsExcl: round2(draftTotal), draftsCount: nDrafts, draftList,
       paidExcl: round2(paid), outstandingExcl: round2(outstanding),
       creditNotes: credit,
       vatFactor: vEx > 0 ? Math.round((vIn / vEx) * 10000) / 10000 : null,
