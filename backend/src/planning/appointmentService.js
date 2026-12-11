@@ -177,6 +177,12 @@ class AppointmentService {
     const names = await this._userNames(users);
     let event = null;
     let eventId = current ? current.event_id : null;
+    // staat er al een afspraak in de agenda (agendasync)? die koppelen: zonder vinkje blijft ze zoals ze is,
+    // met vinkje wordt ze verzet (geen tweede afspraak)
+    if (!eventId) {
+      const inst = (await this.pool.query('SELECT event_id FROM project_installations WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] }))).rows[0];
+      if (inst && inst.event_id) eventId = inst.event_id;
+    }
     const tlUsers = users.filter((id) => !EXTRA_ID.test(id));
     const extraUsers = users.filter((id) => EXTRA_ID.test(id));
     if (extraUsers.length && !this.agenda) throw fail(400, 'Extra teamleden kunnen hier niet ingepland worden.');
@@ -256,8 +262,8 @@ class AppointmentService {
        VALUES ($1,$2,$3,$4,$5,$6,$7, now(), $8)
        ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time, end_date = EXCLUDED.end_date,
          end_time = EXCLUDED.end_time, event_id = COALESCE(EXCLUDED.event_id, project_installations.event_id),
-         event_title = EXCLUDED.event_title, team_label = COALESCE(EXCLUDED.team_label, project_installations.team_label), synced_at = now()`,
-      [projectId, slot.date, slot.start, slot.end, eventId, ctx.title + PROPOSAL_TAG, names || null, slot.endDate]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
+         event_title = COALESCE(EXCLUDED.event_title, project_installations.event_title), team_label = COALESCE(EXCLUDED.team_label, project_installations.team_label), synced_at = now()`,
+      [projectId, slot.date, slot.start, slot.end, eventId, createEvent === false ? null : ctx.title + PROPOSAL_TAG, names || null, slot.endDate]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
     console.log(`[planning] ${projectId}: voorstel ${slot.date}${slot.endDate ? ` t/m ${slot.endDate}` : ''} ${slot.start}-${slot.end} (${author || 'onbekend'})${event && event.error ? ` · agenda: ${event.error}` : ''}`);
     return { ok: true, slot, event };
   }

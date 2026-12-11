@@ -2987,6 +2987,7 @@ function apFields(o, withAgenda){
   const dis = o.busy ? 'disabled' : '';
   return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
     <b>📅 Voorgestelde uitvoeringsdatum</b>
+    ${ap.existing ? `<div class="sub" style="margin-top:4px;">✓ Overgenomen uit de agenda: ${esc(ap.existing.title||'bestaande afspraak')}${ap.existing.team?' · '+esc(ap.existing.team):''}. Die afspraak blijft staan, er komt geen tweede bij. Wijzig je datum of uur, vink dan de agenda hieronder aan om ze te verzetten.</div>` : ''}
     <div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;">
       <input type="date" data-apf="date" value="${esc(ap.date||'')}" min="${todayIso()}" ${dis}>
       <span class="sub">van</span><input type="time" data-apf="start" value="${esc(ap.start||'')}" step="900" ${dis}>
@@ -3883,7 +3884,13 @@ async function loadMailPreview(a){
   if(!a || !code) return;
   const p = PROJECTS.find(x=>x.projectId===a.projectId);
   if(isPlanStep(a)){
-    if(!a.ap){ a.ap = {date:'', start:'08:00', end:'16:00', activityTypeId:'', userIds:[], createEvent:true}; loadApOptions(a); }
+    if(!a.ap){
+      // staat er al een afspraak in de agenda (agendasync)? dan die datum overnemen en geen tweede afspraak maken
+      const inst = p && p.installation && p.installation.date && p.installation.date >= todayIso() ? p.installation : null;
+      a.ap = inst ? {date:inst.date, endDate:inst.endDate||'', start:inst.start||'08:00', end:inst.end||'16:00', activityTypeId:'', userIds:[], createEvent:false, existing:inst}
+                  : {date:'', start:'08:00', end:'16:00', activityTypeId:'', userIds:[], createEvent:true};
+      loadApOptions(a);
+    }
     if(!a.ap.date){ a.mail = null; a.mailOn = false; a.mailWait = true; render(); return; }
     a.mailWait = false;
   }
