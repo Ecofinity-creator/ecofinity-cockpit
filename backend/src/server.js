@@ -288,7 +288,9 @@ async function main() {
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
       pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(),
     });
-    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins }));
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins,
+      // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)
+      onSaved: () => setTimeout(() => installations.run().catch((e) => console.warn('[agenda] na bewaren:', e.message)), 2000) }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
     inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
     app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));

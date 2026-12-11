@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -41,8 +41,9 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins }) {
     }
     return out;
   };
-  router.post('/events', wrap(async (req) => withNotice(req, await agenda.create(req.body || {}, author(req)))));
-  router.put('/events/:id', wrap(async (req) => withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req)))));
+  const saved = (req, out) => { if (onSaved && req.body && req.body.dealId) { try { onSaved(); } catch (e) { /* niet kritiek */ } } return out; };
+  router.post('/events', wrap(async (req) => saved(req, await withNotice(req, await agenda.create(req.body || {}, author(req))))));
+  router.put('/events/:id', wrap(async (req) => saved(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req))))));
   router.get('/events/:id/notice', wrap(async (req) => ({ notice: notices ? await notices.get(String(req.params.id)) : null })));
   router.get('/notices/config', wrap(async () => (notices ? notices.config() : { mail: false, whatsapp: false })));
   router.post('/notices/whatsapp', wrap(async (req) => {
