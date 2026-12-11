@@ -2943,6 +2943,7 @@ function invoicePreviewBlockInner(a){
         ${a.schemeError ? `<div class="warnbox crit" style="margin-top:6px;">${esc(a.schemeError)}</div>` : ''}</div>`
       : pv.blocked ? `<div class="sub" style="margin-top:6px; color:var(--rust, #b5502b);">Geen factuur: ${esc(pv.blocked)}</div>` : `
       <div class="sub" style="margin:6px 0 0 24px;">${(pv.lines||[]).map(l=>`${esc(l.description)}: ${eur2(l.amount)}${l.rate!=null?` · btw ${Math.round(l.rate*100)}%`:''}`).join('<br>')}</div>`}
+    ${!pv.blocked && pv.deliveryDate ? `<div class="sub" style="margin:4px 0 0 24px;">Leverdatum: ${pv.deliveryDate.split('-').reverse().join('/')} <span class="sub">(laatste afspraak op de deal)</span></div>` : ''}
     ${(pv.warnings||[]).map(w=>`<div class="sub" style="margin:4px 0 0 24px;">⚠ ${esc(w)}</div>`).join('')}
     ${ex.length ? `<div class="sub" style="margin:6px 0 0 24px;">Al ${ex.length} factu${ex.length===1?'ur':'ren'} op dit project: ${ex.map(i=>`${esc(i.number||'concept')} ${eur2(i.totalExcl)}`).join(', ')}</div>` : ''}
     <div class="sub" style="margin:6px 0 0 24px;">Enkel een concept: de boekhouding kijkt na en verstuurt.</div>

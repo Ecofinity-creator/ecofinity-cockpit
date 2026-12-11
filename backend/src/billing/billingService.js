@@ -207,7 +207,15 @@ class BillingService {
       }));
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
-    return { ...base, ...built, quotationName: quotation.name || null, existingInvoices, blocked, _ctx: { deal, quotation, row } };
+    // leverdatum enkel op de laatste factuur van het project; voorschotten laten ze leeg
+    let deliveryDate = null;
+    if (installment.final) {
+      try {
+        deliveryDate = await this._deliveryDate(deal);
+        if (!deliveryDate) built.warnings.push('Geen afspraak gevonden op de deal of de klant: leverdatum blijft leeg.');
+      } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
+    }
+    return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, blocked, _ctx: { deal, quotation, row } };
   }
 
   /**
@@ -230,6 +238,37 @@ class BillingService {
         }
       }
     }
+  }
+
+  /**
+   * Leverdatum = datum van de laatste afspraak op de deal (of de klant) sinds de bestelling.
+   * events.list: nieuwste eerst, stoppen zodra we vóór de besteldatum zitten. De link-filter
+   * beperkt het aantal pagina's als Teamleader hem kent; zo niet, filteren we zelf (pickDeliveryDate).
+   */
+  async _deliveryDate(deal) {
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
+    const today = fmt.format(new Date());
+    const closedAt = deal.closed_at ? fmt.format(new Date(deal.closed_at)) : null;
+    const customer = deal.lead && deal.lead.customer;
+    const fetchAll = async (filter) => {
+      const all = [];
+      for (let page = 1; page <= 30; page += 1) {
+        const body = { page: { size: 100, number: page }, sort: [{ field: 'starts_at', order: 'desc' }] };
+        if (filter) body.filter = filter;
+        // eslint-disable-next-line no-await-in-loop
+        const items = ((await this.client.call('events.list', body)) || {}).data || [];
+        all.push(...items);
+        const last = items[items.length - 1];
+        if (items.length < 100 || !last || !last.starts_at || (closedAt && fmt.format(new Date(last.starts_at)) < closedAt)) break;
+      }
+      return all;
+    };
+    const opts = { dealId: deal.id, customerId: customer && customer.id, closedAt, today };
+    let events = [];
+    try { events = await fetchAll({ link: { id: deal.id, type: 'deal' } }); } catch (err) { /* filter onbekend -> zonder */ }
+    let date = plan.pickDeliveryDate(events, opts);
+    if (!date) date = plan.pickDeliveryDate(await fetchAll(null), opts);
+    return date;
   }
 
   /** Conceptfactuur aanmaken voor de schijf van `closedPhaseCode`. */
@@ -257,10 +296,19 @@ class BillingService {
     try {
       const body = plan.toDraftBody({
         customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: deal.title || 'Project',
-        lines: pv.lines, paymentTerm,
+        lines: pv.lines, paymentTerm, deliveryDate: pv.deliveryDate,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
-      const res = await this.client.call('invoices.draft', body);
+      let res;
+      try {
+        res = await this.client.call('invoices.draft', body);
+      } catch (err) {
+        // leverdatum geweigerd door Teamleader? dan toch het concept maken, zonder leverdatum
+        if (!body.delivery_date || !(err && err.status >= 400 && err.status < 500)) throw err;
+        delete body.delivery_date;
+        res = await this.client.call('invoices.draft', body);
+        pv.warnings = [...(pv.warnings || []), `Teamleader weigerde de leverdatum (${err.message}): vul ze manueel in op het concept.`];
+      }
       const invoiceId = res.data && res.data.id;
       await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [ins.rows[0].id, invoiceId]);
       // financieel overzicht: facturen van dit project opnieuw ophalen

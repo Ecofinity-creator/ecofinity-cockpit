@@ -162,17 +162,40 @@ function buildInvoiceLines({ quotation, installment, taxRates, products = {} }) 
   return { lines, totalExcl, warnings };
 }
 
+const FMT_BE_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
+const beDate = (iso) => FMT_BE_DATE.format(new Date(iso));
+
+/**
+ * Leverdatum voor de factuur: de datum van de laatste afspraak (tot en met vandaag) die in
+ * Teamleader aan de deal gekoppeld is; geen afspraak aan de deal -> aan de klant van de deal.
+ * Enkel afspraken vanaf de besteldatum. Meerdaagse afspraak: de einddatum (afgekapt op vandaag).
+ * Geen afspraak -> null (veld leeg laten, nooit een datum verzinnen). Pure functie (getest).
+ */
+function pickDeliveryDate(events, { dealId, customerId, closedAt, today }) {
+  const valid = (events || []).filter((e) => e && e.starts_at && beDate(e.starts_at) <= today
+    && (!closedAt || beDate(e.starts_at) >= closedAt) && !e.cancelled);
+  const has = (e, pred) => (e.links || []).some(pred);
+  const byDeal = valid.filter((e) => has(e, (l) => l.type === 'deal' && l.id === dealId));
+  const pool = byDeal.length ? byDeal
+    : (customerId ? valid.filter((e) => has(e, (l) => (l.type === 'contact' || l.type === 'company') && l.id === customerId)) : []);
+  if (!pool.length) return null;
+  const last = pool.sort((a, b) => b.starts_at.localeCompare(a.starts_at))[0];
+  const end = last.ends_at ? beDate(last.ends_at) : beDate(last.starts_at);
+  return end > today ? today : end;
+}
+
 /** Body voor invoices.draft. */
 /**
  * paymentTerm: de betaaltermijn uit de klantgegevens (contacts.info / companies.info -> payment_term).
  * Geen termijn bij de klant -> veld weglaten, dan past Teamleader zijn standaard toe.
  */
-function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentTerm, invoiceDate }) {
+function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentTerm, invoiceDate, deliveryDate }) {
   return {
     invoicee: { customer: { type: customer.type, id: customer.id } },
     department_id: departmentId,
     ...(paymentTerm && paymentTerm.type ? { payment_term: paymentTerm.days != null ? { type: paymentTerm.type, days: paymentTerm.days } : { type: paymentTerm.type } } : {}),
     invoice_date: invoiceDate,
+    ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
     ...(projectId ? { project_id: projectId } : {}),
     grouped_lines: [{
       section: { title: sectionTitle },
@@ -188,4 +211,4 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, round2 };
