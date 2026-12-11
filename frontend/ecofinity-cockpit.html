@@ -8392,6 +8392,7 @@ function agCapture(){
   const v = id => { const el = document.getElementById(id); return el ? el.value : undefined; };
   const kb = document.getElementById('ag_kind'); if(kb) d.kind = kb.checked ? 'verlof' : 'afspraak';
   ['title','date','endDate','start','end','activityTypeId','description'].forEach(k=>{ const x = v('ag_'+k); if(x!==undefined) d[k] = x; });
+  const dl = v('ag_dealId'); if(dl!==undefined) d.dealId = dl || null;
   const boxes = document.querySelectorAll('[data-aguser]'); if(boxes.length) d.userIds = [...boxes].filter(b=>b.checked).map(b=>b.dataset.aguser);
 }
 
@@ -8414,6 +8415,7 @@ function agDialog(){
     ${pr ? `<div style="font-size:12.5px; margin-bottom:4px;">Project: <b>${esc(pr.customer)}</b> — ${esc(pr.type||'')} · ${esc((phaseByCode(pr.currentPhaseCode)||{}).label||'')} <button class="backlink" data-agproject="${pr.id}" style="margin:0 0 0 6px; font-size:12px;">open project →</button></div>` : ''}
     ${lbl('TITEL')}<input type="text" id="ag_title" value="${esc(d.title)}" maxlength="180" style="width:100%;" placeholder="${isLeave?'Verlof, school, ziek…':''}">
     ${isLeave ? '' : lbl('KLANT')+cust}
+    ${isLeave ? '' : agProjectPicker(d)}
     <div class="four">
       <div>${lbl('DATUM')}<input type="date" id="ag_date" value="${esc(d.date)}" style="width:100%;"></div>
       <div>${lbl('VAN')}<input type="time" id="ag_start" value="${esc(d.start)}" step="900" style="width:100%;"></div>
@@ -8434,6 +8436,22 @@ function agDialog(){
       <button class="q-btn" data-agsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':d.mode==='new'?'Toevoegen':'Opslaan'}</button></div>
     </div>
   </div></div>`;
+}
+/** Projecten van de gekozen klant (op naam), lopende eerst. */
+function agCustProjects(d){
+  const n = s => String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const name = d.customer && n(d.customer.name);
+  const list = name ? PROJECTS.filter(p=>!p.missingProject && n(p.customer)===name) : [];
+  const cur = agProjectFor(d.dealId);
+  if(cur && !list.includes(cur)) list.push(cur);
+  return list.sort((a,b)=>(a.closed?1:0)-(b.closed?1:0) || String(b.dealClosedAt||'').localeCompare(String(a.dealClosedAt||'')));
+}
+function agProjectPicker(d){
+  const list = agCustProjects(d);
+  if(!d.customer && !d.dealId) return '';
+  const lbl = `<div class="k" style="margin:10px 0 3px;">PROJECT <span class="sub" style="text-transform:none; letter-spacing:0;">— de uren van de werkbon komen dan op dit project</span></div>`;
+  if(!list.length) return lbl + '<div class="sub">Geen project gevonden bij deze klant.</div>';
+  return lbl + `<select id="ag_dealId" style="width:100%;"><option value="">— geen project —</option>${list.map(p=>`<option value="${esc(p.dealId)}" ${d.dealId===p.dealId?'selected':''}>${esc(p.projectTitle||p.type||p.dealTitle||'Project')} · besteld ${fmt(p.dealClosedAt)} · ${p.closed?'afgewerkt':esc((phaseByCode(p.currentPhaseCode)||{}).label||'')}</option>`).join('')}</select>`;
 }
 function agCustResults(){
   const cs = ag.cust;
@@ -8466,6 +8484,8 @@ function agBindCust(){
   document.querySelectorAll('[data-agcust]').forEach(b=>b.addEventListener('click', ()=>{
     const r = ag.cust.results[+b.dataset.agcust]; agCapture();
     ag.dlg.customer = {type:r.type, id:r.id, name:r.name};
+    const open = agCustProjects(ag.dlg).filter(p=>!p.closed);
+    ag.dlg.dealId = open.length===1 ? open[0].dealId : null;
     if(!ag.dlg.title.trim()) ag.dlg.title = r.name;
     render();
   }));
@@ -8583,7 +8603,8 @@ function bindAgenda(main){
   q('[data-agclose]').forEach(b=>b.addEventListener('click', ()=>{ if(ag.dlg && ag.dlg.busy) return; ag.dlg = null; render(); }));
   q('[data-agsave]').forEach(b=>b.addEventListener('click', agSave));
   q('[data-agcancelev]').forEach(b=>b.addEventListener('click', agCancelEvent));
-  q('[data-agcustclear]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); ag.dlg.customer = null; render(); }));
+  q('[data-agcustclear]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); ag.dlg.customer = null; ag.dlg.dealId = null; render(); }));
+  q('#ag_dealId').forEach(sel=>sel.addEventListener('change', ()=>{ agCapture(); render(); }));
   q('[data-agproject]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agproject; ag.dlg = null; openProject(id); }));
   const cq = main.querySelector('#agCustQ'); if(cq) cq.addEventListener('input', ()=>agSearchCust(cq.value));
   agBindCust();
