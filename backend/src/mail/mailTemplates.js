@@ -21,6 +21,8 @@ const MAIL_PHASES = [
   // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
   { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
   { code: 'levw', label: 'Leverdatum gewijzigd (Kanban)' },
+  // geen fase: bevestiging van een afspraak die in de Planning gemaakt of verzet werd
+  { code: 'afs', label: 'Bevestiging afspraak (Planning)' },
 ];
 
 /** Typesleutels: specifieke eerst, zodat "lucht-water" voorgaat op "warmtepomp (alle)". */
@@ -39,6 +41,8 @@ const PLACEHOLDERS = [
   { key: 'keuringslink', help: 'persoonlijke link naar het formulier (datum bevestigen, rijksregisternummer, EAN)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
+  { key: 'afspraak', help: 'titel van de afspraak in de Planning (mail "Bevestiging afspraak")' },
+  { key: 'afspraakdatum', help: 'datum van de afspraak, bv. "dinsdag 16 december 2026" (mail "Bevestiging afspraak")' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
 ];
 
@@ -108,6 +112,12 @@ const DEFAULT_TEMPLATES = {
     body: '{aanspreking},\n\nBedankt voor uw bevestiging. De uitvoering van uw project "{projecttype}" is definitief ingepland op {uitvoeringsdatum}{uur}.\n\n'
       + 'Zorg er a.u.b. voor dat onze technici op die dag toegang hebben tot de plaats van de werken. '
       + 'Komt er toch iets tussen? Laat het ons zo snel mogelijk weten.' + SIGNATURE,
+  },
+  afs: {
+    subject: 'Bevestiging afspraak – {afspraakdatum}',
+    body: '{aanspreking},\n\nHierbij bevestigen we onze afspraak op {afspraakdatum}{uur}: {afspraak}.\n\n'
+      + 'Zorg er a.u.b. voor dat we op dat moment toegang hebben tot de plaats van de werken. '
+      + 'Komt er toch iets tussen? Laat het ons zo snel mogelijk weten, dan zoeken we samen een nieuwe datum.' + SIGNATURE,
   },
   '06': {
     subject: 'Uw installatie is afgewerkt – {projecttype}',

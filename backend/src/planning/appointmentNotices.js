@@ -1,0 +1,228 @@
+/**
+ * Planning -> klant: bevestigingsmail bij het inplannen (vinkje, standaard aan) en een
+ * WhatsApp-herinnering de avond voor de afspraak (vinkje, standaard aan).
+ *
+ *  - Mailtekst: Instellingen → Klantmails → "Bevestiging afspraak (Planning)".
+ *  - WhatsApp: een door Meta goedgekeurd sjabloon (naam + taal in Instellingen), met
+ *    {{1}} aanspreking, {{2}} datum, {{3}} uur. Vertrekt tussen 18:00 en 21:00 de dag ervoor;
+ *    is de afspraak intussen verzet of geannuleerd, dan gaat er niets.
+ */
+const T = require('../mail/mailTemplates');
+const { extractContactInfo } = require('../quotes/quoteHelpers');
+const { phoneKey } = require('../calls/phoneNumber');
+
+const WA_KEY = 'whatsapp';
+const WA_FROM_HOUR = 18;
+const WA_UNTIL_HOUR = 21;
+const DAYS = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const hhmm = (t) => (t ? String(t).slice(0, 5).replace(/^0/, '') : null);
+// pg geeft een DATE terug als lokale middernacht: lokale onderdelen gebruiken (niet toISOString)
+const d10 = (v) => {
+  if (!v) return null;
+  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  return String(v).slice(0, 10);
+};
+
+function brusselsNow(now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24 };
+}
+const addDay = (s, n) => { const d = new Date(`${s}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dayName = (s) => DAYS[new Date(`${s}T12:00:00Z`).getUTCDay()];
+const uurText = (start, end) => (start ? (end ? ` van ${hhmm(start)} tot ${hhmm(end)}` : ` om ${hhmm(start)}`) : '');
+
+/** Gsm-nummer (E.164 zonder +) uit een Teamleader-klant: mobiel eerst, anders een Belgisch 04-nummer. */
+function mobileOf(...people) {
+  for (const pass of ['mobile', 'any']) {
+    for (const p of people) {
+      for (const t of (p && p.telephones) || []) {
+        if (!t || !t.number || t.type === 'fax') continue;
+        const k = phoneKey(t.number);
+        if (!k) continue;
+        if (pass === 'mobile' ? t.type === 'mobile' : /^324\d{8}$/.test(k)) return k;
+      }
+    }
+  }
+  return null;
+}
+
+class AppointmentNotices {
+  constructor({ pool, client, mailService, whatsapp, agendaSource }) {
+    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource });
+    this._running = false;
+  }
+
+  async waSettings() {
+    const r = (await this.pool.query('SELECT value FROM settings WHERE key = $1', [WA_KEY])).rows[0];
+    const v = (r && r.value) || {};
+    return { enabled: v.enabled !== false, template: v.template || 'herinnering_afspraak', language: v.language || 'nl' };
+  }
+
+  async saveWaSettings({ enabled, template, language }) {
+    const t = String(template || '').trim();
+    if (!/^[a-z0-9_]{1,512}$/.test(t)) throw fail(400, 'De sjabloonnaam bestaat enkel uit kleine letters, cijfers en _ (zoals bij Meta).');
+    const l = String(language || 'nl').trim();
+    if (!/^[a-z]{2}(_[A-Z]{2})?$/.test(l)) throw fail(400, 'Taalcode zoals bij Meta, bv. nl of nl_BE.');
+    const value = { enabled: enabled !== false, template: t, language: l };
+    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [WA_KEY, JSON.stringify(value)]);
+    return value;
+  }
+
+  async config() {
+    return { mail: !!(this.mailService && this.mailService.configured), whatsapp: !!(this.whatsapp && this.whatsapp.configured), wa: await this.waSettings() };
+  }
+
+  /** Klant + contactgegevens: contactpersoon van de deal gaat voor bij een bedrijf. */
+  async _who(customer, dealId) {
+    if (dealId) {
+      const r = await this.mailService._recipient(dealId);
+      const lead = r.deal.lead || {};
+      const ids = [lead.contact_person, lead.customer].filter((x) => x && x.id);
+      const people = [];
+      for (const x of ids) {
+        // eslint-disable-next-line no-await-in-loop
+        try { people.push((await this.client.call(x.type === 'company' ? 'companies.info' : 'contacts.info', { id: x.id })).data); } catch (e) { /* niet bereikbaar */ }
+      }
+      return { emails: r.emails, aanspreking: r.aanspreking, phone: mobileOf(...people) };
+    }
+    if (!customer || !customer.id) return { emails: [], aanspreking: 'Beste klant', phone: null };
+    const c = (await this.client.call(customer.type === 'company' ? 'companies.info' : 'contacts.info', { id: customer.id })).data || {};
+    const info = extractContactInfo(c) || { emails: [] };
+    return { emails: [...new Set(info.emails)], aanspreking: T.salutationFor(c).aanspreking, phone: mobileOf(c) };
+  }
+
+  async get(eventId) {
+    const r = (await this.pool.query('SELECT * FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
+    if (!r) return null;
+    return { mailTo: r.mail_to, mailAt: r.mail_at, mailError: r.mail_error, waWanted: r.wa_wanted, waTo: r.wa_to, waStatus: r.wa_status, waAt: r.wa_at, waError: r.wa_error, date: d10(r.date) };
+  }
+
+  /**
+   * Na het bewaren van een afspraak. ev: {title, date, start, end, customer, dealId}.
+   * mail: nu een bevestiging sturen; whatsapp: herinnering de avond ervoor (of niet meer).
+   */
+  async notify(eventId, ev, { mail = false, whatsapp = false, author = null } = {}) {
+    if (!eventId || !ev || !ev.date) throw fail(400, 'Afspraak ontbreekt.');
+    if (!ev.customer && !ev.dealId) {
+      if (mail || whatsapp) throw fail(400, 'Kies eerst een klant: zonder klant kan er geen bevestiging vertrekken.');
+      return { mail: null, whatsapp: null };
+    }
+    const prev = (await this.pool.query('SELECT date, start_time, wa_status FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
+    const moved = prev && (d10(prev.date) !== ev.date || String(prev.start_time || '') !== String(ev.start || ''));
+    await this.pool.query(
+      `INSERT INTO appointment_notices (event_id, customer, deal_id, title, date, start_time, end_time, wa_wanted, author, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
+       ON CONFLICT (event_id) DO UPDATE SET customer = EXCLUDED.customer, deal_id = EXCLUDED.deal_id, title = EXCLUDED.title, date = EXCLUDED.date,
+         start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time, wa_wanted = EXCLUDED.wa_wanted, author = EXCLUDED.author, updated_at = now(),
+         wa_status = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_status END,
+         wa_error = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_error END`,
+      [eventId, ev.customer ? JSON.stringify(ev.customer) : null, ev.dealId || null, ev.title || null, ev.date, ev.start || null, ev.end || null, !!whatsapp, author, !!moved]);
+    const out = { mail: null, whatsapp: whatsapp ? { planned: `${addDay(ev.date, -1)} ${WA_FROM_HOUR}:00` } : null };
+    let who = null;
+    if (mail || whatsapp) who = await this._who(ev.customer, ev.dealId);
+    if (whatsapp && !who.phone) out.whatsapp = { error: 'Geen gsm-nummer bij de klant in Teamleader.' };
+    if (mail) out.mail = await this._sendMail(eventId, ev, who, author);
+    return out;
+  }
+
+  async _sendMail(eventId, ev, who, author) {
+    const ms = this.mailService;
+    if (!ms || !ms.configured) return { error: 'Mailen is niet ingesteld (Microsoft 365).' };
+    if (!who.emails.length) {
+      await this.pool.query('UPDATE appointment_notices SET mail_error = $2 WHERE event_id = $1', [eventId, 'geen e-mailadres']);
+      return { error: 'Geen e-mailadres bij de klant in Teamleader.' };
+    }
+    const tpl = T.resolveTemplate(await ms.listTemplates(), 'afs', []);
+    if (!tpl || !tpl.enabled) return { error: 'De mail "Bevestiging afspraak" staat uit in Instellingen.' };
+    const multi = ev.endDate && ev.endDate !== ev.date;
+    const vars = {
+      aanspreking: who.aanspreking, afspraak: ev.title,
+      afspraakdatum: multi ? `${dayName(ev.date)} ${T.fmtDate(ev.date)} tot en met ${dayName(ev.endDate)} ${T.fmtDate(ev.endDate)}` : `${dayName(ev.date)} ${T.fmtDate(ev.date)}`,
+      uur: (multi ? ', telkens' : '') + uurText(ev.start, ev.end),
+    };
+    const subject = T.render(tpl.subject, vars);
+    const body = T.stripSignature(T.render(tpl.body, vars));
+    const missing = [...new Set([...T.missingFields(subject), ...T.missingFields(body)])];
+    if (missing.length) return { error: `De mailtekst gebruikt velden die hier niet bestaan: ${missing.join(', ')}.` };
+    const bcc = ms.constructor.bccList(await ms.getSettings());
+    const to = who.emails.slice(0, 2);
+    const log = (status, error) => this.pool.query(
+      `INSERT INTO customer_mails (project_id, deal_id, phase_code, to_email, subject, body, status, error, author) VALUES ($1,$2,'afs',$3,$4,$5,$6,$7,$8)`,
+      [`agenda:${eventId}`, ev.dealId || null, to.join(', '), subject, body, status, error, author]).catch(() => {});
+    try {
+      await ms.mailer.send({ to, bcc, subject, ...(await ms._compose(body)) });
+    } catch (err) {
+      await log('failed', String(err.message).slice(0, 500));
+      await this.pool.query('UPDATE appointment_notices SET mail_error = $2 WHERE event_id = $1', [eventId, String(err.message).slice(0, 300)]);
+      return { error: err.message };
+    }
+    await log('sent', null);
+    await this.pool.query('UPDATE appointment_notices SET mail_to = $2, mail_at = now(), mail_error = NULL WHERE event_id = $1', [eventId, to.join(', ')]);
+    return { sent: true, to };
+  }
+
+  /** Afspraak geannuleerd: geen herinnering meer. */
+  async cancel(eventId) {
+    await this.pool.query("UPDATE appointment_notices SET wa_status = 'skipped', wa_error = 'afspraak geannuleerd' WHERE event_id = $1 AND wa_status IS NULL", [eventId]);
+  }
+
+  /** Klopt de afspraak nog? (Teamleader: niet geannuleerd en zelfde dag). Lokale afspraken: ja. */
+  async _stillOn(n) {
+    if (!/^[0-9a-f-]{36}$/i.test(n.event_id) || !this.client) return true;
+    try {
+      const e = (await this.client.call('events.info', { id: n.event_id })).data || {};
+      if (e.cancelled || e.status === 'cancelled') return false;
+      const start = e.starts_at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date(e.starts_at)) : null;
+      return !start || start === d10(n.date);
+    } catch (err) {
+      return !(err.response && err.response.status === 404);
+    }
+  }
+
+  /** Elke 5 minuten: herinneringen voor morgen, tussen 18:00 en 21:00. */
+  async runReminders(now = new Date()) {
+    if (this._running || !this.whatsapp || !this.whatsapp.configured) return { skipped: true };
+    const bn = brusselsNow(now);
+    if (bn.hour < WA_FROM_HOUR || bn.hour >= WA_UNTIL_HOUR) return { skipped: true };
+    const s = await this.waSettings();
+    if (!s.enabled) return { skipped: true };
+    this._running = true;
+    let sent = 0;
+    try {
+      const due = (await this.pool.query('SELECT * FROM appointment_notices WHERE wa_wanted AND wa_status IS NULL AND date = $1 LIMIT 50', [addDay(bn.date, 1)])).rows;
+      for (const n of due) {
+        // eslint-disable-next-line no-await-in-loop
+        const mark = (status, error, to = null) => this.pool.query('UPDATE appointment_notices SET wa_status = $2, wa_error = $3, wa_to = COALESCE($4, wa_to), wa_at = now() WHERE event_id = $1', [n.event_id, status, error, to]);
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          if (!(await this._stillOn(n))) { await mark('skipped', 'afspraak verzet of geannuleerd'); continue; } // eslint-disable-line no-await-in-loop
+          // eslint-disable-next-line no-await-in-loop
+          const who = await this._who(n.customer, n.deal_id);
+          if (!who.phone) { await mark('failed', 'geen gsm-nummer bij de klant'); continue; } // eslint-disable-line no-await-in-loop
+          // eslint-disable-next-line no-await-in-loop
+          await this.whatsapp.sendTemplate({ to: who.phone, template: s.template, language: s.language,
+            params: [who.aanspreking, `${dayName(d10(n.date))} ${T.fmtDate(d10(n.date))}`, uurText(n.start_time, n.end_time).trim() || 'de afgesproken tijd'] });
+          await mark('sent', null, who.phone); // eslint-disable-line no-await-in-loop
+          sent += 1;
+        } catch (err) {
+          console.warn(`[whatsapp] ${n.event_id}:`, err.message);
+          await mark('failed', String(err.message).slice(0, 300)); // eslint-disable-line no-await-in-loop
+        }
+      }
+      return { sent, due: due.length };
+    } finally { this._running = false; }
+  }
+
+  /** Testbericht vanuit Instellingen. */
+  async test(number) {
+    const to = phoneKey(number);
+    if (!to) throw fail(400, 'Ongeldig gsm-nummer.');
+    const s = await this.waSettings();
+    await this.whatsapp.sendTemplate({ to, template: s.template, language: s.language, params: ['Beste Steven', `${dayName(addDay(brusselsNow().date, 1))} ${T.fmtDate(addDay(brusselsNow().date, 1))}`, 'van 8:00 tot 12:00'] });
+    return { sent: true, to: `+${to}` };
+  }
+}
+
+module.exports = { AppointmentNotices, mobileOf, brusselsNow };

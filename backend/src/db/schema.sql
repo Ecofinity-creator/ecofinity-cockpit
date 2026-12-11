@@ -877,3 +877,25 @@ CREATE TABLE IF NOT EXISTS deal_extra_cost (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Planning: bevestigingsmail en WhatsApp-herinnering (de avond ervoor) per afspraak
+CREATE TABLE IF NOT EXISTS appointment_notices (
+  event_id    TEXT PRIMARY KEY,
+  customer    JSONB,
+  deal_id     TEXT,
+  title       TEXT,
+  date        DATE NOT NULL,
+  start_time  TEXT,
+  end_time    TEXT,
+  mail_to     TEXT,
+  mail_at     TIMESTAMPTZ,
+  mail_error  TEXT,
+  wa_wanted   BOOLEAN NOT NULL DEFAULT FALSE,
+  wa_to       TEXT,
+  wa_status   TEXT,          -- NULL = gepland | sent | failed | skipped
+  wa_at       TIMESTAMPTZ,
+  wa_error    TEXT,
+  author      TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_appointment_notices_wa ON appointment_notices(date) WHERE wa_wanted AND wa_status IS NULL;

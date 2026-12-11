@@ -44,6 +44,7 @@ async function main() {
   let repairService = null;
   let timeService = null;
   let callService = null;
+  let appointmentNotices = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -283,7 +284,11 @@ async function main() {
     // Telefonie: inkomende oproep (Bubble opent de cockpit met #bel=<nummer>) -> klant, offertes, projecten
     callService = new (require('./calls/callService').CallService)({ pool, client, quoteService });
     app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
-    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, allowedOrigins: config.allowedOrigins }));
+    // bevestigingsmail bij inplannen + WhatsApp-herinnering de avond ervoor
+    appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
+      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(),
+    });
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
     inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
     app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));
@@ -536,6 +541,7 @@ async function main() {
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
       if (inspections) inspections.retryPending().catch(() => {});
+      if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
