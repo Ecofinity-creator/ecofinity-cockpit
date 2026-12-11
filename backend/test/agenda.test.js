@@ -160,7 +160,7 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.strictEqual(tlLeave.length, 1); assert.strictEqual(tlLeave[0].memberId, 'u1'); assert.strictEqual(tlLeave[0].start, '08:00');
   // extra teamlid zonder werkdagen ingesteld: ma-vr -> za + zo grijs
   assert.deepStrictEqual(w.leave.filter((l) => l.source === 'rooster').map((l) => l.date), ['2026-12-12', '2026-12-13']);
-  assert.deepStrictEqual(calls.find(([a]) => a === 'users.listDaysOff')[1].filter, { starts_after: '2026-12-06', ends_before: '2026-12-15' });
+  assert.deepStrictEqual(calls.find(([a]) => a === 'users.listDaysOff')[1].filter, { starts_after: '2026-08-09', ends_before: '2027-04-12' } // ruime marge: verlof over de weekgrens heen);
   // inplannen op een verlofdag -> geweigerd
   await assert.rejects(() => agenda.create({ title: 'Plaatsen', date: '2026-12-10', start: '09:00', end: '12:00', userIds: ['u1'], activityTypeId: 't1' }), (e) => e.status === 409 && /Jonas heeft verlof/.test(e.message));
   // enkel een extra teamlid -> enkel in de cockpit, niet naar Teamleader

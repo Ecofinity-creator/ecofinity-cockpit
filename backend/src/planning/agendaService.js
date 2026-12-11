@@ -15,6 +15,8 @@
  */
 const { brusselsToUtc } = require('./appointmentService');
 
+/** Marge rond de opgevraagde periode bij het ophalen van Teamleader-verlof (lang verlof). */
+const LEAVE_MARGIN_DAYS = 120;
 const TZ = 'Europe/Brussels';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -225,13 +227,18 @@ class TeamleaderAgendaSource {
     return all.map((t) => ({ id: t.id, name: t.name || t.id }));
   }
 
-  /** Verlof per gebruiker (users.listDaysOff, scope "users"). Filter in YYYY-MM-DD. */
+  /**
+   * Verlof per gebruiker (users.listDaysOff, scope "users"). Filter in YYYY-MM-DD.
+   * Teamleader filtert op starts_after/ends_before: verlof dat vóór de periode begint of erna
+   * eindigt (bv. over twee weken heen) viel daardoor weg. Daarom een ruime marge; de juiste
+   * overlap met de periode wordt nadien gecontroleerd (overlaps in _tlLeaves).
+   */
   async daysOff(userIds, from, to) {
     const out = [];
     for (const id of userIds) {
       for (let page = 1; page <= 5; page += 1) {
         // eslint-disable-next-line no-await-in-loop
-        const r = await this.client.call('users.listDaysOff', { id, filter: { starts_after: addDays(from, -1), ends_before: addDays(to, 2) }, page: { size: 100, number: page } });
+        const r = await this.client.call('users.listDaysOff', { id, filter: { starts_after: addDays(from, -LEAVE_MARGIN_DAYS), ends_before: addDays(to, LEAVE_MARGIN_DAYS) }, page: { size: 100, number: page } });
         const items = (r && r.data) || [];
         for (const d of items) out.push({ ...d, userId: id });
         if (items.length < 100) break;
