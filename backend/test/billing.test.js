@@ -128,3 +128,23 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   assert.deepEqual([fin.totalExcl, fin.purchasePrice, fin.margin, fin.marginPct], [11002.59, 5863.81, 5138.78, 46.7]);
   console.log('BILLING TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// leverdatum = laatste afspraak op de deal (of klant) sinds de bestelling, nooit in de toekomst
+{
+  const ev = (id, s, e, links) => ({ id, starts_at: s, ends_at: e, links });
+  const D = { type: 'deal', id: 'd1' }; const C = { type: 'contact', id: 'c1' };
+  const opts = { dealId: 'd1', customerId: 'c1', closedAt: '2026-09-01', today: '2026-12-11' };
+  const evs = [
+    ev('voor', '2026-08-20T08:00:00+00:00', '2026-08-20T10:00:00+00:00', [D]),     // vóór bestelling
+    ev('plaatsing', '2026-11-18T07:00:00+00:00', '2026-11-19T15:00:00+00:00', [D]), // meerdaags
+    ev('klant', '2026-12-02T07:00:00+00:00', '2026-12-02T09:00:00+00:00', [C]),     // enkel klant
+    ev('later', '2026-12-20T07:00:00+00:00', '2026-12-20T09:00:00+00:00', [D]),     // toekomst
+  ];
+  assert.strictEqual(plan.pickDeliveryDate(evs, opts), '2026-11-19');
+  assert.strictEqual(plan.pickDeliveryDate([evs[2]], opts), '2026-12-02');           // geen deal-afspraak -> klant
+  assert.strictEqual(plan.pickDeliveryDate([evs[0], evs[3]], opts), null);           // niets bruikbaars -> leeg
+  const b = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', sectionTitle: 'WP', lines: [], invoiceDate: '2026-12-11', deliveryDate: '2026-11-19' });
+  assert.strictEqual(b.delivery_date, '2026-11-19');
+  assert.ok(!('delivery_date' in plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', sectionTitle: 'WP', lines: [], invoiceDate: '2026-12-11' })));
+  console.log('ok leverdatum');
+}
