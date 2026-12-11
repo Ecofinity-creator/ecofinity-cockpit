@@ -207,11 +207,14 @@ class BillingService {
       }));
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
+    // leverdatum enkel op de laatste factuur van het project; voorschotten laten ze leeg
     let deliveryDate = null;
-    try {
-      deliveryDate = await this._deliveryDate(deal);
-      if (!deliveryDate) built.warnings.push('Geen afspraak gevonden op de deal of de klant: leverdatum blijft leeg.');
-    } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
+    if (installment.final) {
+      try {
+        deliveryDate = await this._deliveryDate(deal);
+        if (!deliveryDate) built.warnings.push('Geen afspraak gevonden op de deal of de klant: leverdatum blijft leeg.');
+      } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
+    }
     return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, blocked, _ctx: { deal, quotation, row } };
   }
 
