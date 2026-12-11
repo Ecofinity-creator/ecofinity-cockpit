@@ -5,7 +5,9 @@ const cors = require('cors');
  * /api/agenda — weekrooster (Planning). Lezen en schrijven enkel vanaf de cockpit-origin,
  * zelfde regel als /api/werk. Schrijven gaat (voorlopig) rechtstreeks naar de Teamleader-agenda.
  */
-function buildAgendaRouter({ agenda, allowedOrigins }) {
+const { validateEventInput } = require('../planning/agendaService');
+
+function buildAgendaRouter({ agenda, notices, allowedOrigins }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -25,12 +27,40 @@ function buildAgendaRouter({ agenda, allowedOrigins }) {
   };
 
   router.get('/', wrap((req) => agenda.week(req.query.from, req.query.to, { fresh: req.query.fresh === '1' })));
-  router.post('/events', wrap((req) => agenda.create(req.body || {}, author(req))));
-  router.put('/events/:id', wrap((req) => agenda.update(req.params.id, req.body || {}, author(req))));
+  // na het bewaren: bevestigingsmail en/of WhatsApp-herinnering; een fout daarbij maakt de afspraak niet ongedaan
+  const withNotice = async (req, out) => {
+    const n = (req.body && req.body.notify) || null;
+    if (!notices || !n || !out || !out.id) return out;
+    try {
+      const ev = validateEventInput(req.body, { requireType: false });
+      if (ev.kind !== 'afspraak') return out;
+      out.notice = await notices.notify(String(out.id), ev, { mail: !!n.mail, whatsapp: !!n.whatsapp, author: author(req) });
+    } catch (err) {
+      console.warn('[agenda] bevestiging:', err.message);
+      out.notice = { error: err.message };
+    }
+    return out;
+  };
+  router.post('/events', wrap(async (req) => withNotice(req, await agenda.create(req.body || {}, author(req)))));
+  router.put('/events/:id', wrap(async (req) => withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req)))));
+  router.get('/events/:id/notice', wrap(async (req) => ({ notice: notices ? await notices.get(String(req.params.id)) : null })));
+  router.get('/notices/config', wrap(async () => (notices ? notices.config() : { mail: false, whatsapp: false })));
+  router.post('/notices/whatsapp', wrap(async (req) => {
+    if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
+    return notices.saveWaSettings(req.body || {});
+  }));
+  router.post('/notices/whatsapp/test', wrap(async (req) => {
+    if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
+    return notices.test(req.body && req.body.number);
+  }));
   router.get('/members', wrap(async () => ({ members: await agenda.members({ all: true }) })));
   router.post('/members', wrap((req) => agenda.addMember(req.body || {}, author(req))));
   router.put('/members/:id', wrap((req) => agenda.updateMember(req.params.id, req.body || {})));
-  router.post('/events/:id/cancel', wrap((req) => agenda.cancel(req.params.id, author(req))));
+  router.post('/events/:id/cancel', wrap(async (req) => {
+    const out = await agenda.cancel(req.params.id, author(req));
+    if (notices) await notices.cancel(String(req.params.id)).catch(() => {});
+    return out;
+  }));
   return router;
 }
 

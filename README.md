@@ -185,3 +185,12 @@ onbekend, dan staat "Facturatieschema bevestigen" op de Kanban-kaart en projectp
 factuur gemaakt tot het gekozen is. Conceptfacturen worden zonder Teamleader-project aangemaakt; het
 financieel overzicht gebruikt de facturen van de deal. "Project verwijderen…" op de projectpagina = geen
 project nodig (de deal wordt niet opnieuw voorzien).
+
+## Afspraakbevestiging en WhatsApp-herinnering (Planning)
+
+In het venster "Nieuwe afspraak" staan twee vinkjes (standaard aan zodra een klant gekozen is):
+
+- **Bevestigingsmail naar de klant**: vertrekt meteen na het bewaren, tekst in *Instellingen → Klantmails → Bevestiging afspraak (Planning)*.
+- **WhatsApp-herinnering de avond ervoor**: vertrekt tussen 18:00 en 21:00 naar het gsm-nummer van de klant in Teamleader. Verzette of geannuleerde afspraken krijgen niets.
+
+WhatsApp koppelen: Meta-bedrijfsaccount (geverifieerd) → WhatsApp Business-nummer → berichtsjabloon (categorie Utility, variabelen `{{1}}` aanspreking, `{{2}}` datum, `{{3}}` uur) laten goedkeuren → op Render `WHATSAPP_TOKEN` (permanent token van een systeemgebruiker) en `WHATSAPP_PHONE_NUMBER_ID` zetten. Sjabloonnaam en taal vul je in bij *Instellingen → Klantmails*.
