@@ -2956,7 +2956,7 @@ function apStatus(p){
   const ap = p.appointment;
   if(ap && ap.confirmedAt) return {code:'ok', text: ap.confirmedBy==='klant via mail' ? 'bevestigd door klant (mail)' : 'bevestigd door klant'};
   if(ap && ap.reply && ap.reply.review) return {code:'reply', text:'klant antwoordde — nakijken'};
-  if(ap) return {code:'wait', text:'wacht op bevestiging klant'+(ap.proposalCount>1?` (voorstel ${ap.proposalCount})`:'')};
+  if(ap) return {code:'wait', text:'wacht op bevestiging klant'+(ap.date?` · voorstel ${fmt(ap.date)}${ap.start?' '+ap.start:''}`:'')+(ap.proposalCount>1?` (voorstel ${ap.proposalCount})`:'')};
   return {code:'none', text:'bevestiging klant?'};
 }
 function apChip(p){
@@ -4736,7 +4736,8 @@ function viewKanban(){
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${p.invoiceHold ? `<div class="kc-flagline" title="${esc(p.invoiceHold.reason||'')}">${p.invoiceHold.expired ? '⏰ uitstel facturatie verlopen' : '🧾 factuur uitgesteld tot '+fmt(p.invoiceHold.until)}</div>` : ''}
-                ${(!p.hold && p.currentPhaseCode==='05' && !p.installation) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
+                ${(!p.hold && p.currentPhaseCode==='05' && !p.installation && !(p.appointment&&p.appointment.date)) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
+                ${(!p.installation && p.appointment && p.appointment.date && ['04','05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.appointment.date)}${p.appointment.start ? ' '+esc(p.appointment.start) : ''}</span></div>` : ''}
                 ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
                 ${finGap(p) ? `<div class="kc-flagline" data-xcopen="${esc(p.id)}" title="Klik om de kostprijs in te geven">⚠ geen ${finGap(p)==='bedrag'?'bedrag':'kostprijs'}${finGap(p)==='kostprijs'?' <u>invullen</u>':''}</div>` : ''}
@@ -8622,6 +8623,11 @@ async function agSave(){
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
   if(blocked){ d.error = `${agUserName(blocked)} heeft verlof of werkt niet in die periode. Er kan dan niets ingepland worden.`; return render(); }
   if(!body.userIds.length){ d.error = 'Kies minstens één medewerker.'; return render(); }
+  if(body.notify && body.notify.mail){
+    const who = (d.customer && d.customer.name) || (agProjectFor(d.dealId)||{}).customer || 'de klant';
+    const when = body.date.split('-').reverse().join('/') + ' om ' + body.start;
+    if(!confirm(`Bevestigingsmail sturen naar ${who} voor de afspraak op ${when}?\n\nOK = bewaren en mail versturen\nAnnuleren = terug (vink de mail uit om zonder mail te bewaren)`)) return;
+  }
   d.busy = true; d.error = null; render();
   let noticeOut = null;
   try{
