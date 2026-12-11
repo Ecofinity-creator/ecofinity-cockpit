@@ -85,3 +85,8 @@ assert.equal(y.months[0].booked, 1000); assert.equal(y.months.reduce((t, m) => t
   assert.notEqual((await fs.refreshProjectsBatch(1)).skipped, true);
   console.log('FINANCE ERROR HANDLING OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// lijst met concepten voor de controle in Financieel
+assert.deepStrictEqual(y.draftList.map((d) => d.id).sort(), ['d', 'd2']);
+assert.strictEqual(y.draftList.find((d) => d.id === 'd').totalExcl, 200);
+console.log('ok draftList');
