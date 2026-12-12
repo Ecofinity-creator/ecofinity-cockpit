@@ -139,11 +139,12 @@ class ProjectsRepo {
     await this.pool.query(`
       WITH ranked AS (
         SELECT deal_id, ROW_NUMBER() OVER (ORDER BY deal_closed_at ASC) AS rnk
-        FROM deals
+        FROM deals WHERE reopened_at IS NULL
       )
       UPDATE deals d SET priority_rank = ranked.rnk
       FROM ranked WHERE ranked.deal_id = d.deal_id
     `);
+    await this.pool.query(`UPDATE deals SET priority_rank = NULL WHERE reopened_at IS NOT NULL AND priority_rank IS NOT NULL`);
   }
 
   async getLegacyProjectId(projectId) {

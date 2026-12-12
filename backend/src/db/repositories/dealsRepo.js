@@ -10,12 +10,38 @@ class DealsRepo {
        ON CONFLICT (deal_id) DO UPDATE SET
          customer = EXCLUDED.customer,
          title = EXCLUDED.title,
-         deal_closed_at = EXCLUDED.deal_closed_at,
+         -- opnieuw gewonnen na heropenen: oorspronkelijke besteldatum (en dus bestelpositie) behouden
+         deal_closed_at = CASE WHEN deals.reopened_at IS NOT NULL THEN deals.deal_closed_at ELSE EXCLUDED.deal_closed_at END,
          web_url = COALESCE(EXCLUDED.web_url, deals.web_url),
          estimated_value = COALESCE(EXCLUDED.estimated_value, deals.estimated_value),
+         reopened_at = NULL,
+         reopened_status = NULL,
          updated_at = now()`,
       [dealId, customer, title, dealClosedAt, webUrl, estimatedValue]
     );
+  }
+
+  /**
+   * Deal staat in Teamleader niet meer op gewonnen (terug naar open, of verloren): uit de actieve
+   * lijsten halen. Project(en) blijven bewaard en komen terug zodra de deal opnieuw gewonnen is.
+   * Geeft true terug als de deal hierdoor nieuw als heropend gemarkeerd werd.
+   */
+  async markReopened(dealId, status) {
+    const res = await this.pool.query(
+      `UPDATE deals SET reopened_at = now(), reopened_status = $2, updated_at = now()
+        WHERE deal_id = $1 AND reopened_at IS NULL`, [dealId, status || null]);
+    if (!res.rowCount) await this.pool.query(`UPDATE deals SET reopened_status = $2 WHERE deal_id = $1`, [dealId, status || null]);
+    return res.rowCount > 0;
+  }
+
+  /** Deals met een lopend project (of zonder project) die als gewonnen gelden. */
+  async listActiveDealIds() {
+    const res = await this.pool.query(
+      `SELECT d.deal_id FROM deals d
+        WHERE d.reopened_at IS NULL
+          AND (EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id AND NOT p.closed)
+               OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id))`);
+    return res.rows.map((r) => r.deal_id);
   }
 
   async getWebUrl(dealId) {

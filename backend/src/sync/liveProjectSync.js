@@ -10,6 +10,9 @@
  * Geen wachtrij, geen hersync: elke ronde is op zichzelf volledig en herstelt zichzelf.
  */
 const RECENT_DEALS_PAGES = 3; // 3 x 100 meest recent aangemaakte gewonnen deals
+// Controle "staat elke actieve deal nog op gewonnen?" — volledige lijst gewonnen deals (enkele
+// gepagineerde calls), niet elke ronde maar om de zoveel minuten. Webhooks (deal.updated) zijn sneller.
+const REOPEN_CHECK_MINUTES = 10;
 
 class LiveProjectSync {
   constructor({ client, projectsApi, dealsApi, dealsRepo, syncEngine, pool, settingsRepo }) {
@@ -33,7 +36,9 @@ class LiveProjectSync {
       const open = await this.projectsApi.listOpenProjectsV2();
       stats.openProjects = open.length;
       const aliases = await this.settingsRepo.getPhaseAliases();
-      const known = new Set((await this.pool.query('SELECT deal_id FROM deals')).rows.map((r) => r.deal_id));
+      // heropende deals tellen niet als gekend: worden ze opnieuw gewonnen, dan komen ze zo terug
+      const known = new Set((await this.pool.query('SELECT deal_id FROM deals WHERE reopened_at IS NULL')).rows.map((r) => r.deal_id));
+      const reopened = new Set((await this.pool.query('SELECT d.deal_id FROM deals d WHERE d.reopened_at IS NOT NULL')).rows.map((r) => r.deal_id));
 
       // Fasestatus komt uit de OUDE projectmodule: daar zet Ecofinity fasen op "klaar". De nieuwe
       // module heeft geen status per fase (enkel sjabloondatums). Lukt het ophalen niet, dan
@@ -61,10 +66,12 @@ class LiveProjectSync {
         const dealId = p.dealIds[0];
         if (!dealId) { stats.withoutDeal += 1; continue; }
         if (localDeals.has(dealId)) continue;
+        if (reopened.has(dealId)) { seenProjectIds.push(p.id); continue; } // deal niet meer gewonnen: project laten zoals het is
         try {
           if (!known.has(dealId)) {
             // eslint-disable-next-line no-await-in-loop
             const deal = await this.dealsApi.getDeal(dealId);
+            if (deal.status && deal.status !== 'won') { seenProjectIds.push(p.id); continue; }
             // eslint-disable-next-line no-await-in-loop
             await this.dealsRepo.upsertDeal({ dealId, customer: deal._resolvedCustomerName || deal.title, title: deal.title, dealClosedAt: deal.closed_at, webUrl: deal.web_url || null, estimatedValue: deal.estimated_value ? deal.estimated_value.amount : null });
             known.add(dealId);
@@ -110,6 +117,14 @@ class LiveProjectSync {
         stats.errors.push(`recente deals: ${err.message}`);
       }
 
+      // 5b. deals die in Teamleader niet meer gewonnen zijn -> uit de actieve lijsten (en terug bij opnieuw winnen)
+      try {
+        const r = await this.reconcileDealStatus();
+        if (r) Object.assign(stats, r);
+      } catch (err) {
+        stats.errors.push(`dealstatus controleren: ${err.message}`);
+      }
+
       // 6. gewonnen deals zonder project -> automatisch een cockpit-project
       try {
         stats.createdProjects = await this.createMissingProjects();
@@ -149,6 +164,7 @@ class LiveProjectSync {
         WHERE NOT d.has_linked_project
           AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id)
           AND NOT EXISTS (SELECT 1 FROM deal_no_project n WHERE n.deal_id = d.deal_id)
+          AND d.reopened_at IS NULL
           AND d.deal_closed_at >= (now() - make_interval(days => $1::int))::date
         ORDER BY d.deal_closed_at ASC LIMIT $2`, [config.missingProjectWindowDays, max])).rows;
     let created = 0;
@@ -175,6 +191,42 @@ class LiveProjectSync {
       created += 1;
     }
     return created;
+  }
+
+  /**
+   * Vergelijkt de actieve deals in de cockpit met de lijst gewonnen deals in Teamleader.
+   *  - actief in de cockpit, niet meer gewonnen in Teamleader (deals.info bevestigt) -> heropend;
+   *  - heropend in de cockpit, weer gewonnen in Teamleader -> opnieuw syncen (komt terug op zijn plaats).
+   * Draait hoogstens om de REOPEN_CHECK_MINUTES (tenzij force).
+   */
+  async reconcileDealStatus({ force = false } = {}) {
+    if (!this.dealsRepo || !this.dealsRepo.markReopened || !this.dealsApi.listWonDeals) return null;
+    if (!force && this._lastReopenCheck && Date.now() - this._lastReopenCheck < REOPEN_CHECK_MINUTES * 60000) return null;
+    const won = await this.dealsApi.listWonDeals();
+    if (!won || !won.length) return null; // lege lijst = waarschijnlijk een fout: niets heropenen
+    this._lastReopenCheck = Date.now();
+    const wonIds = new Set(won.map((d) => d.id));
+    let reopenedNow = 0;
+    let rewon = 0;
+    for (const dealId of await this.dealsRepo.listActiveDealIds()) {
+      if (wonIds.has(dealId)) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const deal = await this.dealsApi.getDeal(dealId).catch(() => null);
+      if (!deal || !deal.status || deal.status === 'won') continue; // twijfel -> niets doen
+      // eslint-disable-next-line no-await-in-loop
+      if (await this.dealsRepo.markReopened(dealId, deal.status)) {
+        reopenedNow += 1;
+        console.log(`[live-sync] deal ${dealId} (${deal.title || ''}) staat in Teamleader op '${deal.status}' -> uit de actieve lijsten`);
+      }
+    }
+    const reopenedIds = (await this.pool.query('SELECT deal_id FROM deals WHERE reopened_at IS NOT NULL')).rows.map((r) => r.deal_id);
+    for (const dealId of reopenedIds) {
+      if (!wonIds.has(dealId)) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await this.syncEngine.syncOneDeal(dealId);
+      rewon += 1;
+    }
+    return { reopenedNow, rewon };
   }
 
   async _upsertRecentWonDeals(known) {

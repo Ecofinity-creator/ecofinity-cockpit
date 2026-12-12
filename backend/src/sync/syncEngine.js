@@ -202,6 +202,17 @@ class SyncEngine {
   async _syncOneDealUnlocked(dealId) {
     const deal = await this.dealsApi.getDeal(dealId);
 
+    // Deal in Teamleader niet (meer) gewonnen (bv. terug naar "offerte verzonden" voor een nieuwe
+    // offerte): uit de actieve lijsten halen, project bewaren. Opnieuw gewonnen -> komt terug.
+    if (deal.status && deal.status !== 'won') {
+      if (this.dealsRepo.markReopened) {
+        const changed = await this.dealsRepo.markReopened(deal.id, deal.status);
+        if (changed) console.log(`[sync] deal ${deal.id} (${deal.title || ''}) staat in Teamleader op '${deal.status}' -> uit de actieve lijsten`);
+        await this._recomputePriorityRanking();
+      }
+      return;
+    }
+
     const dealRecord = {
       dealId: deal.id,
       customer: deal._resolvedCustomerName || deal.title,

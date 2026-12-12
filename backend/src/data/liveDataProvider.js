@@ -57,6 +57,8 @@ class LiveDataProvider {
     const config = require('../config');
     const cutoff = Date.now() - config.missingProjectWindowDays * 86400000;
     const relevant = dealsRes.rows.filter((deal) => {
+      // heropend (in Teamleader terug op open/verloren, bv. nieuwe offerte): niet in de actieve lijsten
+      if (deal.reopened_at) return false;
       if (projectByDeal.has(deal.deal_id)) return true; // heeft (lopend of afgewerkt) project
       // geen project: enkel recent gewonnen deals zijn een echt actiepunt
       return deal.deal_closed_at && new Date(deal.deal_closed_at).getTime() >= cutoff;
