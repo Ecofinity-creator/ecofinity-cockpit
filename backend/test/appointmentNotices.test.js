@@ -28,6 +28,7 @@ function fakePool() {
         rows.set(p[0], { ...old, event_id: p[0], customer: p[1] ? JSON.parse(p[1]) : null, deal_id: p[2], title: p[3], date: p[4], start_time: p[5], end_time: p[6], wa_wanted: p[7], wa_status: moved ? null : (old.wa_status || null) });
         return { rows: [] };
       }
+      if (/^UPDATE appointment_notices SET who_names/.test(sql)) { Object.assign(rows.get(p[0]), { who_names: p[1] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET mail_to/.test(sql)) { Object.assign(rows.get(p[0]), { mail_to: p[1] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET mail_error/.test(sql)) return { rows: [] };
       if (/^INSERT INTO customer_mails/.test(sql)) { mails.push({ to: p[2], subject: p[3], body: p[4], status: p[5] }); return { rows: [] }; }

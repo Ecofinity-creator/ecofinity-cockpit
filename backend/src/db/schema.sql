@@ -899,3 +899,5 @@ CREATE TABLE IF NOT EXISTS appointment_notices (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_appointment_notices_wa ON appointment_notices(date) WHERE wa_wanted AND wa_status IS NULL;
+-- voornaam van wie langskomt (voor {technieker} in de WhatsApp-herinnering)
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS who_names TEXT;

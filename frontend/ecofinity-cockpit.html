@@ -6787,10 +6787,13 @@ function waSettingsPanel(){
       : `<div class="warnbox">WhatsApp is nog <b>niet gekoppeld</b>. Zet op Render <span class="mono">TELNYX_API_KEY</span>. Tot dan worden herinneringen bewaard maar niet verstuurd.</div>`}
     <div class="sub" style="margin-top:8px;">Vinkt u bij een afspraak in de Planning de herinnering aan, dan krijgt de klant de avond ervoor tussen 18:00 en 21:00 een WhatsApp-bericht op zijn gsm-nummer uit Teamleader. Is de afspraak intussen verzet of geannuleerd, dan vertrekt er niets.</div>
     <label style="font-size:13px; display:flex; gap:6px; align-items:center; margin-top:10px;"><input type="checkbox" id="waEnabled" ${w.enabled!==false?'checked':''} ${admin?'':'disabled'}> herinneringen versturen</label>
+    <div class="lbl" style="margin-top:10px;">NAMEN DIE IN HET BERICHT MOGEN ({technieker})</div>
+    <input type="text" id="waNames" value="${esc((w.names||[]).join(', '))}" placeholder="Arne, Jeffrey, Steven, Matthias, Peter" ${admin?'':'disabled'}>
+    <div class="sub">Voornamen, gescheiden door komma's. Wie hier niet op staat (bv. wie last minute mee gaat helpen), komt nooit in het bericht.</div>
     ${admin ? `<div style="margin-top:6px;"><button class="pill-btn" data-wasave ${waCfg.busy?'disabled':''}>Opslaan</button></div>` : ''}
     <div class="lbl" style="margin-top:14px;">TEKST VAN HET BERICHT</div>
     <textarea id="waText" style="min-height:120px;" ${admin&&telnyx?'':'disabled'}>${esc(waCfg.draft!=null ? waCfg.draft : (w.text||''))}</textarea>
-    <div class="sub">Velden: ${(c.fields||[]).map(f=>`<span class="mono">{${f}}</span>`).join(' ')} — bv. <i>Beste Jan</i>, <i>maandag 14/12/2026</i>, <i>van 8:00 tot 12:00</i>. Een veld mag niet helemaal vooraan of achteraan staan.<br>
+    <div class="sub">Velden: ${(c.fields||[]).map(f=>`<span class="mono">{${f}}</span>`).join(' ')} — bv. <i>Beste Jan</i>, <i>maandag 14/12/2026</i>, <i>van 8:00 tot 12:00</i>, <i>Arne</i> (één voornaam: de eerste ingeplande persoon van de lijst hieronder; anders "een van onze techniekers"), <i>plaatsing warmtepomp</i> (de titel van de afspraak in de Planning). Een veld mag niet helemaal vooraan of achteraan staan.<br>
       WhatsApp laat enkel teksten toe die <b>Meta vooraf goedkeurt</b>. Na "Indienen" blijft de huidige tekst vertrekken tot de nieuwe goedgekeurd is (meestal enkele minuten tot een dag).</div>
     ${p ? `<div class="warnbox" style="margin-top:8px;">Nieuwe tekst ingediend${p.by?' door '+esc(p.by):''}: ${stBadge(p.status||'PENDING')}${p.reason?' — '+esc(p.reason):''}
       <div style="white-space:pre-wrap; margin-top:6px; font-size:12px;">${esc(p.text)}</div></div>` : ''}
@@ -6809,7 +6812,7 @@ function bindWaSettings(){
   const g = id => document.getElementById(id);
   document.querySelectorAll('[data-wasave]').forEach(b=>b.addEventListener('click', async ()=>{
     waCfg.busy = true; waCfg.msg = '';
-    try{ const w0 = waCfg.data.wa || {}; await waPost('', {enabled:g('waEnabled').checked, template:w0.template, language:w0.language||'nl'}); waCfg.data = null; waCfg.msg = 'Opgeslagen.'; }
+    try{ const w0 = waCfg.data.wa || {}; await waPost('', {enabled:g('waEnabled').checked, template:w0.template, language:w0.language||'nl', names:g('waNames').value.split(',').map(x=>x.trim()).filter(Boolean)}); waCfg.data = null; waCfg.msg = 'Opgeslagen.'; }
     catch(err){ waCfg.msg = '⚠ ' + err.message; }
     waCfg.busy = false; render();
   }));

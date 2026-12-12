@@ -16,7 +16,7 @@ const TELNYX = 'https://api.telnyx.com/v2';
  * Meta weigert een sjabloon dat begint of eindigt met een veld.
  */
 const DEFAULT_REMINDER_TEXT = 'Herinnering van Ecofinity\n\n{aanspreking}, we komen morgen, {datum}, {uur} langs zoals afgesproken.\n\nTot dan!';
-const REMINDER_FIELDS = { aanspreking: 'Beste Steven', datum: 'maandag 14/12/2026', uur: 'van 8:00 tot 12:00' };
+const REMINDER_FIELDS = { aanspreking: 'Beste Steven', datum: 'maandag 14/12/2026', uur: 'van 8:00 tot 12:00', technieker: 'Arne', afspraak: 'plaatsing warmtepomp' };
 
 const errText = (err) => {
   const d = err.response && err.response.data;
