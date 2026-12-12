@@ -11,13 +11,12 @@ const axios = require('axios');
 
 const TELNYX = 'https://api.telnyx.com/v2';
 
-/** Het herinneringssjabloon dat we bij Meta laten goedkeuren (via Telnyx). */
-const REMINDER_TEMPLATE = {
-  category: 'UTILITY',
-  body: 'Herinnering van Ecofinity\n\n{{1}}, we herinneren u graag aan onze afspraak morgen, {{2}}, {{3}}.\n\nPast dit nog? Tik hieronder op een knop of stuur ons gerust een berichtje.',
-  example: ['Beste Steven', 'maandag 14/12/2026', 'van 8:00 tot 12:00'],
-  buttons: ['OK, tot morgen', 'Graag verzetten'],
-};
+/**
+ * Standaardtekst van de herinnering. Velden zoals bij de klantmails: {aanspreking}, {datum}, {uur}.
+ * Meta weigert een sjabloon dat begint of eindigt met een veld.
+ */
+const DEFAULT_REMINDER_TEXT = 'Herinnering van Ecofinity\n\n{aanspreking}, we komen morgen, {datum}, {uur} langs zoals afgesproken.\n\nTot dan!';
+const REMINDER_FIELDS = { aanspreking: 'Beste Steven', datum: 'maandag 14/12/2026', uur: 'van 8:00 tot 12:00' };
 
 const errText = (err) => {
   const d = err.response && err.response.data;
@@ -86,49 +85,24 @@ class WhatsAppClient {
   }
 
   /**
-   * Eenmalig instellen bij Telnyx: webhook voor antwoorden van klanten + het herinneringssjabloon
-   * laten goedkeuren door Meta. Geeft per stap terug wat er gebeurde (ook bij fouten).
+   * Nieuw herinneringssjabloon ter goedkeuring bij Meta indienen (via Telnyx).
+   * body: tekst met {{1}}, {{2}}, …; example: voorbeeldwaarden in dezelfde volgorde.
    */
-  async setupTelnyx({ webhookUrl, template, language }) {
-    if (this.provider !== 'telnyx') throw new Error('TELNYX_API_KEY staat niet op Render.');
-    const steps = [];
-    let wabas = [];
+  async createTemplate({ name, language, body, example }) {
+    if (this.provider !== 'telnyx') throw new Error('Tekst aanpassen kan enkel via Telnyx (TELNYX_API_KEY op Render).');
     try {
-      wabas = await this._wabas();
-      if (!wabas.length) throw new Error('geen WhatsApp-bedrijfsaccount gevonden — is het nummer gekoppeld in Telnyx?');
-      steps.push({ step: 'Bedrijfsaccount', ok: true, detail: wabas.map((w) => w.name || w.waba_id || w.id).join(', ') });
+      const wabas = await this._wabas();
+      if (!wabas.length) throw new Error('geen WhatsApp-bedrijfsaccount gevonden bij Telnyx — is het nummer gekoppeld?');
+      const w = wabas[0];
+      await this._tx('post', '/whatsapp/message_templates', {
+        waba_id: w.waba_id || w.id, name, language, category: 'UTILITY',
+        components: [{ type: 'BODY', text: body, ...(example.length ? { example: { body_text: [example] } } : {}) }],
+      });
+      return { name };
     } catch (err) {
-      steps.push({ step: 'Bedrijfsaccount', ok: false, detail: errText(err) });
-      return { steps };
+      throw new Error(`Meta/Telnyx: ${errText(err)}`);
     }
-    const waba = wabas[0];
-    const id = waba.id || waba.waba_id;
-    const wabaId = waba.waba_id || waba.id;
-    try {
-      await this._tx('patch', `/whatsapp/business_accounts/${encodeURIComponent(id)}/settings`, { webhook_url: webhookUrl, webhook_enabled: true });
-      steps.push({ step: 'Webhook (antwoorden van klanten)', ok: true, detail: webhookUrl });
-    } catch (err) {
-      steps.push({ step: 'Webhook (antwoorden van klanten)', ok: false, detail: errText(err) });
-    }
-    try {
-      const existing = await this._findTemplate(template, language);
-      if (existing) {
-        steps.push({ step: 'Sjabloon', ok: true, detail: `bestaat al (${existing.status || 'status onbekend'})` });
-      } else {
-        await this._tx('post', '/whatsapp/message_templates', {
-          waba_id: wabaId, name: template, language, category: REMINDER_TEMPLATE.category,
-          components: [
-            { type: 'BODY', text: REMINDER_TEMPLATE.body, example: { body_text: [REMINDER_TEMPLATE.example] } },
-            { type: 'BUTTONS', buttons: REMINDER_TEMPLATE.buttons.map((text) => ({ type: 'QUICK_REPLY', text })) },
-          ],
-        });
-        steps.push({ step: 'Sjabloon', ok: true, detail: 'aangevraagd — Meta keurt het meestal binnen enkele minuten tot een dag goed' });
-      }
-    } catch (err) {
-      steps.push({ step: 'Sjabloon', ok: false, detail: errText(err) });
-    }
-    return { steps };
   }
 }
 
-module.exports = { WhatsAppClient, REMINDER_TEMPLATE };
+module.exports = { WhatsAppClient, DEFAULT_REMINDER_TEXT, REMINDER_FIELDS };

@@ -1,34 +1,21 @@
 const assert = require('assert');
-const crypto = require('crypto');
-const { verifyTelnyx, parseInbound } = require('../src/webhooks/telnyxWhatsapp');
-const { WhatsAppClient, REMINDER_TEMPLATE } = require('../src/whatsapp/whatsappClient');
+const { WhatsAppClient, DEFAULT_REMINDER_TEXT } = require('../src/whatsapp/whatsappClient');
 const { AppointmentNotices } = require('../src/planning/appointmentNotices');
 
-// --- handtekening (Ed25519 over "timestamp|body") ---
-const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
-const pub64 = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64'); // ruwe 32 bytes, zoals in het Telnyx-portaal
-const body = Buffer.from('{"data":{"event_type":"message.received"}}');
-const ts = String(Math.floor(Date.now() / 1000));
-const sig = crypto.sign(null, Buffer.concat([Buffer.from(`${ts}|`), body]), privateKey).toString('base64');
-assert.strictEqual(verifyTelnyx({ rawBody: body, signature: sig, timestamp: ts, publicKey: pub64 }), true);
-assert.strictEqual(verifyTelnyx({ rawBody: Buffer.from('{"x":1}'), signature: sig, timestamp: ts, publicKey: pub64 }), false, 'andere body');
-assert.strictEqual(verifyTelnyx({ rawBody: body, signature: sig, timestamp: String(Number(ts) - 1000), publicKey: pub64 }), false, 'te oud');
-assert.strictEqual(verifyTelnyx({ rawBody: body, signature: sig, timestamp: ts, publicKey: null }), false, 'geen sleutel');
-
-// --- inkomend bericht lezen ---
-const ev = (b) => ({ data: { event_type: 'message.received', payload: { from: { phone_number: '+32475123456' }, body: b } } });
-assert.deepStrictEqual(parseInbound(ev({ type: 'button', button: { text: 'OK, tot morgen', payload: 'OK, tot morgen' } })), { from: '+32475123456', text: 'OK, tot morgen' });
-assert.deepStrictEqual(parseInbound(ev({ type: 'text', text: { body: 'Kan het een uur later?' } })), { from: '+32475123456', text: 'Kan het een uur later?' });
-assert.strictEqual(parseInbound({ data: { event_type: 'message.sent', payload: {} } }), null);
-
-// --- sjabloon: Meta weigert een variabele aan het begin of einde ---
-assert.ok(!/^\{\{/.test(REMINDER_TEMPLATE.body) && !/\}\}$/.test(REMINDER_TEMPLATE.body.trim()));
-assert.strictEqual((REMINDER_TEMPLATE.body.match(/\{\{\d\}\}/g) || []).length, REMINDER_TEMPLATE.example.length);
+// standaardtekst: geen veld helemaal vooraan of achteraan (Meta weigert dat)
+assert.ok(!/^\{/.test(DEFAULT_REMINDER_TEXT) && !/\}[\s.!?]*$/.test(DEFAULT_REMINDER_TEXT));
 
 (async () => {
   // --- versturen via Telnyx ---
   const calls = [];
-  const http = { async request(o) { calls.push(o); return { data: { data: { id: 'm1' } } }; } };
+  const templates = [];
+  const http = { async request(o) {
+    calls.push(o);
+    if (o.method === 'get' && o.url.endsWith('/whatsapp/business_accounts')) return { data: { data: [{ id: 'int-1', waba_id: 'W123' }] } };
+    if (o.method === 'get' && o.url.endsWith('/whatsapp/message_templates')) return { data: { data: templates.filter((t) => t.name === o.params['filter[search]']) } };
+    if (o.method === 'post' && o.url.endsWith('/whatsapp/message_templates')) { templates.push({ name: o.data.name, status: 'PENDING' }); return { data: { data: {} } }; }
+    return { data: { data: { id: 'm1' } } };
+  } };
   const wa = new WhatsAppClient({ telnyxKey: 'KEY', token: null, phoneNumberId: null, http });
   assert.strictEqual(wa.provider, 'telnyx');
   const r = await wa.sendTemplate({ to: '32475123456', template: 'herinnering_afspraak', language: 'nl', params: ['Beste Jan', 'woensdag 16/12/2026', 'om 8:00'] });
@@ -40,24 +27,32 @@ assert.strictEqual((REMINDER_TEMPLATE.body.match(/\{\{\d\}\}/g) || []).length, R
   assert.strictEqual(calls[0].data.whatsapp_message.template.components[0].parameters[2].text, 'om 8:00');
   assert.strictEqual(calls[0].headers.Authorization, 'Bearer KEY');
 
-  // --- antwoord van de klant koppelen aan de afspraak ---
-  const rows = { e1: { event_id: 'e1', wa_to: '32475123456', wa_status: 'sent', date: '2026-12-16' } };
-  const confirmed = [];
+  // --- tekst aanpassen: velden -> {{n}}, sjabloon zonder knoppen, pas actief na goedkeuring ---
+  const settings = {};
   const pool = { async query(sql, p) {
-    if (/FROM appointment_notices WHERE wa_to/.test(sql)) return { rows: Object.values(rows).filter((x) => x.wa_to === p[0] && x.wa_status === 'sent' && x.date >= p[1]) };
-    if (/UPDATE appointment_notices SET wa_reply/.test(sql)) { Object.assign(rows[p[0]], { wa_reply: p[1], wa_reply_text: p[2] }); return { rows: [] }; }
-    if (/FROM project_appointments WHERE event_id/.test(sql)) return { rows: p[0] === 'e1' ? [{ project_id: 'P1' }] : [] };
+    if (/^SELECT value FROM settings/.test(sql)) return { rows: settings[p[0]] ? [{ value: settings[p[0]] }] : [] };
+    if (/^INSERT INTO settings/.test(sql)) { settings[p[0]] = JSON.parse(p[1]); return { rows: [] }; }
     throw new Error(sql);
   } };
-  const appointments = { async setConfirmed(id, o) { confirmed.push([id, o.author]); } };
-  const n = new AppointmentNotices({ pool, client: null, mailService: null, whatsapp: wa, appointments });
-  const now = new Date('2026-12-15T18:30:00Z');
-  assert.deepStrictEqual(await n.handleReply({ from: '+32475123456', text: 'OK, tot morgen' }, now), { matched: true, eventId: 'e1', reply: 'ok' });
-  assert.deepStrictEqual(confirmed, [['P1', 'klant via WhatsApp']]);
-  assert.strictEqual((await n.handleReply({ from: '+32475123456', text: 'Graag verzetten' }, now)).reply, 'verzetten');
-  assert.strictEqual((await n.handleReply({ from: '+32475123456', text: 'Mag het een uur later?' }, now)).reply, 'bericht');
-  assert.strictEqual(confirmed.length, 1, 'enkel OK bevestigt');
-  assert.deepStrictEqual(await n.handleReply({ from: '+32499000000', text: 'OK' }, now), { matched: false });
-  assert.deepStrictEqual(await n.handleReply({ from: '+32475123456', text: 'OK' }, new Date('2026-12-20T10:00:00Z')), { matched: false }, 'afspraak voorbij');
+  const n = new AppointmentNotices({ pool, client: null, mailService: null, whatsapp: wa });
+  await assert.rejects(n.submitWaText('{aanspreking}, we komen morgen {datum} langs.'), /begin of einde/);
+  await assert.rejects(n.submitWaText('Hallo {naam}, we komen morgen {datum} langs. Tot dan!'), /Onbekend veld/);
+  const saved = await n.submitWaText('Hallo! {aanspreking}, op {datum} {uur} komen we langs, {aanspreking}. Tot dan!');
+  const post = calls.find((c) => c.method === 'post' && c.url.endsWith('/whatsapp/message_templates'));
+  assert.strictEqual(post.data.waba_id, 'W123');
+  assert.strictEqual(post.data.category, 'UTILITY');
+  assert.strictEqual(post.data.components.length, 1, 'geen knoppen');
+  assert.strictEqual(post.data.components[0].text, 'Hallo! {{1}}, op {{2}} {{3}} komen we langs, {{1}}. Tot dan!');
+  assert.deepStrictEqual(post.data.components[0].example.body_text[0], ['Beste Steven', 'maandag 14/12/2026', 'van 8:00 tot 12:00']);
+  assert.ok(/^herinnering_afspraak_\d{12}$/.test(saved.pending.name));
+
+  let cfg = await n.config();
+  assert.strictEqual(cfg.wa.template, 'herinnering_afspraak', 'nog niet goedgekeurd: oude blijft actief');
+  assert.strictEqual(cfg.wa.pending.status, 'PENDING');
+  templates[0].status = 'APPROVED';
+  cfg = await n.config();
+  assert.strictEqual(cfg.wa.template, saved.pending.name, 'goedgekeurd: nieuwe tekst actief');
+  assert.strictEqual(cfg.wa.pending, null);
+  assert.deepStrictEqual(n._params(await n.waSettings(), { aanspreking: 'A', datum: 'D', uur: 'U' }), ['A', 'D', 'U']);
   console.log('telnyxWhatsapp.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

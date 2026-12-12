@@ -6766,7 +6766,7 @@ function mailSettingsSection(){
     }).join('')}`;
 }
 /** Instellingen → Klantmails: WhatsApp-herinnering de avond voor een afspraak. */
-const waCfg = {data:null, loading:false, error:null, msg:'', busy:false, testTo:'', setup:null};
+const waCfg = {data:null, loading:false, error:null, msg:'', busy:false, testTo:'', draft:null};
 async function loadWaCfg(){
   waCfg.loading = true;
   try{ const r = await fetch(state.apiBase + '/api/agenda/notices/config'); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); waCfg.data = j; }
@@ -6777,24 +6777,28 @@ function waSettingsPanel(){
   if(!waCfg.data){ if(!waCfg.loading && !waCfg.error) setTimeout(loadWaCfg,0);
     return `<div class="panel mailbox" style="margin-bottom:14px;"><h3>WhatsApp-herinnering</h3><div class="sub">${waCfg.error ? '⚠ '+esc(waCfg.error) : 'Laden…'}</div></div>`; }
   const c = waCfg.data, w = c.wa || {}; const admin = auth.user && auth.user.role!=='user';
+  const tpl = c.template; const p = w.pending;
+  const stBadge = st => st==='APPROVED' ? '<span class="badge ok">goedgekeurd door Meta</span>' : st==='REJECTED' ? '<span class="badge late">geweigerd door Meta</span>'
+    : st==='MISSING' ? '<span class="badge warn">nog niet ingediend</span>' : st ? `<span class="badge warn">${st==='PENDING'?'wacht op goedkeuring van Meta':esc(String(st).toLowerCase())}</span>` : '';
+  const telnyx = c.provider==='telnyx';
   return `<div class="panel mailbox" style="margin-bottom:14px;">
     <h3>WhatsApp-herinnering (de avond voor een afspraak)</h3>
-    ${c.whatsapp ? `<div style="font-size:13px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;"><span class="badge ok">WhatsApp gekoppeld${c.provider==='telnyx'?' via Telnyx':''}</span>
-        ${c.provider==='telnyx' ? `${c.template ? (c.template.status==='APPROVED' ? '<span class="badge ok">sjabloon goedgekeurd</span>' : c.template.status==='MISSING' ? '<span class="badge warn">sjabloon nog niet aangevraagd</span>' : c.template.status==='REJECTED' ? `<span class="badge late">sjabloon geweigerd</span> <span class="sub">${esc(c.template.reason||'')}</span>` : `<span class="badge warn">sjabloon: ${esc(String(c.template.status||'?').toLowerCase())}</span> <span class="sub">${esc(c.template.reason||'')}</span>`) : ''}
-          ${c.webhookKey ? '<span class="badge ok">antwoorden ontvangen</span>' : '<span class="badge warn">antwoorden: TELNYX_PUBLIC_KEY ontbreekt op Render</span>'}` : ''}</div>
-      ${c.provider==='telnyx' && admin ? `<div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;"><button class="pill-btn" data-wasetup ${waCfg.busy?'disabled':''}>Telnyx instellen (sjabloon + antwoorden)</button><span class="sub">eenmalig; mag gerust opnieuw</span></div>
-        ${waCfg.setup ? `<ul style="margin:6px 0 0; padding-left:18px; font-size:12px;">${waCfg.setup.map(x=>`<li>${x.ok?'✅':'⚠'} <b>${esc(x.step)}</b>: ${esc(x.detail||'')}</li>`).join('')}</ul>` : ''}` : ''}`
-      : `<div class="warnbox">WhatsApp is nog <b>niet gekoppeld</b>. Nodig: een Meta-bedrijfsaccount (geverifieerd), een WhatsApp Business-nummer en een goedgekeurd berichtsjabloon. Zet daarna op Render <span class="mono">WHATSAPP_TOKEN</span> en <span class="mono">WHATSAPP_PHONE_NUMBER_ID</span>. Tot dan worden herinneringen bewaard maar niet verstuurd.</div>`}
-    <div class="sub" style="margin-top:8px;">Vinkt u bij een afspraak in de Planning de herinnering aan, dan krijgt de klant de avond ervoor tussen 18:00 en 21:00 een WhatsApp-bericht op zijn gsm-nummer uit Teamleader. Is de afspraak intussen verzet of geannuleerd, dan vertrekt er niets.
-      WhatsApp laat enkel <b>door Meta goedgekeurde sjablonen</b> toe; de tekst zelf stel je dus in bij Meta (WhatsApp Manager → Berichtsjablonen, categorie "Utility"), met drie variabelen (via Telnyx maakt de knop hierboven het sjabloon zelf aan, met de knoppen "OK, tot morgen" en "Graag verzetten"; een tik op OK bevestigt een uitvoeringsafspraak op de Kanban): <span class="mono">{{1}}</span> aanspreking, <span class="mono">{{2}}</span> datum, <span class="mono">{{3}}</span> uur.<br>
-      Voorbeeld: <i>{{1}}, we herinneren u graag aan onze afspraak morgen, {{2}}, {{3}}. Lukt het toch niet? Laat het ons even weten. Ecofinity</i></div>
+    ${c.whatsapp ? `<div style="font-size:13px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;"><span class="badge ok">WhatsApp gekoppeld${telnyx?' via Telnyx':''}</span>${telnyx && tpl ? stBadge(tpl.status) : ''}</div>`
+      : `<div class="warnbox">WhatsApp is nog <b>niet gekoppeld</b>. Zet op Render <span class="mono">TELNYX_API_KEY</span>. Tot dan worden herinneringen bewaard maar niet verstuurd.</div>`}
+    <div class="sub" style="margin-top:8px;">Vinkt u bij een afspraak in de Planning de herinnering aan, dan krijgt de klant de avond ervoor tussen 18:00 en 21:00 een WhatsApp-bericht op zijn gsm-nummer uit Teamleader. Is de afspraak intussen verzet of geannuleerd, dan vertrekt er niets.</div>
     <label style="font-size:13px; display:flex; gap:6px; align-items:center; margin-top:10px;"><input type="checkbox" id="waEnabled" ${w.enabled!==false?'checked':''} ${admin?'':'disabled'}> herinneringen versturen</label>
-    <div class="lbl">NAAM VAN HET SJABLOON BIJ META</div><input type="text" id="waTemplate" value="${esc(w.template||'')}" placeholder="herinnering_afspraak" ${admin?'':'disabled'}>
-    <div class="lbl">TAALCODE</div><input type="text" id="waLanguage" value="${esc(w.language||'nl')}" style="max-width:120px;" ${admin?'':'disabled'}>
-    ${admin ? `<div style="display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap;">
-      <button class="pill-btn" data-wasave ${waCfg.busy?'disabled':''}>Opslaan</button>
-      ${c.whatsapp ? `<input type="text" id="waTestTo" value="${esc(waCfg.testTo)}" placeholder="jouw gsm-nummer" style="max-width:180px;"><button class="pill-btn" data-watest ${waCfg.busy?'disabled':''}>Testbericht</button>` : ''}
-      <span class="sub">${esc(waCfg.msg)}</span></div>` : ''}
+    ${admin ? `<div style="margin-top:6px;"><button class="pill-btn" data-wasave ${waCfg.busy?'disabled':''}>Opslaan</button></div>` : ''}
+    <div class="lbl" style="margin-top:14px;">TEKST VAN HET BERICHT</div>
+    <textarea id="waText" style="min-height:120px;" ${admin&&telnyx?'':'disabled'}>${esc(waCfg.draft!=null ? waCfg.draft : (w.text||''))}</textarea>
+    <div class="sub">Velden: ${(c.fields||[]).map(f=>`<span class="mono">{${f}}</span>`).join(' ')} — bv. <i>Beste Jan</i>, <i>maandag 14/12/2026</i>, <i>van 8:00 tot 12:00</i>. Een veld mag niet helemaal vooraan of achteraan staan.<br>
+      WhatsApp laat enkel teksten toe die <b>Meta vooraf goedkeurt</b>. Na "Indienen" blijft de huidige tekst vertrekken tot de nieuwe goedgekeurd is (meestal enkele minuten tot een dag).</div>
+    ${p ? `<div class="warnbox" style="margin-top:8px;">Nieuwe tekst ingediend${p.by?' door '+esc(p.by):''}: ${stBadge(p.status||'PENDING')}${p.reason?' — '+esc(p.reason):''}
+      <div style="white-space:pre-wrap; margin-top:6px; font-size:12px;">${esc(p.text)}</div></div>` : ''}
+    ${admin && telnyx ? `<div style="display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap;">
+      <button class="pill-btn" data-watext ${waCfg.busy?'disabled':''}>Indienen bij Meta</button>
+      ${tpl && tpl.status==='APPROVED' ? `<input type="text" id="waTestTo" value="${esc(waCfg.testTo)}" placeholder="jouw gsm-nummer" style="max-width:180px;"><button class="pill-btn" data-watest ${waCfg.busy?'disabled':''}>Testbericht</button>` : ''}
+      </div>` : ''}
+    <div class="sub" style="margin-top:6px;">${esc(waCfg.msg)}</div>
   </div>`;
 }
 async function waPost(path, body){
@@ -6805,13 +6809,16 @@ function bindWaSettings(){
   const g = id => document.getElementById(id);
   document.querySelectorAll('[data-wasave]').forEach(b=>b.addEventListener('click', async ()=>{
     waCfg.busy = true; waCfg.msg = '';
-    try{ const w = await waPost('', {enabled:g('waEnabled').checked, template:g('waTemplate').value, language:g('waLanguage').value}); waCfg.data.wa = w; waCfg.msg = 'Opgeslagen.'; }
+    try{ const w0 = waCfg.data.wa || {}; await waPost('', {enabled:g('waEnabled').checked, template:w0.template, language:w0.language||'nl'}); waCfg.data = null; waCfg.msg = 'Opgeslagen.'; }
     catch(err){ waCfg.msg = '⚠ ' + err.message; }
     waCfg.busy = false; render();
   }));
-  document.querySelectorAll('[data-wasetup]').forEach(b=>b.addEventListener('click', async ()=>{
-    waCfg.busy = true; waCfg.msg = 'Instellen bij Telnyx…'; render();
-    try{ const j = await waPost('/setup', {}); waCfg.setup = j.steps || []; waCfg.msg = ''; waCfg.data = null; }
+  const ta = g('waText'); if(ta) ta.addEventListener('input', ()=>{ waCfg.draft = ta.value; });
+  document.querySelectorAll('[data-watext]').forEach(b=>b.addEventListener('click', async ()=>{
+    const text = g('waText').value;
+    if(!confirm('Deze tekst ter goedkeuring indienen bij Meta? Tot de goedkeuring blijft de huidige tekst vertrekken.')) return;
+    waCfg.busy = true; waCfg.msg = 'Indienen…'; render();
+    try{ await waPost('/text', {text}); waCfg.draft = null; waCfg.data = null; waCfg.msg = 'Ingediend bij Meta. De status verschijnt hierboven.'; }
     catch(err){ waCfg.msg = '⚠ ' + err.message; }
     waCfg.busy = false; render();
   }));
@@ -8575,7 +8582,7 @@ function agNoticeBlock(d){
   if(d.kind==='verlof' || d.proposal) return '';
   const cfg = ag.noticeCfg || {}; const n = d.notice;
   const hasCust = !!(d.customer || d.dealId);
-  const wa = n && n.waWanted ? (n.waStatus==='sent' ? `WhatsApp-herinnering verstuurd${n.waTo?' naar +'+esc(n.waTo):''}${n.waReply==='ok' ? ' · ✅ <b>klant antwoordde: OK</b>' : n.waReply==='verzetten' ? ' · ⚠ <b>klant wil verzetten</b> — even opbellen' : n.waReply ? ` · 💬 klant antwoordde: “${esc(n.waReplyText||'')}”` : ''}` : n.waStatus==='failed' ? `WhatsApp-herinnering mislukt: ${esc(n.waError||'')}` : n.waStatus==='skipped' ? `WhatsApp-herinnering niet verstuurd (${esc(n.waError||'')})` : 'WhatsApp-herinnering gepland de avond ervoor') : '';
+  const wa = n && n.waWanted ? (n.waStatus==='sent' ? `WhatsApp-herinnering verstuurd${n.waTo?' naar +'+esc(n.waTo):''}` : n.waStatus==='failed' ? `WhatsApp-herinnering mislukt: ${esc(n.waError||'')}` : n.waStatus==='skipped' ? `WhatsApp-herinnering niet verstuurd (${esc(n.waError||'')})` : 'WhatsApp-herinnering gepland de avond ervoor') : '';
   return `<div class="k" style="margin:10px 0 3px;">KLANT VERWITTIGEN</div>
     <div style="display:flex; flex-direction:column; gap:4px; font-size:13px; ${hasCust?'':'opacity:.55;'}">
       <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyMail" ${d.notifyMail&&hasCust?'checked':''} ${hasCust?'':'disabled'}> ${d.mode==='edit'?'Opnieuw een bevestigingsmail sturen':'Bevestigingsmail naar de klant'} <span class="sub">(tekst: Instellingen → Klantmails → Bevestiging afspraak)</span></label>
