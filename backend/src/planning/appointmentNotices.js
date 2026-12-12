@@ -8,6 +8,7 @@
  *    is de afspraak intussen verzet of geannuleerd, dan gaat er niets.
  */
 const T = require('../mail/mailTemplates');
+const { DEFAULT_REMINDER_TEXT, REMINDER_FIELDS } = require('../whatsapp/whatsappClient');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 const { phoneKey } = require('../calls/phoneNumber');
 
@@ -57,7 +58,13 @@ class AppointmentNotices {
   async waSettings() {
     const r = (await this.pool.query('SELECT value FROM settings WHERE key = $1', [WA_KEY])).rows[0];
     const v = (r && r.value) || {};
-    return { enabled: v.enabled !== false, template: v.template || 'herinnering_afspraak', language: v.language || 'nl' };
+    return { enabled: v.enabled !== false, template: v.template || 'herinnering_afspraak', language: v.language || 'nl',
+      text: v.text || null, vars: Array.isArray(v.vars) && v.vars.length ? v.vars : ['aanspreking', 'datum', 'uur'], pending: v.pending || null };
+  }
+
+  async _writeWa(value) {
+    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [WA_KEY, JSON.stringify(value)]);
+    return value;
   }
 
   async saveWaSettings({ enabled, template, language }) {
@@ -65,13 +72,53 @@ class AppointmentNotices {
     if (!/^[a-z0-9_]{1,512}$/.test(t)) throw fail(400, 'De sjabloonnaam bestaat enkel uit kleine letters, cijfers en _ (zoals bij Meta).');
     const l = String(language || 'nl').trim();
     if (!/^[a-z]{2}(_[A-Z]{2})?$/.test(l)) throw fail(400, 'Taalcode zoals bij Meta, bv. nl of nl_BE.');
-    const value = { enabled: enabled !== false, template: t, language: l };
-    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [WA_KEY, JSON.stringify(value)]);
-    return value;
+    const cur = await this.waSettings();
+    return this._writeWa({ ...cur, enabled: enabled !== false, template: t, language: l });
   }
 
   async config() {
-    return { mail: !!(this.mailService && this.mailService.configured), whatsapp: !!(this.whatsapp && this.whatsapp.configured), wa: await this.waSettings() };
+    const wa = await this._resolvePending();
+    const provider = this.whatsapp ? this.whatsapp.provider || null : null;
+    const template = provider === 'telnyx' && this.whatsapp.templateStatus ? await this.whatsapp.templateStatus(wa.template, wa.language) : null;
+    return { mail: !!(this.mailService && this.mailService.configured), whatsapp: !!(this.whatsapp && this.whatsapp.configured), provider, template,
+      wa: { ...wa, text: wa.text || DEFAULT_REMINDER_TEXT, isDefault: !wa.text }, fields: Object.keys(REMINDER_FIELDS) };
+  }
+
+  /**
+   * Nieuwe tekst voor de herinnering: velden {aanspreking} {datum} {uur} worden {{1}}, {{2}}, …
+   * en gaan als nieuw sjabloon ter goedkeuring naar Meta. Tot de goedkeuring blijft de vorige tekst vertrekken.
+   */
+  async submitWaText(text, author = null) {
+    const t = String(text || '').replace(/\r\n/g, '\n').trim();
+    if (t.length < 20) throw fail(400, 'De tekst is te kort.');
+    if (t.length > 900) throw fail(400, 'De tekst is te lang (max. 900 tekens).');
+    const unknown = [...t.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).filter((f) => !(f in REMINDER_FIELDS));
+    if (unknown.length) throw fail(400, `Onbekend veld: {${unknown[0]}}. Mogelijk: ${Object.keys(REMINDER_FIELDS).map((f) => `{${f}}`).join(', ')}.`);
+    if (/^\{/.test(t) || /\}[\s.!?]*$/.test(t)) throw fail(400, 'WhatsApp laat geen veld toe helemaal aan het begin of einde van de tekst. Zet er een woord voor of na.');
+    const vars = [];
+    const body = t.replace(/\{(\w+)\}/g, (m, f) => { if (!vars.includes(f)) vars.push(f); return `{{${vars.indexOf(f) + 1}}}`; });
+    const cur = await this.waSettings();
+    const stamp = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+      .format(new Date()).replace(/\D/g, '').slice(0, 12);
+    const name = `herinnering_afspraak_${stamp}`;
+    await this.whatsapp.createTemplate({ name, language: cur.language, body, example: vars.map((f) => REMINDER_FIELDS[f]) });
+    return this._writeWa({ ...cur, pending: { name, text: t, vars, at: new Date().toISOString(), by: author } });
+  }
+
+  /** Is de nieuwe tekst goedgekeurd? Dan wordt ze de actieve. */
+  async _resolvePending() {
+    const s = await this.waSettings();
+    if (!s.pending || !this.whatsapp || !this.whatsapp.templateStatus) return s;
+    const st = await this.whatsapp.templateStatus(s.pending.name, s.language);
+    if (st && st.status === 'APPROVED') {
+      return this._writeWa({ ...s, template: s.pending.name, text: s.pending.text, vars: s.pending.vars, pending: null });
+    }
+    return { ...s, pending: { ...s.pending, status: st ? st.status : null, reason: st ? st.reason : null } };
+  }
+
+  _params(s, { aanspreking, datum, uur }) {
+    const v = { aanspreking, datum, uur };
+    return s.vars.map((f) => v[f]);
   }
 
   /** Klant + contactgegevens: contactpersoon van de deal gaat voor bij een bedrijf. */
@@ -186,7 +233,7 @@ class AppointmentNotices {
     if (this._running || !this.whatsapp || !this.whatsapp.configured) return { skipped: true };
     const bn = brusselsNow(now);
     if (bn.hour < WA_FROM_HOUR || bn.hour >= WA_UNTIL_HOUR) return { skipped: true };
-    const s = await this.waSettings();
+    const s = await this._resolvePending().catch(() => this.waSettings());
     if (!s.enabled) return { skipped: true };
     this._running = true;
     let sent = 0;
@@ -203,7 +250,7 @@ class AppointmentNotices {
           if (!who.phone) { await mark('failed', 'geen gsm-nummer bij de klant'); continue; } // eslint-disable-line no-await-in-loop
           // eslint-disable-next-line no-await-in-loop
           await this.whatsapp.sendTemplate({ to: who.phone, template: s.template, language: s.language,
-            params: [who.aanspreking, `${dayName(d10(n.date))} ${T.fmtDate(d10(n.date))}`, uurText(n.start_time, n.end_time).trim() || 'de afgesproken tijd'] });
+            params: this._params(s, { aanspreking: who.aanspreking, datum: `${dayName(d10(n.date))} ${T.fmtDate(d10(n.date))}`, uur: uurText(n.start_time, n.end_time).trim() || 'op het afgesproken uur' }) });
           await mark('sent', null, who.phone); // eslint-disable-line no-await-in-loop
           sent += 1;
         } catch (err) {
@@ -220,7 +267,8 @@ class AppointmentNotices {
     const to = phoneKey(number);
     if (!to) throw fail(400, 'Ongeldig gsm-nummer.');
     const s = await this.waSettings();
-    await this.whatsapp.sendTemplate({ to, template: s.template, language: s.language, params: ['Beste Steven', `${dayName(addDay(brusselsNow().date, 1))} ${T.fmtDate(addDay(brusselsNow().date, 1))}`, 'van 8:00 tot 12:00'] });
+    const morgen = addDay(brusselsNow().date, 1);
+    await this.whatsapp.sendTemplate({ to, template: s.template, language: s.language, params: this._params(s, { aanspreking: 'Beste Steven', datum: `${dayName(morgen)} ${T.fmtDate(morgen)}`, uur: 'van 8:00 tot 12:00' }) });
     return { sent: true, to: `+${to}` };
   }
 }

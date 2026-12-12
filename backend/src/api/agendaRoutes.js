@@ -54,6 +54,10 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
     if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
     return notices.test(req.body && req.body.number);
   }));
+  router.post('/notices/whatsapp/text', wrap(async (req) => {
+    if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
+    return notices.submitWaText(req.body && req.body.text, author(req));
+  }));
   router.get('/members', wrap(async () => ({ members: await agenda.members({ all: true }) })));
   router.post('/members', wrap((req) => agenda.addMember(req.body || {}, author(req))));
   router.put('/members/:id', wrap((req) => agenda.updateMember(req.params.id, req.body || {})));
