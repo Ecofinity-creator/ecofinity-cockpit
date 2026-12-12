@@ -73,7 +73,7 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     const okDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
     const okTime = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : null);
     const phase = String(req.query.phase || '');
-    const extra = { prev, installDate: okDate(req.query.date), installEndDate: okDate(req.query.enddate), start: okTime(req.query.start), end: okTime(req.query.end) };
+    const extra = { prev, installDate: okDate(req.query.date), installEndDate: okDate(req.query.enddate), start: okTime(req.query.start), end: okTime(req.query.end), delivery: okDate(req.query.delivery) };
     if (phase === 'kp' && getInspections()) {
       // voorstel keuring: eerstvolgende keuringsdag met plaats + persoonlijke formulierlink
       const { day, url } = await getInspections().prepare(projectId);

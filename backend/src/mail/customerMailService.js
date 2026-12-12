@@ -131,7 +131,7 @@ class CustomerMailService {
         voornaam: rcpt.voornaam,
         projecttype: row.project_title || rcpt.deal.title || null,
         fase: phase ? phase.label : null,
-        leverdatum: T.fmtDate(row.delivery_date),
+        leverdatum: T.fmtDate(extra.delivery || row.delivery_date), // popup 'Materiaal bestellen' -> klaar: datum uit de popup
         vorigeleverdatum: T.fmtDate(extra.prev),
         uitvoeringsdatum,
         keuringsdatum: extra.keuringsdatum || null,
