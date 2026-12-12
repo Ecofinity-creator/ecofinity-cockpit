@@ -397,6 +397,17 @@ table.ledger{border-collapse:separate; border-spacing:0;}
 .plan-row .rank{color:var(--amber);}
 .kcard{border-radius:8px; border-left-color:var(--green-light);}
 .kcard.flag{border-left-color:var(--amber);}
+/* statuskleur van de kaart (linkerrand), zie kStatus() */
+.kcard{border-left-width:4px;}
+.kcard.ks-norm{border-left-color:#2563A8 !important;}
+.kcard.ks-warn{border-left-color:#E8890C !important;}
+.kcard.ks-late{border-left-color:#C8412F !important;}
+.kcard.ks-wait{border-left-color:#7C4DBA !important;}
+.kcard.ks-park{border-left-color:#A3ACA0 !important;}
+.kcard.ks-ok{border-left-color:#4E9A22 !important;}
+.klegend{display:flex; flex-wrap:wrap; gap:6px 14px; margin:0 0 10px; font-size:11.5px; color:var(--ink-soft);}
+.klegend span{display:inline-flex; align-items:center; gap:6px;}
+.klegend i{width:9px; height:9px; border-radius:999px; display:inline-block;}
 .pill-btn, .q-btn, .q-chip, .q-tl{border-radius:6px;}
 .q-btn{font-family:'Open Sans'; font-weight:600; font-size:12px; padding:8px 14px;}
 .q-btn.ghost{border-color:var(--steel);}
@@ -753,6 +764,36 @@ function deadlineStatus(pr){
   if(diff>0)  return {cls:'warn', text:`Aandacht — nog ${diff} d.`,                   diff};
   if(diff===0)return {cls:'due',  text:'Dringend — vandaag',                          diff};
   return         {cls:'late', text:`Te laat — ${Math.abs(diff)} d. overschreden`, diff};
+}
+/* Kanban-statuskleur (enkel cosmetisch): eerste regel die past wint.
+   late = rood, wait = wacht op klant (paars), park = facturatie uitgesteld (grijs),
+   warn = aandacht (oranje), ok = bevestigd (groen), norm = normaal (blauw). */
+function kStatus(p){
+  const c = p.currentPhaseCode, today = todayIso();
+  const ds = deadlineStatus(p);
+  if(p.hold) return 'late';
+  if(c==='03' && p.delivery && p.delivery.date && p.delivery.date < today) return 'late';
+  if(ds && ds.cls==='late') return 'late';
+  if(p.invoiceHold && p.invoiceHold.expired) return 'late';
+  if(p.invoiceHold) return 'park';
+  if(c==='05' && p.appointment && p.appointment.confirmedAt) return 'ok';
+  if(c==='06a' && p.inspection && p.inspection.status==='confirmed') return 'ok';
+  if(c==='03b' && p.waiting && p.waiting.reason==='klant') return 'wait';
+  if(c==='05' && p.appointment && !p.appointment.confirmedAt) return 'wait';
+  if(c==='06a' && p.inspection && ['sent','review'].includes(p.inspection.status)) return 'wait';
+  if(hasIssue(p) || p.dataIssue) return 'warn';
+  if(ds && (ds.cls==='warn' || ds.cls==='due')) return 'warn';
+  return 'norm';
+}
+function kLegend(){
+  return `<div class="klegend" aria-label="Legende kaartkleur">
+    <span><i style="background:#2563A8"></i>Normaal</span>
+    <span><i style="background:#E8890C"></i>Aandacht / deadline ≤ ${CONFIG.attentionThresholdDays} d</span>
+    <span><i style="background:#C8412F"></i>Te laat / levering over tijd / on hold</span>
+    <span><i style="background:#7C4DBA"></i>Wacht op klant</span>
+    <span><i style="background:#A3ACA0"></i>Facturatie uitgesteld</span>
+    <span><i style="background:#4E9A22"></i>Bevestigd</span>
+  </div>`;
 }
 function hasIssue(pr){
   return !!(pr.hold || pr.dataIssue || pr.unknownPhase || pr.missingProject ||
@@ -4726,6 +4767,7 @@ function viewKanban(){
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     ${kanbanOffBoard(live)}
+    ${kLegend()}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
         // facturatie uitgesteld (en nog niet verlopen) -> onderaan, zodat nieuwe bestellingen bovenaan staan
@@ -4736,7 +4778,7 @@ function viewKanban(){
           <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(ph.code==='05' && p.appointment && p.appointment.confirmedAt) || (ph.code==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
+              <div class="kcard ks-${kStatus(p)} ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(ph.code==='05' && p.appointment && p.appointment.confirmedAt) || (ph.code==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
                 <div class="kc-name">${p.customer} ${lmraChip(p)} ${opChip(p)}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
