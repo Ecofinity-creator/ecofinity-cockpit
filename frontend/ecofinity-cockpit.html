@@ -3950,7 +3950,27 @@ function bindLeverRappels(main){
 }
 
 /* ---------- Klantmail bij de faseovergang (vinkje standaard aan) ---------- */
-function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : isPlanStep(a) ? '05v' : (a.mode==='overlay-set' && a.to==='06a') ? 'kp' : (a.mode==='advance' && a.from==='05' && a.keuring) ? 'kp' : a.to; }
+/* "Materiaal bestellen" -> klaar: meteen de verwachte leverdatum kunnen ingeven */
+function isDelStep(a){ return !!a && a.mode==='advance' && a.from==='02' && a.to==='03'; }
+function delFields(a){
+  const d = a.del || (a.del = {date:'', supplierId:'', ref:''});
+  const sups = (mat.data && mat.data.suppliers) || [];
+  const st = "font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
+    <b>📦 Verwachte leverdatum</b> <span class="sub">(optioneel — kan ook later via de kaart)</span>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; align-items:flex-end;">
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px;">Leverdatum<input type="date" data-kdel="date" value="${esc(d.date||'')}" min="${todayIso()}" ${a.busy?'disabled':''} style="${st}"></label>
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:160px;">Leverancier<select data-kdel="supplierId" ${a.busy?'disabled':''} style="${st}">
+        <option value="">— kies —</option>
+        ${sups.map(x=>`<option value="${x.id}" ${String(d.supplierId||'')===String(x.id)?'selected':''}>${esc(x.name)}${x.reminder_email?'':' (geen rappeladres)'}</option>`).join('')}
+      </select></label>
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:120px;">Bestelreferentie<input type="text" data-kdel="ref" maxlength="80" value="${esc(d.ref||'')}" ${a.busy?'disabled':''} style="${st}"></label>
+    </div>
+    ${state.connected && !mat.data ? `<div class="sub" style="margin-top:4px;">${mat.error ? 'Leveranciers konden niet geladen worden: '+esc(mat.error) : 'Leveranciers laden…'}</div>` : ''}
+    ${d.date ? '<div class="sub" style="margin-top:6px;">De klantmail hieronder vermeldt nu de voorziene leverdatum.</div>' : ''}
+  </div>`;
+}
+function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : (isDelStep(a) && a.del && a.del.date) ? 'lev' : isPlanStep(a) ? '05v' : (a.mode==='overlay-set' && a.to==='06a') ? 'kp' : (a.mode==='advance' && a.from==='05' && a.keuring) ? 'kp' : a.to; }
 async function loadMailPreview(a){
   const code = mailPhaseFor(a);
   if(!a || !code) return;
@@ -3971,12 +3991,12 @@ async function loadMailPreview(a){
     if(isPlanStep(a)){
       a.mail = !state.connected ? demoApMail('05v', a.ap, p) : await (async()=>{ const r = await fetch(apMailUrl(a.projectId, '05v', a.ap, p)); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; })();
     }else if(!state.connected){
-      const demo = {'kp':'Keuring van uw installatie','03':'Uw materiaal is besteld','03b':'Uw materiaal is geleverd','05':'Uw uitvoering is ingepland','06':'Uw installatie is afgewerkt','07':'Uw dossier is volledig afgewerkt'};
+      const demo = {'kp':'Keuring van uw installatie','lev':'Voorziene leverdatum van uw materiaal','03':'Uw materiaal is besteld','03b':'Uw materiaal is geleverd','05':'Uw uitvoering is ingepland','06':'Uw installatie is afgewerkt','07':'Uw dossier is volledig afgewerkt'};
       a.mail = demo[code] ? {applicable:true, enabled:true, configured:false, demo:true, to:['klant@voorbeeld.be'],
         subject: demo[code]+' – '+(p ? (p.projectTitle||p.type||'') : ''), body:'Beste klant,\n\n(Demo-modus: hier komt de tekst uit Instellingen → Klantmails.)', missing:[]} : {applicable:false};
     }else{
       const types = p ? typeKeys(p).join(',') : '';
-      const res = await fetch(state.apiBase + '/api/mail/preview/' + encodeURIComponent(a.projectId) + '?phase=' + encodeURIComponent(code) + '&types=' + encodeURIComponent(types));
+      const res = await fetch(state.apiBase + '/api/mail/preview/' + encodeURIComponent(a.projectId) + '?phase=' + encodeURIComponent(code) + '&types=' + encodeURIComponent(types) + (code==='lev' ? '&delivery=' + encodeURIComponent(a.del.date) : ''));
       const data = await res.json().catch(()=>({}));
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
       a.mail = data;
@@ -4044,6 +4064,7 @@ function kanbanModal(){
         <span><b>Keuring noodzakelijk</b><br><span class="sub">Aangevinkt: het project gaat meteen door naar "Keuring in te plannen". Niet aangevinkt: volgende stap is "Administratie afgewerkt".</span></span>
       </label>` : ''}
       ${isPlanStep(a) && a.ap ? apFields(a, true) : ''}
+      ${isDelStep(a) ? delFields(a) : ''}
       ${opMoveWarning(a)}
       ${invoicePreviewBlock(a)}
       ${mailBlock(a)}
@@ -4129,6 +4150,19 @@ async function confirmKanbanAdvance(){
       p.appointment = {date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end, proposedAt:new Date().toISOString(), proposalCount:1, confirmedAt:null, userIds:appointmentPayload.userIds, users:names||null};
       p.installation = {...(p.installation||{}), date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end};
     }
+    // "Materiaal bestellen" klaar + verwachte leverdatum ingevuld -> bewaren als 📦-leverdatum (enkel cockpit)
+    if(isDelStep(a) && a.del && (a.del.date || a.del.supplierId || a.del.ref)){
+      const db = {deliveryDate:a.del.date||null, deliverySupplierId:a.del.supplierId||null, deliveryRef:(a.del.ref||'').trim()||null};
+      try{
+        if(state.connected){
+          const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/followup', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...db, author}) });
+          const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+        }
+        if(p) p.delivery = {...(p.delivery||{}), date:db.deliveryDate, supplierId: db.deliverySupplierId ? Number(db.deliverySupplierId) : null, ref:db.deliveryRef, reminders:0, lastReminderAt:null, by:author, at:new Date().toISOString()};
+        a.delInfo = db.deliveryDate ? ` 📦 Leverdatum ${fmt(db.deliveryDate)} bewaard.` : ' 📦 Leverancier bewaard.';
+      }catch(err){ a.delInfo = ` ⚠ Leverdatum niet bewaard: ${err.message}. Vul ze in via 📦 op de kaart.`; }
+    }
     // 05 -> 06 met "Keuring noodzakelijk": meteen door naar Keuring in te plannen (enkel in de cockpit)
     if(a.mode==='advance' && a.from==='05' && a.keuring){
       // de backend zet de cockpitfase "Keuring in te plannen" in dezelfde stap (één klantmail: de keuringsmail)
@@ -4146,7 +4180,7 @@ async function confirmKanbanAdvance(){
     if(p && a.mode==='advance' && p.cockpitPhase && !(a.keuring && a.from==='05')){ p.cockpitPhase = null; if(p.history) ['06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; }); }
     if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
     state.kAdvance = null;
-    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.keuringInfo || ''}${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}${a.apInfo || ''}${a.mailInfo || ''}`);
+    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.keuringInfo || ''}${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}${a.apInfo || ''}${a.delInfo || ''}${a.mailInfo || ''}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
   }catch(err){
     a.busy = false; a.error = err.message; render();
@@ -4305,7 +4339,8 @@ function bindKanban(main){
         dragId=null; return;
       }
       state.kAdvance = {projectId:dragId, from:dragFrom, to, mode:'advance', busy:false, error:null};
-      dragId = null; render(); loadInvoicePreview(state.kAdvance); loadMailPreview(state.kAdvance);
+      dragId = null; if(isDelStep(state.kAdvance) && !mat.data && !mat.loading) loadMaterials().then(()=>{ if(state.kAdvance) render(); });
+      render(); loadInvoicePreview(state.kAdvance); loadMailPreview(state.kAdvance);
     });
   });
   main.querySelectorAll('[data-kcancel]').forEach(el=>el.addEventListener('click', e=>{
@@ -4327,6 +4362,15 @@ function bindKanban(main){
     }catch(err){ a.schemeBusy = false; a.schemeError = err.message; render(); }
   }));
   main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; loadMailPreview(a); }));
+  main.querySelectorAll('[data-kdel]').forEach(el=>el.addEventListener('change', ()=>{
+    const a = state.kAdvance; if(!a || !a.del) return;
+    const k = el.getAttribute('data-kdel'), before = mailPhaseFor(a), prevDate = a.del.date;
+    a.del[k] = el.value;
+    // andere leverdatum -> mailtekst opnieuw voorbereiden (met of zonder datum)
+    if(k==='date' && (a.del.date !== prevDate) && (before==='lev' || mailPhaseFor(a)==='lev')){ a.mail = null; loadMailPreview(a); }
+    else if(k==='date') render();
+  }));
+  main.querySelectorAll('[data-kdel="ref"]').forEach(el=>el.addEventListener('input', ()=>{ const a = state.kAdvance; if(a && a.del) a.del.ref = el.value; }));
   main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
   main.querySelectorAll('[data-kmailf]').forEach(el=>el.addEventListener('input', ()=>{
     const a = state.kAdvance; if(!a || !a.mail) return;
