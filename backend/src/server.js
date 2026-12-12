@@ -286,7 +286,7 @@ async function main() {
     app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
     // bevestigingsmail bij inplannen + WhatsApp-herinnering de avond ervoor
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
-      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(),
+      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda,
     });
     app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins,
       // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)

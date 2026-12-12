@@ -6790,7 +6790,7 @@ function waSettingsPanel(){
     ${admin ? `<div style="margin-top:6px;"><button class="pill-btn" data-wasave ${waCfg.busy?'disabled':''}>Opslaan</button></div>` : ''}
     <div class="lbl" style="margin-top:14px;">TEKST VAN HET BERICHT</div>
     <textarea id="waText" style="min-height:120px;" ${admin&&telnyx?'':'disabled'}>${esc(waCfg.draft!=null ? waCfg.draft : (w.text||''))}</textarea>
-    <div class="sub">Velden: ${(c.fields||[]).map(f=>`<span class="mono">{${f}}</span>`).join(' ')} — bv. <i>Beste Jan</i>, <i>maandag 14/12/2026</i>, <i>van 8:00 tot 12:00</i>. Een veld mag niet helemaal vooraan of achteraan staan.<br>
+    <div class="sub">Velden: ${(c.fields||[]).map(f=>`<span class="mono">{${f}}</span>`).join(' ')} — bv. <i>Beste Jan</i>, <i>maandag 14/12/2026</i>, <i>van 8:00 tot 12:00</i>, <i>Koen en Miel</i> (voornamen van wie bij de afspraak is ingepland; anders "ons team"), <i>plaatsing warmtepomp</i> (de titel van de afspraak in de Planning). Een veld mag niet helemaal vooraan of achteraan staan.<br>
       WhatsApp laat enkel teksten toe die <b>Meta vooraf goedkeurt</b>. Na "Indienen" blijft de huidige tekst vertrekken tot de nieuwe goedgekeurd is (meestal enkele minuten tot een dag).</div>
     ${p ? `<div class="warnbox" style="margin-top:8px;">Nieuwe tekst ingediend${p.by?' door '+esc(p.by):''}: ${stBadge(p.status||'PENDING')}${p.reason?' — '+esc(p.reason):''}
       <div style="white-space:pre-wrap; margin-top:6px; font-size:12px;">${esc(p.text)}</div></div>` : ''}

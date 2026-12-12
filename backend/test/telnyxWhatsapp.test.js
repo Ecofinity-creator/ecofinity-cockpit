@@ -54,5 +54,14 @@ assert.ok(!/^\{/.test(DEFAULT_REMINDER_TEXT) && !/\}[\s.!?]*$/.test(DEFAULT_REMI
   assert.strictEqual(cfg.wa.template, saved.pending.name, 'goedgekeurd: nieuwe tekst actief');
   assert.strictEqual(cfg.wa.pending, null);
   assert.deepStrictEqual(n._params(await n.waSettings(), { aanspreking: 'A', datum: 'D', uur: 'U' }), ['A', 'D', 'U']);
+  // wie komt langs: voornamen uit de agenda (Teamleader-gebruikers + extra teamleden)
+  const agenda = { async lookups() { return { users: [{ id: 'u1', name: 'Koen Van Damme' }, { id: 'u2', name: 'Jan Peeters' }] }; },
+    async _memberNames(ids) { return new Map(ids.map((i) => [i, 'Miel De Smet'])); } };
+  const n2 = new AppointmentNotices({ pool, client: null, mailService: null, whatsapp: wa, agenda });
+  assert.strictEqual(await n2._whoNames({ tlUserIds: ['u1'], extraIds: [] }), 'Koen');
+  assert.strictEqual(await n2._whoNames({ tlUserIds: ['u1', 'u2'], extraIds: [7] }), 'Koen, Jan en Miel');
+  assert.strictEqual(await n2._whoNames({ tlUserIds: [], extraIds: [] }), null);
+  const s2 = { vars: ['aanspreking', 'techniekers', 'afspraak'] };
+  assert.deepStrictEqual(n2._params(s2, { aanspreking: 'A', datum: 'D', uur: 'U', techniekers: 'Koen', afspraak: 'plaatsing' }), ['A', 'Koen', 'plaatsing']);
   console.log('telnyxWhatsapp.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -50,8 +50,8 @@ function mobileOf(...people) {
 }
 
 class AppointmentNotices {
-  constructor({ pool, client, mailService, whatsapp, agendaSource }) {
-    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource });
+  constructor({ pool, client, mailService, whatsapp, agendaSource, agenda = null }) {
+    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource, agenda });
     this._running = false;
   }
 
@@ -116,9 +116,25 @@ class AppointmentNotices {
     return { ...s, pending: { ...s.pending, status: st ? st.status : null, reason: st ? st.reason : null } };
   }
 
-  _params(s, { aanspreking, datum, uur }) {
-    const v = { aanspreking, datum, uur };
+  _params(s, v) {
     return s.vars.map((f) => v[f]);
+  }
+
+  /** Voornamen van wie langskomt: "Koen", "Koen en Miel", "Koen, Miel en Jan". */
+  async _whoNames(ev) {
+    if (!this.agenda) return null;
+    try {
+      const { users } = await this.agenda.lookups();
+      const byId = new Map((users || []).map((u) => [String(u.id), u.name]));
+      const names = (ev.tlUserIds || ev.userIds || []).map((id) => byId.get(String(id))).filter(Boolean);
+      const extra = ev.extraIds && ev.extraIds.length ? await this.agenda._memberNames(ev.extraIds) : new Map();
+      const all = [...names, ...extra.values()].map((n) => String(n).trim().split(/\s+/)[0]).filter(Boolean);
+      const uniq = [...new Set(all)];
+      if (!uniq.length) return null;
+      return uniq.length === 1 ? uniq[0] : `${uniq.slice(0, -1).join(', ')} en ${uniq[uniq.length - 1]}`;
+    } catch (e) {
+      return null;
+    }
   }
 
   /** Klant + contactgegevens: contactpersoon van de deal gaat voor bij een bedrijf. */
@@ -166,6 +182,8 @@ class AppointmentNotices {
          wa_status = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_status END,
          wa_error = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_error END`,
       [eventId, ev.customer ? JSON.stringify(ev.customer) : null, ev.dealId || null, ev.title || null, ev.date, ev.start || null, ev.end || null, !!whatsapp, author, !!moved]);
+    const whoNames = await this._whoNames(ev);
+    await this.pool.query('UPDATE appointment_notices SET who_names = $2 WHERE event_id = $1', [eventId, whoNames]);
     const out = { mail: null, whatsapp: whatsapp ? { planned: `${addDay(ev.date, -1)} ${WA_FROM_HOUR}:00` } : null };
     let who = null;
     if (mail || whatsapp) who = await this._who(ev.customer, ev.dealId);
@@ -250,7 +268,8 @@ class AppointmentNotices {
           if (!who.phone) { await mark('failed', 'geen gsm-nummer bij de klant'); continue; } // eslint-disable-line no-await-in-loop
           // eslint-disable-next-line no-await-in-loop
           await this.whatsapp.sendTemplate({ to: who.phone, template: s.template, language: s.language,
-            params: this._params(s, { aanspreking: who.aanspreking, datum: `${dayName(d10(n.date))} ${T.fmtDate(d10(n.date))}`, uur: uurText(n.start_time, n.end_time).trim() || 'op het afgesproken uur' }) });
+            params: this._params(s, { aanspreking: who.aanspreking, datum: `${dayName(d10(n.date))} ${T.fmtDate(d10(n.date))}`, uur: uurText(n.start_time, n.end_time).trim() || 'op het afgesproken uur',
+              techniekers: n.who_names || 'ons team', afspraak: n.title ? String(n.title).trim() : 'de afspraak' }) });
           await mark('sent', null, who.phone); // eslint-disable-line no-await-in-loop
           sent += 1;
         } catch (err) {
@@ -268,7 +287,7 @@ class AppointmentNotices {
     if (!to) throw fail(400, 'Ongeldig gsm-nummer.');
     const s = await this.waSettings();
     const morgen = addDay(brusselsNow().date, 1);
-    await this.whatsapp.sendTemplate({ to, template: s.template, language: s.language, params: this._params(s, { aanspreking: 'Beste Steven', datum: `${dayName(morgen)} ${T.fmtDate(morgen)}`, uur: 'van 8:00 tot 12:00' }) });
+    await this.whatsapp.sendTemplate({ to, template: s.template, language: s.language, params: this._params(s, { aanspreking: 'Beste Steven', datum: `${dayName(morgen)} ${T.fmtDate(morgen)}`, uur: 'van 8:00 tot 12:00', techniekers: 'Koen en Miel', afspraak: 'plaatsing warmtepomp' }) });
     return { sent: true, to: `+${to}` };
   }
 }
