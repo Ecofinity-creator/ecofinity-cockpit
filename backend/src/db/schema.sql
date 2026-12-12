@@ -899,3 +899,8 @@ CREATE TABLE IF NOT EXISTS appointment_notices (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_appointment_notices_wa ON appointment_notices(date) WHERE wa_wanted AND wa_status IS NULL;
+-- antwoord van de klant op de WhatsApp-herinnering (ok | verzetten | bericht)
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS wa_reply TEXT;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS wa_reply_text TEXT;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS wa_reply_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_appointment_notices_wa_to ON appointment_notices(wa_to) WHERE wa_status = 'sent';

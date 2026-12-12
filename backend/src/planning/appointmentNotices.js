@@ -49,8 +49,8 @@ function mobileOf(...people) {
 }
 
 class AppointmentNotices {
-  constructor({ pool, client, mailService, whatsapp, agendaSource }) {
-    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource });
+  constructor({ pool, client, mailService, whatsapp, agendaSource, appointments = null }) {
+    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource, appointments });
     this._running = false;
   }
 
@@ -71,7 +71,41 @@ class AppointmentNotices {
   }
 
   async config() {
-    return { mail: !!(this.mailService && this.mailService.configured), whatsapp: !!(this.whatsapp && this.whatsapp.configured), wa: await this.waSettings() };
+    const wa = await this.waSettings();
+    const provider = this.whatsapp ? this.whatsapp.provider || null : null;
+    const template = provider === 'telnyx' && this.whatsapp.templateStatus ? await this.whatsapp.templateStatus(wa.template, wa.language) : null;
+    return { mail: !!(this.mailService && this.mailService.configured), whatsapp: !!(this.whatsapp && this.whatsapp.configured), provider,
+      webhookKey: !!process.env.TELNYX_PUBLIC_KEY, template, wa };
+  }
+
+  /** Eenmalig: webhook + sjabloon bij Telnyx instellen. */
+  async setupTelnyx(webhookUrl) {
+    const s = await this.waSettings();
+    return this.whatsapp.setupTelnyx({ webhookUrl, template: s.template, language: s.language });
+  }
+
+  /**
+   * Antwoord van een klant op WhatsApp. Koppelt aan de eerstvolgende afspraak waarvoor we die klant
+   * een herinnering stuurden. "OK" bevestigt een uitvoeringsafspraak (zoals het vinkje op de Kanban);
+   * "verzetten" of een ander bericht wordt enkel getoond, zodat kantoor de klant kan opbellen.
+   */
+  async handleReply({ from, text }, now = new Date()) {
+    const to = phoneKey(from);
+    if (!to) return { matched: false };
+    const n = (await this.pool.query(
+      "SELECT event_id FROM appointment_notices WHERE wa_to = $1 AND wa_status = 'sent' AND date >= $2 ORDER BY date ASC LIMIT 1",
+      [to, brusselsNow(now).date])).rows[0];
+    if (!n) return { matched: false };
+    const t = String(text || '').trim();
+    const reply = /verzet|ander(e)? (dag|moment|datum)|lukt (toch )?niet|kan (toch )?niet|past niet|annul/i.test(t) ? 'verzetten'
+      : /^(ok|oké|okay|ja|prima|goed|top|in orde|👍)|tot morgen|past (wel|goed)?$/i.test(t) ? 'ok' : 'bericht';
+    await this.pool.query('UPDATE appointment_notices SET wa_reply = $2, wa_reply_text = $3, wa_reply_at = now() WHERE event_id = $1',
+      [n.event_id, reply, t.slice(0, 1000) || null]);
+    if (reply === 'ok' && this.appointments) {
+      const ap = (await this.pool.query('SELECT project_id FROM project_appointments WHERE event_id = $1 AND confirmed_at IS NULL', [n.event_id])).rows[0];
+      if (ap) await this.appointments.setConfirmed(ap.project_id, { confirmed: true, author: 'klant via WhatsApp' }).catch((e) => console.warn('[whatsapp] bevestigen:', e.message));
+    }
+    return { matched: true, eventId: n.event_id, reply };
   }
 
   /** Klant + contactgegevens: contactpersoon van de deal gaat voor bij een bedrijf. */
@@ -96,7 +130,8 @@ class AppointmentNotices {
   async get(eventId) {
     const r = (await this.pool.query('SELECT * FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
     if (!r) return null;
-    return { mailTo: r.mail_to, mailAt: r.mail_at, mailError: r.mail_error, waWanted: r.wa_wanted, waTo: r.wa_to, waStatus: r.wa_status, waAt: r.wa_at, waError: r.wa_error, date: d10(r.date) };
+    return { mailTo: r.mail_to, mailAt: r.mail_at, mailError: r.mail_error, waWanted: r.wa_wanted, waTo: r.wa_to, waStatus: r.wa_status, waAt: r.wa_at, waError: r.wa_error,
+      waReply: r.wa_reply || null, waReplyText: r.wa_reply_text || null, waReplyAt: r.wa_reply_at || null, date: d10(r.date) };
   }
 
   /**
@@ -117,6 +152,7 @@ class AppointmentNotices {
        ON CONFLICT (event_id) DO UPDATE SET customer = EXCLUDED.customer, deal_id = EXCLUDED.deal_id, title = EXCLUDED.title, date = EXCLUDED.date,
          start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time, wa_wanted = EXCLUDED.wa_wanted, author = EXCLUDED.author, updated_at = now(),
          wa_status = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_status END,
+         wa_reply = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_reply END,
          wa_error = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_error END`,
       [eventId, ev.customer ? JSON.stringify(ev.customer) : null, ev.dealId || null, ev.title || null, ev.date, ev.start || null, ev.end || null, !!whatsapp, author, !!moved]);
     const out = { mail: null, whatsapp: whatsapp ? { planned: `${addDay(ev.date, -1)} ${WA_FROM_HOUR}:00` } : null };

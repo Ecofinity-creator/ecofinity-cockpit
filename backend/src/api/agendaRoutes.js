@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, publicBaseUrl }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -53,6 +53,11 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
   router.post('/notices/whatsapp/test', wrap(async (req) => {
     if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
     return notices.test(req.body && req.body.number);
+  }));
+  router.post('/notices/whatsapp/setup', wrap(async (req) => {
+    if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
+    if (!publicBaseUrl || /localhost/.test(publicBaseUrl)) throw Object.assign(new Error('PUBLIC_BASE_URL staat niet goed op Render.'), { status: 400 });
+    return notices.setupTelnyx(`${publicBaseUrl.replace(/\/$/, '')}/webhooks/telnyx-whatsapp`);
   }));
   router.get('/members', wrap(async () => ({ members: await agenda.members({ all: true }) })));
   router.post('/members', wrap((req) => agenda.addMember(req.body || {}, author(req))));

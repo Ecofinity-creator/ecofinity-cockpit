@@ -11,7 +11,8 @@ async function main() {
     res.on('finish', done); res.on('close', done);
     next();
   });
-  app.use(express.json());
+  // ruwe body bijhouden voor webhooks met een handtekening (Telnyx WhatsApp)
+  app.use(express.json({ verify: (req, res, buf) => { if (req.originalUrl.startsWith('/webhooks/telnyx')) req.rawBody = Buffer.from(buf); } }));
   // De cockpit-frontend is een standalone HTML-artifact dat vanaf eender welke origin
   // (file://, een preview-sandbox, of straks jullie eigen hosting) kan draaien. Omdat dit
   // enkel leesoperaties + de settings-endpoints blootstelt (geen gevoelige klant-/betaaldata
@@ -286,9 +287,11 @@ async function main() {
     app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
     // bevestigingsmail bij inplannen + WhatsApp-herinnering de avond ervoor
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
-      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(),
+      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), appointments,
     });
-    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins,
+    // antwoorden van klanten op de WhatsApp-herinnering (Telnyx)
+    app.use('/webhooks', require('./webhooks/telnyxWhatsapp').buildTelnyxWhatsappRouter({ notices: appointmentNotices }));
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, publicBaseUrl: config.publicBaseUrl,
       // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)
       onSaved: () => setTimeout(() => installations.run().catch((e) => console.warn('[agenda] na bewaren:', e.message)), 2000) }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
