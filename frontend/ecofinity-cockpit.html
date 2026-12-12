@@ -60,30 +60,30 @@ h1,h2,h3,h4{
 .rail::-webkit-scrollbar{ width:0; height:0; }
 .rail:hover{ scrollbar-width:thin; scrollbar-color:#d6dccf transparent; } /* dun en licht als je erover beweegt */
 .rail:hover::-webkit-scrollbar{ width:6px; }
-.rail:hover::-webkit-scrollbar-thumb{ background:#d6dccf; border-radius:3px; }
+.rail:hover::-webkit-scrollbar-thumb{ background:#d6dccf; border-radius:6px; }
 .rail .brand{padding:22px 22px 16px; margin-bottom:12px; position:relative;}
 .rail .brand::after{content:''; position:absolute; left:0; right:0; bottom:0; height:4px;
   background:linear-gradient(90deg, #9fd8d0 0%, var(--green-light) 55%, var(--steel) 100%);}
 .rail .brand img{display:block; width:100%; max-width:176px; height:auto;}
-.rail .brand .sub{font-family:'Open Sans'; font-weight:700; font-size:10.5px; color:var(--amber-dark); margin-top:10px; letter-spacing:1.4px;}
-.rail .peildatum{padding:0 22px; margin-bottom:10px; font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft);}
-.conn-badge{margin:0 22px 16px; padding:6px 10px; font-family:'IBM Plex Mono'; font-size:10px; letter-spacing:0.3px; border:1px solid var(--line); border-radius:999px; text-align:center;}
+.rail .brand .sub{font-family:'Open Sans'; font-weight:700; font-size:11px; color:var(--amber-dark); margin-top:10px; letter-spacing:1.4px;}
+.rail .peildatum{padding:0 22px; margin-bottom:10px; font-family:'IBM Plex Mono'; font-size:11px; color:var(--ink-soft);}
+.conn-badge{margin:0 22px 16px; padding:6px 10px; font-family:'IBM Plex Mono'; font-size:11px; letter-spacing:0.3px; border:1px solid var(--line); border-radius:999px; text-align:center;}
 .conn-badge.demo{color:var(--amber-dark); border-color:var(--amber); background:#FFF4E6;}
-.user-box{margin:-8px 22px 14px; font-size:11.5px; color:var(--slate); display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap;}
+.user-box{margin:-8px 22px 14px; font-size:12px; color:var(--slate); display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap;}
 .user-box button{font-family:'Open Sans'; font-size:11px; background:none; border:none; color:var(--steel-dark); text-decoration:underline; cursor:pointer; padding:0;}
 .login-wrap{max-width:420px; margin:60px auto;}
 .login-wrap .panel input{width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:14px; padding:9px 10px; border:1px solid var(--line-strong); margin:4px 0 12px; background:var(--paper-raised);}
 .login-wrap .panel label{font-size:11px; letter-spacing:.6px; color:var(--slate); font-weight:600;}
 .docs-layout{display:grid; grid-template-columns:280px minmax(0,1fr); gap:18px; align-items:start;}
 @media (max-width:900px){ .docs-layout{grid-template-columns:1fr;} }
-.docs-side .proj{display:block; width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--line); padding:7px 4px; cursor:pointer; font-family:'Open Sans'; font-size:12.5px; color:var(--ink);}
+.docs-side .proj{display:block; width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--line); padding:7px 4px; cursor:pointer; font-family:'Open Sans'; font-size:13px; color:var(--ink);}
 .docs-side .proj:hover, .docs-side .proj.active{background:var(--green-tint);}
 .docs-crumbs{font-size:13px; margin-bottom:10px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;}
 .docs-crumbs button{background:none; border:none; padding:0; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:13px;}
 .docs-drop{border:2px dashed transparent; border-radius:10px; transition:border-color .15s;}
 .docs-drop a, .docs-side + div a[data-docopen]{color:var(--ink);}
 .docs-drop.over{border-color:var(--steel); background:var(--green-tint);}
-.docs-row-acts button{background:none; border:none; padding:0 4px; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:11.5px;}
+.docs-row-acts button{background:none; border:none; padding:0 4px; color:var(--steel-dark); text-decoration:underline; cursor:pointer; font-family:'Open Sans'; font-size:12px;}
 .links-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px;}
 .link-card{border:1px solid var(--line); background:var(--paper-raised); border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:4px;}
 .link-card a.t{font-weight:700; font-size:14px; color:var(--ink); text-decoration:none;}
@@ -94,7 +94,7 @@ h1,h2,h3,h4{
 #matForm, #supForm{box-sizing:border-box; max-width:100%;}
 #matForm > div[style*="grid"] > div, #supForm > div[style*="grid"] > div{min-width:0;}
 #matForm input, #matForm select, #supForm input, #supForm select{box-sizing:border-box; max-width:100%;}
-.mat-logo{width:22px; height:22px; flex:none; border-radius:5px; background:#fff; border:1px solid var(--line); display:inline-flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:11px; color:var(--steel-dark);}
+.mat-logo{width:22px; height:22px; flex:none; border-radius:6px; background:#fff; border:1px solid var(--line); display:inline-flex; align-items:center; justify-content:center; overflow:hidden; font-weight:700; font-size:11px; color:var(--steel-dark);}
 .mat-logo img{width:16px; height:16px; object-fit:contain;}
 .link-card .u{font-size:11px; color:var(--slate); word-break:break-all;}
 .link-card .acts{margin-top:6px; display:flex; gap:10px; font-size:11px;}
@@ -104,7 +104,7 @@ h1,h2,h3,h4{
 .rail nav{display:flex; flex-direction:column; gap:2px; flex:1; padding:0 10px;}
 .rail button.navbtn{
   all:unset; cursor:pointer; display:flex; align-items:baseline; gap:10px;
-  padding:9px 12px; font-size:13.5px; font-weight:500; color:var(--ink-soft); border-radius:8px;
+  padding:9px 12px; font-size:14px; font-weight:500; color:var(--ink-soft); border-radius:10px;
 }
 .rail button.navbtn .n{font-family:'IBM Plex Mono'; font-size:11px; color:var(--slate); width:14px; text-align:center;}
 .rail button.navbtn:hover{background:var(--green-tint); color:var(--ink);}
@@ -112,9 +112,9 @@ h1,h2,h3,h4{
 .rail button.navbtn.active .n{color:#E4F3D4;}
 .rail button.navbtn.sub{padding:7px 12px 7px 36px; font-size:13px;}
 .rail button.navbtn.grp.inside{color:var(--ink); font-weight:600;}
-.rail button.navbtn .caret{margin-left:auto; font-size:10px; color:var(--slate); padding:0 2px;}
+.rail button.navbtn .caret{margin-left:auto; font-size:11px; color:var(--slate); padding:0 2px;}
 .rail button.navbtn .caret + .mono{margin-left:6px !important;}
-.rail .footnote{padding:14px 22px 0; font-size:10.5px; color:var(--slate); border-top:1px solid var(--line); margin-top:10px;}
+.rail .footnote{padding:14px 22px 0; font-size:11px; color:var(--slate); border-top:1px solid var(--line); margin-top:10px;}
 
 /* ---------- main ---------- */
 main{flex:1; padding:30px 38px 60px; max-width:1180px;}
@@ -140,7 +140,7 @@ table.ledger tr.tot td{font-weight:700; background:#F4F7EF;}
 }
 .kpi:hover{border-left-color:var(--steel); background:#F7FBF3;}
 .kpi .num{font-family:'IBM Plex Mono'; font-weight:600; font-size:24px; line-height:1;}
-.kpi .lbl{font-size:11.5px; color:var(--ink-soft); margin-top:6px;}
+.kpi .lbl{font-size:12px; color:var(--ink-soft); margin-top:6px;}
 .kpi.flag{border-left-color:var(--brick);}
 .kpi.flag .num{color:var(--brick);}
 
@@ -159,7 +159,7 @@ table.ledger tr.tot td{font-weight:700; background:#F4F7EF;}
 /* table / ledger */
 table.ledger{width:100%; border-collapse:collapse; background:var(--paper-raised); border:1px solid var(--line);}
 table.ledger th{
-  text-align:left; font-family:'IBM Plex Mono'; font-weight:500; font-size:10.5px; letter-spacing:0.3px;
+  text-align:left; font-family:'IBM Plex Mono'; font-weight:500; font-size:11px; letter-spacing:0.3px;
   color:var(--ink-soft); padding:9px 10px; border-bottom:1px solid var(--line-strong); background:#F3F7EE;
 }
 table.ledger td{padding:10px 10px; border-bottom:1px solid var(--line); font-size:13px; vertical-align:top;}
@@ -168,7 +168,7 @@ table.ledger tr.clickrow{cursor:pointer;}
 table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .prio{font-family:'IBM Plex Mono'; color:var(--ink-soft);}
 .cust{font-weight:600;}
-.sub{color:var(--ink-soft); font-size:11.5px;}
+.sub{color:var(--ink-soft); font-size:12px;}
 
 .badge{display:inline-block; padding:2px 7px; font-size:11px; font-family:'IBM Plex Mono'; border:1px solid transparent;}
 .badge.ok{color:var(--moss); border-color:var(--moss);}
@@ -189,7 +189,7 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .plan-row .rank{font-family:'IBM Plex Mono'; font-size:20px; font-weight:600; color:var(--steel); width:28px;}
 .plan-row .who{flex:1;}
 .plan-row .who .name{font-weight:600;}
-.plan-row .who .meta{font-size:11.5px; color:var(--ink-soft);}
+.plan-row .who .meta{font-size:12px; color:var(--ink-soft);}
 .plan-row .days{font-family:'IBM Plex Mono'; font-size:12px; color:var(--ink-soft); text-align:right;}
 .plan-skip{padding:10px 16px; font-size:12px; color:var(--ink-soft); border-top:1px dashed var(--line-strong); background:#F4F7F0;}
 .plan-skip .row{display:flex; justify-content:space-between; padding:4px 0;}
@@ -199,9 +199,9 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 /* kolommen even hoog (en minstens schermhoogte) zodat je overal in een kolom kan neerzetten */
 .kcol{background:#EAF1E3; border:1px solid var(--line); min-height:calc(100vh - 230px); display:flex; flex-direction:column;}
 .kcol .khead{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; line-height:1.3; padding:9px 8px; border-bottom:3px solid var(--steel); background:#DDEACF;}
-.q-chip{font-family:'Open Sans'; font-size:11.5px; padding:3px 8px; border:1px solid var(--line-strong); background:var(--paper-raised); border-radius:999px; cursor:pointer;}
+.q-chip{font-family:'Open Sans'; font-size:12px; padding:3px 8px; border:1px solid var(--line-strong); background:var(--paper-raised); border-radius:999px; cursor:pointer;}
 .q-chip.on{background:var(--steel); color:#fff; border-color:var(--steel);}
-.w-res{display:block; width:100%; text-align:left; font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; margin:2px 0; border:1px solid var(--line); background:var(--paper-raised); cursor:pointer;}
+.w-res{display:block; width:100%; text-align:left; font-family:'Open Sans'; font-size:13px; padding:6px 8px; margin:2px 0; border:1px solid var(--line); background:var(--paper-raised); cursor:pointer;}
 .w-res:hover{background:#EEF5E6;}
 .fu-chip{display:block; width:100%; text-align:left; font-family:'Open Sans'; font-size:10.5px; line-height:1.35; margin:0 0 6px; padding:4px 6px; border:1px dashed var(--line-strong); background:#F6F9F2; color:var(--ink); cursor:pointer; border-radius:4px;}
 .fu-chip.empty{color:var(--ink-soft);}
@@ -210,16 +210,16 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .fu-chip.ap-wait{border:1px solid #E8A33D; background:#FFF6E8; color:#8a4b0f;}
 .fu-chip.ap-ok{border:1px solid #5E9E3A; background:#EAF5E2; color:#2f6417;}
 .fu-chip.ap-none{color:var(--ink-soft);}
-.lmra-chip{display:inline-block; font-size:11.5px; font-weight:600; padding:1px 6px; border-radius:9px; white-space:nowrap;}
+.lmra-chip{display:inline-block; font-size:12px; font-weight:600; padding:1px 6px; border-radius:10px; white-space:nowrap;}
 .lmra-chip.ok{background:#EAF5E2; color:#2f6417;} .lmra-chip.warn{background:#FFF3E0; color:#8a4b0f;} .lmra-chip.stop{background:#FCE4E1; color:#8e1b12; border:1px solid #e3a59e;}
-.op-chip{display:inline-block; font-size:11px; font-weight:600; padding:1px 6px; border-radius:9px; background:#FFF3E0; color:#8a4b0f; border:1px solid #f2c48d; white-space:nowrap;}
+.op-chip{display:inline-block; font-size:11px; font-weight:600; padding:1px 6px; border-radius:10px; background:#FFF3E0; color:#8a4b0f; border:1px solid #f2c48d; white-space:nowrap;}
 .op-list{list-style:none; margin:0; padding:0;} .op-list li{border-top:1px solid var(--line); padding:8px 0; display:flex; gap:10px; align-items:flex-start;} .op-list li:first-child{border-top:none;}
 .op-list .op-main{flex:1; min-width:0;} .op-list .op-act{display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;}
-.op-input{width:100%; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; box-sizing:border-box; background:#fff;}
+.op-input{width:100%; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; box-sizing:border-box; background:#fff;}
 .op-list li.done .op-text{color:#888; text-decoration:line-through;}
 .fu-chip.ap-reply{border:1px solid #c0562e; background:#FCEFE9; color:#8a2f12;}
 .ap-badge.ap-reply{background:#FCEFE9; color:#8a2f12;}
-.ap-reply-box{margin-top:10px; border-left:3px solid #c0562e; background:#FBF6F3; padding:8px 10px; font-size:12.5px; white-space:pre-wrap;}
+.ap-reply-box{margin-top:10px; border-left:3px solid #c0562e; background:#FBF6F3; padding:8px 10px; font-size:13px; white-space:pre-wrap;}
 .kcard.ap-ok{border-left-color:#3f8f1f !important; box-shadow:inset 0 0 0 1px #cfe8bf;}
 .ap-badge{display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600;}
 .ap-badge.ap-ok{background:#EAF5E2; color:#2f6417;} .ap-badge.ap-wait{background:#FFF6E8; color:#8a4b0f;} .ap-badge.ap-none{background:#eef2f6; color:var(--ink-soft);}
@@ -241,13 +241,13 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .modal-back{position:fixed; inset:0; background:rgba(30,40,25,.35); display:flex; align-items:center; justify-content:center; z-index:50;}
 .modal{background:var(--paper-raised); border-radius:12px; padding:20px 22px; width:min(460px,92vw); box-shadow:0 10px 40px rgba(0,0,0,.18);}
 .modal.wide{width:min(640px,94vw); max-height:90vh; overflow:auto;}
-.mailbox input[type=text], .mailbox textarea{width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong); background:var(--paper-raised);}
+.mailbox input[type=text], .mailbox textarea{width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); background:var(--paper-raised);}
 .mailbox textarea{min-height:170px; resize:vertical; line-height:1.45;}
-.mailbox .lbl{font-size:10.5px; letter-spacing:.6px; color:var(--slate); margin:8px 0 3px; font-weight:600;}
+.mailbox .lbl{font-size:11px; letter-spacing:.6px; color:var(--slate); margin:8px 0 3px; font-weight:600;}
 .mailbox .missing{color:#b5502b; font-weight:600;}
 .modal h3{margin:0 0 8px; font-size:16px;}
 .modal .row{display:flex; gap:8px; justify-content:flex-end; margin-top:16px;}
-.ktoast{position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#2f3a28; color:#fff; padding:9px 14px; border-radius:8px; font-size:13px; z-index:60;}
+.ktoast{position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#2f3a28; color:#fff; padding:9px 14px; border-radius:10px; font-size:13px; z-index:60;}
 .kcard:hover{border-left-color:var(--steel-dark); box-shadow:0 1px 0 var(--line-strong);}
 .kcard.hold{border-left-color:var(--slate); opacity:0.75;}
 .kcard.flag{border-left-color:var(--brick);}
@@ -257,18 +257,18 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .kcard .kc-flagline{margin-top:5px; font-size:10.5px; color:var(--brick);}
 
 /* detail */
-.backlink{all:unset; cursor:pointer; color:var(--steel-dark); font-size:12.5px; font-family:'IBM Plex Mono'; margin-bottom:14px; display:inline-block;}
+.backlink{all:unset; cursor:pointer; color:var(--steel-dark); font-size:13px; font-family:'IBM Plex Mono'; margin-bottom:14px; display:inline-block;}
 .backlink:hover{text-decoration:underline;}
 .detail-head{background:var(--paper-raised); border:1px solid var(--line); padding:20px 22px; margin-bottom:20px;}
 .detail-head h2{font-size:20px;}
 .detail-head .type{color:var(--ink-soft); font-size:13px; margin-top:2px;}
 .detail-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:18px; margin-top:18px; padding-top:16px; border-top:1px solid var(--line);}
-.detail-grid .k{font-size:10.5px; font-family:'IBM Plex Mono'; color:var(--ink-soft); margin-bottom:4px;}
+.detail-grid .k{font-size:11px; font-family:'IBM Plex Mono'; color:var(--ink-soft); margin-bottom:4px;}
 .detail-grid .v{font-size:15px; font-weight:600;}
 
 .workoverview{width:100%; border-collapse:collapse; background:var(--paper-raised); border:1px solid var(--line);}
-.workoverview th{text-align:left; font-family:'Open Sans'; font-weight:500; font-size:12.5px; color:var(--ink-soft); padding:12px 16px; border-bottom:1px solid var(--line); background:#F3F7EE;}
-.workoverview td{padding:13px 16px; border-bottom:1px solid var(--line); font-size:13.5px;}
+.workoverview th{text-align:left; font-family:'Open Sans'; font-weight:500; font-size:13px; color:var(--ink-soft); padding:12px 16px; border-bottom:1px solid var(--line); background:#F3F7EE;}
+.workoverview td{padding:13px 16px; border-bottom:1px solid var(--line); font-size:14px;}
 .workoverview tr:last-child td{border-bottom:none;}
 .workoverview td.num, .workoverview th.num{text-align:right;}
 .workoverview .phase-done{color:var(--ink-soft);}
@@ -282,8 +282,8 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .tstep.current .mark{color:var(--steel);}
 .tstep.todo .mark{color:var(--slate);}
 .tstep .body{flex:1;}
-.tstep .code{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-right:8px;}
-.tstep .label{font-weight:600; font-size:13.5px;}
+.tstep .code{font-family:'IBM Plex Mono'; font-size:11px; color:var(--ink-soft); margin-right:8px;}
+.tstep .label{font-weight:600; font-size:14px;}
 .tstep .info{font-size:12px; color:var(--ink-soft); margin-top:3px;}
 .tstep.current{background:#F1F8EA;}
 .warnbox{margin-top:8px; padding:7px 10px; background:#FBEFE6; border:1px solid var(--amber); color:#7A4E1B; font-size:12px;}
@@ -292,9 +292,9 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .panel{background:var(--paper-raised); border:1px solid var(--line); padding:16px 18px;}
 .panel h3{font-size:13px; margin-bottom:12px;}
 .bottleneck-hero{border:1px solid var(--brick); background:#FBEAE7; padding:14px 16px; margin-bottom:18px;}
-.bottleneck-hero .k{font-family:'IBM Plex Mono'; font-size:10.5px; color:#7A2E22; letter-spacing:0.3px;}
+.bottleneck-hero .k{font-family:'IBM Plex Mono'; font-size:11px; color:#7A2E22; letter-spacing:0.3px;}
 .bottleneck-hero h2{font-size:18px; color:#7A2E22; margin:4px 0 8px;}
-.bottleneck-hero .stats{display:flex; gap:26px; font-size:12.5px; color:#7A2E22;}
+.bottleneck-hero .stats{display:flex; gap:26px; font-size:13px; color:#7A2E22;}
 .bottleneck-hero .stats b{font-family:'IBM Plex Mono'; font-size:15px; display:block;}
 
 .durtable{width:100%; border-collapse:collapse;}
@@ -309,7 +309,7 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 
 /* settings */
 .map-table{width:100%; border-collapse:collapse; background:var(--paper-raised); border:1px solid var(--line);}
-.map-table th{text-align:left; font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); padding:9px 12px; border-bottom:1px solid var(--line-strong); background:#F3F7EE;}
+.map-table th{text-align:left; font-family:'IBM Plex Mono'; font-size:11px; color:var(--ink-soft); padding:9px 12px; border-bottom:1px solid var(--line-strong); background:#F3F7EE;}
 .map-table td{padding:10px 12px; border-bottom:1px solid var(--line); font-size:13px;}
 .map-table tr:last-child td{border-bottom:none;}
 .map-table .arrow{color:var(--slate); margin:0 8px;}
@@ -325,7 +325,7 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-toolbar input[type=text], .q-toolbar select, .q-form input, .q-form select, .q-form textarea{
   font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); background:var(--paper-raised); color:var(--ink);}
 .q-chip{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11px; padding:5px 9px; border:1px solid var(--line-strong); background:var(--paper-raised);}
-.q-tl{font-family:'IBM Plex Mono'; font-size:10.5px; padding:2px 6px; border:1px solid var(--steel); color:var(--steel-dark); text-decoration:none; white-space:nowrap;}
+.q-tl{font-family:'IBM Plex Mono'; font-size:11px; padding:2px 6px; border:1px solid var(--steel); color:var(--steel-dark); text-decoration:none; white-space:nowrap;}
 .q-tl:hover{background:var(--steel); color:#fff;}
 .tl-name{color:inherit; text-decoration:none; border-bottom:1px dotted var(--steel);}
 .tl-name:hover{color:var(--steel-dark); border-bottom-style:solid;}
@@ -334,16 +334,16 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .q-sortable.active{color:var(--ink); font-weight:600;}
 .q-chip.active{background:var(--steel); color:#fff; border-color:var(--steel);}
 .q-chip .c{opacity:0.7; margin-left:4px;}
-.q-meta{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-left:auto;}
+.q-meta{font-family:'IBM Plex Mono'; font-size:11px; color:var(--ink-soft); margin-left:auto;}
 .q-view{display:inline-block; font-size:12px; font-weight:600; padding:1px 7px; border-radius:10px; background:#eef2f6; color:var(--ink-soft); white-space:nowrap;}
 .q-view.hot{background:#fff1e0; color:var(--amber-dark,#b45309);}
 .settings-tabs{display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--line); margin:0 0 18px;}
-.settings-tab{background:none; border:none; border-bottom:3px solid transparent; padding:8px 12px; font-size:13.5px; color:var(--ink-soft); cursor:pointer; margin-bottom:-1px;}
+.settings-tab{background:none; border:none; border-bottom:3px solid transparent; padding:8px 12px; font-size:14px; color:var(--ink-soft); cursor:pointer; margin-bottom:-1px;}
 .settings-tab:hover{color:var(--ink);} .settings-tab.on{color:var(--ink); font-weight:600; border-bottom-color:var(--green,#5E9E3A);}
 .q-moods{display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:8px;}
 .q-mood{font-size:20px; line-height:1; padding:5px 7px; border:1px solid var(--line); border-radius:10px; background:#fff; cursor:pointer; opacity:.75;}
 .q-mood:hover{opacity:1;} .q-mood.on{opacity:1; border-color:var(--green,#5E9E3A); background:#EAF5E2; box-shadow:0 0 0 2px #cfe8bf;}
-.q-mood-last{margin-top:8px; padding:7px 10px; border-radius:8px; background:#F4F6F2; font-size:12.5px;}
+.q-mood-last{margin-top:8px; padding:7px 10px; border-radius:10px; background:#F4F6F2; font-size:13px;}
 .q-mood-last.neg{background:#FDF1EC;} .q-mood-last.pos{background:#EEF7E8;}
 .q-fb{font-size:12px; color:var(--ink-soft); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 tr.clickrow.selected{background:#E8F3DD;}
@@ -358,19 +358,19 @@ tr.clickrow.selected{background:#E8F3DD;}
 .q-notes{max-height:240px; overflow-y:auto;}
 .q-lose-toggle{border-color:var(--amber) !important; color:var(--amber-dark) !important;}
 .q-lose-toggle:hover{background:var(--amber) !important; color:#fff !important;}
-.q-sec h4{font-family:'IBM Plex Mono'; font-size:10.5px; font-weight:600; color:var(--ink-soft); letter-spacing:0.4px; margin-bottom:6px;}
+.q-sec h4{font-family:'IBM Plex Mono'; font-size:11px; font-weight:600; color:var(--ink-soft); letter-spacing:0.4px; margin-bottom:6px;}
 .q-form{display:flex; flex-direction:column; gap:8px;}
 .q-form textarea{min-height:52px; resize:vertical;}
 .q-form .row{display:flex; gap:8px; align-items:center;}
-.q-btn{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11.5px; padding:7px 12px; background:var(--steel); color:#fff; text-align:center;}
+.q-btn{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:12px; padding:7px 12px; background:var(--steel); color:#fff; text-align:center;}
 .q-btn:hover{background:var(--steel-dark);}
 .q-btn[disabled]{opacity:0.45; cursor:not-allowed;}
 .q-btn.danger{background:var(--brick);}
 .q-btn.ghost{background:transparent; color:var(--steel-dark); border:1px solid var(--steel);}
 .q-btn.ghost:hover{background:var(--steel); color:#fff;}
-.q-note{padding:9px 0; border-bottom:1px solid var(--line); font-size:12.5px; white-space:pre-wrap;}
+.q-note{padding:9px 0; border-bottom:1px solid var(--line); font-size:13px; white-space:pre-wrap;}
 .q-note:last-child{border-bottom:none;}
-.q-note .who{font-family:'IBM Plex Mono'; font-size:10.5px; color:var(--ink-soft); margin-bottom:3px;}
+.q-note .who{font-family:'IBM Plex Mono'; font-size:11px; color:var(--ink-soft); margin-bottom:3px;}
 .q-danger{border:1px solid var(--brick); background:#FBEAE7; padding:12px;}
 .q-msg{font-size:12px; padding:7px 10px; margin-top:6px;}
 .q-msg.ok{background:#E7F1E7; color:#2F5A2F; border:1px solid var(--moss);}
@@ -397,6 +397,17 @@ table.ledger{border-collapse:separate; border-spacing:0;}
 .plan-row .rank{color:var(--amber);}
 .kcard{border-radius:8px; border-left-color:var(--green-light);}
 .kcard.flag{border-left-color:var(--amber);}
+/* statuskleur van de kaart (linkerrand), zie kStatus() */
+.kcard{border-left-width:4px;}
+.kcard.ks-norm{border-left-color:#2563A8 !important;}
+.kcard.ks-warn{border-left-color:#E8890C !important;}
+.kcard.ks-late{border-left-color:#C8412F !important;}
+.kcard.ks-wait{border-left-color:#7C4DBA !important;}
+.kcard.ks-park{border-left-color:#A3ACA0 !important;}
+.kcard.ks-ok{border-left-color:#4E9A22 !important;}
+.klegend{display:flex; flex-wrap:wrap; gap:6px 14px; margin:0 0 10px; font-size:11.5px; color:var(--ink-soft);}
+.klegend span{display:inline-flex; align-items:center; gap:6px;}
+.klegend i{width:9px; height:9px; border-radius:999px; display:inline-block;}
 .pill-btn, .q-btn, .q-chip, .q-tl{border-radius:6px;}
 .q-btn{font-family:'Open Sans'; font-weight:600; font-size:12px; padding:8px 14px;}
 .q-btn.ghost{border-color:var(--steel);}
@@ -426,21 +437,21 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-wrap{display:flex; gap:12px; align-items:flex-start;}
 .ag-scroll{flex:1; overflow:auto; border:1px solid var(--line); background:var(--paper-raised); max-height:calc(100vh - 190px);}
 .ag-grid{display:grid; min-width:max-content;}
-.ag-head{position:sticky; top:0; z-index:4; background:#F3F7EE; border-bottom:1px solid var(--line-strong); padding:8px 10px; font-size:12.5px; font-weight:600; display:flex; align-items:center; gap:7px; white-space:nowrap;}
-.ag-head.corner{left:0; z-index:5; font-family:'IBM Plex Mono'; font-weight:500; font-size:10.5px; color:var(--ink-soft);}
+.ag-head{position:sticky; top:0; z-index:4; background:#F3F7EE; border-bottom:1px solid var(--line-strong); padding:8px 10px; font-size:13px; font-weight:600; display:flex; align-items:center; gap:7px; white-space:nowrap;}
+.ag-head.corner{left:0; z-index:5; font-family:'IBM Plex Mono'; font-weight:500; font-size:11px; color:var(--ink-soft);}
 .ag-dot{width:10px; height:10px; border-radius:50%; flex-shrink:0;}
 .ag-day{position:sticky; left:0; z-index:3; background:#F7FAF3; border-right:2px solid var(--line-strong); border-top:2px solid var(--line-strong); padding:6px 8px 0; font-size:11px; color:var(--ink-soft);}
 .ag-day .dn{font-weight:600; color:var(--ink); font-size:12px; letter-spacing:.4px;}
 .ag-day .dd{font-family:'IBM Plex Mono'; font-size:17px; font-weight:600; color:var(--ink); line-height:1.3;}
 .ag-day.today .dd{color:var(--steel);}
 .ag-day .hrs{position:absolute; left:0; right:8px; top:28px;}
-.ag-day .hrs span{position:absolute; right:0; font-family:'IBM Plex Mono'; font-size:9.5px; color:var(--slate); transform:translateY(-6px);}
+.ag-day .hrs span{position:absolute; right:0; font-family:'IBM Plex Mono'; font-size:11px; color:var(--slate); transform:translateY(-6px);}
 .ag-cell{position:relative; border-right:1px solid var(--line); border-top:2px solid var(--line-strong); cursor:cell;}
 .ag-cell.today{background:#FBFDF7;}
 .ag-cell.we{background:#F6F7F4;}
 .ag-cell .hl{position:absolute; left:0; right:0; border-top:1px dashed #EDF1E8; pointer-events:none;}
 .ag-cell .hl.major{border-top:1px solid #E2E9DA;}
-.ag-ev{position:absolute; border-radius:5px; padding:3px 6px; color:#fff; font-size:11px; line-height:1.25; overflow:hidden; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.15); z-index:2;}
+.ag-ev{position:absolute; border-radius:6px; padding:3px 6px; color:#fff; font-size:11px; line-height:1.25; overflow:hidden; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.15); z-index:2;}
 .ag-ev:hover{filter:brightness(1.07); z-index:3;}
 .ag-ev.done{background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58)); color:#2F3A2A; box-shadow:none;}
 .ag-ev.done .tag{background:rgba(0,0,0,.08);}
@@ -450,34 +461,34 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-pchip.on{color:var(--ink, #222); border-color:var(--c); background:color-mix(in srgb, var(--c) 12%, #fff);}
 .ag-pchip.on i{background:var(--c);}
 .ag-pchip.all{color:var(--green, #5b9b2a); border-style:dashed;}
-.ag-legend{display:flex; gap:14px; align-items:center; font-size:11.5px; color:var(--ink-soft); margin:-4px 0 8px;}
-.ag-legend i{display:inline-block; width:22px; height:10px; border-radius:3px; background:var(--steel); vertical-align:middle; margin-right:5px;}
-.ag-ev .t{font-family:'IBM Plex Mono'; font-size:9.5px; opacity:.9;}
+.ag-legend{display:flex; gap:14px; align-items:center; font-size:12px; color:var(--ink-soft); margin:-4px 0 8px;}
+.ag-legend i{display:inline-block; width:22px; height:10px; border-radius:6px; background:var(--steel); vertical-align:middle; margin-right:5px;}
+.ag-ev .t{font-family:'IBM Plex Mono'; font-size:11px; opacity:.9;}
 .ag-ev .ti{font-weight:600;}
 .ag-ev .cu{opacity:.92;}
 .ag-ev.prop{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.16) 0 6px,transparent 6px 12px); outline:2px dashed rgba(255,255,255,.85); outline-offset:-3px;}
-.ag-ev .tag{display:inline-block; background:rgba(255,255,255,.25); border-radius:3px; padding:0 4px; font-size:9.5px; margin-top:2px;}
-.ag-leave{position:absolute; left:2px; right:2px; background:#DADDD5; color:#545B50; border-radius:4px; font-size:11px; padding:3px 6px; overflow:hidden; z-index:1; cursor:not-allowed; border:1px solid #C9CDC3;}
+.ag-ev .tag{display:inline-block; background:rgba(255,255,255,.25); border-radius:6px; padding:0 4px; font-size:11px; margin-top:2px;}
+.ag-leave{position:absolute; left:2px; right:2px; background:#DADDD5; color:#545B50; border-radius:6px; font-size:11px; padding:3px 6px; overflow:hidden; z-index:1; cursor:not-allowed; border:1px solid #C9CDC3;}
 .ag-leave.pending{background:repeating-linear-gradient(45deg,#ECEEE9 0 6px,#DFE2DA 6px 12px); cursor:help;}
 .ag-leave.cockpit{cursor:pointer;}
 .ag-leave.rooster{background:#EEF0EB; color:#8E988A; border:1px dashed #CDD2C6;}
 .ag-leave.rooster b{color:#8E988A; font-weight:500;}
 .ag-wd{display:flex; gap:3px; align-items:center; padding:0 0 7px 26px; border-bottom:1px solid var(--line); flex-wrap:wrap;}
-.ag-wd button{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:10.5px; padding:2px 7px; border:1px solid var(--line-strong); border-radius:4px; color:var(--ink-soft);}
+.ag-wd button{all:unset; cursor:pointer; font-family:'IBM Plex Mono'; font-size:11px; padding:2px 7px; border:1px solid var(--line-strong); border-radius:6px; color:var(--ink-soft);}
 .ag-wd button.on{background:var(--steel); border-color:var(--steel); color:#fff;}
 .ag-wd .abs{margin-left:8px; color:var(--steel-dark); border-color:var(--steel);}
 .ag-team .row2.hasx{border-bottom:none;}
 .ag-leave b{display:block; font-weight:600; color:#3F453C;}
-.ag-xtag{font-family:'IBM Plex Mono'; font-size:9.5px; font-weight:500; color:var(--ink-soft); border:1px solid var(--line-strong); border-radius:3px; padding:0 4px;}
+.ag-xtag{font-family:'IBM Plex Mono'; font-size:11px; font-weight:500; color:var(--ink-soft); border:1px solid var(--line-strong); border-radius:6px; padding:0 4px;}
 .ag-users label.off{color:var(--slate); text-decoration:line-through; cursor:not-allowed;}
 .ag-side{width:250px; flex-shrink:0; background:var(--paper-raised); border:1px solid var(--line); max-height:calc(100vh - 190px); overflow:auto;}
-.ag-side h3{font-size:12.5px; margin:0; padding:10px 12px; border-bottom:1px solid var(--line); background:#F3F7EE;}
+.ag-side h3{font-size:13px; margin:0; padding:10px 12px; border-bottom:1px solid var(--line); background:#F3F7EE;}
 .ag-side .it{padding:8px 12px; border-bottom:1px solid var(--line); cursor:pointer; font-size:12px;}
 .ag-side .it:hover{background:#F1F7EB;}
 .ag-team .row2{display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--line); font-size:13px;}
 .ag-team .row2 .nm{flex:1;}
 .ag-team .mv{all:unset; cursor:pointer; padding:0 6px; color:var(--ink-soft); font-size:13px;}
-.ag-users{display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12.5px; max-height:130px; overflow:auto; border:1px solid var(--line); padding:6px 8px;}
+.ag-users{display:flex; flex-wrap:wrap; gap:4px 12px; font-size:13px; max-height:130px; overflow:auto; border:1px solid var(--line); padding:6px 8px;}
 .ag-users label{display:flex; align-items:center; gap:5px; cursor:pointer;}
 .ag-form input[type=text], .ag-form input[type=date], .ag-form input[type=time], .ag-form select, .ag-form textarea{font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); box-sizing:border-box; background:var(--paper-raised);}
 .ag-form .two{display:grid; grid-template-columns:1fr 1fr; gap:8px;}
@@ -495,7 +506,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 
 /* Planning: weergavekeuze, volledig scherm, week- en maandoverzicht */
 .ag-seg{display:inline-flex; border:1px solid var(--line-strong); border-radius:6px; overflow:hidden;}
-.ag-seg button{all:unset; cursor:pointer; padding:4px 12px; font-size:12.5px; color:var(--ink-soft); border-right:1px solid var(--line);}
+.ag-seg button{all:unset; cursor:pointer; padding:4px 12px; font-size:13px; color:var(--ink-soft); border-right:1px solid var(--line);}
 .ag-seg button:last-child{border-right:none;}
 .ag-seg button.on{background:var(--steel); color:#fff; font-weight:600;}
 body.ag-full .rail{display:none;}
@@ -507,30 +518,30 @@ body.ag-full .ag-scroll, body.ag-full .ag-side{max-height:calc(100vh - 110px);}
 .wb-h.today{background:#E4F0D6;} .wb-h.today b{color:var(--steel-dark);}
 .wb-h.corner{left:0; z-index:4; cursor:default; border-left:none;}
 .wb-h:not(.corner):hover{text-decoration:underline;}
-.wb-n{position:sticky; left:0; z-index:2; background:#F7FAF3; border-bottom:1px solid var(--line); border-right:2px solid var(--line-strong); padding:8px 10px; font-size:12.5px; font-weight:600; display:flex; flex-wrap:wrap; align-items:center; gap:5px; align-content:flex-start;}
+.wb-n{position:sticky; left:0; z-index:2; background:#F7FAF3; border-bottom:1px solid var(--line); border-right:2px solid var(--line-strong); padding:8px 10px; font-size:13px; font-weight:600; display:flex; flex-wrap:wrap; align-items:center; gap:5px; align-content:flex-start;}
 .wb-n .nm{max-width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .wb-n .fr{flex-basis:100%; font-weight:400; font-size:11px; color:var(--steel-dark); font-family:'IBM Plex Mono';}
 .wb-cell{min-width:0; overflow:hidden; border-bottom:1px solid var(--line); border-left:1px solid var(--line); padding:4px; display:flex; flex-direction:column; gap:3px; min-height:58px; cursor:cell; background:var(--paper-raised);}
 .wb-cell.today{background:#FBFDF7;} .wb-cell.we{background:#F6F7F4;} .wb-cell.off{background:#F1F2EE; cursor:not-allowed;}
-.wb-c{min-width:0; max-width:100%; box-sizing:border-box; border-radius:4px; padding:3px 6px; font-size:11.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
-.wb-c .t{font-family:'IBM Plex Mono'; font-size:10.5px; opacity:.9;}
+.wb-c{min-width:0; max-width:100%; box-sizing:border-box; border-radius:6px; padding:3px 6px; font-size:12px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
+.wb-c .t{font-family:'IBM Plex Mono'; font-size:11px; opacity:.9;}
 .wb-c.ev{background:var(--c); color:#fff; font-weight:600;}
 .wb-c.ev.done{background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58)); color:#2F3A2A; font-weight:500;}
 .wb-c.ev.prop{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.18) 0 6px,transparent 6px 12px); outline:1.5px dashed rgba(255,255,255,.9); outline-offset:-3px;}
 .wb-c.leave{background:#DADDD5; color:#545B50; cursor:not-allowed;}
 .wb-c.leave.rooster{background:#EEF0EB; color:#8E988A; border:1px dashed #CDD2C6;}
 .wb-c.leave.pending{background:repeating-linear-gradient(45deg,#ECEEE9 0 6px,#DFE2DA 6px 12px); cursor:help;}
-.wb-c.free{border:1px dashed var(--steel); color:var(--steel-dark); background:transparent; font-family:'IBM Plex Mono'; font-size:10.5px; padding:2px 6px;}
+.wb-c.free{border:1px dashed var(--steel); color:var(--steel-dark); background:transparent; font-family:'IBM Plex Mono'; font-size:11px; padding:2px 6px;}
 .wb-c.free:hover{background:#EEF5E6;}
 .mb{display:grid; width:100%; font-size:11px;}
 .mb-h{position:sticky; top:0; z-index:3; background:#F3F7EE; border-bottom:1px solid var(--line-strong); text-align:center; padding:5px 0; color:var(--ink-soft); display:flex; flex-direction:column; line-height:1.2;}
 .mb-h b{color:var(--ink); font-size:12px;}
 .mb-h.today{background:#E4F0D6;} .mb-h.corner{left:0; z-index:4;}
 .mb-h.wk, .mb-c.wk{border-left:2px solid var(--line-strong);}
-.mb-n{position:sticky; left:0; z-index:2; background:#F7FAF3; border-bottom:1px solid var(--line); border-right:2px solid var(--line-strong); padding:6px 10px; font-size:12.5px; font-weight:600; display:flex; align-items:center; gap:6px;}
+.mb-n{position:sticky; left:0; z-index:2; background:#F7FAF3; border-bottom:1px solid var(--line); border-right:2px solid var(--line-strong); padding:6px 10px; font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;}
 .mb-n .nm{flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-.mb-n .fr{font-weight:400; font-size:10.5px; color:var(--steel-dark); font-family:'IBM Plex Mono'; white-space:nowrap;}
-.mb-c{height:30px; margin:2px 1px; border-radius:4px; cursor:pointer; border:1px solid transparent;}
+.mb-n .fr{font-weight:400; font-size:11px; color:var(--steel-dark); font-family:'IBM Plex Mono'; white-space:nowrap;}
+.mb-c{height:30px; margin:2px 1px; border-radius:6px; cursor:pointer; border:1px solid transparent;}
 .mb-c:hover{outline:2px solid var(--ink); outline-offset:-1px;}
 .mb-c.today{border-color:var(--ink);}
 .s-vol{background:#5a9a23;}
@@ -540,10 +551,41 @@ body.ag-full .ag-scroll, body.ag-full .ag-side{max-height:calc(100vh - 110px);}
 .s-vrij{background:#FFFFFF; border:1px dashed var(--steel);}
 .s-off{background:#DADDD5;}
 .s-weekend{background:#F1F2EE;}
-.ag-legend i.lg{border-radius:3px; height:12px;}
+.ag-legend i.lg{border-radius:6px; height:12px;}
 .ag-legend i.lg.s-vol{background:#5a9a23;} .ag-legend i.lg.s-deels{background:#B7D69A;}
 .ag-legend i.lg.s-vrij{background:#fff; border:1px dashed var(--steel);} .ag-legend i.lg.s-off{background:#DADDD5;}
 .ag-legend i.lg.s-half{background:linear-gradient(180deg,#5a9a23 0 50%,#fff 50% 100%); border:1px solid #B7D69A;}
+
+/* ---------- restyle dec 2026: rustiger en consequenter ---------- */
+h1,h2,h3,h4{font-weight:700;}
+.pagehead h1{font-weight:700;}
+body{font-variant-numeric:tabular-nums;}
+.rail button.navbtn{border-radius:6px;}
+.rail button.navbtn .n{width:18px; display:inline-flex; align-items:center; justify-content:center; color:var(--ink-soft);}
+.rail button.navbtn .n svg{display:block;}
+.rail button.navbtn.active{box-shadow:none;}
+.rail button.navbtn.active .n{color:#fff;}
+.navcount{font-size:11px; font-weight:600; background:#FDECEA; color:#B42318; border-radius:999px; padding:0 7px; line-height:1.6;}
+.rail button.navbtn.active .navcount{background:#fff;}
+/* KPI-kaarten op het overzicht: statusbolletje, geen gekleurde bovenrand */
+.kpi[class*="tone-"]{border:1px solid var(--line); display:flex; flex-direction:column;}
+.kpi[class*="tone-"]:hover{border-color:var(--line-strong); box-shadow:0 6px 18px rgba(31,42,28,.08);}
+.kpi[class*="tone-"] .lbl{order:1; margin-top:0; display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;}
+.kpi[class*="tone-"] .lbl::before{content:''; flex:0 0 8px; height:8px; border-radius:999px; background:#8E988A;}
+.kpi[class*="tone-"] .num{order:2; margin-top:10px; font-size:26px; color:var(--ink);}
+.kpi.tone-norm .lbl::before{background:#2563A8;}
+.kpi.tone-warn .lbl::before{background:#E8890C;}
+.kpi.tone-bad .lbl::before{background:#C8412F;}
+.kpi.tone-ok .lbl::before{background:#4E9A22;}
+.kpi.tone-bad .num{color:#B42318;}
+/* tabellen: zachte zebra en hover */
+table.ledger tbody tr:nth-child(even) td{background:#FAFCF8;}
+table.ledger tbody tr:hover td{background:#F1F7EB;}
+/* knoppen, badges, panelen */
+.pill-btn{font-family:'Open Sans'; font-weight:600;}
+.badge{font-family:'Open Sans'; font-weight:600; white-space:nowrap;}
+.panel, .briefing{border-radius:10px;}
+.modal{border-radius:10px; box-shadow:0 12px 40px rgba(31,42,28,.18);}
 </style>
 </head>
 <body>
@@ -753,6 +795,36 @@ function deadlineStatus(pr){
   if(diff>0)  return {cls:'warn', text:`Aandacht — nog ${diff} d.`,                   diff};
   if(diff===0)return {cls:'due',  text:'Dringend — vandaag',                          diff};
   return         {cls:'late', text:`Te laat — ${Math.abs(diff)} d. overschreden`, diff};
+}
+/* Kanban-statuskleur (enkel cosmetisch): eerste regel die past wint.
+   late = rood, wait = wacht op klant (paars), park = facturatie uitgesteld (grijs),
+   warn = aandacht (oranje), ok = bevestigd (groen), norm = normaal (blauw). */
+function kStatus(p){
+  const c = p.currentPhaseCode, today = todayIso();
+  const ds = deadlineStatus(p);
+  if(p.hold) return 'late';
+  if(c==='03' && p.delivery && p.delivery.date && p.delivery.date < today) return 'late';
+  if(ds && ds.cls==='late') return 'late';
+  if(p.invoiceHold && p.invoiceHold.expired) return 'late';
+  if(p.invoiceHold) return 'park';
+  if(c==='05' && p.appointment && p.appointment.confirmedAt) return 'ok';
+  if(c==='06a' && p.inspection && p.inspection.status==='confirmed') return 'ok';
+  if(c==='03b' && p.waiting && p.waiting.reason==='klant') return 'wait';
+  if(c==='05' && p.appointment && !p.appointment.confirmedAt) return 'wait';
+  if(c==='06a' && p.inspection && ['sent','review'].includes(p.inspection.status)) return 'wait';
+  if(hasIssue(p) || p.dataIssue) return 'warn';
+  if(ds && (ds.cls==='warn' || ds.cls==='due')) return 'warn';
+  return 'norm';
+}
+function kLegend(){
+  return `<div class="klegend" aria-label="Legende kaartkleur">
+    <span><i style="background:#2563A8"></i>Normaal</span>
+    <span><i style="background:#E8890C"></i>Aandacht / deadline ≤ ${CONFIG.attentionThresholdDays} d</span>
+    <span><i style="background:#C8412F"></i>Te laat / levering over tijd / on hold</span>
+    <span><i style="background:#7C4DBA"></i>Wacht op klant</span>
+    <span><i style="background:#A3ACA0"></i>Facturatie uitgesteld</span>
+    <span><i style="background:#4E9A22"></i>Bevestigd</span>
+  </div>`;
 }
 function hasIssue(pr){
   return !!(pr.hold || pr.dataIssue || pr.unknownPhase || pr.missingProject ||
@@ -1115,16 +1187,16 @@ function disconnectFromBackend(){
 const state = { view:'dashboard', filter:null, selectedId:null, search:'', showClosed:false, apiBase:'', connected:false, connecting:false, connectionError:null };
 
 const NAV = [
-  {key:'dashboard', n:'—', label:'Overzicht'},
-  {group:'projects', n:'▦', label:'Projecten', items:[
+  {key:'dashboard', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>', label:'Overzicht'},
+  {group:'projects', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="5" height="18" rx="1.5"/><rect x="10" y="3" width="5" height="12" rx="1.5"/><rect x="17" y="3" width="4" height="8" rx="1.5"/></svg>', label:'Projecten', items:[
     {key:'kanban', label:'Kanban'},
     {key:'queue', label:'Bestelwachtrij'},
     {key:'planning', label:'Planningswachtrij'},
     {key:'duration', label:'Doorlooptijd'},
   ]},
-  {key:'agenda', n:'◷', label:'Planning'},
-  {key:'quotes', n:'✎', label:'Offertes'},
-  {group:'service', n:'☎', label:'Service', items:[
+  {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
+  {key:'quotes', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>', label:'Offertes'},
+  {group:'service', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>', label:'Service', items:[
     {key:'interventions', label:'Interventies'},
     {key:'chores', label:'Losse werkjes'},
     {key:'openpoints', label:'Open punten'},
@@ -1132,17 +1204,17 @@ const NAV = [
     {key:'repairs', label:'Herstellingen'},
     {key:'reorders', label:'Te bestellen'},
   ]},
-  {group:'fin', n:'€', label:'Financieel', items:[
+  {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
     {key:'margins', label:'Marge per project'},
   ]},
-  {group:'docs', n:'▤', label:'Documenten', items:[
+  {group:'docs', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>', label:'Documenten', items:[
     {key:'documents', label:'Klantdossiers'},
     {key:'manuals', label:'Handleidingen'},
     {key:'materials', label:'Materiaal & leveranciers'},
     {key:'links', label:'Nuttige links'},
   ]},
-  {key:'settings', n:'⚙', label:'Instellingen'},
+  {key:'settings', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>', label:'Instellingen'},
 ];
 // schermen die niet in het menu staan, maar bij een groep horen (voor de markering)
 const NAV_EXTRA = {detail:'projects'};
@@ -1155,7 +1227,7 @@ function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
   if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadOpOverview(); }, 0); }
   const nav = document.getElementById('nav');
-  const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; };
+  const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
   const badge = key => key==='quotes' ? quotesBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => !(item.key==='finance' || item.key==='margins' || item.group==='fin') || canFin();
@@ -1165,9 +1237,9 @@ function renderNav(){
     const open = !navClosed.has(item.group) && (inside || navOpen.has(item.group));
     const sum = item.items.reduce((a,x)=>a+count(x.key), 0);
     return `<button class="navbtn grp ${inside?'inside':''}" data-navgroup="${item.group}"><span class="n">${item.n}</span> ${item.label}
-        <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono" style="margin-left:6px; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${sum}</span>` : ''}</button>
+        <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono navcount" style="margin-left:6px;">${sum}</span>` : ''}</button>
       ${open ? item.items.filter(visible).map(x=>`<button class="navbtn sub ${state.view===x.key?'active':''}" data-nav="${x.key}">${x.label}${badge(x.key)}</button>`).join('') : ''}`;
-  }).join('') + `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n">📱</span> App op je gsm</button>`;
+  }).join('') + `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span> App op je gsm</button>`;
   nav.querySelectorAll('[data-appqr]').forEach(b=>b.addEventListener('click', showAppQr));
   nav.querySelectorAll('[data-nav]').forEach(btn=>{
     btn.addEventListener('click', ()=>{ state.view=btn.dataset.nav; state.filter=null; render(); });
@@ -1288,18 +1360,18 @@ function workBadge(key){
   if(isIv(key) && work[key]){
     const n = work[key].filter(i=>i.status==='open').length;
     const urgent = work[key].some(i=>i.status==='open' && i.urgency==='dringend');
-    return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${urgent?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;">${n}</span>` : '';
+    return n ? ` <span class="mono" style="margin-left:auto; font-size:11px; background:${urgent?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;">${n}</span>` : '';
   }
   if(key==='loans' && work.loans){
     const late = work.loans.filter(l=>loanState(l)==='late').length;
-    return late ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:#c0562e; color:#fff; padding:0 6px;" title="${late} niet tijdig terug">${late}</span>` : '';
+    return late ? ` <span class="mono" style="margin-left:auto; font-size:11px; background:#c0562e; color:#fff; padding:0 6px;" title="${late} niet tijdig terug">${late}</span>` : '';
   }
   return '';
 }
 
 function custView(c){
   if(!c) return '';
-  return `<div style="font-size:12.5px; line-height:1.5;"><b>${esc(c.customer_name||c.name||'')}</b>${(c.customer_type||c.type) ? '' : ' <span class="sub">(niet in Teamleader)</span>'}
+  return `<div style="font-size:13px; line-height:1.5;"><b>${esc(c.customer_name||c.name||'')}</b>${(c.customer_type||c.type) ? '' : ' <span class="sub">(niet in Teamleader)</span>'}
     ${(c.customer_phone||c.phone) ? `<br>📞 <a href="tel:${esc(String(c.customer_phone||c.phone).replace(/[^\d+]/g,''))}">${esc(c.customer_phone||c.phone)}</a>` : ''}
     ${(c.customer_address||c.address) ? `<br>📍 <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.customer_address||c.address)}" target="_blank" rel="noopener">${esc(c.customer_address||c.address)}</a>` : ''}</div>`;
 }
@@ -1369,8 +1441,8 @@ function workForm(kind){
       <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px; align-items:end;">
         <div>${lbl('E-MAIL KLANT')}${inp('wEmail','email', v.customer_email!=null ? v.customer_email : ((f.customer&&f.customer.email)||''),'maxlength="200" placeholder="naam@voorbeeld.be"')}</div>
         <div style="padding-bottom:4px;">
-          ${f.id ? '' : `<label style="font-size:12.5px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wConfirm" ${v.send_confirmation===false?'':'checked'}> bevestigingsmail nu naar de klant</label>`}
-          <label style="font-size:12.5px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wRemind" ${v.reminders_enabled===false?'':'checked'}> herinneringsmail als het niet tijdig terug is</label>
+          ${f.id ? '' : `<label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wConfirm" ${v.send_confirmation===false?'':'checked'}> bevestigingsmail nu naar de klant</label>`}
+          <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wRemind" ${v.reminders_enabled===false?'':'checked'}> herinneringsmail als het niet tijdig terug is</label>
         </div>
       </div>
       ${f.id ? `<div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
@@ -1500,7 +1572,7 @@ function viewWork(kind){
         <td style="max-width:300px; white-space:normal;"><b>${esc(l.item)}</b>${l.note?`<div class="sub">${esc(l.note)}</div>`:''}</td>
         <td>${fmt(isoDay(l.loaned_on))}<div class="sub">${daysSince(l.loaned_on)} d.${l.loaned_by_name?' · door '+esc(l.loaned_by_name):''}</div></td>
         <td>${l.expected_back ? `<span style="${late?'color:#c0562e; font-weight:700;':st==='soon'?'color:var(--amber); font-weight:600;':''}">${fmt(isoDay(l.expected_back))}</span>` : '<span class="sub">—</span>'}
-          ${late ? `<div style="color:#c0562e; font-size:11.5px; font-weight:600;">${daysSince(l.expected_back)} d. te laat</div>` : st==='soon' ? '<div class="sub">binnenkort</div>' : ''}</td>
+          ${late ? `<div style="color:#c0562e; font-size:12px; font-weight:600;">${daysSince(l.expected_back)} d. te laat</div>` : st==='soon' ? '<div class="sub">binnenkort</div>' : ''}</td>
         <td>${l.returned_on ? `✓ terug<div class="sub">${fmt(isoDay(l.returned_on))}${l.received_by_name?' · aangenomen door '+esc(l.received_by_name):''}</div>` : 'uitgeleend'}
           ${loanReminderInfo(l)}</td>
         <td style="white-space:nowrap;">
@@ -1516,8 +1588,8 @@ function viewWork(kind){
     ${work.error[kind] ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(work.error[kind])}</div>` : ''}
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
       ${work.form && work.form.kind===kind ? '' : `<button class="q-btn" data-wnew>${head.btn}</button>`}
-      <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-wall ${showAll?'checked':''}> ${head.toggle}</label>
-      ${isIv(kind) && wtypes.list && wtypes.list.length ? `<select data-wtfilter style="font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);"><option value="">Alle soorten werk</option>${wtypes.list.map(t=>`<option value="${t.id}" ${wtypes.filter===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="none" ${wtypes.filter==='none'?'selected':''}>Zonder soort</option></select>` : ''}
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-wall ${showAll?'checked':''}> ${head.toggle}</label>
+      ${isIv(kind) && wtypes.list && wtypes.list.length ? `<select data-wtfilter style="font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);"><option value="">Alle soorten werk</option>${wtypes.list.map(t=>`<option value="${t.id}" ${wtypes.filter===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="none" ${wtypes.filter==='none'?'selected':''}>Zonder soort</option></select>` : ''}
       ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
     </div>
     ${kind==='loans' && work.notice ? `<div class="warnbox ${work.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(work.notice.text)} <button class="backlink" data-wnoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
@@ -1601,13 +1673,13 @@ function repBadge(){
   const toDecide = rep.items.filter(r=>r.status==='gemeld').length;
   const late = rep.items.filter(r=>r.status==='bij_hersteller' && repDays(r.sent_at) >= repLimit()).length;
   const n = toDecide + late;
-  return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${late?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${toDecide} te beslissen · ${late} te lang bij hersteller">${n}</span>` : '';
+  return n ? ` <span class="mono" style="margin-left:auto; font-size:11px; background:${late?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${toDecide} te beslissen · ${late} te lang bij hersteller">${n}</span>` : '';
 }
 function repStatusCell(r){
   const d = repDays(r.sent_at), late = r.status==='bij_hersteller' && d >= repLimit();
   if(r.status==='gemeld') return `<span class="badge" style="background:var(--amber); color:#fff;">Gemeld</span><div class="sub">hersteller nog kiezen</div>`;
   if(r.status==='te_verzenden') return `<b>Te verzenden</b><div class="sub">label + aanvraag</div>`;
-  if(r.status==='bij_hersteller') return `<b>Bij hersteller</b><div style="font-size:11.5px; ${late?'color:#c0562e; font-weight:600;':'color:var(--ink-soft);'}">sinds ${repDate(r.sent_at)} · ${d} d.</div>${+r.reminder_count ? `<div class="sub">✉ ${r.reminder_count}× gerappelleerd</div>` : ''}${!r.repairer_email ? '<div class="sub" style="color:#c0562e;">⚠ geen e-mail hersteller → geen rappel</div>' : ''}`;
+  if(r.status==='bij_hersteller') return `<b>Bij hersteller</b><div style="font-size:12px; ${late?'color:#c0562e; font-weight:600;':'color:var(--ink-soft);'}">sinds ${repDate(r.sent_at)} · ${d} d.</div>${+r.reminder_count ? `<div class="sub">✉ ${r.reminder_count}× gerappelleerd</div>` : ''}${!r.repairer_email ? '<div class="sub" style="color:#c0562e;">⚠ geen e-mail hersteller → geen rappel</div>' : ''}`;
   if(r.status==='terug') return `✓ Teruggekomen<div class="sub">${repDate(r.returned_at)}${r.sent_at ? ' · '+Math.max(0, Math.round((new Date(r.returned_at)-new Date(r.sent_at))/864e5))+' d. weg' : ''}</div>`;
   return `<span class="sub">Geannuleerd</span>`;
 }
@@ -1622,7 +1694,7 @@ function viewRepairs(){
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
       ${rep.form ? '' : '<button class="q-btn" data-rnew>+ Nieuwe herstelling</button>'}
       <input type="search" id="rSearch" value="${esc(rep.q)}" placeholder="Zoek op ref (HST-… of van de hersteller), merk, serienr, locatie…" style="width:340px; font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
-      <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-rall ${rep.showAll?'checked':''}> toon ook afgesloten</label>
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-rall ${rep.showAll?'checked':''}> toon ook afgesloten</label>
       ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
     </div>
     ${repCanManage() ? repSettingsPanel() : ''}
@@ -1632,7 +1704,7 @@ function viewRepairs(){
       const late = r.status==='bij_hersteller' && repDays(r.sent_at) >= repLimit();
       return `<tr style="${late?'background:#FCEFE9;':''}">
         <td><a href="#" data-ropen="${r.id}" style="font-weight:700; white-space:nowrap;">${esc(r.ref||'')}</a><div class="sub">${repDate(r.created_at)}${r.reported_by?' · '+esc(r.reported_by):''}</div></td>
-        <td style="min-width:160px;"><b>${esc(r.brand)}</b> ${esc(r.model||'')}${r.serial?`<div class="sub">SN ${esc(r.serial)}</div>`:''}${r.owner?`<div class="sub">${esc(r.owner)}</div>`:''}${r.location?`<div style="font-size:11.5px; margin-top:2px;">📍 ${esc(repLocLabel(r.location))}</div>`:''}</td>
+        <td style="min-width:160px;"><b>${esc(r.brand)}</b> ${esc(r.model||'')}${r.serial?`<div class="sub">SN ${esc(r.serial)}</div>`:''}${r.owner?`<div class="sub">${esc(r.owner)}</div>`:''}${r.location?`<div style="font-size:12px; margin-top:2px;">📍 ${esc(repLocLabel(r.location))}</div>`:''}</td>
         <td style="max-width:300px; white-space:normal;">${esc(r.defect)}</td>
         <td>${r.repairer_name ? esc(r.repairer_name) : '<span class="sub">—</span>'}${r.repairer_ref?`<div class="sub">ref. ${esc(r.repairer_ref)}</div>`:''}</td>
         <td>${repStatusCell(r)}</td>
@@ -1732,7 +1804,7 @@ function repDetailDialog(){
     <div style="display:flex; justify-content:flex-end; margin-top:8px;"><button class="q-btn ghost" data-rdsave ${dd.busy?'disabled':''}>Opslaan</button></div>` : ''}
     <div style="margin-top:10px;"><button class="q-btn ghost" data-phopen="herstelling:${r.id}">📷 Foto's${photoCount('herstelling', r.id) ? ' ('+photoCount('herstelling', r.id)+')' : ''}</button></div>
     <div class="k" style="margin:14px 0 4px;">HISTORIEK</div>
-    <div style="font-size:12.5px; line-height:1.6; max-height:220px; overflow:auto;">${(r.events||[]).map(e=>`<div><span class="mono" style="color:var(--ink-soft);">${new Date(e.at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}</span> · <b>${esc(e.event)}</b>${e.detail?` — ${esc(e.detail)}`:''}${e.author?` <span class="sub">(${esc(e.author)})</span>`:''}</div>`).join('') || '<span class="sub">—</span>'}</div>`;
+    <div style="font-size:13px; line-height:1.6; max-height:220px; overflow:auto;">${(r.events||[]).map(e=>`<div><span class="mono" style="color:var(--ink-soft);">${new Date(e.at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}</span> · <b>${esc(e.event)}</b>${e.detail?` — ${esc(e.detail)}`:''}${e.author?` <span class="sub">(${esc(e.author)})</span>`:''}</div>`).join('') || '<span class="sub">—</span>'}</div>`;
   return `<div class="modal-back" data-rdclose>
     <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:680px; width:100%;">
       <h3>${esc(r ? r.ref : 'Herstelling')}</h3>
@@ -1890,7 +1962,7 @@ async function repPrint(id){
 /* ---------- beheer: herstellers + mails ---------- */
 function repSettingsPanel(){
   const s = rep.settings;
-  const head = `<button class="backlink" data-rsettings style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Herstellers, locaties & mails ${s && s.open ? '▴' : '▾'}</button>`;
+  const head = `<button class="backlink" data-rsettings style="margin:0 0 10px; font-family:inherit; font-size:13px;">⚙ Herstellers, locaties & mails ${s && s.open ? '▴' : '▾'}</button>`;
   if(!s || !s.open) return `<div>${head}</div>`;
   const c = (rep.cfg && rep.cfg.config) || {};
   const box = "font-family:'Open Sans'; font-size:13px; padding:5px 7px; border:1px solid var(--line-strong);";
@@ -1900,7 +1972,7 @@ function repSettingsPanel(){
   const repRow = x => ed && ed.id===x.id ? repEditRow(ed) : `<tr><td><b>${esc(x.name)}</b>${x.active===false?' <span class="sub">(inactief)</span>':''}</td><td>${esc(x.email||'')}${!x.email?'<span class="sub" style="color:#c0562e;">geen e-mail</span>':''}</td><td>${esc(x.phone||'')}</td><td class="sub">${esc([x.contact, x.address, x.note].filter(Boolean).join(' · '))}</td><td><button class="backlink" data-rpedit="${x.id}" style="margin:0; font-family:inherit; font-size:12px;">bewerken</button></td></tr>`;
   return `<div>${head}<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:980px;">
     <div class="k" style="margin:0 0 6px;">HERSTELLERS</div>
-    <table class="ledger" style="font-size:12.5px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Telefoon</th><th>Contact / adres / opmerking</th><th></th></tr></thead><tbody>
+    <table class="ledger" style="font-size:13px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Telefoon</th><th>Contact / adres / opmerking</th><th></th></tr></thead><tbody>
       ${all.map(repRow).join('')}
       ${ed && !ed.id ? repEditRow(ed) : ''}
     </tbody></table>
@@ -1908,7 +1980,7 @@ function repSettingsPanel(){
     ${s.repError ? `<div class="warnbox crit" style="margin-top:8px;">${esc(s.repError)}</div>` : ''}
     <hr style="border:none; border-top:1px solid var(--line); margin:16px 0;">
     <div class="k" style="margin:0 0 6px;">LOCATIES <span class="sub">(bestelwagens met nummerplaat, magazijn, … — verschijnen als keuzelijst)</span></div>
-    <table class="ledger" style="font-size:12.5px; max-width:640px;"><thead><tr><th>Naam / nummerplaat</th><th>Omschrijving</th><th>Volgorde</th><th></th></tr></thead><tbody>
+    <table class="ledger" style="font-size:13px; max-width:640px;"><thead><tr><th>Naam / nummerplaat</th><th>Omschrijving</th><th>Volgorde</th><th></th></tr></thead><tbody>
       ${(s.locationsAll||[]).map(l => s.locEdit && s.locEdit.id===l.id ? repLocEditRow(s.locEdit) : `<tr><td><b>${esc(l.name)}</b>${l.active===false?' <span class="sub">(inactief)</span>':''}</td><td>${esc(l.note||'')}</td><td class="sub">${l.sort_order||0}</td><td><button class="backlink" data-rledit="${l.id}" style="margin:0; font-family:inherit; font-size:12px;">bewerken</button></td></tr>`).join('')}
       ${s.locEdit && !s.locEdit.id ? repLocEditRow(s.locEdit) : ''}
       ${!(s.locationsAll||[]).length && !s.locEdit ? '<tr><td colspan="4" class="sub">Nog geen locaties.</td></tr>' : ''}
@@ -1935,7 +2007,7 @@ function repSettingsPanel(){
   </div></div>`;
 }
 function repLocEditRow(ed){
-  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);";
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);";
   return `<tr><td><input type="text" id="rlName" value="${esc(ed.name||'')}" maxlength="120" placeholder="bv. 1-ABC-123 *" style="${box}">${ed.id ? `<label class="sub" style="display:flex; gap:4px; align-items:center;"><input type="checkbox" id="rlActive" ${ed.active===false?'':'checked'}> actief</label>` : ''}</td>
     <td><input type="text" id="rlNote" value="${esc(ed.note||'')}" maxlength="200" placeholder="bv. bestelwagen Jonas" style="${box}"></td>
     <td><input type="number" id="rlSort" value="${esc(ed.sort_order||0)}" min="0" max="9999" style="${box} width:70px;"></td>
@@ -1955,7 +2027,7 @@ async function repSaveLocation(){
   render();
 }
 function repEditRow(ed){
-  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);";
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);";
   const i = (id, v, ph='') => `<input type="text" id="${id}" value="${esc(v||'')}" placeholder="${ph}" style="${box}">`;
   return `<tr><td>${i('rpName', ed.name, 'naam *')}${ed.id ? `<label class="sub" style="display:flex; gap:4px; align-items:center;"><input type="checkbox" id="rpActive" ${ed.active===false?'':'checked'}> actief</label>` : ''}</td>
     <td>${i('rpEmail', ed.email, 'e-mail (voor aanvraag/rappel)')}</td><td>${i('rpPhone', ed.phone, 'telefoon')}</td>
@@ -2047,7 +2119,7 @@ async function showAppQr(){
         <h3>Ecofinity-app op je gsm</h3>
         <div style="font-size:13px; margin-bottom:10px;">Scan deze QR-code met de camera van je gsm.</div>
         <div id="aqCode" style="width:240px; height:240px; margin:0 auto; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:10px; background:#fff;">${qr ? qr.replace('<svg', '<svg width="220" height="220"') : `<span class="sub">${err ? esc(err) : 'QR-code maken…'}</span>`}</div>
-        <div style="margin:10px 0; font-size:12.5px; word-break:break-all;"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>
+        <div style="margin:10px 0; font-size:13px; word-break:break-all;"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>
         <div style="text-align:left; font-size:13px; line-height:1.55; background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:10px 12px;">
           <b>Installeren</b><br>
           1. Scan de code en open de link.<br>
@@ -2118,8 +2190,8 @@ function photoDialog(){
       ${d.list===null ? '<div class="sub">Laden…</div>' : ''}
       ${d.error ? `<div class="warnbox crit">${esc(d.error)}</div>` : ''}
       <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin:8px 0;">
-        ${(d.list||[]).map(p=>`<div><a href="#" data-phbig="${p.id}"><img data-phimg="${p.id}" ${pho.ready[p.id] ? `src="${pho.ready[p.id]}"` : ''} alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#eef0eb;"></a>
-          <div class="sub" style="font-size:11.5px;">${p.caption?esc(p.caption)+' · ':''}${new Date(p.created_at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}${p.created_by?' · '+esc(p.created_by):''}</div></div>`).join('')}
+        ${(d.list||[]).map(p=>`<div><a href="#" data-phbig="${p.id}"><img data-phimg="${p.id}" ${pho.ready[p.id] ? `src="${pho.ready[p.id]}"` : ''} alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:#eef0eb;"></a>
+          <div class="sub" style="font-size:12px;">${p.caption?esc(p.caption)+' · ':''}${new Date(p.created_at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}${p.created_by?' · '+esc(p.created_by):''}</div></div>`).join('')}
       </div>
       ${d.list && !d.list.length && !d.error ? '<div class="sub">Nog geen foto\'s. Medewerkers voegen ze toe via de app.</div>' : ''}
       <div class="row">
@@ -2210,13 +2282,13 @@ function reoBadge(){
   if(!reo.items) return '';
   const open = reo.items.filter(r=>r.status==='te_bestellen');
   const missing = open.filter(r=>!r.eff_supplier_id).length;
-  return open.length ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:${missing?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${open.length} te bestellen${missing ? ' · '+missing+' zonder leverancier' : ''}">${open.length}</span>` : '';
+  return open.length ? ` <span class="mono" style="margin-left:auto; font-size:11px; background:${missing?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${open.length} te bestellen${missing ? ' · '+missing+' zonder leverancier' : ''}">${open.length}</span>` : '';
 }
 const reoDate = d => d ? new Date(d).toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit'}) : '—';
 function reoSupplierSelect(r){
   const cur = reo.pick[r.id] || '';
   const opt = kind => (reo.suppliers||[]).filter(s=>s.kind===kind).map(s=>`<option value="${s.id}" ${String(cur)===String(s.id)?'selected':''}>${esc(s.name)}</option>`).join('');
-  return `<select data-rpick="${r.id}" style="font-family:'Open Sans'; font-size:12.5px; padding:5px 6px; border:1px solid var(--line-strong); max-width:220px;">
+  return `<select data-rpick="${r.id}" style="font-family:'Open Sans'; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong); max-width:220px;">
     <option value="">— kies leverancier / groothandel —</option>
     <optgroup label="Groothandels">${opt('groothandel')}</optgroup><optgroup label="Leveranciers">${opt('leverancier')}</optgroup><optgroup label="Fabrikanten">${opt('fabrikant')}</optgroup>
     <option value="__new">+ Nieuwe leverancier of groothandel…</option></select>`;
@@ -2250,7 +2322,7 @@ function viewReorders(){
     const selIds = rows.filter(r=>reo.sel[r.id]!==false).map(r=>r.id);
     return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:14px;">
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
-        ${s.icon ? `<img src="${esc(s.icon)}" alt="" style="width:20px; height:20px; border-radius:4px;">` : ''}
+        ${s.icon ? `<img src="${esc(s.icon)}" alt="" style="width:20px; height:20px; border-radius:6px;">` : ''}
         <h3 style="margin:0; font-size:15px;">${esc(s.name||'')}</h3><span class="sub">${esc(s.kind||'')}${s.customer_number ? ' · klantnr. '+esc(s.customer_number) : ''}</span>
         <span style="margin-left:auto; display:flex; gap:8px; align-items:center;">
           ${s.webshop_url ? `<a class="q-btn ghost" href="${esc(s.webshop_url)}" target="_blank" rel="noopener" style="text-decoration:none;">🛒 Webshop</a>` : ''}
@@ -2261,15 +2333,15 @@ function viewReorders(){
       ${rows.map(r=>`<tr>
         ${manage ? `<td><input type="checkbox" data-rsel="${r.id}" ${reo.sel[r.id]!==false?'checked':''}></td>` : ''}
         <td style="white-space:normal;">${reoMaterialName(r)}${r.supplier_source==='gekozen' ? '<div class="sub">leverancier gekozen door kantoor</div>' : ''}</td>
-        <td>${manage && r.material_item_id ? `<input type="text" data-rartnr="${r.id}" value="${esc(r.supplier_ref||'')}" placeholder="invullen" maxlength="60" title="Artikelnummer bij ${esc(s.name||'de leverancier')} — wordt bewaard bij het materiaal" style="width:120px; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid ${r.supplier_ref?'var(--line-strong)':'#e9b8a3'};">` : `<span class="mono">${esc(r.supplier_ref||'—')}</span>`}</td>
+        <td>${manage && r.material_item_id ? `<input type="text" data-rartnr="${r.id}" value="${esc(r.supplier_ref||'')}" placeholder="invullen" maxlength="60" title="Artikelnummer bij ${esc(s.name||'de leverancier')} — wordt bewaard bij het materiaal" style="width:120px; font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid ${r.supplier_ref?'var(--line-strong)':'#e9b8a3'};">` : `<span class="mono">${esc(r.supplier_ref||'—')}</span>`}</td>
         <td>${reoDate(r.requested_at)}<div class="sub">${esc(r.requested_by||'')}</div></td>
         ${manage ? `<td>${reoChangeSupplier(r)}</td>` : ''}
         <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)}${manage ? `<button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
       </tbody></table>
       ${manage ? `<div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
         <button class="q-btn ghost" data-rcopy="${sid}" ${selIds.length ? '' : 'disabled'} title="Artikelnummers + aantallen om te plakken in 'Bestel snel' op de webshop" style="margin-right:auto;">📋 Bestellijst kopiëren</button>
-        <input type="text" data-rref="${sid}" value="${esc(reo.refs[sid]||'')}" placeholder="bestelnr. / ref. (optioneel)" style="font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong); width:200px;">
-        <label class="sub" style="display:flex; align-items:center; gap:5px;">verwacht <input type="date" data-rexp="${sid}" value="${esc((reo.exp||{})[sid]||'')}" title="Wanneer wordt de levering ongeveer verwacht? (optioneel)" style="font-family:'Open Sans'; font-size:12.5px; padding:5px 6px; border:1px solid var(--line-strong);"></label>
+        <input type="text" data-rref="${sid}" value="${esc(reo.refs[sid]||'')}" placeholder="bestelnr. / ref. (optioneel)" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); width:200px;">
+        <label class="sub" style="display:flex; align-items:center; gap:5px;">verwacht <input type="date" data-rexp="${sid}" value="${esc((reo.exp||{})[sid]||'')}" title="Wanneer wordt de levering ongeveer verwacht? (optioneel)" style="font-family:'Open Sans'; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong);"></label>
         <button class="q-btn" data-rorder="${sid}" ${selIds.length && !reo.busy[sid] ? '' : 'disabled'}>${reo.busy[sid] ? 'Bezig…' : `✓ ${selIds.length} als besteld markeren`}</button>
       </div>` : ''}
     </div>`;
@@ -2280,7 +2352,7 @@ function viewReorders(){
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
       ${reo.form ? '' : '<button class="q-btn" data-reonew>+ Melden</button>'}
       <input type="search" id="reoSearch" value="${esc(reo.q)}" placeholder="Zoek materiaal, leverancier of bestelnr." style="width:300px; font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
-      <label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-reoall ${reo.showAll?'checked':''}> toon ook ontvangen en geannuleerd</label>
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-reoall ${reo.showAll?'checked':''}> toon ook ontvangen en geannuleerd</label>
       ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
     </div>
     ${reoForm()}
@@ -2299,7 +2371,7 @@ function viewReorders(){
       <table class="ledger"><thead><tr><th>Materiaal</th><th>Leverancier</th><th>Besteld</th><th>Bestelnr.</th><th>Verwacht</th><th></th></tr></thead><tbody>
       ${ordered.sort((a,b)=>(a.expected||'9999').localeCompare(b.expected||'9999')).map(r=>{
         const late = r.expected && r.expected < todayIso(), today = r.expected && r.expected === todayIso();
-        const inp = 'font-family:\'Open Sans\'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);';
+        const inp = 'font-family:\'Open Sans\'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);';
         return `<tr><td style="white-space:normal;">${reoMaterialName(r)}</td><td>${manage ? reoChangeSupplier(r) : esc(r.supplier_name||'—')}
           ${r.reminder_count ? `<div class="sub">📨 ${r.reminder_count}× gerappelleerd${r.last_reminder_at ? ' · '+reoDate(r.last_reminder_at) : ''}</div>` : late && !r.supplier_reminder_email ? '<div class="sub" style="color:#b5502b;" title="Vul het e-mailadres voor rappels in bij Materiaal &amp; leveranciers">geen rappeladres</div>' : late ? '<div class="sub">rappel volgt automatisch</div>' : ''}</td>
         <td>${reoDate(r.ordered_at)}<div class="sub">${esc(r.ordered_by||'')}</div></td>
@@ -2333,12 +2405,12 @@ function reoCopyDialog(){
       <table class="ledger"><thead><tr><th>Materiaal</th><th>Artikelnr.</th><th style="width:80px;">Aantal</th></tr></thead><tbody>
         ${d.rows.map(r=>`<tr><td style="white-space:normal;">${esc(r.description)}${r.quantity?`<div class="sub">gevraagd: ${esc(r.quantity)}</div>`:''}</td>
           <td class="mono">${r.supplier_ref ? esc(r.supplier_ref) : '<span style="color:#c0562e;">ontbreekt</span>'}</td>
-          <td><input type="number" min="1" data-rcqty="${r.id}" value="${d.qty[r.id]}" style="width:64px; font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);"></td></tr>`).join('')}
+          <td><input type="number" min="1" data-rcqty="${r.id}" value="${d.qty[r.id]}" style="width:64px; font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);"></td></tr>`).join('')}
       </tbody></table>
       ${missing.length ? `<div class="warnbox" style="margin-top:8px;">${missing.length} zonder artikelnummer: die staan niet in de lijst hieronder. Vul het artikelnummer in bij "Te bestellen" (het wordt bewaard voor de volgende keer).</div>` : ''}
       <div style="display:flex; gap:10px; align-items:center; margin:10px 0 4px;">
         <span class="k">FORMAAT</span>
-        <select data-rcformat style="font-family:'Open Sans'; font-size:12.5px; padding:4px 6px; border:1px solid var(--line-strong);">${Object.entries(REO_FORMATS).map(([k,f])=>`<option value="${k}" ${d.format===k?'selected':''}>${esc(f.label)}</option>`).join('')}</select>
+        <select data-rcformat style="font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);">${Object.entries(REO_FORMATS).map(([k,f])=>`<option value="${k}" ${d.format===k?'selected':''}>${esc(f.label)}</option>`).join('')}</select>
       </div>
       <textarea id="rcText" readonly rows="${Math.min(10, Math.max(3, d.rows.length))}" style="width:100%; box-sizing:border-box; font-family:monospace; font-size:13px; padding:8px; border:1px solid var(--line-strong);">${esc(reoCopyText(d))}</textarea>
       ${d.copied ? '<div class="sub" style="margin-top:4px;">✓ Gekopieerd naar het klembord.</div>' : ''}
@@ -2538,7 +2610,7 @@ async function sendReminder(){
 function loanReminderSettings(){
   if(auth.user && auth.user.role==='user') return '';
   const s = work.remCfg;
-  const head = `<button class="backlink" data-wremcfg style="margin:0 0 10px; font-family:inherit; font-size:12.5px;">⚙ Klantmails uitleningen ${s && s.open ? '▴' : '▾'}${s && s.config ? (s.config.enabled ? ' · <span style="color:var(--green,#2e7d4f);">aan</span>' : ' · uit') : ''}</button>`;
+  const head = `<button class="backlink" data-wremcfg style="margin:0 0 10px; font-family:inherit; font-size:13px;">⚙ Klantmails uitleningen ${s && s.open ? '▴' : '▾'}${s && s.config ? (s.config.enabled ? ' · <span style="color:var(--green,#2e7d4f);">aan</span>' : ' · uit') : ''}</button>`;
   if(!s || !s.open) return `<div>${head}</div>`;
   if(s.loading) return `<div>${head}<div class="sub">Laden…</div></div>`;
   const c = s.config || {};
@@ -2680,7 +2752,7 @@ function viewDashboard(){
     </div>
     <div class="kpi-grid">
       ${kpis.map(k=>`
-        <button class="kpi ${k.flag && k.num>0 ? 'flag':''}" data-kpi='${JSON.stringify(k.filter)}'>
+        <button class="kpi ${k.flag && k.num>0 ? 'flag':''} tone-${k.flag ? (k.num>0?'bad':'grey') : !k.filter ? 'grey' : ['03','03b'].includes(k.filter.phase) ? 'warn' : ['05','06b','07'].includes(k.filter.phase) ? 'ok' : 'norm'}" data-kpi='${JSON.stringify(k.filter)}'>
           <div class="num">${k.num}</div>
           <div class="lbl">${k.label}</div>
         </button>`).join('')}
@@ -2745,7 +2817,7 @@ function viewQueue(){
       <h1>Bestelwachtrij</h1>
       <div class="desc">${title}${state.filter?' <button class="backlink" data-clearfilter style="margin-left:8px;">(filter wissen)</button>':''}</div>
     </div>
-    ${searchBox(`<label style="font-size:12.5px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;">
+    ${searchBox(`<label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;">
         <input type="checkbox" id="showClosedToggle" ${state.showClosed?'checked':''}> toon afgewerkte projecten (historiek)
       </label>`)}
     <table class="ledger">
@@ -2920,7 +2992,7 @@ function invoicePreviewBlockInner(a){
   if(!canFin()){
     const pv = a.preview;
     if(a.previewLoading || !pv || !pv.installment || pv.blocked || pv.error) return pv && pv.installment && pv.blocked ? `<div class="sub" style="margin-top:10px;">🧾 ${esc(pv.reason||'Geen factuur voor deze stap.')}</div>` : '';
-    return `<label style="display:flex; gap:8px; align-items:flex-start; margin-top:10px; font-size:12.5px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; cursor:pointer;">
+    return `<label style="display:flex; gap:8px; align-items:flex-start; margin-top:10px; font-size:13px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer;">
       <input type="checkbox" data-kinvoice ${a.invoiceOn?'checked':''} ${a.busy?'disabled':''} style="margin-top:2px;">
       <span><b>Conceptfactuur aanmaken in Teamleader</b> — ${esc(pv.installment.label)}<div class="sub">De boekhouding kijkt het concept na en verstuurt het.</div></span></label>`;
   }
@@ -2931,7 +3003,7 @@ function invoicePreviewBlockInner(a){
   if(pv.error) return `<div class="warnbox" style="margin-top:10px;">Facturatie kon niet gecontroleerd worden: ${esc(pv.error)}. Er wordt geen factuur gemaakt.</div>`;
   if(!pv.installment) return '';
   const ex = (pv.existingInvoices||[]);
-  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
     <label style="display:flex; gap:8px; align-items:flex-start; cursor:${pv.blocked?'default':'pointer'};">
       <input type="checkbox" data-kinvoice ${a.invoiceOn?'checked':''} ${pv.blocked||a.busy?'disabled':''} style="margin-top:2px;">
       <span><b>Conceptfactuur aanmaken in Teamleader</b> — ${esc(pv.installment.label)} · <b>${eur2(pv.totalExcl)}</b> excl. btw
@@ -2985,7 +3057,7 @@ function addDaysIso(iso, n){ let d = new Date(String(iso).slice(0,10)+'T12:00:00
 function apFields(o, withAgenda){
   const ap = o.ap, op = o.opts;
   const dis = o.busy ? 'disabled' : '';
-  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
     <b>📅 Voorgestelde uitvoeringsdatum</b>
     ${ap.existing ? `<div class="sub" style="margin-top:4px;">✓ Overgenomen uit de agenda: ${esc(ap.existing.title||'bestaande afspraak')}${ap.existing.team?' · '+esc(ap.existing.team):''}. Die afspraak blijft staan, er komt geen tweede bij. Wijzig je datum of uur, vink dan de agenda hieronder aan om ze te verzetten.</div>` : ''}
     <div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;">
@@ -3062,7 +3134,7 @@ function apMailBlock(d){
   const m = d.mail; if(!m || !m.applicable) return '';
   if(m.error) return `<div class="warnbox" style="margin-top:10px;">Klantmail kon niet voorbereid worden: ${esc(m.error)}.</div>`;
   const miss = mailMissing(m);
-  return `<div class="mailbox" style="margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+  return `<div class="mailbox" style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
     <label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
       <input type="checkbox" data-apmail ${d.mailOn?'checked':''} ${d.busy||(!m.configured&&!m.demo)?'disabled':''} style="margin-top:2px;">
       <span><b>${d.mailCode==='05'?'Bevestigingsmail':'Voorstel'} naar de klant sturen</b> <span class="sub">(vanaf info@ecofinity.eu)</span></span>
@@ -3097,16 +3169,16 @@ function apModal(){
         ${tab('team','👷 Team aanpassen')}
         ${s.code==='ok' ? tab('unconfirm','↩ Bevestiging intrekken') : ''}
       </div>
-      ${d.mode==='team' ? `<div style="font-size:12.5px; margin-top:6px;">Zelfde datum, ander team: de afspraak in de agenda wordt aangepast. De status${s.code==='ok' ? ' (bevestigd)' : ''} blijft en de klant krijgt geen mail.</div>
-        <div style="margin-top:10px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+      ${d.mode==='team' ? `<div style="font-size:13px; margin-top:6px;">Zelfde datum, ander team: de afspraak in de agenda wordt aangepast. De status${s.code==='ok' ? ' (bevestigd)' : ''} blijft en de klant krijgt geen mail.</div>
+        <div style="margin-top:10px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
           ${d.optsLoading ? '<div class="sub">Teamleden laden…</div>' : d.optsError ? `<div class="sub" style="color:#b5502b;">Kon de teamleden niet laden (${esc(d.optsError)}).</div>` : d.opts ? `
           <b>Inplannen voor</b>
           <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:4px;">${(d.opts.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${d.ap.userIds.includes(u.id)?'checked':''} ${d.busy?'disabled':''}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>` : ''}
         </div>` : ''}
-      ${d.mode==='confirm' ? `<div style="font-size:12.5px; margin-top:6px;">De afspraak wordt als <b>bevestigd</b> gemarkeerd (✅ op de Kanban)${ap && state.connected ? ' en in de Teamleader-agenda verdwijnt "(voorstel)" uit de titel' : ''}.</div>${apMailBlock(d)}` : ''}
+      ${d.mode==='confirm' ? `<div style="font-size:13px; margin-top:6px;">De afspraak wordt als <b>bevestigd</b> gemarkeerd (✅ op de Kanban)${ap && state.connected ? ' en in de Teamleader-agenda verdwijnt "(voorstel)" uit de titel' : ''}.</div>${apMailBlock(d)}` : ''}
       ${d.mode==='propose' ? `${apFields(d, true)}${ap && ap.proposalCount ? '<div class="sub" style="margin-top:6px;">De bestaande afspraak in de Teamleader-agenda wordt verzet naar de nieuwe datum.</div>' : ''}${apMailBlock(d)}` : ''}
-      ${d.mode==='phone' ? `<div style="font-size:12.5px; margin-top:6px;">De klant gaf telefonisch een (nieuwe) datum door: de afspraak wordt verzet${state.connected ? ' (ook in de Teamleader-agenda)' : ''} en meteen als <b>bevestigd</b> gemarkeerd (✅ op de Kanban). Geen voorstel meer nodig.</div>${apFields(d, true)}${apMailBlock(d)}` : ''}
-      ${d.mode==='unconfirm' ? '<div style="font-size:12.5px; margin-top:6px;">De bevestiging wordt ingetrokken: de kaart toont weer ⏳ "wacht op bevestiging klant". Er wordt geen mail verstuurd.</div>' : ''}
+      ${d.mode==='phone' ? `<div style="font-size:13px; margin-top:6px;">De klant gaf telefonisch een (nieuwe) datum door: de afspraak wordt verzet${state.connected ? ' (ook in de Teamleader-agenda)' : ''} en meteen als <b>bevestigd</b> gemarkeerd (✅ op de Kanban). Geen voorstel meer nodig.</div>${apFields(d, true)}${apMailBlock(d)}` : ''}
+      ${d.mode==='unconfirm' ? '<div style="font-size:13px; margin-top:6px;">De bevestiging wordt ingetrokken: de kaart toont weer ⏳ "wacht op bevestiging klant". Er wordt geen mail verstuurd.</div>' : ''}
       ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
       <div class="row">
         <button class="q-btn ghost" data-apcancel ${d.busy?'disabled':''}>Annuleren</button>
@@ -3235,7 +3307,7 @@ async function loadMailFolderSource(){
 function mailFoldersPanel(){
   if(!mailFolders.loaded && !mailFolders.loading) setTimeout(loadMailFolders, 0);
   const d = mailFolders.data;
-  if(!d) return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;"><b>Klantmappen in de gedeelde mailbox</b> — ${mailFolders.error ? `<span style="color:#b5502b;">${esc(mailFolders.error)}</span>` : 'laden…'}</div>`;
+  if(!d) return `<div class="panel" style="margin-bottom:14px; font-size:13px;"><b>Klantmappen in de gedeelde mailbox</b> — ${mailFolders.error ? `<span style="color:#b5502b;">${esc(mailFolders.error)}</span>` : 'laden…'}</div>`;
   const r = d.lastRun;
   const by = st => (d.items||[]).filter(i=>i.status===st);
   const row = (i, actions) => `<tr><td><b>${esc(i.customer)}</b><div class="sub">${esc(i.title||'')} · gewonnen ${fmt(String(i.deal_closed_at||'').slice(0,10))}</div></td>
@@ -3246,7 +3318,7 @@ function mailFoldersPanel(){
     : `<button class="pill-btn" data-mfsource ${mailFolders.sourceLoading?'disabled':''}>${mailFolders.sourceLoading?'Mappen laden…':'Andere map kiezen…'}</button> <button class="pill-btn" data-mfskip="${esc(i.deal_id)}" ${mailFolders.busy?'disabled':''} title="Geen map nodig / niet verplaatsen">Overslaan</button>`);
   const table = (list, actions) => list.length ? `<table class="ledger" style="margin-top:6px;"><tbody>${list.map(i=>row(i, actions)).join('')}</tbody></table>` : '';
   const preview = by('preview'), moved = by('moved'), amb = by('ambiguous'), err = by('error'), nf = by('notfound');
-  return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+  return `<div class="panel" style="margin-bottom:14px; font-size:13px;">
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <b>Klantmappen in ${esc(d.mailbox||'de gedeelde mailbox')}</b> <span class="sub">${esc(d.source)} → ${esc(d.target)} zodra de deal gewonnen is (met alle submappen)</span>
       <select data-mfmode style="margin-left:auto;" ${mailFolders.busy||d.demo?'disabled':''}>
@@ -3332,7 +3404,7 @@ function mailArchivePanel(){
   const tbl = (list, cols) => `<table class="ledger" style="margin-top:6px;"><tbody>${list.map(cols).join('')}</tbody></table>`;
   const sec = (key, title, list, cols, open) => list.length ? `<div style="margin-top:10px;"><b>${title} (${list.length})</b> <button class="pill-btn" data-arshow="${key}">${(mailArchive.show[key] ?? open) ? 'Verbergen' : 'Tonen'}</button>${(mailArchive.show[key] ?? open) ? tbl(list, cols) : ''}</div>` : '';
   const stale = plan && Date.now() - Date.parse(plan.createdAt) > 24*3600e3;
-  return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+  return `<div class="panel" style="margin-bottom:14px; font-size:13px;">
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <b>Afgewerkte projecten archiveren</b> <span class="sub">Lopende projecten → Projectarchief A-M / N-Z (in dezelfde mailbox)</span>
       <button class="pill-btn" style="margin-left:auto;" data-arplan ${mailArchive.busy||running?'disabled':''}>${mailArchive.busy && !running ? 'Bezig…' : plan ? 'Plan opnieuw maken' : 'Plan maken'}</button>
@@ -3389,7 +3461,7 @@ function lmraBlock(p){
   const items = st && st.items || [];
   if(st && !st.error && !items.length) return '';
   return `<div class="section-title">VEILIGHEID — RISICOANALYSES OP DE WERF</div>
-    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:18px; font-size:13px;">
       ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
       <table class="ledger"><tbody>${items.map(a=>{ const r = LMRA_RESULT[a.result]||LMRA_RESULT.ok; const nee = (a.answers||[]).filter(x=>x.answer==='nee');
         return `<tr>
@@ -3429,7 +3501,7 @@ function lmraSettingsPanel(){
   if(!lmraState.checklist && !lmraState.clLoading) setTimeout(loadLmraChecklist, 0);
   const cl = lmraState.checklist, qs = lmraState.clEdit;
   return `<div class="section-title">RISICOANALYSE OP DE WERF (APP)</div>
-    <div class="panel" style="margin-bottom:24px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:24px; font-size:13px;">
       <div class="sub">Vragenlijst die de ploeg in de app overloopt bij aankomst. Blokken verschijnen volgens het projecttype (ze kunnen in de app aan- of uitgezet worden). <b>STOP</b> = "Nee" zonder maatregel die het risico wegneemt betekent niet starten. Wijzigen maakt een nieuwe versie; eerdere analyses behouden hun eigen tekst.${cl ? ` Huidige versie: ${cl.version}.` : ''}</div>
       ${!cl ? '<div class="sub" style="margin-top:8px;">Laden…</div>' : cl.blocks.map(b=>`
         <div style="margin-top:12px;"><b>${esc(b.label)}</b> <span class="sub">${b.always ? 'altijd' : 'bij: '+esc((b.types||[]).join(', '))}</span>
@@ -3501,7 +3573,7 @@ function opBlock(p){
   const visits = (st && st.visits) || [];
   const msg = opState.msg[p.projectId];
   return `<div class="section-title">OPENSTAANDE PUNTEN (LOSSE EINDJES)${open.length ? ` — ${open.length} OPEN` : ''}</div>
-    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:18px; font-size:13px;">
       ${!st ? '<div class="sub">Laden…</div>' : st.error ? `<div class="warnbox">${esc(st.error)}</div>` : `
       ${visits.length ? visits.map(v=>`<div class="sub" style="margin-bottom:6px;">📅 Volgend bezoek: <b>${fmt(v.date)} ${esc(v.start||'')}</b> — ${esc(v.title||'')}${v.users ? ' ('+esc(v.users)+')' : ''}. De punten staan in de beschrijving van die Teamleader-afspraak${v.remindedAt ? '; herinnering verstuurd' : ' en de ploeg krijgt de avond voordien een mail'}.${v.descError ? ` <span style="color:#b5502b;">⚠ afspraak bijwerken mislukt: ${esc(v.descError)}</span>` : ''}</div>`).join('')
         : open.length || others.length ? '<div class="sub" style="margin-bottom:6px; color:#b5502b;">Nog geen bezoek in de Teamleader-agenda.</div>' : ''}
@@ -3521,7 +3593,7 @@ function opBlock(p){
 const opOv = {data:null, loading:false, error:null, open:{}, detail:{}, q:'', add:{project:'', text:'', material:''}, busy:false, msg:null};
 const opProjLabel = p => `${p.customer} — ${p.type || p.title || 'project'}${p.priority ? ' (#'+String(p.priority).padStart(3,'0')+')' : ''}`;
 function opFindProject(label){ const v = String(label||'').trim(); return v ? PROJECTS.find(p=>p.projectId && opProjLabel(p)===v) : null; }
-function opOvBadge(){ const n = opOv.data ? opOv.data.customers.reduce((a,c)=>a+c.open,0) : 0; return n ? ` <span class="mono" style="margin-left:auto; font-size:10.5px; background:var(--amber); color:#fff; padding:0 6px;">${n}</span>` : ''; }
+function opOvBadge(){ const n = opOv.data ? opOv.data.customers.reduce((a,c)=>a+c.open,0) : 0; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; }
 async function loadOpOverview(){
   if(!state.connected || opOv.loading) return;
   opOv.loading = true;
@@ -3553,7 +3625,7 @@ function viewOpenPoints(){
   };
   return `<div class="pagehead"><h1>Open punten</h1>
       <div class="desc">Losse eindjes bij klanten, gemeld in de cockpit of via de app. Ze verschijnen bij het volgende bezoek in de app en in de Teamleader-afspraak. Een punt toevoegen kan hieronder of op de projectpagina.</div></div>
-    <div class="panel" style="margin-bottom:16px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:16px; font-size:13px;">
       <div class="lbl">NIEUW PUNT</div>
       <div style="display:grid; grid-template-columns: minmax(260px,1.2fr) 2fr 1fr auto; gap:8px; align-items:start;">
         <div><input type="text" class="op-input" id="opAddProject" list="opProjList" value="${esc(opOv.add.project)}" placeholder="Klant of project zoeken…" autocomplete="off">
@@ -3724,7 +3796,7 @@ function inspSettingsPanel(){
   if(!insp.days && !insp.loading && !insp.error) setTimeout(loadInspDays, 0);
   const f = insp.fields;
   return `<div class="section-title">KEURINGSDAGEN</div>
-    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:18px; font-size:13px;">
       <div class="sub">Komt een kaart in <b>Keuring in te plannen</b>, dan krijgt de klant de eerstvolgende keuringsdag met vrije plaats voorgesteld, met een link naar een formulier: dag bevestigen of een andere keuringsdag kiezen, en zijn rijksregisternummer en EAN invullen. Die komen rechtstreeks in de eigen velden op de klantfiche in Teamleader.</div>
       ${insp.error ? `<div class="warnbox" style="margin-top:8px;">${esc(insp.error)}</div>` : ''}
       ${f ? (f.ok ? `<div class="sub" style="margin-top:8px;">✓ Teamleader-velden gevonden: "Rijksregister nummer" en "EAN" (contacten)${f.fields && f.fields.company && f.fields.company.rrn ? ' en bij bedrijven' : ''}.</div>`
@@ -3757,7 +3829,7 @@ function inspModal(){
       ${i.status!=='confirmed' ? `<div style="margin-top:12px;"><button class="q-btn" data-inspsend ${insp.busy?'disabled':''}>📨 ${i.status==='sent' ? 'Voorstel opnieuw versturen' : 'Voorstel keuringsdatum versturen'}</button>
         <div class="sub" style="margin-top:4px;">Je ziet de mail eerst; de eerstvolgende keuringsdag met vrije plaats wordt voorgesteld.</div></div>` : ''}
       ${!p.inspection ? '' : `
-      <div style="margin-top:12px; font-size:12.5px;"><b>Zelf aanpassen</b> (bv. klant belde):</div>
+      <div style="margin-top:12px; font-size:13px;"><b>Zelf aanpassen</b> (bv. klant belde):</div>
       <div class="row" style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
         <input type="date" id="inspDay" value="${esc(d.day || i.chosenDay || i.proposedDay || '')}">
         <button class="q-btn" data-inspset="confirmed" ${insp.busy?'disabled':''}>✅ Bevestigd op deze dag</button>
@@ -3830,7 +3902,7 @@ function leverRappelPanel(){
   if(!d || !f) return `<div class="panel"><div class="sub">${lrap.error ? esc(lrap.error) : 'Laden…'}</div></div>`;
   const num = (k, min, max)=>`<input type="number" data-lrf="${k}" value="${esc(f[k])}" min="${min}" max="${max}" style="width:60px;">`;
   return `<div class="section-title">RAPPELS NAAR LEVERANCIERS</div>
-    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:18px; font-size:13px;">
       <div class="sub">Is de bevestigde leverdatum van een project (📦 op de Kanban, met leverancier) verstreken en zit het project nog in "Materiaal bestellen" of "Materialen in afwachting van levering", dan mailt de cockpit de leverancier op het <b>e-mailadres voor rappels</b> (Materiaal &amp; leveranciers) met de vraag om een update. Eén mail per leverancier met alle bestellingen die over tijd zijn, op werkdagen tussen 9 en 18 uur. Een nieuwe leverdatum zet de teller terug op nul.</div>
       ${!d.configured ? '<div class="warnbox" style="margin-top:8px;">Mailen via Microsoft 365 is nog niet ingesteld (Klantmails).</div>' : ''}
       <label style="display:flex; gap:8px; align-items:center; margin-top:10px;"><input type="checkbox" data-lrf="enabled" ${f.enabled?'checked':''}> <b>Automatisch rappelleren</b></label>
@@ -3851,14 +3923,14 @@ function leverRappelPanel(){
       ${lrap.msg ? `<div class="q-msg ${lrap.msg.ok?'ok':'err'}" style="margin-top:8px;">${esc(lrap.msg.text)}</div>` : ''}
     </div>
     <div class="section-title">LEVERINGEN OVER TIJD (${d.overdue.length})</div>
-    <div class="panel" style="margin-bottom:18px; font-size:12.5px;">
+    <div class="panel" style="margin-bottom:18px; font-size:13px;">
       <table class="ledger"><thead><tr><th>Klant</th><th>Leverancier</th><th>Bestelref.</th><th>Leverdatum</th><th class="r">Dagen</th><th>Rappels</th><th></th></tr></thead><tbody>
       ${d.overdue.map(o=>`<tr><td>${esc(o.customer||'')}<div class="sub">${esc(o.project||'')}</div></td><td>${esc(o.supplier||'—')}${o.reminderEmail ? `<div class="sub">${esc(o.reminderEmail)}</div>` : '<div class="sub" style="color:#b5502b;">geen e-mailadres voor rappels</div>'}</td>
         <td class="mono">${esc(o.ref||'')}</td><td>${fmt(o.deliveryDate)}</td><td class="r">${o.daysLate}</td>
         <td>${o.count ? `${o.count}× · laatste ${fmtDateTime(o.last)}` : '<span class="sub">nog geen</span>'}${o.due && o.reminderEmail ? '<div class="sub">volgende ronde</div>' : ''}</td><td></td></tr>`).join('') || '<tr><td colspan="7" class="sub">Geen leveringen over tijd (met een leverancier ingevuld).</td></tr>'}
       </tbody></table></div>
     <div class="section-title">VERSTUURDE RAPPELS</div>
-    <div class="panel" style="font-size:12.5px;"><table class="ledger"><thead><tr><th>Wanneer</th><th>Leverancier</th><th>Aan</th><th class="r">Bestellingen</th><th>Status</th></tr></thead><tbody>
+    <div class="panel" style="font-size:13px;"><table class="ledger"><thead><tr><th>Wanneer</th><th>Leverancier</th><th>Aan</th><th class="r">Bestellingen</th><th>Status</th></tr></thead><tbody>
       ${(d.log||[]).map(l=>`<tr><td>${fmtDateTime(l.sent_at)}<div class="sub">${l.auto?'automatisch':esc(l.author||'')}</div></td><td>${esc(l.supplier||'')}</td><td>${esc(l.to_email)}</td><td class="r">${l.n}</td><td>${l.status==='sent'?'✓ verstuurd':`<span style="color:#b5502b;">mislukt: ${esc(l.error||'')}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="sub">Nog geen rappels verstuurd.</td></tr>'}
     </tbody></table></div>`;
 }
@@ -3931,7 +4003,7 @@ function mailBlock(a){
   const blockedWhy = !m.configured && !m.demo ? 'Mailen via Microsoft 365 is nog niet ingesteld (zie Instellingen → Klantmails).'
     : noAddr ? 'Geen e-mailadres bij deze klant in Teamleader. Vul hieronder een adres in om toch te mailen.' : null;
   const missing = mailMissing(m);
-  return `<div class="mailbox" style="margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+  return `<div class="mailbox" style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
     <label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
       <input type="checkbox" data-kmail ${a.mailOn?'checked':''} ${a.busy||(!m.configured&&!m.demo)?'disabled':''} style="margin-top:2px;">
       <span><b>Klant op de hoogte brengen per mail</b> <span class="sub">(vanaf info@ecofinity.eu)</span></span>
@@ -4555,7 +4627,7 @@ function localProjectBlock(p){
           <span class="sub">Maak ze op de deal (Acties → Orderbevestiging)${dealTlUrl(p) ? ` · <a href="${esc(dealTlUrl(p))}" target="teamleader" data-qtl>deal openen in Teamleader ↗</a>` : ''}, en vink hier af.</span></span>
         </label>`; })()}
     </div>
-    <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:12.5px;">
+    <div style="margin-top:12px; border-top:1px solid var(--line,#e5e5e5); padding-top:10px; font-size:13px;">
       Geen project nodig voor deze deal? ${st.confirmDelete
         ? `<button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`
         : `<button class="q-btn ghost" data-lpaskdelete="${esc(p.projectId)}">Project verwijderen…</button>`}
@@ -4726,6 +4798,7 @@ function viewKanban(){
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     ${kanbanOffBoard(live)}
+    ${kLegend()}
     <div class="kanban">
       ${PHASES.map((ph,i)=>{
         // facturatie uitgesteld (en nog niet verlopen) -> onderaan, zodat nieuwe bestellingen bovenaan staan
@@ -4736,7 +4809,7 @@ function viewKanban(){
           <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(ph.code==='05' && p.appointment && p.appointment.confirmedAt) || (ph.code==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
+              <div class="kcard ks-${kStatus(p)} ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(ph.code==='05' && p.appointment && p.appointment.confirmedAt) || (ph.code==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
                 <div class="kc-name">${p.customer} ${lmraChip(p)} ${opChip(p)}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
@@ -4997,7 +5070,7 @@ function viewDocs(){
         ${custs.map(([c, ps])=>`<button class="proj ${docs.customer===c?'active':''}" data-doccust="${esc(c)}"><b>${esc(c)}</b><div class="sub">${ps.length>1 ? ps.length+' projecten: ' : ''}${esc([...new Set(ps.map(p=>p.projectTitle||p.type||'Project'))].join(' · '))}</div></button>`).join('') || '<div class="sub">Geen klanten gevonden.</div>'}
       </div>
       ${state.connected ? `<div style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
-        <input id="docsFileSearch" value="${esc(docs.fq)}" placeholder="Zoek een bestand… (Enter)" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:12.5px; padding:6px 8px; border:1px solid var(--line-strong);">
+        <input id="docsFileSearch" value="${esc(docs.fq)}" placeholder="Zoek een bestand… (Enter)" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
         <button class="pill-btn" data-docsroot style="margin-top:8px;">Alle klantmappen</button></div>` : ''}
     </div>
     <div>
@@ -5479,11 +5552,11 @@ function nasSection(){
     ${R ? `<div style="display:flex; gap:6px; margin:12px 0 8px; flex-wrap:wrap; align-items:center;">
         ${[['all',`Alle klanten (${R.length})`],['sure',`Zeker (${stat.sure})`],['doubt',`Twijfel (${stat.doubt})`],['none',`Niet gevonden (${stat.none})`]].map(([k,l])=>`<button class="pill-btn" data-nasfilter="${k}" style="${nas.filter===k?'background:var(--steel);color:#fff;':''}">${l}</button>`).join('')}
       </div>
-      <div style="max-height:420px; overflow:auto; border:1px solid var(--line); border-radius:8px;">
+      <div style="max-height:420px; overflow:auto; border:1px solid var(--line); border-radius:10px;">
       <table class="ledger"><thead><tr><th>Klant (cockpit)</th><th>Map op de NAS</th><th>Komt in SharePoint als</th><th></th><th style="text-align:center;">Overzetten</th></tr></thead><tbody>
         ${shown.map(r=> r.folders.length ? r.folders.map((f,i)=>`<tr>${i===0?`<td rowspan="${r.folders.length}"><b>${esc(r.customer)}</b></td>`:''}
-            <td class="mono" style="font-size:11.5px;">${esc(f.label)}</td>
-            <td style="font-size:11.5px;"><span class="sub">${esc(nasSafeName(r.customer))}/</span><b>${esc(f.target)}</b>/…</td><td>${lvl(f.score)}</td>
+            <td class="mono" style="font-size:12px;">${esc(f.label)}</td>
+            <td style="font-size:12px;"><span class="sub">${esc(nasSafeName(r.customer))}/</span><b>${esc(f.target)}</b>/…</td><td>${lvl(f.score)}</td>
             <td style="text-align:center;"><input type="checkbox" data-naspick="${esc(r.customer+'|'+f.path)}" ${nas.picks[r.customer+'|'+f.path]?'checked':''}></td></tr>`).join('')
           : `<tr><td><b>${esc(r.customer)}</b></td><td class="sub" colspan="4">geen map gevonden</td></tr>`).join('')}
       </tbody></table></div>
@@ -5617,7 +5690,7 @@ function viewLinks(){
       <div class="links-grid">${shown.filter(l=>l.category===g).map(l=>`<div class="link-card">
         <div class="head"><span class="logo">${linkLogo(l)}</span><a class="t" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a></div>
         <div class="u">${esc(l.url.replace(/^https?:\/\//,'').replace(/\/$/,''))}</div>
-        ${l.username ? `<div style="font-size:12px;">👤 <span class="mono">${esc(l.username)}</span> <button class="pill-btn" data-linkcopy="${esc(l.username)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
+        ${l.username ? `<div style="font-size:12px;">👤 <span class="mono">${esc(l.username)}</span> <button class="pill-btn" data-linkcopy="${esc(l.username)}" style="padding:1px 6px; font-size:11px;">kopieer</button></div>` : ''}
         ${l.note ? `<div class="sub">${esc(l.note)}</div>` : ''}
         <div class="acts"><button data-linkedit="${l.id}">Bewerken</button></div>
       </div>`).join('')}</div>`).join('')}`;
@@ -5821,7 +5894,7 @@ function viewSuppliers(D, q){
       ${state.connected ? `<div style="display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
         <button class="pill-btn" type="button" data-suptl ${f.tlBusy?'disabled':''}>${f.tlBusy?'Zoeken in Teamleader…':'🔎 Gegevens uit Teamleader'}</button>
         <span class="sub">${f.teamleader_company_id ? '✓ gekoppeld aan een bedrijf in Teamleader' : 'zoekt het bedrijf op naam en vult lege velden in'}</span></div>
-        ${f.tlResults ? (f.tlResults.length ? `<div class="panel" style="margin-bottom:10px; font-size:12.5px;">${f.tlResults.map((h,i)=>`<div style="padding:5px 0; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center;">
+        ${f.tlResults ? (f.tlResults.length ? `<div class="panel" style="margin-bottom:10px; font-size:13px;">${f.tlResults.map((h,i)=>`<div style="padding:5px 0; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center;">
             <div style="flex:1;"><b>${esc(h.name)}</b> <span class="sub">${[h.website, h.phone, h.email, h.contactName, h.address].filter(Boolean).map(esc).join(' · ')}</span></div>
             <button class="pill-btn" type="button" data-suptlpick="${i}">Overnemen</button></div>`).join('')}</div>` : '<div class="sub" style="margin-bottom:10px;">Niets gevonden in Teamleader met die naam.</div>') : ''}` : ''}
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
@@ -5846,8 +5919,8 @@ function viewSuppliers(D, q){
     <div class="links-grid">${shown.map(x=>`<div class="link-card">
       <div class="head"><span class="logo">${supLogo(x)}</span>${x.webshop_url ? `<a class="t" href="${esc(x.webshop_url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)} ↗</a>` : `<b>${esc(x.name)}</b>`}</div>
       <div class="sub">${esc(x.kind)}${used(x.id) ? ` · ${used(x.id)} materiaal` : ''}</div>
-      ${x.webshop_login ? `<div style="font-size:12px;">👤 <span class="mono">${esc(x.webshop_login)}</span> <button class="pill-btn" data-linkcopy="${esc(x.webshop_login)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
-      ${x.customer_number ? `<div style="font-size:12px;">Klantnr. <span class="mono">${esc(x.customer_number)}</span> <button class="pill-btn" data-linkcopy="${esc(x.customer_number)}" style="padding:1px 6px; font-size:10px;">kopieer</button></div>` : ''}
+      ${x.webshop_login ? `<div style="font-size:12px;">👤 <span class="mono">${esc(x.webshop_login)}</span> <button class="pill-btn" data-linkcopy="${esc(x.webshop_login)}" style="padding:1px 6px; font-size:11px;">kopieer</button></div>` : ''}
+      ${x.customer_number ? `<div style="font-size:12px;">Klantnr. <span class="mono">${esc(x.customer_number)}</span> <button class="pill-btn" data-linkcopy="${esc(x.customer_number)}" style="padding:1px 6px; font-size:11px;">kopieer</button></div>` : ''}
       ${x.contact_name || x.phone || x.email ? `<div style="font-size:12px;">${esc(x.contact_name||'')}${x.phone ? ` · <a href="tel:${esc(x.phone.replace(/[^\d+]/g,''))}">${esc(x.phone)}</a>` : ''}${x.email ? ` · <a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}</div>` : ''}
       ${x.reminder_email ? `<div style="font-size:12px;">📨 rappels: <a href="mailto:${esc(x.reminder_email)}">${esc(x.reminder_email)}</a></div>` : ''}
       ${x.note ? `<div class="sub">${esc(x.note)}</div>` : ''}
@@ -6132,7 +6205,7 @@ function agendaDiagBlock(p){
   if(!auth.user || auth.user.role==='user') return '';
   const d = agendaDiag[p.projectId];
   const ev = e => `<li>${esc(e.title||'(zonder titel)')} — ${esc((e.starts_at||'').slice(0,16).replace('T',' '))} · gekoppeld aan: ${e.links ? e.links.map(l=>esc(l.type)).join(', ')||'niets' : '<i>geen links-veld</i>'}</li>`;
-  return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+  return `<div class="panel" style="margin-bottom:14px; font-size:13px;">
     <button class="pill-btn" data-agendadiag="${esc(p.projectId)}" ${d && d.loading ? 'disabled' : ''}>${d && d.loading ? 'Agenda doorzoeken…' : '🔎 Agenda nu opnieuw doorzoeken (diagnose)'}</button>
     ${d && d.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(d.error)}</div>` : ''}
     ${d && d.data ? (()=>{ const x = d.data; return `<div style="margin-top:10px; line-height:1.6;">
@@ -6296,7 +6369,7 @@ function yukiSection(year, corr){
     </div>
     <table class="ledger" style="margin-bottom:22px;"><thead><tr><th>${yk.mode==='week'?'Week':'Maand'}</th><th class="r">Omzet</th><th class="r">Brutomarge</th><th class="r">%</th><th class="r">EBITDA</th><th class="r">%</th><th class="r">Netto</th><th class="r">%</th></tr></thead><tbody>
       ${shown.slice().reverse().map(r=>`<tr${r.partial?' style="opacity:.75;" title="lopende periode"':''}><td>${label(r)}${r.partial?' <span class="sub">(lopend)</span>':''}</td>
-        <td class="r"><span style="display:inline-block; vertical-align:middle; height:6px; width:${Math.round(60*Math.max(0,r.revenue)/maxRev)}px; background:var(--steel); opacity:.35; border-radius:3px; margin-right:6px;"></span>${eur0(r.revenue)}</td>
+        <td class="r"><span style="display:inline-block; vertical-align:middle; height:6px; width:${Math.round(60*Math.max(0,r.revenue)/maxRev)}px; background:var(--steel); opacity:.35; border-radius:6px; margin-right:6px;"></span>${eur0(r.revenue)}</td>
         <td class="r">${eur0(r.gross)}</td><td class="r" style="${col(r.grossPct)}">${pct(r.grossPct)}</td>
         <td class="r">${eur0(r.ebitda)}</td><td class="r" style="${col(r.ebitdaPct)}">${pct(r.ebitdaPct)}</td>
         <td class="r">${eur0(r.net)}</td><td class="r" style="${col(r.netPct)}"><b>${pct(r.netPct)}</b></td></tr>`).join('')}
@@ -6367,7 +6440,7 @@ function viewMargins(){
       <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe.</div>
       ${d.lastRun && d.lastRun.why ? `<div class="sub" style="margin-bottom:8px;">Laatste ophaling — gekoppeld via: ${Object.entries(d.lastRun.why).filter(([,n])=>n).map(([k,n])=>esc(k)+' '+n).join(' · ')}. Registraties hangen in Teamleader aan: ${Object.entries(d.lastRun.types||{}).map(([k,n])=>esc(k)+' '+n).join(' · ')}.</div>` : ''}
       ${un.map(u=>{ const det = mg.detail && mg.detail.customerId===u.customerId ? mg.detail : null;
-        const sel = (attr, val) => `<select ${attr} style="font-size:12.5px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}</select>`;
+        const sel = (attr, val) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}</select>`;
         return `<div style="padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
@@ -6375,7 +6448,7 @@ function viewMargins(){
           ${sel(`data-mgassign="${esc(u.customerId)}"`, '— alles naar project —')}
         </div>
         ${det ? (det.loading ? '<div class="sub" style="margin:6px 0 0 12px;">Laden…</div>' : det.error ? `<div class="warnbox crit">${esc(det.error)}</div>` : `
-          <table class="ledger" style="margin-top:6px; font-size:12.5px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Omschrijving</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
+          <table class="ledger" style="margin-top:6px; font-size:13px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Omschrijving</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
           ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${esc(e.description||'—')}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
           </tbody></table>`) : ''}
       </div>`; }).join('')}
@@ -6618,14 +6691,14 @@ function mailboxSection(){
   return `<div class="section-title">MAILBOXEN DIE DE COCKPIT MEELEEST</div>
     ${(()=>{ const w = d.watch; if(!w) return '';
       const r = w.lastRun;
-      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+      return `<div class="panel" style="margin-bottom:14px; font-size:13px;">
         <b>Offerte-opvolging via mailbox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit (MAIL_WATCH_MAILBOX niet ingesteld)'}.
         <div class="sub" style="margin-top:4px;">Mails van of aan een klant met een open offerte komen als notitie bij alle open deals van die klant (ook in Teamleader), tellen als "Bereikt" en zetten de volgende opvolging op mail-datum + 5 dagen. Andere mails worden niet bewaard.</div>
         ${w.mailbox ? `<div class="sub" style="margin-top:4px;">${r ? `Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.matched} van/aan klanten (${r.deals} deals, ${r.shifted} opvolgdatums verschoven).` : 'Nog geen ronde gelopen sinds de herstart.'}</div>` : ''}
         ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}</div>` : ''}
       </div>`; })()}
     ${(()=>{ const w = d.replyWatch; if(!w) return ''; const r = w.lastRun;
-      return `<div class="panel" style="margin-bottom:14px; font-size:12.5px;">
+      return `<div class="panel" style="margin-bottom:14px; font-size:13px;">
         <b>Bevestiging uitvoeringsdatum uit de infobox</b> — ${w.mailbox ? `de cockpit leest <b>${esc(w.mailbox)}</b> mee` : 'uit'}.
         <div class="sub" style="margin-top:4px;">Antwoordt een klant op het voorstel van uitvoeringsdatum, dan komt zijn mail als notitie bij de deal in Teamleader. Is het een duidelijk akkoord, dan staat de afspraak meteen op ✅ bevestigd en vertrekt de bevestigingsmail; anders toont de kaart ✉ "nakijken".</div>
         ${r ? `<div class="sub" style="margin-top:4px;">Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.replies} antwoord${r.replies===1?'':'en'} op een voorstel (${r.confirmed} bevestigd, ${r.review} na te kijken).</div>` : (w.mailbox ? '<div class="sub" style="margin-top:4px;">Nog geen ronde gelopen sinds de herstart.</div>' : '')}
@@ -6675,8 +6748,8 @@ function mailSettingsSection(){
       return `<div class="panel mailbox" style="margin-bottom:14px;">
         <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
           <h3 style="margin:0;">${esc(ph.label)}</h3>
-          <label style="font-size:12.5px; display:flex; gap:6px; align-items:center;"><input type="checkbox" data-mailenabled="${ph.code}" ${t.enabled?'checked':''}> standaard mail sturen</label>
-          <select data-mailtype="${ph.code}" style="margin-left:auto; font-family:'Open Sans'; font-size:12.5px; padding:5px 6px; border:1px solid var(--line-strong);">
+          <label style="font-size:13px; display:flex; gap:6px; align-items:center;"><input type="checkbox" data-mailenabled="${ph.code}" ${t.enabled?'checked':''}> standaard mail sturen</label>
+          <select data-mailtype="${ph.code}" style="margin-left:auto; font-family:'Open Sans'; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong);">
             <option value="">Basismail (alle types)</option>
             ${d.typeKeys.map(k=>`<option value="${k}" ${sel===k?'selected':''}>${esc(MAIL_TYPE_LABEL(k))}${overrides.includes(k)?' ✎':''}</option>`).join('')}
           </select>
@@ -6711,7 +6784,7 @@ function waSettingsPanel(){
     <div class="sub" style="margin-top:8px;">Vinkt u bij een afspraak in de Planning de herinnering aan, dan krijgt de klant de avond ervoor tussen 18:00 en 21:00 een WhatsApp-bericht op zijn gsm-nummer uit Teamleader. Is de afspraak intussen verzet of geannuleerd, dan vertrekt er niets.
       WhatsApp laat enkel <b>door Meta goedgekeurde sjablonen</b> toe; de tekst zelf stel je dus in bij Meta (WhatsApp Manager → Berichtsjablonen, categorie "Utility"), met drie variabelen: <span class="mono">{{1}}</span> aanspreking, <span class="mono">{{2}}</span> datum, <span class="mono">{{3}}</span> uur.<br>
       Voorbeeld: <i>{{1}}, we herinneren u graag aan onze afspraak morgen, {{2}}, {{3}}. Lukt het toch niet? Laat het ons even weten. Ecofinity</i></div>
-    <label style="font-size:12.5px; display:flex; gap:6px; align-items:center; margin-top:10px;"><input type="checkbox" id="waEnabled" ${w.enabled!==false?'checked':''} ${admin?'':'disabled'}> herinneringen versturen</label>
+    <label style="font-size:13px; display:flex; gap:6px; align-items:center; margin-top:10px;"><input type="checkbox" id="waEnabled" ${w.enabled!==false?'checked':''} ${admin?'':'disabled'}> herinneringen versturen</label>
     <div class="lbl">NAAM VAN HET SJABLOON BIJ META</div><input type="text" id="waTemplate" value="${esc(w.template||'')}" placeholder="herinnering_afspraak" ${admin?'':'disabled'}>
     <div class="lbl">TAALCODE</div><input type="text" id="waLanguage" value="${esc(w.language||'nl')}" style="max-width:120px;" ${admin?'':'disabled'}>
     ${admin ? `<div style="display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap;">
@@ -6757,7 +6830,7 @@ function mailSignaturePanel(d){
       <button class="pill-btn" data-mailsig-default ${mailCfg.busy?'disabled':''}>Standaard herstellen</button>
       <span class="sub">${esc(mailCfg.msg.sig||'')}</span></div>` : ''}
     <div class="lbl" style="margin-top:12px;">VOORBEELD ${mailCfg.sigDraft?'<span class="sub">(wordt bijgewerkt na opslaan)</span>':''}</div>
-    <div style="border:1px solid var(--line); border-radius:8px; padding:4px 14px 14px; background:#fff;">${d.signaturePreview||''}</div>
+    <div style="border:1px solid var(--line); border-radius:10px; padding:4px 14px 14px; background:#fff;">${d.signaturePreview||''}</div>
   </div>`;
 }
 
@@ -6847,9 +6920,9 @@ function workTypesPanel(){
   if(!wtypes.list){ setTimeout(loadWorkTypes, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
   const manage = !auth.user || auth.user.role!=='user';
   const e = wtypes.edit;
-  const userBoxes = sel => wtypes.users.map(u=>`<label style="display:inline-flex; gap:5px; align-items:center; margin:0 14px 6px 0; font-size:12.5px; cursor:pointer;"><input type="checkbox" data-wtuser="${u.id}" ${sel.includes(u.id)?'checked':''} ${manage?'':'disabled'}> ${esc(u.name)}</label>`).join('');
+  const userBoxes = sel => wtypes.users.map(u=>`<label style="display:inline-flex; gap:5px; align-items:center; margin:0 14px 6px 0; font-size:13px; cursor:pointer;"><input type="checkbox" data-wtuser="${u.id}" ${sel.includes(u.id)?'checked':''} ${manage?'':'disabled'}> ${esc(u.name)}</label>`).join('');
   return `<div class="section-title">SOORT WERK — WIE VOERT WAT UIT</div>
-    <div class="panel" style="font-size:12.5px; margin-bottom:18px;">
+    <div class="panel" style="font-size:13px; margin-bottom:18px;">
       <div class="sub" style="margin-bottom:10px;">Geef een los werkje of een interventie een soort werk. Gebruikers zien dan enkel de werkjes van de soorten waarvoor ze hieronder aangeduid zijn (en de werkjes zonder soort). Supervisors en beheerders zien in de cockpit alles; in de app ziet iedereen enkel zijn eigen soorten.</div>
       ${wtypes.error ? `<div class="warnbox">${esc(wtypes.error)}</div>` : ''}
       <table class="ledger"><thead><tr><th>Soort werk</th><th>Wie kan dit uitvoeren?</th><th></th></tr></thead><tbody>
@@ -6923,7 +6996,7 @@ function viewSettingsGeneral(tabs){
           <span class="mono" style="color:var(--ink-soft);">${state.apiBase}</span>
           <button class="pill-btn" data-disconnect style="margin-left:auto;">Ontkoppelen (terug naar demo)</button>
         </div>
-        <div style="font-size:11.5px; color:var(--slate); margin-top:8px;">Alle schermen tonen nu echte Teamleader-data via deze backend.</div>
+        <div style="font-size:12px; color:var(--slate); margin-top:8px;">Alle schermen tonen nu echte Teamleader-data via deze backend.</div>
       ` : `
         <div style="font-size:13px; color:var(--ink-soft); margin-bottom:10px;">
           Momenteel in <b>demo-modus</b> (illustratieve voorbeelddata). Vul hieronder het adres in waar
@@ -6932,10 +7005,10 @@ function viewSettingsGeneral(tabs){
         <div style="display:flex; gap:10px;">
           <input type="text" id="backendUrlInput" placeholder="${DEFAULT_API_BASE}"
             value="${esc(state.apiBase || DEFAULT_API_BASE)}" ${state.connecting?'disabled':''}
-            style="flex:1; font-family:'IBM Plex Mono'; font-size:12.5px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
+            style="flex:1; font-family:'IBM Plex Mono'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); background:var(--paper-raised);">
           <button class="pill-btn" data-connect ${state.connecting?'disabled':''}>${state.connecting ? 'Bezig met verbinden…' : 'Verbinden'}</button>
         </div>
-        ${state.connecting ? `<div style="margin-top:10px; font-size:11.5px; color:var(--slate);">Data ophalen kan bij een grote database enkele seconden duren…</div>` : ''}
+        ${state.connecting ? `<div style="margin-top:10px; font-size:12px; color:var(--slate);">Data ophalen kan bij een grote database enkele seconden duren…</div>` : ''}
         ${state.connectionError ? `<div class="warnbox crit" style="margin-top:10px;">⚠ Kon niet verbinden: ${state.connectionError}. Controleer of de backend draait en CORS toestaat.</div>` : ''}
       `}
     </div>
@@ -7736,33 +7809,33 @@ function quoteFunnel(st){
       ${st.since ? `<span class="sub">sinds de start van de opvolging via de cockpit (${fmt(String(st.since).slice(0,10))})</span>` : ''}
     </div>
     <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px;">
-      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+      <div style="border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--paper);">
         <div class="k">OPEN OFFERTES</div>
         <div style="font-size:26px; font-weight:700; line-height:1.2;">${n(o.count)}</div>
         <div class="sub">wachten op een beslissing van de klant${canFin() && o.totalValue!=null ? ` · samen ${eur(o.totalValue)}` : ''}</div>
         ${bar([{v:o.age.lt30, pct:pct(o.age.lt30,o.count), c:'var(--green, #6BA82E)', t:'jonger dan 30 dagen'}, {v:o.age.d30to90, pct:pct(o.age.d30to90,o.count), c:'var(--amber, #E8772E)', t:'30 tot 90 dagen'}, {v:o.age.gt90, pct:pct(o.age.gt90,o.count), c:'#c0562e', t:'ouder dan 90 dagen'}])}
-        <div class="sub" style="font-size:11.5px;">${dot('var(--green, #6BA82E)')} &lt; 30 d: <b>${o.age.lt30}</b> &nbsp;${dot('var(--amber, #E8772E)')} 30–90 d: <b>${o.age.d30to90}</b> &nbsp;${dot('#c0562e')} &gt; 90 d: <b>${o.age.gt90}</b></div>
-        <div class="sub" style="font-size:11.5px; margin-top:4px;">${o.notFollowed} nog nooit (echt) opgevolgd</div>
+        <div class="sub" style="font-size:12px;">${dot('var(--green, #6BA82E)')} &lt; 30 d: <b>${o.age.lt30}</b> &nbsp;${dot('var(--amber, #E8772E)')} 30–90 d: <b>${o.age.d30to90}</b> &nbsp;${dot('#c0562e')} &gt; 90 d: <b>${o.age.gt90}</b></div>
+        <div class="sub" style="font-size:12px; margin-top:4px;">${o.notFollowed} nog nooit (echt) opgevolgd</div>
       </div>
-      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+      <div style="border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--paper);">
         <div class="k">OPGEVOLGDE KLANTEN</div>
         <div style="font-size:26px; font-weight:700; line-height:1.2;">${n(tot)}</div>
         <div class="sub">waarvan <b>${f.decided}</b> al beslist (${f.decidedPct==null?'—':f.decidedPct+'%'})</div>
         ${bar([{v:f.won, pct:pct(f.won,tot), c:'var(--green, #6BA82E)', t:'gewonnen'}, {v:f.lost, pct:pct(f.lost,tot), c:'#9aa39a', t:'verloren'}, {v:f.stillOpen, pct:pct(f.stillOpen,tot), c:'var(--amber, #E8772E)', t:'nog open'}, {v:f.pending, pct:pct(f.pending,tot), c:'#d9ddd5', t:'afloop nog op te zoeken'}])}
-        <div class="sub" style="font-size:11.5px;">${dot('var(--green, #6BA82E)')} gewonnen <b>${f.won}</b> &nbsp;${dot('#9aa39a')} verloren <b>${f.lost}</b> &nbsp;${dot('var(--amber, #E8772E)')} nog open <b>${f.stillOpen}</b>${f.pending?` &nbsp;${dot('#d9ddd5')} afloop nog op te zoeken <b>${f.pending}</b>`:''}</div>
+        <div class="sub" style="font-size:12px;">${dot('var(--green, #6BA82E)')} gewonnen <b>${f.won}</b> &nbsp;${dot('#9aa39a')} verloren <b>${f.lost}</b> &nbsp;${dot('var(--amber, #E8772E)')} nog open <b>${f.stillOpen}</b>${f.pending?` &nbsp;${dot('#d9ddd5')} afloop nog op te zoeken <b>${f.pending}</b>`:''}</div>
       </div>
-      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+      <div style="border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--paper);">
         <div class="k">CONVERSIE NA OPVOLGING</div>
         <div style="font-size:26px; font-weight:700; line-height:1.2;">${f.conversionPct==null ? '—' : f.conversionPct+'%'}</div>
         <div class="sub">${f.decided ? `${f.won} van de ${f.decided} beslissingen is een bestelling` : 'nog geen beslissingen na opvolging'}${canFin() && f.wonValue ? ` · ${eur(f.wonValue)}` : ''}</div>
-        <div class="sub" style="font-size:11.5px; margin-top:6px;">Verloren telt mee als beslist: ook een klant die "nee" zegt is afgehandeld.</div>
+        <div class="sub" style="font-size:12px; margin-top:6px;">Verloren telt mee als beslist: ook een klant die "nee" zegt is afgehandeld.</div>
       </div>
-      <div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--paper);">
+      <div style="border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--paper);">
         <div class="k">BELROUTINE</div>
         <div style="font-size:26px; font-weight:700; line-height:1.2;">${wk.days.length} <span style="font-size:14px; font-weight:600;">beldag${wk.days.length===1?'':'en'} deze week</span></div>
         <div class="sub">${wk.calls} telefoontje${wk.calls===1?'':'s'} (${wk.reached} bereikt) · ${days(wk.days)}</div>
-        <div class="sub" style="font-size:11.5px; margin-top:6px;">Vorige week: ${lw.days.length} beldag${lw.days.length===1?'':'en'} (${days(lw.days)}) · ${lw.calls} telefoontje${lw.calls===1?'':'s'}, ${lw.reached} bereikt</div>
-        ${wk.days.length<2 ? `<div class="sub" style="font-size:11.5px; margin-top:4px; color:var(--amber-dark, #b4561a);">Doel: 2 vaste belmomenten per week.</div>` : ''}
+        <div class="sub" style="font-size:12px; margin-top:6px;">Vorige week: ${lw.days.length} beldag${lw.days.length===1?'':'en'} (${days(lw.days)}) · ${lw.calls} telefoontje${lw.calls===1?'':'s'}, ${lw.reached} bereikt</div>
+        ${wk.days.length<2 ? `<div class="sub" style="font-size:12px; margin-top:4px; color:var(--amber-dark, #b4561a);">Doel: 2 vaste belmomenten per week.</div>` : ''}
       </div>
     </div>
   </div>`;
@@ -7842,7 +7915,7 @@ async function loadQuoteStats(){
 function quoteCfgPanel(){
   if(!quotes.showCfg) return '';
   const c = quoteCfg();
-  const field = (k,label)=>`<label style="font-size:12.5px; display:flex; align-items:center; gap:6px;">${label}
+  const field = (k,label)=>`<label style="font-size:13px; display:flex; align-items:center; gap:6px;">${label}
     <input type="number" min="1" max="999" data-qcfgfield="${k}" value="${c[k]}" style="width:64px; font-family:'IBM Plex Mono'; padding:5px 6px; border:1px solid var(--line-strong);"> dagen</label>`;
   return `<div class="panel" style="margin-bottom:12px; display:flex; gap:22px; flex-wrap:wrap; align-items:center;">
     ${field('callAfterDays','Te bellen vanaf')}
@@ -7857,7 +7930,7 @@ function bulkBar(list){
   const n = Array.from(quotes.picked).filter(id=>list.some(q=>q.dealId===id)).length;
   const ready = n>0 && quotes.bulkConfirm && !quotes.busy && (quotes.bulkReason || !quotes.lostReasons.length);
   return `<div class="q-danger q-form" style="margin-bottom:12px;">
-    <div style="font-size:12.5px;"><b>Kandidaten om af te sluiten</b>: ${c.closeAfterDays}+ dagen open, geen feedback in de laatste ${c.closeNoFeedbackDays} dagen en geen opvolgdatum vandaag of later.
+    <div style="font-size:13px;"><b>Kandidaten om af te sluiten</b>: ${c.closeAfterDays}+ dagen open, geen feedback in de laatste ${c.closeNoFeedbackDays} dagen en geen opvolgdatum vandaag of later.
       Selecteer de deals die je in Teamleader op <b>verloren</b> wil zetten.</div>
     <div class="row" style="flex-wrap:wrap;">
       <select id="qBulkReason"><option value="">— kies een reden —</option>${quotes.lostReasons.map(r=>`<option value="${esc(r.id)}" ${quotes.bulkReason===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
@@ -7934,7 +8007,7 @@ function quoteDrawer(){
     </div>
     ${quotes.showLose ? `
     <div class="q-danger q-form" style="margin-top:10px;">
-      <div style="font-size:12.5px;">Zet de deal in Teamleader op <b>verloren</b>. Dit kan je niet vanuit de cockpit ongedaan maken.</div>
+      <div style="font-size:13px;">Zet de deal in Teamleader op <b>verloren</b>. Dit kan je niet vanuit de cockpit ongedaan maken.</div>
       <div class="row">
         <select id="qReason" style="flex:1;"><option value="">— kies een reden —</option>${quotes.lostReasons.map(r=>`<option value="${esc(r.id)}" ${quotes.loseReason===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
         <input type="text" id="qLoseInfo" style="flex:1.4;" placeholder="Toelichting (bv. besteld bij concurrent X)" value="${esc(quotes.loseInfo)}">
@@ -7948,7 +8021,7 @@ function quoteDrawer(){
     <div class="q-sec">
       <h4>OFFERTES</h4>
       ${quotes.detailLoading?'<div class="sub">Laden…</div>' : quotes.detailError?`<div class="warnbox crit">${esc(quotes.detailError)}</div>` :
-        (d && d.quotations.length ? d.quotations.map(o=>`<div style="display:flex; justify-content:space-between; padding:2px 0; font-size:12.5px;">
+        (d && d.quotations.length ? d.quotations.map(o=>`<div style="display:flex; justify-content:space-between; padding:2px 0; font-size:13px;">
           <span>${esc(o.name||o.id)}${o.createdAt?` <span class="sub">· ${fmt(o.createdAt.slice(0,10))}</span>`:''}${(()=>{const v=d.views && (d.views.quotes||[]).find(x=>(x.title||'').trim().toLowerCase()===(o.name||'').trim().toLowerCase()); return v?` <span class="q-view" title="eerst ${esc(fmtDateTime(v.firstAt))}">👁 ${v.count}× · ${viewWhen(v.lastAt)}</span>`:'';})()}</span>
           <span>${o.error?`<span class="sub">${esc(o.error)}</span>`:`<span class="badge ${o.status==='accepted'?'ok':o.status==='expired'||o.status==='rejected'?'late':'unknown'}">${esc(QUOTE_STATUS_NL[o.status]||o.status||'?')}</span>`}</span>
         </div>`).join('') : '<div class="sub">Geen offertes gekoppeld aan deze deal.</div>')}
@@ -8494,7 +8567,7 @@ function agNoticeBlock(d){
   const hasCust = !!(d.customer || d.dealId);
   const wa = n && n.waWanted ? (n.waStatus==='sent' ? `WhatsApp-herinnering verstuurd${n.waTo?' naar +'+esc(n.waTo):''}` : n.waStatus==='failed' ? `WhatsApp-herinnering mislukt: ${esc(n.waError||'')}` : n.waStatus==='skipped' ? `WhatsApp-herinnering niet verstuurd (${esc(n.waError||'')})` : 'WhatsApp-herinnering gepland de avond ervoor') : '';
   return `<div class="k" style="margin:10px 0 3px;">KLANT VERWITTIGEN</div>
-    <div style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; ${hasCust?'':'opacity:.55;'}">
+    <div style="display:flex; flex-direction:column; gap:4px; font-size:13px; ${hasCust?'':'opacity:.55;'}">
       <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyMail" ${d.notifyMail&&hasCust?'checked':''} ${hasCust?'':'disabled'}> ${d.mode==='edit'?'Opnieuw een bevestigingsmail sturen':'Bevestigingsmail naar de klant'} <span class="sub">(tekst: Instellingen → Klantmails → Bevestiging afspraak)</span></label>
       <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa&&hasCust?'checked':''} ${hasCust?'':'disabled'}> WhatsApp-herinnering de avond ervoor (rond 18:00)</label>
       ${!hasCust ? '<span class="sub">Kies een klant om hem te verwittigen.</span>' : ''}
@@ -8540,7 +8613,7 @@ function agDialog(){
     ${d.mode==='new' || d.source==='cockpit' ? `<label class="sub" style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-bottom:4px;"><input type="checkbox" id="ag_kind" ${isLeave?'checked':''}> Verlof / afwezigheid van een extra teamlid (Teamleader-verlof beheer je in Teamleader)</label>` : ''}
     ${d.proposal ? '<div class="warnbox" style="margin:0 0 6px;">Uitvoeringsvoorstel — de klant heeft nog niet bevestigd. Een nieuwe datum voorstellen (met mail aan de klant) doe je via de Kanban; hier verzetten mailt de klant niet.</div>' : ''}
     ${d.done || d.workOrder ? `<div class="sub" style="margin-bottom:6px;">✓ ${[d.done?'Afgewerkt in Teamleader':'', d.workOrder?'werkbon gemaakt':''].filter(Boolean).join(' · ')}</div>` : ''}
-    ${pr ? `<div style="font-size:12.5px; margin-bottom:4px;">Project: <b>${esc(pr.customer)}</b> — ${esc(pr.type||'')} · ${esc((phaseByCode(pr.currentPhaseCode)||{}).label||'')} <button class="backlink" data-agproject="${pr.id}" style="margin:0 0 0 6px; font-size:12px;">open project →</button></div>` : ''}
+    ${pr ? `<div style="font-size:13px; margin-bottom:4px;">Project: <b>${esc(pr.customer)}</b> — ${esc(pr.type||'')} · ${esc((phaseByCode(pr.currentPhaseCode)||{}).label||'')} <button class="backlink" data-agproject="${pr.id}" style="margin:0 0 0 6px; font-size:12px;">open project →</button></div>` : ''}
     ${lbl('TITEL')}<input type="text" id="ag_title" value="${esc(d.title)}" maxlength="180" style="width:100%;" placeholder="${isLeave?'Verlof, school, ziek…':''}">
     ${isLeave ? '' : lbl('KLANT')+cust}
     ${isLeave ? '' : agProjectPicker(d)}
