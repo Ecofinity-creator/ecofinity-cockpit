@@ -14,6 +14,7 @@ const GraphMailer = require('../mail/graphMailer');
 const CustomerMailService = require('../mail/customerMailService');
 const { MailboxWatcher, cleanText, isAutomatic } = require('../mail/mailboxWatcher');
 const T = require('../mail/mailTemplates');
+const Sig = require('../mail/mailSignature');
 
 const SETTINGS_KEY = 'ticket_settings';
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
@@ -38,22 +39,27 @@ const DEFAULTS = {
     ontvangst: {
       subject: '[{nummer}] {onderwerp}',
       body: '{aanspreking},\n\nBedankt voor je bericht. We hebben je vraag goed ontvangen onder ticketnummer **{nummer}**.\n\n'
-        + 'We bekijken ze zo snel mogelijk en houden je op de hoogte. Wil je nog iets toevoegen? Antwoord dan gewoon op deze mail (laat het ticketnummer in het onderwerp staan).\n\nHet Ecofinity Team',
+        + 'We bekijken ze zo snel mogelijk en houden je op de hoogte. Wil je nog iets toevoegen? Antwoord dan gewoon op deze mail (laat het ticketnummer in het onderwerp staan).',
     },
     rappelKlant: {
       subject: '[{nummer}] Herinnering: we wachten nog op je antwoord',
       body: '{aanspreking},\n\nEnkele dagen geleden stelden we je een vraag over ticket **{nummer}** ({onderwerp}):\n\n"{vraag}"\n\n'
-        + 'Zonder je antwoord kunnen we niet verder. Antwoord gerust op deze mail. Horen we binnen {dagen} dagen niets, dan sluiten we het ticket.\n\nHet Ecofinity Team',
+        + 'Zonder je antwoord kunnen we niet verder. Antwoord gerust op deze mail. Horen we binnen {dagen} dagen niets, dan sluiten we het ticket.',
     },
     sluitingKlant: {
       subject: '[{nummer}] Je ticket werd gesloten',
       body: '{aanspreking},\n\nWe sloten ticket **{nummer}** ({onderwerp}) omdat we geen antwoord kregen op onze vraag:\n\n"{vraag}"\n\n'
-        + 'Is je vraag toch nog niet opgelost? Antwoord dan gewoon op deze mail: het ticket gaat dan automatisch terug open.\n\nHet Ecofinity Team',
+        + 'Is je vraag toch nog niet opgelost? Antwoord dan gewoon op deze mail: het ticket gaat dan automatisch terug open.',
+    },
+    doorgestuurd: {
+      subject: '[{nummer}] Update over je vraag',
+      body: '{aanspreking},\n\nEven een update over je ticket **{nummer}** ({onderwerp}): we hebben je vraag doorgegeven aan {partij}. '
+        + 'Zodra we van hen antwoord krijgen, laten we je iets weten.\n\nHeb je intussen nog een vraag? Antwoord gewoon op deze mail.',
     },
     rappelPartij: {
       subject: '[{nummer}] Herinnering: graag een update',
       body: 'Beste,\n\nOp {datum} vroegen we jullie een update over het volgende (ons ticket **{nummer}**, klant {klant}):\n\n"{vraag}"\n\n'
-        + 'We hebben nog geen antwoord ontvangen. Kunnen jullie ons laten weten hoe het ervoor staat? Antwoord gerust op deze mail.\n\nMet vriendelijke groeten,\nHet Ecofinity Team',
+        + 'We hebben nog geen antwoord ontvangen. Kunnen jullie ons laten weten hoe het ervoor staat? Antwoord gerust op deze mail.',
     },
   },
 };
@@ -61,6 +67,7 @@ const PLACEHOLDERS = {
   ontvangst: ['aanspreking', 'nummer', 'onderwerp'],
   rappelKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag', 'dagen'],
   sluitingKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag'],
+  doorgestuurd: ['aanspreking', 'nummer', 'onderwerp', 'partij'],
   rappelPartij: ['nummer', 'onderwerp', 'klant', 'vraag', 'datum'],
 };
 
@@ -122,7 +129,10 @@ class TicketService {
     const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [SETTINGS_KEY]).catch(() => ({ rows: [] }));
     const v = (r.rows[0] && r.rows[0].value) || {};
     const templates = {};
-    for (const k of Object.keys(DEFAULTS.templates)) templates[k] = { ...DEFAULTS.templates[k], ...((v.templates || {})[k] || {}) };
+    for (const k of Object.keys(DEFAULTS.templates)) {
+      templates[k] = { ...DEFAULTS.templates[k], ...((v.templates || {})[k] || {}) };
+      templates[k].body = String(templates[k].body).replace(/\n+(Met vriendelijke groeten,?\n)?Het Ecofinity[ -][Tt]eam\s*$/, '');
+    }
     return {
       mailbox: norm(v.mailbox) || this.defaultMailbox,
       autoReply: v.autoReply === undefined ? DEFAULTS.autoReply : !!v.autoReply,
@@ -244,7 +254,8 @@ class TicketService {
       remindAt: t.customer_reminded_at ? null : new Date(new Date(t.waiting_since).getTime() + s.customerReminderDays * 864e5).toISOString(),
       closeAt: new Date(new Date(t.waiting_since).getTime() + s.customerCloseDays * 864e5).toISOString(),
     } : null;
-    return { ...t, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, deadlines, mailbox: s.mailbox };
+    const salutation = t.customer_email ? await this._salutation(t) : 'Beste klant';
+    return { ...t, salutation, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, deadlines, mailbox: s.mailbox };
   }
 
   async _log(ticketId, m) {
@@ -286,13 +297,22 @@ class TicketService {
     const { mailer } = await this._mailbox();
     if (!mailer.configured) throw fail(400, 'Mailen is nog niet ingesteld (Microsoft 365).');
     const subj = numberFromSubject(subject) ? subject : `[${t.number}] ${subject}`;
-    const composed = this.mailService ? await this.mailService._compose(body) : { html: T.toHtml(body), attachments: [] };
     const settings = this.mailService ? await this.mailService.getSettings().catch(() => ({})) : {};
+    const signer = await this._signer(t);
+    const sig = { ...Sig.normalizeSignature(settings.signature), ...(signer ? { name: signer } : {}) };
+    const composed = { html: T.toHtml(T.stripSignature(body), Sig.signatureHtml(sig)), attachments: [Sig.logoAttachment()] };
     const bcc = party === 'klant' ? CustomerMailService.bccList(settings).filter((a) => /teamleader/.test(a)) : [];
     await mailer.send({ to, cc, bcc, subject: subj, ...composed });
     await this._log(t.id, { kind, party, partyId, fromEmail: mailer.from, to: [...to, ...cc].join(', '), subject: subj, body, author });
     await this.pool.query('UPDATE tickets SET last_out_at = now(), updated_at = now() WHERE id = $1', [t.id]);
     return { sent: true, to };
+  }
+
+  /** Naam onder de mail: de behandelaar van het ticket (anders de standaardnaam uit de handtekening). */
+  async _signer(t) {
+    if (t.assignee_name !== undefined && t.assignee_id !== undefined) return t.assignee_id ? t.assignee_name : null;
+    const r = await this.pool.query('SELECT assignee_id, assignee_name FROM tickets WHERE id = $1', [t.id]).catch(() => ({ rows: [] }));
+    return r.rows[0] && r.rows[0].assignee_id ? r.rows[0].assignee_name : null;
   }
 
   async _ack(t) {
@@ -517,6 +537,16 @@ class TicketService {
       }
       const subject = b.subject ? String(b.subject).slice(0, 200) : t.subject;
       const out = await this._send(t, { to: [party.email], cc, subject, body: text, party: 'partij', partyId: party.id, author });
+      // de klant krijgt één keer bericht dat zijn vraag doorgegeven is
+      if (b.notifyCustomer !== false && t.customer_email && !t.forwarded_notice_at) {
+        try {
+          const s = await this.getSettings();
+          const vars = { aanspreking: await this._salutation(t), nummer: t.number, onderwerp: t.subject, partij: party.kind === 'groothandel' ? 'onze groothandel' : party.name };
+          await this._send(t, { to: [t.customer_email], subject: render(s.templates.doorgestuurd.subject, vars), body: render(s.templates.doorgestuurd.body, vars), author: 'automatisch' });
+          await this.pool.query('UPDATE tickets SET forwarded_notice_at = now() WHERE id = $1', [t.id]);
+          out.customerNotified = true;
+        } catch (e) { await this._system(t.id, `Bericht aan de klant (doorgestuurd) mislukt: ${e.message}`); }
+      }
       if (b.waitForAnswer !== false) {
         await this.pool.query('UPDATE ticket_parties SET waiting = TRUE, waiting_since = now(), last_question = $2, reminder_count = 0, last_reminder_at = NULL, gave_up_at = NULL WHERE id = $1', [party.id, text.replace(/\s+/g, ' ').slice(0, 600)]);
         if (t.status === 'open') await this.pool.query(`UPDATE tickets SET status = 'wacht_partij' WHERE id = $1`, [t.id]);

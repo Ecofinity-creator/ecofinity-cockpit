@@ -1034,3 +1034,4 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
 CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_messages_imid ON ticket_messages(internet_message_id) WHERE internet_message_id IS NOT NULL;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS forwarded_notice_at TIMESTAMPTZ;
