@@ -3955,7 +3955,7 @@ const QF_STATUS = {active:['due','loopt'], done:['ok','reeks afgewerkt'], stoppe
 async function loadQf(){
   if(qf.loading || !state.connected) return;
   qf.loading = true;
-  try{ const r = await fetch(state.apiBase + '/api/quote-funnel'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); qf.data = d; qf.form = {...d.config, delays:[...d.config.delays]}; qf.error = null; }
+  try{ const r = await fetch(state.apiBase + '/api/quote-funnel' + (qf.refreshField ? '?refreshField=1' : '')); qf.refreshField = false; const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); qf.data = d; qf.form = {...d.config, delays:[...d.config.delays], off:[...(d.config.off||[])]}; qf.error = null; }
   catch(err){ qf.error = err.message; }
   qf.loading = false; render();
 }
@@ -3987,7 +3987,7 @@ function qfPanel(){
     <div class="panel" style="margin-bottom:18px; font-size:13px;">
       <div class="sub">Komt een deal in Teamleader in de dealfase <b>"${esc(f.phaseName)}"</b>, dan krijgt de klant 3 opvolgmails vanaf ${esc(d.from||'info@ecofinity.eu')} (ma–za, 8–19 u), met een kopie naar Teamleader zodat ze bij de deal staan.
         De reeks <b>stopt vanzelf</b> zodra de deal gewonnen of verloren is, of als de klant antwoordt. Vlak voor elke mail kijkt de cockpit de deal opnieuw na in Teamleader: wie besteld heeft, krijgt geen opvolgmail meer.
-        Warmtepompen gaan in de reeks van het dealveld <b>"Type warmtepomp"</b>; batterij en zonnepanelen volgen uit de dealtitel (beide in de titel = reeks "Zonnepanelen + batterij").</div>
+        De reeks volgt uit het keuzeveld <b>"${esc(f.fieldName)}"</b> op de deal: <b>elke keuzewaarde is een eigen reeks</b> (warmtepompen, zonnepanelen, batterij, …). Voeg je in Teamleader een waarde toe, dan verschijnt ze hier vanzelf.</div>
       ${!d.configured ? '<div class="warnbox crit" style="margin-top:8px;">Mailen via Microsoft 365 is nog niet ingesteld (Klantmails) — er vertrekt nog niets.</div>' : ''}
       ${!f.enabled ? `<div class="warnbox" style="margin-top:8px;"><b>Overschakelen van MailCamp:</b> 1) controleer hieronder welke offertes in de fase staan en stuur een proefmail van elke mail; 2) zet de reeks aan — de offertes die dan al in de fase staan, worden enkel genoteerd (die kregen de MailCamp-mails al); 3) zet dezelfde dag de oude triggers uit (cron-job.org, Vercel-cron en GitHub Action van zonnedak-ai-proxy-west). Laat de MailCamp-autoresponders nog ±10 dagen aan, zodat lopende reeksen daar uitlopen, en zet ze daarna uit.</div>` : ''}
       <label style="display:flex; gap:8px; align-items:center; margin-top:10px;"><input type="checkbox" data-qff="enabled" ${f.enabled?'checked':''} ${dis}> <b>Mailreeks aan</b>${f.activatedAt ? `<span class="sub">· aangezet op ${fmtDateTime(f.activatedAt)}</span>` : ''}</label>
@@ -3995,6 +3995,20 @@ function qfPanel(){
         <span>Dealfase <input type="text" data-qff="phaseName" value="${esc(f.phaseName)}" style="width:170px;" ${dis}></span>
         <span>mail 1 na ${num(0)} d</span><span>mail 2 na ${num(1)} d</span><span>mail 3 na ${num(2)} d</span>
         <span class="sub">(dagen na het inschrijven; MailCamp: 0 / 4 / 10)</span>
+      </div>
+      <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
+          <span>Dealveld <input type="text" data-qff="fieldName" value="${esc(f.fieldName)}" style="width:170px;" ${dis}></span>
+          ${d.field && d.field.found ? `<span class="badge ok">gevonden · ${d.field.options} keuzewaarde(n)</span>` : `<span class="badge late">niet gevonden in Teamleader</span>${d.field && d.field.error ? ` <span class="sub">${esc(d.field.error)}</span>` : ''}`}
+          <button class="q-chip" data-qfrefield ${qf.busy?'disabled':''} title="Na het aanpassen van het veld in Teamleader">↻ veld opnieuw inlezen</button>
+        </div>
+        <label style="display:flex; gap:8px; align-items:center; margin-top:8px;"><input type="checkbox" data-qff="titleFallback" ${f.titleFallback?'checked':''} ${dis}> Veld leeg? Dan de dealtitel gebruiken als vangnet voor zonnepanelen / batterij / combi</label>
+        <div class="sub" style="margin-top:4px;">Warmtepompen hebben altijd het veld nodig. Een offerte zonder reeks verschijnt hieronder als "geen reeks"; vul je het veld later in, dan wordt ze binnen 12 uur alsnog ingeschreven.</div>
+        <table class="ledger" style="margin-top:8px; max-width:620px;"><thead><tr><th>Keuzewaarde (= reeks)</th><th>Mails</th><th>Teksten</th></tr></thead><tbody>
+          ${(d.funnels||[]).map(x=>`<tr><td>${esc(x.label)}${x.inField ? '' : ' <span class="sub">(niet meer in het veld)</span>'}</td>
+            <td><label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" data-qfon="${esc(x.key)}" ${f.off.includes(x.key)?'':'checked'} ${dis}> versturen</label></td>
+            <td class="sub">${[1,2,3].filter(n=>(d.templates||{})[x.key+':'+n]).length ? [1,2,3].filter(n=>(d.templates||{})[x.key+':'+n]).map(n=>'mail '+n).join(', ')+' eigen tekst' : 'algemene tekst'}</td></tr>`).join('') || '<tr><td colspan="3" class="sub">Nog geen keuzewaarden gevonden.</td></tr>'}
+        </tbody></table>
       </div>
       <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
         <button class="q-btn" data-qfsave ${dis}>Bewaren</button>
@@ -4005,7 +4019,7 @@ function qfPanel(){
       ${d.lastRun ? `<div class="sub" style="margin-top:6px;">Laatste ronde ${fmtDateTime(d.lastRun.at)}: ${d.lastRun.skipped ? esc(d.lastRun.reason) : `${d.lastRun.enrolled||0} ingeschreven, ${d.lastRun.sent||0} verstuurd, ${d.lastRun.stopped||0} gestopt`}${(d.lastRun.errors||[]).length ? ` · <span style="color:#b5502b;">${esc(d.lastRun.errors.slice(0,3).join(' | '))}</span>` : ''}</div>` : ''}
       ${p ? `<div style="margin-top:12px;"><b>${p.phaseFound ? `${p.total} offerte(s) in "${esc(p.phaseName)}"` : `⚠ Dealfase "${esc(p.phaseName)}" niet gevonden in Teamleader`}</b>
         <table class="ledger" style="margin-top:6px;"><thead><tr><th>Klant</th><th>Offerte</th><th>Reeks</th><th>In de cockpit</th></tr></thead><tbody>
-        ${p.items.map(x=>`<tr><td>${esc(x.customer||'')}</td><td>${esc(x.title||'')}</td><td>${x.funnel ? esc(qfLabel(x.funnel)) : `<span class="sub">${esc(x.reason||'')}</span>`}</td><td class="sub">${x.known ? esc(x.known==='baseline'?'genoteerd (geen mail)':(QF_STATUS[x.known]||['',x.known])[1]) : (f.enabled ? 'wordt ingeschreven' : 'wordt bij het aanzetten genoteerd')}</td></tr>`).join('') || '<tr><td colspan="4" class="sub">Geen offertes in deze fase.</td></tr>'}
+        ${p.items.map(x=>`<tr><td>${esc(x.customer||'')}</td><td>${esc(x.title||'')}</td><td>${x.funnel ? esc(qfLabel(x.funnel))+(x.via==='titel'?' <span class="sub">(via titel)</span>':'') : `<span class="sub">${esc(x.reason||'')}</span>`}</td><td class="sub">${x.known ? esc(x.known==='baseline'?'genoteerd (geen mail)':(QF_STATUS[x.known]||['',x.known])[1]) : (f.enabled ? 'wordt ingeschreven' : 'wordt bij het aanzetten genoteerd')}</td></tr>`).join('') || '<tr><td colspan="4" class="sub">Geen offertes in deze fase.</td></tr>'}
         </tbody></table></div>` : ''}
     </div>
 
@@ -4057,6 +4071,8 @@ async function qfDo(fn, okText){
 }
 function bindQf(main){
   main.querySelectorAll('[data-qff]').forEach(el=>el.addEventListener(el.type==='checkbox'?'change':'input', ()=>{ if(!qf.form) return; const k = el.getAttribute('data-qff'); qf.form[k] = el.type==='checkbox' ? el.checked : el.value; }));
+  main.querySelectorAll('[data-qfon]').forEach(el=>el.addEventListener('change', ()=>{ if(!qf.form) return; const k = el.dataset.qfon; qf.form.off = el.checked ? qf.form.off.filter(x=>x!==k) : [...new Set([...qf.form.off, k])]; }));
+  main.querySelectorAll('[data-qfrefield]').forEach(b=>b.addEventListener('click', async ()=>{ qf.refreshField = true; qf.data = null; qf.msg = null; render(); await loadQf(); }));
   main.querySelectorAll('[data-qfdelay]').forEach(el=>el.addEventListener('input', ()=>{ if(qf.form) qf.form.delays[+el.dataset.qfdelay] = +el.value; }));
   main.querySelectorAll('[data-qffunnel]').forEach(el=>el.addEventListener('change', ()=>{ qf.funnel = el.value; render(); }));
   main.querySelectorAll('[data-qftestto]').forEach(el=>el.addEventListener('input', ()=>{ qf.testTo = el.value; }));
@@ -4066,7 +4082,7 @@ function bindQf(main){
   main.querySelectorAll('[data-qfsave]').forEach(b=>b.addEventListener('click', ()=>{
     const wasOn = qf.data.config.enabled, on = !!qf.form.enabled;
     if(on && !wasOn && !confirm('Mailreeks aanzetten?\n\nDe offertes die nu al in "'+qf.form.phaseName+'" staan, worden enkel genoteerd (geen mail). Elke nieuwe offerte krijgt vanaf nu de 3 mails.\n\nZet daarna meteen de oude MailCamp-triggers uit.')) return;
-    qfDo(()=>qfApi('/config', {enabled:on, phaseName:qf.form.phaseName, delays:qf.form.delays, author: quoteAuthor()||null}), on && !wasOn ? 'Mailreeks staat aan. De eerste ronde (binnen 5 minuten) noteert de bestaande offertes.' : 'Bewaard.');
+    qfDo(()=>qfApi('/config', {enabled:on, phaseName:qf.form.phaseName, fieldName:qf.form.fieldName, titleFallback:!!qf.form.titleFallback, off:qf.form.off, delays:qf.form.delays, author: quoteAuthor()||null}), on && !wasOn ? 'Mailreeks staat aan. De eerste ronde (binnen 5 minuten) noteert de bestaande offertes.' : 'Bewaard.');
   }));
   main.querySelectorAll('[data-qfpreview]').forEach(b=>b.addEventListener('click', async ()=>{
     qf.busy = true; qf.msg = null; render();
@@ -4086,7 +4102,7 @@ function bindQf(main){
   main.querySelectorAll('[data-qftest]').forEach(b=>b.addEventListener('click', ()=>{
     const step = +b.dataset.qftest;
     if(qf.drafts[qf.funnel+':'+step]){ qf.msg = {ok:false, text:'Bewaar de tekst eerst — de proefmail gebruikt de bewaarde versie.'}; render(); return; }
-    qfDo(()=>qfApi('/test', {to:qf.testTo, funnel: qf.funnel==='default' ? 'bat' : qf.funnel, step}), r=>`Proefmail ${step} verstuurd naar ${r.to}.`);
+    qfDo(()=>qfApi('/test', {to:qf.testTo, funnel: qf.funnel, step}), r=>`Proefmail ${step} verstuurd naar ${r.to}.`);
   }));
   main.querySelectorAll('[data-qfstop]').forEach(b=>b.addEventListener('click', ()=>{
     if(!confirm('Mailreeks voor deze offerte stoppen? De klant krijgt geen opvolgmails meer.')) return;

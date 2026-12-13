@@ -1,20 +1,33 @@
 const assert = require('assert');
-const { QuoteFunnelService, matchFunnel, isDue, inSendHours, resolveTemplate, render, FOOTER } = require('../src/quotes/quoteFunnelService');
+const { QuoteFunnelService, matchFunnel, keyOf, isDue, inSendHours, resolveTemplate, render, FOOTER } = require('../src/quotes/quoteFunnelService');
 
 const WP = 'cf-wp';
 const cf = (v) => [{ definition: { type: 'customFieldDefinition', id: WP }, value: v }];
+const opt = (id, label) => ({ id, label, key: keyOf(label) });
+const FIELD = { id: WP, options: [opt('o1', 'Lucht-lucht'), opt('o2', 'Lucht-water'), opt('o3', 'Warmtepompboiler'), opt('o4', 'Zonnepanelen'), opt('o5', 'Thuisbatterij'), opt('o6', 'Zonnepanelen + batterij'), opt('o7', 'Laadpaal'), opt('o8', 'Overig')] };
+const CFG = { titleFallback: true, off: ['overig'], fieldName: 'Type offerte' };
 
-// welke reeks
-assert.equal(matchFunnel({ title: 'Lucht/lucht warmtepomp', custom_fields: cf('Lucht-lucht') }, WP).key, 'wp_ll');
-assert.equal(matchFunnel({ title: 'Warmtepomp', custom_fields: cf('lucht-water') }, WP).key, 'wp_lw');
-assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Warmtepompboiler') }, WP).key, 'wp_boiler', 'dealveld gaat voor op titel');
-assert.equal(matchFunnel({ title: 'Lucht-lucht warmtepomp', custom_fields: [] }, WP).key, null, 'warmtepomp zonder dealveld');
-assert.match(matchFunnel({ title: 'Lucht-lucht warmtepomp' }, WP).reason, /Type warmtepomp/);
-assert.equal(matchFunnel({ title: 'Zonnepanelen 6 kWp + batterij 10 kWh' }, WP).key, 'pvbat', 'combi = één reeks');
-assert.equal(matchFunnel({ title: 'Thuisbatterij Sigenergy' }, WP).key, 'bat');
-assert.equal(matchFunnel({ title: 'Zonnepanelen 12 st.' }, WP).key, 'pv');
-assert.equal(matchFunnel({ title: 'Laadpaal' }, WP).key, null);
-assert.match(matchFunnel({ title: 'x', custom_fields: cf('hybride') }, WP).reason, /onbekende waarde/);
+assert.equal(keyOf('Zonnepanelen + batterij'), 'zonnepanelen-batterij');
+assert.equal(keyOf(' Lucht/lucht '), 'lucht-lucht');
+
+// welke reeks: het veld beslist, voor elk type
+assert.equal(matchFunnel({ title: 'Lucht/lucht warmtepomp', custom_fields: cf('Lucht-lucht') }, FIELD, CFG).key, 'lucht-lucht');
+assert.equal(matchFunnel({ title: 'Warmtepomp', custom_fields: cf('lucht-water') }, FIELD, CFG).key, 'lucht-water');
+assert.equal(matchFunnel({ title: 'Zonnepanelen', custom_fields: cf('Warmtepompboiler') }, FIELD, CFG).key, 'warmtepompboiler', 'veld gaat voor op titel');
+assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Zonnepanelen') }, FIELD, CFG).key, 'zonnepanelen');
+assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Thuisbatterij') }, FIELD, CFG).key, 'thuisbatterij');
+assert.equal(matchFunnel({ title: 'x', custom_fields: cf('o6') }, FIELD, CFG).key, 'zonnepanelen-batterij', 'waarde als optie-id');
+assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Laadpaal') }, FIELD, CFG).key, 'laadpaal', 'nieuwe waarde = nieuwe reeks');
+assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Overig') }, FIELD, CFG).key, null, 'waarde uitgezet');
+assert.match(matchFunnel({ title: 'x', custom_fields: cf('Overig') }, FIELD, CFG).reason, /geen mails/);
+// vangnet op de titel als het veld leeg is
+assert.equal(matchFunnel({ title: 'Zonnepanelen 6 kWp + batterij 10 kWh' }, FIELD, CFG).key, 'zonnepanelen-batterij', 'combi = één reeks');
+assert.equal(matchFunnel({ title: 'Thuisbatterij Sigenergy' }, FIELD, CFG).key, 'thuisbatterij');
+assert.equal(matchFunnel({ title: 'Zonnepanelen 12 st.' }, FIELD, CFG).via, 'titel');
+assert.equal(matchFunnel({ title: 'Zonnepanelen 12 st.' }, FIELD, { ...CFG, titleFallback: false }).key, null, 'vangnet uit');
+assert.equal(matchFunnel({ title: 'Lucht-lucht warmtepomp', custom_fields: [] }, FIELD, CFG).key, null, 'warmtepomp zonder veld');
+assert.match(matchFunnel({ title: 'Lucht-lucht warmtepomp' }, FIELD, CFG).reason, /Type offerte" is niet ingevuld/);
+assert.match(matchFunnel({ title: 'Laadpaal' }, null, CFG).reason, /niet gevonden/);
 
 // timing
 const cfg = { delays: [0, 4, 10] };
@@ -39,7 +52,7 @@ assert.equal(render('{aanspreking} {offerte} {x}', { aanspreking: 'Beste Jan', o
 function setup({ deals, statuses = {}, rows = [] }) {
   const db = { funnel: new Map(rows.map((r) => [r.deal_id, { attempts: 0, next_step: 1, created_at: new Date().toISOString(), checked_at: new Date().toISOString(), ...r }])), mails: [], log: [] };
   const pool = { query: async (sql, p = []) => {
-    if (/FROM settings WHERE key/.test(sql)) return { rows: p[0] === 'quote_funnel' ? [{ value: { enabled: true, delays: [0, 4, 10], templates: {} } }] : [] };
+    if (/FROM settings WHERE key/.test(sql)) return { rows: p[0] === 'quote_funnel' ? [{ value: { enabled: true, delays: [0, 4, 10], templates: {}, fieldName: 'Type warmtepomp' } }] : [] };
     if (/INSERT INTO settings/.test(sql)) return { rows: [] };
     if (/^SELECT \* FROM quote_funnel$/.test(sql.trim())) return { rows: [...db.funnel.values()] };
     if (/SELECT (\*|deal_id, to_email) FROM quote_funnel WHERE status = 'active'/.test(sql)) return { rows: [...db.funnel.values()].filter((r) => r.status === 'active') };
@@ -63,7 +76,7 @@ function setup({ deals, statuses = {}, rows = [] }) {
       if (ep === 'deals.info') { const d = deals.find((x) => x.id === id); return { data: { ...d, status: statuses[id] || 'open' } }; }
       return { data: {} };
     },
-    listAll: async () => [{ id: WP, context: 'deal', label: 'Type warmtepomp' }],
+    listAll: async () => [{ id: WP, context: 'deal', label: 'Type warmtepomp', type: 'single_select', configuration: { options: [{ id: 'o2', value: 'Lucht-water' }, { id: 'o5', value: 'Thuisbatterij' }] } }],
   };
   const sent = [];
   const mailService = {
@@ -98,7 +111,8 @@ function setup({ deals, statuses = {}, rows = [] }) {
   assert.equal(st.enrolled, 2, 'batterij + lucht-water');
   assert.equal(st.nomatch, 1, 'airco zonder dealveld');
   assert.equal(t.db.funnel.get('d4').status, 'nomatch');
-  assert.equal(t.db.funnel.get('d2').funnel_key, 'wp_lw');
+  assert.equal(t.db.funnel.get('d2').funnel_key, 'lucht-water');
+  assert.equal(t.db.funnel.get('d1').funnel_key, 'thuisbatterij', 'batterij via titel (veld leeg)');
   assert.equal(t.sent.length, 2, 'mail 1 meteen');
   assert.equal(t.sent[0].subject, 'Je offerte goed ontvangen?');
   assert.deepEqual(t.sent[0].bcc, ['tl@track.teamleader.eu'], 'kopie naar Teamleader (bij de deal)');
@@ -126,7 +140,7 @@ function setup({ deals, statuses = {}, rows = [] }) {
   assert.equal(t.db.funnel.get('d2').status, 'stopped');
 
   // vlak voor het versturen gewonnen (lijst nog niet ververst): toch geen mail
-  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'bat', status: 'active', next_step: 3, enrolled_at: '2026-11-20T08:00:00Z', to_email: 'jan@klant.be' }] });
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'thuisbatterij', status: 'active', next_step: 3, enrolled_at: '2026-11-20T08:00:00Z', to_email: 'jan@klant.be' }] });
   t.svc.quoteService._getOpenDeals = async () => ({ deals: [deals[0]], included: [] }); // lijst zegt nog 'open'
   t.statuses.d1 = 'won';
   await t.svc.runDue({ now: monday });
@@ -134,13 +148,13 @@ function setup({ deals, statuses = {}, rows = [] }) {
   assert.equal(t.db.funnel.get('d1').status, 'stopped');
 
   // mail 3 -> reeks klaar
-  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'bat', status: 'active', next_step: 3, enrolled_at: '2026-11-20T08:00:00Z', to_email: 'jan@klant.be' }] });
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'thuisbatterij', status: 'active', next_step: 3, enrolled_at: '2026-11-20T08:00:00Z', to_email: 'jan@klant.be' }] });
   await t.svc.runDue({ now: monday });
   assert.equal(t.sent[0].subject, 'Nog iets te verduidelijken?');
   assert.equal(t.db.funnel.get('d1').status, 'done');
 
   // handmatig stoppen
-  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'bat', status: 'active', next_step: 2, enrolled_at: '2026-12-06T08:00:00Z' }] });
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'thuisbatterij', status: 'active', next_step: 2, enrolled_at: '2026-12-06T08:00:00Z' }] });
   await t.svc.stopManually('d1', 'Steven');
   assert.equal(t.db.funnel.get('d1').status, 'stopped');
   await assert.rejects(() => t.svc.stopManually('d1', 'Steven'), /Er loopt geen mailreeks/);

@@ -911,7 +911,7 @@ ALTER TABLE deals ADD COLUMN IF NOT EXISTS reopened_status TEXT;
 -- gewonnen/verloren, antwoord van de klant of handmatig. Eén rij per deal.
 CREATE TABLE IF NOT EXISTS quote_funnel (
   deal_id       TEXT PRIMARY KEY,
-  funnel_key    TEXT,                    -- wp_ll | wp_lw | wp_geo | wp_mono | wp_boiler | pvbat | bat | pv
+  funnel_key    TEXT,                    -- keuzewaarde van het dealveld, bv. lucht-water, thuisbatterij, zonnepanelen
   status        TEXT NOT NULL,           -- baseline | nomatch | active | done | stopped | failed
   deal_title    TEXT,
   customer_name TEXT,

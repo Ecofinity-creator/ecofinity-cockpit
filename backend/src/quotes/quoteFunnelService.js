@@ -9,8 +9,9 @@
  * Vlak voor elke mail wordt de deal opnieuw in Teamleader opgevraagd: een klant die besteld heeft,
  * krijgt nooit nog "Nog iets te verduidelijken?".
  *
- * Welke reeks: warmtepomp via het dealveld "Type warmtepomp" (zoals in MailCamp), anders op de
- * dealtitel (zonnepanelen + batterij, batterij, zonnepanelen). Elke deal zit in hoogstens één reeks.
+ * Welke reeks: het keuzeveld op de deal (standaard "Type warmtepomp", uit te breiden met zonnepanelen,
+ * batterij, ...). ELKE keuzewaarde van dat veld is automatisch een eigen reeks; per waarde kan je de
+ * mails uitzetten. Is het veld leeg, dan (optioneel) de dealtitel als vangnet voor zonnepanelen/batterij.
  * Teksten per reeks en per mail in Instellingen; zonder eigen tekst geldt de algemene tekst.
  *
  * Bij de eerste ronde na het aanzetten worden de offertes die al in de fase staan enkel genoteerd
@@ -29,15 +30,22 @@ const NOMATCH_RECHECK_MS = 12 * 3600 * 1000; // dealveld/titel later ingevuld? t
 const NOMATCH_GIVE_UP_DAYS = 21;
 const FMT_BE_PARTS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
 
-const FUNNELS = [
-  { key: 'wp_ll', label: 'Warmtepomp lucht-lucht', field: 'lucht-lucht' },
-  { key: 'wp_lw', label: 'Warmtepomp lucht-water', field: 'lucht-water' },
-  { key: 'wp_geo', label: 'Warmtepomp geothermie', field: 'geothermie' },
-  { key: 'wp_mono', label: 'Monoblock', field: 'monoblock' },
-  { key: 'wp_boiler', label: 'Warmtepompboiler', field: 'warmtepompboiler' },
-  { key: 'pvbat', label: 'Zonnepanelen + batterij' },
-  { key: 'bat', label: 'Thuisbatterij' },
-  { key: 'pv', label: 'Zonnepanelen' },
+/** Gekende waarden (labels + vangnet op de titel). De echte lijst komt uit het Teamleader-veld. */
+const KNOWN = [
+  { key: 'lucht-lucht', label: 'Lucht-lucht' },
+  { key: 'lucht-water', label: 'Lucht-water' },
+  { key: 'geothermie', label: 'Geothermie' },
+  { key: 'monoblock', label: 'Monoblock' },
+  { key: 'warmtepompboiler', label: 'Warmtepompboiler' },
+  { key: 'zonnepanelen-batterij', label: 'Zonnepanelen + batterij' },
+  { key: 'thuisbatterij', label: 'Thuisbatterij' },
+  { key: 'zonnepanelen', label: 'Zonnepanelen' },
+];
+/** Vangnet op de dealtitel (enkel als het veld leeg is): welke soort waarde zoeken we in de veldopties? */
+const TITLE_RULES = [
+  { test: (t) => /zonnepan|\bpv\b/.test(t) && /batt?t?erij/.test(t), want: (k) => /zon|pv/.test(k) && /batt?t?erij/.test(k), fallback: 'zonnepanelen-batterij' },
+  { test: (t) => /batt?t?erij/.test(t), want: (k) => /batt?t?erij/.test(k) && !/zon|pv/.test(k), fallback: 'thuisbatterij' },
+  { test: (t) => /zonnepan|\bpv\b/.test(t), want: (k) => /zonnepan|\bpv\b/.test(k) && !/batt?t?erij/.test(k), fallback: 'zonnepanelen' },
 ];
 
 const PLACEHOLDERS = [
@@ -72,6 +80,9 @@ const DEFAULT_TEMPLATES = {
 const DEFAULTS = {
   enabled: false, // pas aan na controle in Instellingen
   phaseName: 'Offerte verzonden',
+  fieldName: 'Type warmtepomp', // keuzeveld op de deal dat de reeks bepaalt
+  titleFallback: true, // veld leeg -> dealtitel (zonnepanelen/batterij) als vangnet
+  off: [], // keuzewaarden zonder mails (bv. "overig")
   delays: [0, 4, 10], // dagen na het inschrijven (MailCamp: direct / 96 u / 240 u)
   templates: {}, // { "<funnel|default>:<stap>": { subject, body, enabled } }
 };
@@ -80,25 +91,38 @@ const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' '
 const normValue = (v) => String(v == null ? '' : (typeof v === 'object' ? (v.value || v.name || '') : v)).trim().toLowerCase().replace(/[\s/_]+/g, '-');
 const intIn = (v, min, max, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def; };
 
-/** Welke reeks hoort bij deze deal? Geeft { key } of { key: null, reason }. Pure functie, getest. */
-function matchFunnel(deal, wpFieldId) {
+/** Sleutel van een keuzewaarde: "Zonnepanelen + batterij" -> "zonnepanelen-batterij". */
+const keyOf = (v) => normValue(v).replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+
+/**
+ * Welke reeks hoort bij deze deal? field = { id, options: [{ id, key, label }] } of null.
+ * Geeft { key, label, via } of { key: null, reason }. Pure functie, getest.
+ */
+function matchFunnel(deal, field, cfg = {}) {
+  const off = new Set(cfg.off || []);
+  const options = (field && field.options) || [];
   const title = String((deal && deal.title) || '').toLowerCase();
-  if (wpFieldId) {
-    const cf = ((deal && deal.custom_fields) || []).find((c) => c && c.definition && c.definition.id === wpFieldId);
-    const val = cf ? normValue(cf.value) : '';
-    if (val) {
-      const f = FUNNELS.find((x) => x.field && (val === x.field || val.replace(/-/g, '') === x.field.replace(/-/g, '')));
-      if (f) return { key: f.key };
-      return { key: null, reason: `onbekende waarde "Type warmtepomp": ${cf.value}` };
+  const done = (key, label, via) => (off.has(key) ? { key: null, reason: `geen mails voor "${label}" (Instellingen)` } : { key, label, via });
+  if (field && field.id) {
+    const cf = ((deal && deal.custom_fields) || []).find((c) => c && c.definition && c.definition.id === field.id);
+    const raw = cf && cf.value != null ? (typeof cf.value === 'object' ? (cf.value.value || cf.value.name || cf.value.id || '') : cf.value) : '';
+    if (String(raw).trim()) {
+      const opt = options.find((o) => o.id === raw) || options.find((o) => o.key === keyOf(raw));
+      const key = opt ? opt.key : keyOf(raw);
+      return done(key, opt ? opt.label : String(raw).trim(), 'veld');
     }
   }
-  const pv = /zonnepan|\bpv\b/.test(title);
-  const bat = /batt?t?erij/.test(title);
-  if (pv && bat) return { key: 'pvbat' };
-  if (bat) return { key: 'bat' };
-  if (pv) return { key: 'pv' };
-  if (/warmtepomp|lucht\s*[-/]?\s*(lucht|water)|airco|monoblock|geotherm|boiler/.test(title)) return { key: null, reason: 'warmtepomp: dealveld "Type warmtepomp" is niet ingevuld' };
-  return { key: null, reason: 'geen reeks voor dit type offerte' };
+  if (cfg.titleFallback !== false) {
+    const rule = TITLE_RULES.find((r) => r.test(title));
+    if (rule) {
+      const opt = options.find((o) => rule.want(o.key));
+      const key = opt ? opt.key : rule.fallback;
+      return done(key, opt ? opt.label : (KNOWN.find((k) => k.key === key) || {}).label || key, 'titel');
+    }
+  }
+  const fname = cfg.fieldName || DEFAULTS.fieldName;
+  if (!field || !field.id) return { key: null, reason: `dealveld "${fname}" niet gevonden in Teamleader` };
+  return { key: null, reason: `dealveld "${fname}" is niet ingevuld` };
 }
 
 /** Moet nu de volgende mail van deze reeks vertrekken? Pure functie, getest. */
@@ -155,6 +179,9 @@ class QuoteFunnelService {
     return {
       enabled: v.enabled === undefined ? DEFAULTS.enabled : !!v.enabled,
       phaseName: v.phaseName ? String(v.phaseName) : DEFAULTS.phaseName,
+      fieldName: v.fieldName ? String(v.fieldName) : DEFAULTS.fieldName,
+      titleFallback: v.titleFallback === undefined ? DEFAULTS.titleFallback : !!v.titleFallback,
+      off: Array.isArray(v.off) ? v.off.map(String) : [],
       delays,
       templates: v.templates && typeof v.templates === 'object' ? v.templates : {},
       activatedAt: v.activatedAt || null,
@@ -167,16 +194,21 @@ class QuoteFunnelService {
     if (!(delays[0] <= delays[1] && delays[1] <= delays[2])) throw Object.assign(new Error('De wachttijden moeten oplopen (mail 1 ≤ mail 2 ≤ mail 3).'), { status: 400 });
     const phaseName = b.phaseName === undefined ? cur.phaseName : String(b.phaseName || '').trim().slice(0, 100);
     if (!phaseName) throw Object.assign(new Error('Geef de naam van de dealfase.'), { status: 400 });
+    const fieldName = b.fieldName === undefined ? cur.fieldName : String(b.fieldName || '').trim().slice(0, 100);
+    if (!fieldName) throw Object.assign(new Error('Geef de naam van het dealveld.'), { status: 400 });
+    const titleFallback = b.titleFallback === undefined ? cur.titleFallback : !!b.titleFallback;
+    const off = Array.isArray(b.off) ? [...new Set(b.off.map((x) => keyOf(x)).filter(Boolean))].slice(0, 50) : cur.off;
     const enabled = b.enabled === undefined ? cur.enabled : !!b.enabled;
     if (enabled && !this.configured) throw Object.assign(new Error('Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).'), { status: 400 });
-    const next = { ...cur, enabled, phaseName, delays, activatedAt: enabled && !cur.enabled ? new Date().toISOString() : cur.activatedAt, updatedBy: author };
+    const next = { ...cur, enabled, phaseName, fieldName, titleFallback, off, delays, activatedAt: enabled && !cur.enabled ? new Date().toISOString() : cur.activatedAt, updatedBy: author };
     await this._saveRaw(next);
+    if (fieldName !== cur.fieldName) { this._field = null; await this.pool.query('DELETE FROM settings WHERE key = $1', [FIELDS_KEY]).catch(() => {}); }
     return next;
   }
 
   async saveTemplate({ funnel, step, subject, body, enabled = true }) {
-    const key = String(funnel || '');
-    if (key !== 'default' && !FUNNELS.some((f) => f.key === key)) throw Object.assign(new Error('Onbekende reeks.'), { status: 400 });
+    const key = funnel === 'default' ? 'default' : keyOf(funnel);
+    if (!key) throw Object.assign(new Error('Onbekende reeks.'), { status: 400 });
     const st = intIn(step, 1, 3, 0);
     if (!STEPS.includes(st)) throw Object.assign(new Error('Ongeldige mail.'), { status: 400 });
     const cfg = await this.getConfig();
@@ -200,17 +232,31 @@ class QuoteFunnelService {
       [SETTINGS_KEY, JSON.stringify(cfg)]);
   }
 
-  /** Id van het dealveld "Type warmtepomp" (een week bewaard). */
-  async _wpFieldId() {
-    const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [FIELDS_KEY]).catch(() => ({ rows: [] }));
-    const saved = (r.rows[0] && r.rows[0].value) || {};
-    if (saved.at && Date.now() - Date.parse(saved.at) < 7 * 864e5) return saved.wp || null;
+  /** Het keuzeveld op de deal + zijn keuzewaarden (6 uur bewaard; ververs via Instellingen). */
+  async _getField(cfg, { refresh = false } = {}) {
+    if (!refresh) {
+      const r = await this.pool.query('SELECT value FROM settings WHERE key = $1', [FIELDS_KEY]).catch(() => ({ rows: [] }));
+      const saved = (r.rows[0] && r.rows[0].value) || {};
+      if (saved.at && saved.name === cfg.fieldName && Date.now() - Date.parse(saved.at) < 6 * 3600 * 1000) return saved.field || null;
+    }
     const defs = await this.client.listAll('customFieldDefinitions', { maxPages: 10 });
-    const def = defs.find((x) => x.context === 'deal' && /type\s*warmtepomp/i.test(String(x.label || '')));
-    const next = { at: new Date().toISOString(), wp: def ? def.id : null };
-    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [FIELDS_KEY, JSON.stringify(next)]);
-    if (!def) console.warn('[offertemails] dealveld "Type warmtepomp" niet gevonden in Teamleader');
-    return next.wp;
+    const want = normName(cfg.fieldName);
+    const def = defs.find((x) => x.context === 'deal' && normName(x.label) === want);
+    let field = null;
+    if (def) {
+      let info = def;
+      if (!(def.configuration && def.configuration.options)) {
+        info = (await this.client.call('customFieldDefinitions.info', { id: def.id }).catch(() => ({ data: def }))).data || def;
+      }
+      const opts = (info.configuration && info.configuration.options) || [];
+      field = {
+        id: def.id, label: def.label, type: info.type || def.type || null,
+        options: opts.map((o) => ({ id: o.id || null, label: String(o.value || o.name || o.label || ''), key: keyOf(o.value || o.name || o.label || '') })).filter((o) => o.key),
+      };
+    } else console.warn(`[offertemails] dealveld "${cfg.fieldName}" niet gevonden in Teamleader`);
+    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+      [FIELDS_KEY, JSON.stringify({ at: new Date().toISOString(), name: cfg.fieldName, field })]);
+    return field;
   }
 
   /** Open deals die nu in de fase "Offerte verzonden" staan. */
@@ -262,11 +308,11 @@ class QuoteFunnelService {
           && Date.now() - new Date(r.created_at).getTime() < NOMATCH_GIVE_UP_DAYS * 864e5;
       }).slice(0, ENROL_MAX_PER_RUN);
       if (fresh.length) {
-        const wpField = await this._wpFieldId().catch((e) => { stats.errors.push(`dealveld: ${e.message}`); return null; });
+        const field = await this._getField(cfg).catch((e) => { stats.errors.push(`dealveld: ${e.message}`); return null; });
         for (const d of fresh) {
           try {
             // eslint-disable-next-line no-await-in-loop
-            const res = await this._enrol(d.id, wpField, now);
+            const res = await this._enrol(d.id, field, cfg, now);
             if (res === 'active') stats.enrolled += 1; else stats.nomatch += 1;
           } catch (e) { stats.errors.push(`inschrijven ${d.id}: ${e.message}`); }
         }
@@ -305,9 +351,9 @@ class QuoteFunnelService {
     return null;
   }
 
-  async _enrol(dealId, wpField, now) {
+  async _enrol(dealId, field, cfg, now) {
     const deal = (await this.client.call('deals.info', { id: dealId })).data || {};
-    const m = matchFunnel(deal, wpField);
+    const m = matchFunnel(deal, field, cfg);
     if (!m.key) {
       await this.pool.query(
         `INSERT INTO quote_funnel (deal_id, status, deal_title, stop_reason, checked_at) VALUES ($1,'nomatch',$2,$3, now())
@@ -323,7 +369,7 @@ class QuoteFunnelService {
          customer_name = EXCLUDED.customer_name, to_email = EXCLUDED.to_email, enrolled_at = EXCLUDED.enrolled_at, next_step = 1,
          checked_at = now(), stop_reason = NULL`,
       [dealId, m.key, deal.title || null, rcpt.klant || null, (rcpt.emails || []).join(', ') || null, now.toISOString()]);
-    console.log(`[offertemails] deal ${dealId} ingeschreven in reeks ${m.key}`);
+    console.log(`[offertemails] deal ${dealId} ingeschreven in reeks ${m.key} (via ${m.via})`);
     return 'active';
   }
 
@@ -427,8 +473,19 @@ class QuoteFunnelService {
   }
 
   /** Overzicht voor Instellingen: instellingen, teksten, reeksen die lopen of recent stopten. */
-  async overview() {
+  /** Reeksen = keuzewaarden van het veld (+ gekende waarden die al gebruikt worden of een eigen tekst hebben). */
+  _funnelList(cfg, field, usedKeys = []) {
+    const list = new Map();
+    for (const o of (field && field.options) || []) list.set(o.key, { key: o.key, label: o.label, inField: true });
+    const extra = [...usedKeys, ...Object.keys(cfg.templates).map((k) => k.split(':')[0]).filter((k) => k !== 'default')];
+    for (const k of extra) if (k && !list.has(k)) list.set(k, { key: k, label: (KNOWN.find((x) => x.key === k) || {}).label || k, inField: false });
+    return [...list.values()].map((f) => ({ ...f, off: cfg.off.includes(f.key) }));
+  }
+
+  async overview({ refreshField = false } = {}) {
     const cfg = await this.getConfig();
+    let field = null; let fieldError = null;
+    try { field = await this._getField(cfg, { refresh: refreshField }); } catch (e) { fieldError = e.message; }
     const rows = (await this.pool.query(
       `SELECT f.*, (SELECT json_agg(json_build_object('step', m.step, 'status', m.status, 'at', m.sent_at, 'error', m.error) ORDER BY m.sent_at)
          FROM quote_funnel_mails m WHERE m.deal_id = f.deal_id) AS mails
@@ -440,10 +497,11 @@ class QuoteFunnelService {
     return {
       configured: this.configured,
       from: this.mailService && this.mailService.mailer ? this.mailService.mailer.from : null,
-      config: { enabled: cfg.enabled, phaseName: cfg.phaseName, delays: cfg.delays, activatedAt: cfg.activatedAt },
+      config: { enabled: cfg.enabled, phaseName: cfg.phaseName, fieldName: cfg.fieldName, titleFallback: cfg.titleFallback, off: cfg.off, delays: cfg.delays, activatedAt: cfg.activatedAt },
+      field: field ? { found: true, label: field.label, type: field.type, options: field.options.length } : { found: false, error: fieldError },
       templates: cfg.templates,
       defaults: DEFAULT_TEMPLATES,
-      funnels: FUNNELS.map((f) => ({ key: f.key, label: f.label })),
+      funnels: this._funnelList(cfg, field, rows.map((r) => r.funnel_key).filter(Boolean)),
       placeholders: PLACEHOLDERS,
       footer: FOOTER,
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
@@ -457,16 +515,18 @@ class QuoteFunnelService {
     const cfg = await this.getConfig();
     const { inPhase, phaseFound, included } = await this._candidates(cfg);
     const known = new Map((await this.pool.query('SELECT deal_id, status FROM quote_funnel')).rows.map((r) => [r.deal_id, r.status]));
+    const field = await this._getField(cfg).catch(() => null);
     const { customerNameOf } = require('./quoteViewMail');
     return {
       phaseFound,
       phaseName: cfg.phaseName,
       total: inPhase.length,
       items: inPhase.slice(0, 200).map((d) => {
-        const m = matchFunnel({ title: d.title, custom_fields: d.custom_fields }, null);
+        const m = matchFunnel({ title: d.title, custom_fields: d.custom_fields }, field, cfg);
         return {
           dealId: d.id, title: d.title, customer: customerNameOf(d, included),
-          funnel: m.key, reason: m.key ? null : (/warmtepomp/.test(m.reason) ? 'warmtepomp: reeks volgt uit "Type warmtepomp" bij het inschrijven' : m.reason),
+          funnel: m.key, via: m.via || null,
+          reason: m.key ? null : `${m.reason} — wordt bij het inschrijven opnieuw nagekeken`,
           known: known.get(d.id) || null,
         };
       }),
@@ -494,9 +554,9 @@ class QuoteFunnelService {
     if (!this.configured) throw Object.assign(new Error('Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).'), { status: 400 });
     const cfg = await this.getConfig();
     const st = intIn(step, 1, 3, 1);
-    const f = FUNNELS.find((x) => x.key === funnel) || FUNNELS[6];
-    const tpl = resolveTemplate(cfg, f.key, st);
-    const vars = { aanspreking: 'Beste Jan', voornaam: 'Jan', klant: 'Jan Peeters', offerte: f.label };
+    const key = funnel && funnel !== 'default' ? keyOf(funnel) : 'default';
+    const tpl = resolveTemplate(cfg, key, st);
+    const vars = { aanspreking: 'Beste Jan', voornaam: 'Jan', klant: 'Jan Peeters', offerte: key === 'default' ? 'Thuisbatterij' : ((KNOWN.find((x) => x.key === key) || {}).label || key) };
     await this.mailService.mailer.send({ to: [addr], subject: `[TEST] ${render(tpl.subject, vars)}`, ...(await this.mailService._compose(`${render(tpl.body, vars)}\n\n${FOOTER}`)) });
     return { sent: true, to: addr };
   }
@@ -507,4 +567,4 @@ async function bccFor(mailService) {
   return CustomerMailService.bccList(await mailService.getSettings());
 }
 
-module.exports = { QuoteFunnelService, matchFunnel, isDue, inSendHours, render, resolveTemplate, FUNNELS, DEFAULT_TEMPLATES, FOOTER };
+module.exports = { QuoteFunnelService, matchFunnel, keyOf, isDue, inSendHours, render, resolveTemplate, KNOWN, DEFAULT_TEMPLATES, FOOTER };

@@ -20,7 +20,7 @@ function buildQuoteFunnelRouter({ funnel, allowedOrigins }) {
   const idOk = (v) => { if (!/^[A-Za-z0-9-]{1,64}$/.test(String(v || ''))) throw Object.assign(new Error('Ongeldig deal-ID.'), { status: 400 }); return String(v); };
   const who = (req) => (req.user && req.user.name) || (req.body && typeof req.body.author === 'string' ? req.body.author.slice(0, 80) : null);
 
-  router.get('/', wrap(() => funnel.overview()));
+  router.get('/', wrap((req) => funnel.overview({ refreshField: req.query.refreshField === '1' })));
   router.post('/config', wrap((req) => { manager(req); return funnel.saveConfig(req.body || {}, who(req)); }));
   router.post('/templates', wrap((req) => { manager(req); return funnel.saveTemplate(req.body || {}); }));
   router.post('/templates/delete', wrap((req) => { manager(req); return funnel.deleteTemplate(req.body || {}); }));
