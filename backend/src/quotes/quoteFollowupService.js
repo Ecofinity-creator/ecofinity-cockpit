@@ -161,17 +161,19 @@ class QuoteFollowupService {
   }
 
   async listOpenQuotes({ refresh = false, now = new Date() } = {}) {
-    const [{ deals, included, at, refreshing }, lookups, feedback, views, moods] = await Promise.all([
+    const [{ deals, included, at, refreshing }, lookups, feedback, views, moods, funnels] = await Promise.all([
       this._getOpenDeals(refresh),
       this._getLookups(),
       this._lastFeedbackByDeal(),
       this._viewsByDeal(),
       this._lastMoodByDeal(),
+      this.funnel ? this.funnel.byDeal().catch(() => new Map()) : Promise.resolve(new Map()),
     ]);
     const items = deals.map((d) => {
       const it = buildListItem(d, { included, lookups, feedback: feedback.get(d.id) || null, views: views.get(d.id) || null, now });
       const m = moods.get(d.id);
       it.mood = m ? { ...m, ...MOODS[m.mood], key: m.mood } : null;
+      it.funnel = funnels.get(d.id) || null;
       return it;
     });
     return {

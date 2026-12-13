@@ -28,7 +28,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/quote-visits') || req.path.startsWith('/oproep') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/quote-funnel') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/quote-visits') || req.path.startsWith('/oproep') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -45,6 +45,7 @@ async function main() {
   let timeService = null;
   let callService = null;
   let appointmentNotices = null;
+  let quoteFunnel = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -300,9 +301,16 @@ async function main() {
       billing, mailService, appointments, inspections,
       closer: new (require('./phases/projectCloser').ProjectCloser)({ client, dealsApi, projectsRepo, pool }),
     }));
+    // offerte-mailreeks (3 opvolgmails na "Offerte verzonden"; stopt bij bestelling/verlies/antwoord)
+    const { QuoteFunnelService } = require('./quotes/quoteFunnelService');
+    quoteFunnel = new QuoteFunnelService({ pool, client, quoteService, mailService });
+    quoteService.funnel = quoteFunnel;
+    mailboxWatcher.funnel = quoteFunnel;
+    app.use('/api/quote-funnel', require('./api/quoteFunnelRoutes')({ funnel: quoteFunnel, allowedOrigins: config.allowedOrigins }));
     // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
     const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
     replyWatcher = new AppointmentReplyWatcher({ mailer: mailService.mailer, mailbox: config.mail.replyMailbox, pool, appointments, mailService, notes: new QuotesApi(client) });
+    replyWatcher.funnel = quoteFunnel;
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
       try {
@@ -539,6 +547,7 @@ async function main() {
       if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
       if (lmraService) lmraService.runReminders().catch((err) => console.warn(`[${source}] herinneringen risicoanalyse mislukt:`, err.message));
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
+      if (quoteFunnel) quoteFunnel.runDue().catch((err) => console.warn(`[${source}] offertemails mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));

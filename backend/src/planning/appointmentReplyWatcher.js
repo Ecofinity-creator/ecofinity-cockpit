@@ -54,6 +54,10 @@ class AppointmentReplyWatcher extends MailboxWatcher {
     if ((await this.pool.query('SELECT 1 FROM mail_followup_seen WHERE message_key = $1', [key])).rows.length) return;
     const from = norm(m.from && m.from.emailAddress && m.from.emailAddress.address);
     const subject = String(m.subject || '');
+    // offerte-mailreeks: antwoordt de klant (op wat dan ook), dan stoppen de opvolgmails
+    if (from && this.funnel) {
+      try { const n = await this.funnel.stopForReply(from); if (n) stats.funnelStopped = (stats.funnelStopped || 0) + n; } catch (e) { stats.errors.push(`offertemails: ${e.message}`); }
+    }
     if (!from || !(/uitvoeringsdatum/i.test(subject) || REPLY_SUBJECT.test(subject))) return;
     const pending = await this._pendingFor(from);
     if (!pending.length) return;
