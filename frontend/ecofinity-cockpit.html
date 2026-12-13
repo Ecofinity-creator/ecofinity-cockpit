@@ -3999,7 +3999,7 @@ function qfPanel(){
       <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
         <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
           <span>Dealveld <input type="text" data-qff="fieldName" value="${esc(f.fieldName)}" style="width:170px;" ${dis}></span>
-          ${d.field && d.field.found ? `<span class="badge ok">gevonden · ${d.field.options} keuzewaarde(n)</span>` : `<span class="badge late">niet gevonden in Teamleader</span>${d.field && d.field.error ? ` <span class="sub">${esc(d.field.error)}</span>` : ''}`}
+          ${d.field && d.field.found ? `<span class="badge ok">gevonden · ${d.field.options} keuzewaarde(n)</span>` : `<span class="badge late">niet gevonden in Teamleader</span>${d.field && d.field.error ? ` <span class="sub">${esc(d.field.error)}</span>` : ''}${d.field && d.field.diag ? `<div class="sub" style="flex-basis:100%;">Teamleader gaf ${d.field.diag.total} eigen velden terug (soorten: ${esc(d.field.diag.contexts.join(', '))}). Dealvelden: ${d.field.diag.dealLabels.length ? esc(d.field.diag.dealLabels.join(' · ')) : '<b>geen</b>'}</div>` : ''}`}
           <button class="q-chip" data-qfrefield ${qf.busy?'disabled':''} title="Na het aanpassen van het veld in Teamleader">↻ veld opnieuw inlezen</button>
         </div>
         <label style="display:flex; gap:8px; align-items:center; margin-top:8px;"><input type="checkbox" data-qff="titleFallback" ${f.titleFallback?'checked':''} ${dis}> Veld leeg? Dan de dealtitel gebruiken als vangnet voor zonnepanelen / batterij / combi</label>
