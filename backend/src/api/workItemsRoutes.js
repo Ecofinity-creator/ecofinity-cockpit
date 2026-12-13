@@ -11,7 +11,8 @@ const INTERVENTION_STATUS = ['open', 'ingepland', 'afgewerkt', 'geannuleerd'];
 const URGENCY = ['normaal', 'dringend'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = null }) {
+function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = null, interventions = null }) {
+  const { InterventionService } = require('../interventions/interventionService');
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const corsMw = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -119,7 +120,7 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     const all = req.query.status === 'all';
     const uid = limitToUser(req);
     return (await pool.query(
-      `SELECT i.*, w.name AS work_type_name FROM interventions i LEFT JOIN work_types w ON w.id = i.work_type_id
+      `SELECT i.*, i.workorder - 'signaturePng' AS workorder, w.name AS work_type_name FROM interventions i LEFT JOIN work_types w ON w.id = i.work_type_id
         WHERE i.kind = $1 AND i.open_points_key IS NULL ${all ? '' : "AND i.status IN ('open','ingepland')"} ${uid != null ? `AND ${VISIBLE_SQL(2)}` : ''}
        ORDER BY CASE i.urgency WHEN 'dringend' THEN 0 ELSE 1 END, i.created_at ASC LIMIT 500`, uid != null ? [kind, uid] : [kind])).rows;
   }));
@@ -134,7 +135,21 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13) RETURNING *`,
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, description, urgency,
         date(b.plannedDate, 'ingepland op'), b.plannedDate ? 'ingepland' : 'open', text(b.note), author(b) || (req.user && req.user.name) || null, kind, await workTypeId(b.workTypeId)]);
-    return r.rows[0];
+    let row = r.rows[0];
+    if (kind === 'interventie') {
+      const extra = InterventionService.extraFields({ ...(b.customer && b.customer.email ? { customerEmail: b.customer.email } : {}), ...b });
+      const cols = Object.keys(extra);
+      if (cols.length) {
+        try {
+          row = (await pool.query(`UPDATE interventions SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1 RETURNING *`, [row.id, ...cols.map((c) => extra[c])])).rows[0];
+        } catch (e) {
+          if (e.code === '23505') { await pool.query('DELETE FROM interventions WHERE id = $1', [row.id]); throw fail(409, 'Van deze mail werd al een interventie gemaakt.'); }
+          throw e;
+        }
+      }
+      if (interventions && b.sendReceived) row.receivedMail = await interventions.sendReceived(row.id, author(b) || (req.user && req.user.name) || null);
+    }
+    return row;
   }));
   router.post(`/${path}/:id`, wrap(async (req) => {
     const id = parseInt(req.params.id, 10);
@@ -158,6 +173,7 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     }
     if ('note' in b) set('note', text(b.note));
     if ('workTypeId' in b) set('work_type_id', await workTypeId(b.workTypeId));
+    if (kind === 'interventie') Object.entries(InterventionService.extraFields(b)).forEach(([k, v]) => set(k, v));
     if (!sets.length) throw fail(400, 'Niets te wijzigen.');
     set('updated_by', author(b) || (req.user && req.user.name) || null); sets.push('updated_at = now()');
     vals.push(kind);
@@ -169,6 +185,34 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     return r.rows[0];
   }));
   };
+  // ---------- interventies: extra's (vóór ivRoutes, anders vangt /:id deze paden op) ----------
+  if (interventions) {
+    const manage = (req) => { if (!isManager(req)) throw fail(403, 'Enkel voor supervisors en beheerders.'); };
+    const who = (req) => author(req.body || {}) || (req.user && req.user.name) || null;
+    router.get('/interventions/alerts', wrap(() => interventions.alerts()));
+    router.get('/interventions/settings', wrap(() => interventions.settingsView()));
+    router.post('/interventions/settings', wrap((req) => { manage(req); return interventions.saveSettings(req.body || {}); }));
+    router.get('/interventions/inbox', wrap(() => interventions.inboxList()));
+    router.get('/interventions/inbox/:msgId', wrap((req) => interventions.inboxMessage(req.params.msgId)));
+    router.get('/interventions/projects', wrap((req) => interventions.customerProjects(req.query.customerId)));
+    router.get('/interventions/:id/detail', wrap((req) => interventions.get(req.params.id)));
+    router.get('/interventions/:id/signature', async (req, res) => {
+      try {
+        const r = await pool.query(`SELECT workorder->>'signaturePng' AS png FROM interventions WHERE id = $1 AND kind = 'interventie'`, [parseInt(req.params.id, 10) || 0]);
+        const png = r.rows[0] && r.rows[0].png;
+        if (!png) return res.status(404).json({ error: 'Geen handtekening.' });
+        res.set('Content-Type', 'image/png').send(Buffer.from(png.split(',')[1], 'base64'));
+      } catch (e) { res.status(500).json({ error: e.message }); }
+    });
+    // werkbon (app): bewaren + afwerken (verslagmail, conceptfactuur bij betalend)
+    router.post('/interventions/:id/werkbon', wrap((req) => {
+      const b = req.body || {};
+      return interventions.saveWorkOrder(req.params.id, b, { user: req.user, finish: b.finish !== false, sendReport: b.sendReport !== false, invoice: b.invoice !== false });
+    }));
+    router.post('/interventions/:id/mail-received', wrap((req) => interventions.sendReceived(req.params.id, who(req))));
+    router.post('/interventions/:id/mail-report', wrap((req) => interventions.sendReport(req.params.id, who(req))));
+    router.post('/interventions/:id/invoice', wrap((req) => { manage(req); return interventions.createInvoice(req.params.id, who(req)); }));
+  }
   ivRoutes('interventions', 'interventie');
   ivRoutes('werkjes', 'werkje');
 

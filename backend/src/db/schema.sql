@@ -939,3 +939,29 @@ CREATE TABLE IF NOT EXISTS quote_funnel_mails (
   sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_quote_funnel_mails_deal ON quote_funnel_mails(deal_id, sent_at);
+
+-- Interventies uitgewerkt (dec 2026): binnenkomst, installatie, facturatie, planning, werkbon, klantmails, alarm.
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS customer_email TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS source TEXT;                 -- telefoon | mail | cockpit
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS source_message_id TEXT;      -- mail in info@ (Graph-ID)
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS project_id TEXT;             -- installatie (project van de klant)
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS device_brand TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS device_model TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS device_serial TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS install_date DATE;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS billing TEXT NOT NULL DEFAULT 'te_bepalen'; -- te_bepalen | garantie | betalend
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS event_id TEXT;               -- afspraak in de Planning
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS planned_start TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS planned_end TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS assigned_names TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS workorder JSONB;             -- werkbon {text, hours, travel, materials[], followUp, signatureName, signaturePng, by, at}
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS received_mail_at TIMESTAMPTZ;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS report_mail_at TIMESTAMPTZ;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS invoice_id TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS invoice_state TEXT;          -- bezig | gemaakt | fout
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS invoice_error TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS invoice_by TEXT;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS invoice_at TIMESTAMPTZ;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS alert_sent_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interventions_source_msg ON interventions(source_message_id) WHERE source_message_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_interventions_event ON interventions(event_id) WHERE event_id IS NOT NULL;
