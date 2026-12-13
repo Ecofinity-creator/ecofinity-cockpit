@@ -603,6 +603,15 @@ async function main() {
   app.use('/api', buildCockpitRouter(dataProvider));
 
   app.get('/health', (req, res) => res.json({ ok: true, mockMode: config.mockMode }));
+  // cron-job.org: offerte-mailreeks gezond? 200 = ok, 503 = probleem (met reden). Geen klantgegevens.
+  app.get('/health/offertemails', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!quoteFunnel) return res.status(503).json({ ok: false, status: 'niet gestart', problems: ['offerte-mailreeks niet geladen (geen live koppeling?)'] });
+    try {
+      const h = await quoteFunnel.health();
+      res.status(h.ok ? 200 : 503).json(h);
+    } catch (e) { res.status(503).json({ ok: false, status: 'probleem', problems: [`controle mislukt: ${e.message}`] }); }
+  });
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
