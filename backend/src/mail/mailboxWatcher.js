@@ -250,6 +250,17 @@ class MailboxWatcher {
             res = await this._dealsFor(addresses, index);
           } catch (e) { stats.errors.push(`opzoeken ${addresses[0]}: ${e.message}`); continue; }
           if (!res.dealIds.length) continue; // geen klant met open offerte: niets bewaren
+          // verzonden mail van de offerte-mailreeks: geen opvolging (anders telt elke automatische mail als 'Bereikt')
+          // eslint-disable-next-line no-await-in-loop
+          if (f.direction === 'out' && this.funnel && await this.funnel.isFunnelMail(addresses, m.subject).catch(() => false)) {
+            // eslint-disable-next-line no-await-in-loop
+            await this.pool.query('INSERT INTO mail_followup_seen (message_key, deal_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [key, []]);
+            continue;
+          }
+          if (f.direction === 'in' && this.funnel) {
+            // eslint-disable-next-line no-await-in-loop
+            for (const a of addresses) await this.funnel.stopForReply(a).catch(() => 0);
+          }
           // eslint-disable-next-line no-await-in-loop
           const text = await this._messageText(m);
           const when = m.receivedDateTime || m.sentDateTime || new Date().toISOString();

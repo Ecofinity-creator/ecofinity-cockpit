@@ -1,0 +1,149 @@
+const assert = require('assert');
+const { QuoteFunnelService, matchFunnel, isDue, inSendHours, resolveTemplate, render, FOOTER } = require('../src/quotes/quoteFunnelService');
+
+const WP = 'cf-wp';
+const cf = (v) => [{ definition: { type: 'customFieldDefinition', id: WP }, value: v }];
+
+// welke reeks
+assert.equal(matchFunnel({ title: 'Lucht/lucht warmtepomp', custom_fields: cf('Lucht-lucht') }, WP).key, 'wp_ll');
+assert.equal(matchFunnel({ title: 'Warmtepomp', custom_fields: cf('lucht-water') }, WP).key, 'wp_lw');
+assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Warmtepompboiler') }, WP).key, 'wp_boiler', 'dealveld gaat voor op titel');
+assert.equal(matchFunnel({ title: 'Lucht-lucht warmtepomp', custom_fields: [] }, WP).key, null, 'warmtepomp zonder dealveld');
+assert.match(matchFunnel({ title: 'Lucht-lucht warmtepomp' }, WP).reason, /Type warmtepomp/);
+assert.equal(matchFunnel({ title: 'Zonnepanelen 6 kWp + batterij 10 kWh' }, WP).key, 'pvbat', 'combi = één reeks');
+assert.equal(matchFunnel({ title: 'Thuisbatterij Sigenergy' }, WP).key, 'bat');
+assert.equal(matchFunnel({ title: 'Zonnepanelen 12 st.' }, WP).key, 'pv');
+assert.equal(matchFunnel({ title: 'Laadpaal' }, WP).key, null);
+assert.match(matchFunnel({ title: 'x', custom_fields: cf('hybride') }, WP).reason, /onbekende waarde/);
+
+// timing
+const cfg = { delays: [0, 4, 10] };
+const row = { status: 'active', next_step: 1, enrolled_at: '2026-12-01T08:00:00Z' };
+assert.equal(isDue(row, cfg, new Date('2026-12-01T08:05:00Z')), true, 'mail 1 meteen');
+assert.equal(isDue({ ...row, next_step: 2 }, cfg, new Date('2026-12-04T08:00:00Z')), false, 'mail 2 nog niet');
+assert.equal(isDue({ ...row, next_step: 2 }, cfg, new Date('2026-12-05T08:00:00Z')), true, 'mail 2 na 4 dagen');
+assert.equal(isDue({ ...row, next_step: 4 }, cfg, new Date('2027-01-01T08:00:00Z')), false, 'reeks klaar');
+assert.equal(isDue({ ...row, status: 'stopped' }, cfg, new Date('2026-12-20T08:00:00Z')), false, 'gestopt');
+assert.equal(inSendHours(new Date('2026-12-07T09:30:00Z')), true, 'maandag 10u30');
+assert.equal(inSendHours(new Date('2026-12-07T06:00:00Z')), false, 'maandag 7u');
+assert.equal(inSendHours(new Date('2026-12-06T10:00:00Z')), false, 'zondag');
+
+// teksten
+assert.equal(resolveTemplate({ templates: {} }, 'bat', 2).subject, 'De cijfers achter je offerte');
+assert.equal(resolveTemplate({ templates: { 'default:2': { subject: 'A', body: 'a' } } }, 'bat', 2).source, 'algemeen');
+assert.equal(resolveTemplate({ templates: { 'default:2': { subject: 'A', body: 'a' }, 'bat:2': { subject: 'B', body: 'b' } } }, 'bat', 2).subject, 'B');
+assert.equal(resolveTemplate({ templates: { 'bat:3': { subject: 'B', body: 'b', enabled: false } } }, 'bat', 3).enabled, false);
+assert.equal(render('{aanspreking} {offerte} {x}', { aanspreking: 'Beste Jan', offerte: 'Batterij' }), 'Beste Jan Batterij {x}');
+
+// ronde met nep-database en nep-Teamleader
+function setup({ deals, statuses = {}, rows = [] }) {
+  const db = { funnel: new Map(rows.map((r) => [r.deal_id, { attempts: 0, next_step: 1, created_at: new Date().toISOString(), checked_at: new Date().toISOString(), ...r }])), mails: [], log: [] };
+  const pool = { query: async (sql, p = []) => {
+    if (/FROM settings WHERE key/.test(sql)) return { rows: p[0] === 'quote_funnel' ? [{ value: { enabled: true, delays: [0, 4, 10], templates: {} } }] : [] };
+    if (/INSERT INTO settings/.test(sql)) return { rows: [] };
+    if (/^SELECT \* FROM quote_funnel$/.test(sql.trim())) return { rows: [...db.funnel.values()] };
+    if (/SELECT (\*|deal_id, to_email) FROM quote_funnel WHERE status = 'active'/.test(sql)) return { rows: [...db.funnel.values()].filter((r) => r.status === 'active') };
+    if (/INSERT INTO quote_funnel \(deal_id, status, deal_title, stop_reason\) VALUES \(\$1,'baseline'/.test(sql)) { db.funnel.set(p[0], { deal_id: p[0], status: 'baseline' }); return { rows: [{ deal_id: p[0] }] }; }
+    if (/INSERT INTO quote_funnel \(deal_id, status, deal_title, stop_reason, checked_at\)/.test(sql)) { db.funnel.set(p[0], { deal_id: p[0], status: 'nomatch', stop_reason: p[2], created_at: new Date().toISOString(), checked_at: new Date().toISOString() }); return { rows: [] }; }
+    if (/INSERT INTO quote_funnel \(deal_id, funnel_key, status/.test(sql)) { db.funnel.set(p[0], { deal_id: p[0], funnel_key: p[1], status: 'active', to_email: p[4], enrolled_at: p[5], next_step: 1, attempts: 0 }); return { rows: [] }; }
+    if (/UPDATE quote_funnel SET status = 'stopped'/.test(sql)) { const r = db.funnel.get(p[0]); if (r && r.status === 'active') { Object.assign(r, { status: 'stopped', stop_reason: p[1] }); return { rows: [{ deal_id: p[0] }] }; } return { rows: [] }; }
+    if (/UPDATE quote_funnel SET next_step/.test(sql)) { const r = db.funnel.get(p[0]); r.next_step = p[1]; if (p[1] > 3) r.status = 'done'; return { rows: [] }; }
+    if (/UPDATE quote_funnel SET to_email/.test(sql)) return { rows: [] };
+    if (/UPDATE quote_funnel SET attempts/.test(sql)) { const r = db.funnel.get(p[0]); r.attempts = p[1]; if (p[1] >= 3) r.status = 'failed'; return { rows: [] }; }
+    if (/INSERT INTO quote_funnel_mails/.test(sql)) { db.mails.push({ deal_id: p[0], step: p[2], to: p[3], subject: p[4], status: p[5] }); return { rows: [] }; }
+    if (/FROM quote_followup_log/.test(sql)) return { rows: db.log.filter((l) => l === p[0]).map(() => ({ 1: 1 })) };
+    return { rows: [] };
+  } };
+  const quoteService = {
+    _getOpenDeals: async () => ({ deals: deals.filter((d) => (statuses[d.id] || 'open') === 'open'), included: [] }),
+    _getLookups: async () => ({ phases: new Map([['ph-sent', 'Offerte verzonden'], ['ph-new', 'Nieuw']]) }),
+  };
+  const client = {
+    call: async (ep, { id }) => {
+      if (ep === 'deals.info') { const d = deals.find((x) => x.id === id); return { data: { ...d, status: statuses[id] || 'open' } }; }
+      return { data: {} };
+    },
+    listAll: async () => [{ id: WP, context: 'deal', label: 'Type warmtepomp' }],
+  };
+  const sent = [];
+  const mailService = {
+    configured: true,
+    mailer: { from: 'info@ecofinity.eu', send: async (m) => { sent.push(m); } },
+    getSettings: async () => ({ bcc: 'tl@track.teamleader.eu', copyBcc: '' }),
+    _compose: async (b) => ({ html: b, attachments: [] }),
+    _recipient: async (id) => ({ deal: { ...deals.find((x) => x.id === id), status: statuses[id] || 'open' }, emails: ['jan@klant.be'], aanspreking: 'Beste Jan', voornaam: 'Jan', klant: 'Jan Peeters' }),
+  };
+  const svc = new QuoteFunnelService({ pool, client, quoteService, mailService });
+  return { svc, db, sent, statuses };
+}
+
+(async () => {
+  const monday = new Date('2026-12-07T09:30:00Z');
+  const deals = [
+    { id: 'd1', title: 'Thuisbatterij 10 kWh', current_phase: { id: 'ph-sent' } },
+    { id: 'd2', title: 'Lucht-water warmtepomp', current_phase: { id: 'ph-sent' }, custom_fields: cf('Lucht-water') },
+    { id: 'd3', title: 'Zonnepanelen', current_phase: { id: 'ph-new' } },
+    { id: 'd4', title: 'Lucht-lucht airco', current_phase: { id: 'ph-sent' } },
+  ];
+
+  // eerste ronde: bestaande offertes enkel noteren, niets sturen
+  let t = setup({ deals });
+  let st = await t.svc.runDue({ now: monday });
+  assert.equal(st.baseline, 3);
+  assert.equal(t.sent.length, 0, 'bij het aanzetten krijgt niemand mail');
+
+  // nieuwe offerte na het aanzetten -> ingeschreven + mail 1
+  t = setup({ deals, rows: [{ deal_id: 'x', status: 'baseline' }] });
+  st = await t.svc.runDue({ now: monday });
+  assert.equal(st.enrolled, 2, 'batterij + lucht-water');
+  assert.equal(st.nomatch, 1, 'airco zonder dealveld');
+  assert.equal(t.db.funnel.get('d4').status, 'nomatch');
+  assert.equal(t.db.funnel.get('d2').funnel_key, 'wp_lw');
+  assert.equal(t.sent.length, 2, 'mail 1 meteen');
+  assert.equal(t.sent[0].subject, 'Je offerte goed ontvangen?');
+  assert.deepEqual(t.sent[0].bcc, ['tl@track.teamleader.eu'], 'kopie naar Teamleader (bij de deal)');
+  assert.ok(t.sent[0].html.includes(FOOTER), 'afmeldzin onderaan');
+  assert.ok(t.sent[0].html.includes('Beste Jan'));
+  assert.equal(t.db.funnel.get('d1').next_step, 2);
+  assert.equal(t.db.funnel.get('d3'), undefined, 'andere fase: niet ingeschreven');
+
+  // mail 2 pas na 4 dagen; zondag niets
+  st = await t.svc.runDue({ now: new Date('2026-12-09T09:30:00Z') });
+  assert.equal(t.sent.length, 2, 'nog geen mail 2');
+  st = await t.svc.runDue({ now: new Date('2026-12-13T09:30:00Z') });
+  assert.equal(t.sent.length, 2, 'zondag niet');
+
+  // klant bestelt -> reeks stopt, geen mail 2
+  t.statuses.d1 = 'won';
+  st = await t.svc.runDue({ now: new Date('2026-12-14T09:30:00Z') });
+  assert.equal(t.db.funnel.get('d1').status, 'stopped');
+  assert.match(t.db.funnel.get('d1').stop_reason, /besteld/);
+  assert.equal(t.sent.filter((m) => m.subject === 'De cijfers achter je offerte').length, 1, 'enkel d2 krijgt mail 2');
+
+  // klant antwoordt -> stoppen
+  const n = await t.svc.stopForReply('JAN@klant.be');
+  assert.equal(n, 1);
+  assert.equal(t.db.funnel.get('d2').status, 'stopped');
+
+  // vlak voor het versturen gewonnen (lijst nog niet ververst): toch geen mail
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'bat', status: 'active', next_step: 3, enrolled_at: '2026-11-20T08:00:00Z', to_email: 'jan@klant.be' }] });
+  t.svc.quoteService._getOpenDeals = async () => ({ deals: [deals[0]], included: [] }); // lijst zegt nog 'open'
+  t.statuses.d1 = 'won';
+  await t.svc.runDue({ now: monday });
+  assert.equal(t.sent.length, 0, 'gewonnen deal krijgt geen "Nog iets te verduidelijken?"');
+  assert.equal(t.db.funnel.get('d1').status, 'stopped');
+
+  // mail 3 -> reeks klaar
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'bat', status: 'active', next_step: 3, enrolled_at: '2026-11-20T08:00:00Z', to_email: 'jan@klant.be' }] });
+  await t.svc.runDue({ now: monday });
+  assert.equal(t.sent[0].subject, 'Nog iets te verduidelijken?');
+  assert.equal(t.db.funnel.get('d1').status, 'done');
+
+  // handmatig stoppen
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'bat', status: 'active', next_step: 2, enrolled_at: '2026-12-06T08:00:00Z' }] });
+  await t.svc.stopManually('d1', 'Steven');
+  assert.equal(t.db.funnel.get('d1').status, 'stopped');
+  await assert.rejects(() => t.svc.stopManually('d1', 'Steven'), /Er loopt geen mailreeks/);
+
+  console.log('quoteFunnel.test.js OK');
+})().catch((e) => { console.error(e); process.exit(1); });

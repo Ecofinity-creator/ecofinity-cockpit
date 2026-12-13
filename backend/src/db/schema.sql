@@ -906,3 +906,36 @@ ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS who_names TEXT;
 -- lijsten, project blijft bewaard (gearchiveerd). Wordt gewist zodra de deal opnieuw gewonnen is.
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS reopened_at TIMESTAMPTZ;
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS reopened_status TEXT;
+
+-- Offerte-mailreeks (vervangt de MailCamp-funnel): 3 opvolgmails na "Offerte verzonden", stopt bij
+-- gewonnen/verloren, antwoord van de klant of handmatig. Eén rij per deal.
+CREATE TABLE IF NOT EXISTS quote_funnel (
+  deal_id       TEXT PRIMARY KEY,
+  funnel_key    TEXT,                    -- wp_ll | wp_lw | wp_geo | wp_mono | wp_boiler | pvbat | bat | pv
+  status        TEXT NOT NULL,           -- baseline | nomatch | active | done | stopped | failed
+  deal_title    TEXT,
+  customer_name TEXT,
+  to_email      TEXT,
+  enrolled_at   TIMESTAMPTZ,
+  next_step     INTEGER NOT NULL DEFAULT 1,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  last_error    TEXT,
+  stop_reason   TEXT,
+  stopped_at    TIMESTAMPTZ,
+  stopped_by    TEXT,
+  checked_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_quote_funnel_active ON quote_funnel(status) WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS quote_funnel_mails (
+  id         SERIAL PRIMARY KEY,
+  deal_id    TEXT NOT NULL,
+  funnel_key TEXT,
+  step       INTEGER NOT NULL,
+  to_email   TEXT,
+  subject    TEXT,
+  status     TEXT NOT NULL,              -- sent | failed
+  error      TEXT,
+  sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_quote_funnel_mails_deal ON quote_funnel_mails(deal_id, sent_at);
