@@ -80,9 +80,9 @@ const DEFAULT_TEMPLATES = {
 const DEFAULTS = {
   enabled: false, // pas aan na controle in Instellingen
   phaseName: 'Offerte verzonden',
-  fieldName: 'Type warmtepomp', // keuzeveld op de deal dat de reeks bepaalt
+  fieldName: 'Type offerte', // keuzeveld op de deal dat de reeks bepaalt (vroeger 'Type warmtepomp')
   titleFallback: true, // veld leeg -> dealtitel (zonnepanelen/batterij) als vangnet
-  off: [], // keuzewaarden zonder mails (bv. "overig")
+  off: ['andere-offerte'], // keuzewaarden zonder mails
   delays: [0, 4, 10], // dagen na het inschrijven (MailCamp: direct / 96 u / 240 u)
   templates: {}, // { "<funnel|default>:<stap>": { subject, body, enabled } }
 };
@@ -181,7 +181,7 @@ class QuoteFunnelService {
       phaseName: v.phaseName ? String(v.phaseName) : DEFAULTS.phaseName,
       fieldName: v.fieldName ? String(v.fieldName) : DEFAULTS.fieldName,
       titleFallback: v.titleFallback === undefined ? DEFAULTS.titleFallback : !!v.titleFallback,
-      off: Array.isArray(v.off) ? v.off.map(String) : [],
+      off: Array.isArray(v.off) ? v.off.map(String) : DEFAULTS.off,
       delays,
       templates: v.templates && typeof v.templates === 'object' ? v.templates : {},
       activatedAt: v.activatedAt || null,
