@@ -243,7 +243,17 @@ class QuoteFunnelService {
     }
     const defs = await this.client.listAll('customFieldDefinitions', { maxPages: 10 });
     const want = normName(cfg.fieldName);
-    const def = defs.find((x) => x.context === 'deal' && normName(x.label) === want);
+    const lab = (x) => normName(x.label || x.name || '');
+    const isDeal = (x) => /deal/i.test(String(x.context || ''));
+    // exact op een dealveld; anders exact op eender welk veld; anders "bevat" op een dealveld
+    const def = defs.find((x) => isDeal(x) && lab(x) === want) || defs.find((x) => lab(x) === want)
+      || defs.find((x) => isDeal(x) && lab(x).includes(want));
+    // diagnose voor Instellingen: welke velden geeft Teamleader terug?
+    this._fieldDiag = {
+      total: defs.length,
+      contexts: [...new Set(defs.map((x) => String(x.context || '?')))],
+      dealLabels: defs.filter(isDeal).map((x) => `${x.label || x.name || '?'}${x.type ? ` (${x.type})` : ''}`).slice(0, 40),
+    };
     let field = null;
     if (def) {
       let info = def;
@@ -547,7 +557,7 @@ class QuoteFunnelService {
       configured: this.configured,
       from: this.mailService && this.mailService.mailer ? this.mailService.mailer.from : null,
       config: { enabled: cfg.enabled, phaseName: cfg.phaseName, fieldName: cfg.fieldName, titleFallback: cfg.titleFallback, off: cfg.off, delays: cfg.delays, activatedAt: cfg.activatedAt },
-      field: field ? { found: true, label: field.label, type: field.type, options: field.options.length } : { found: false, error: fieldError },
+      field: field ? { found: true, label: field.label, type: field.type, options: field.options.length } : { found: false, error: fieldError, diag: this._fieldDiag || null },
       templates: cfg.templates,
       defaults: DEFAULT_TEMPLATES,
       funnels: this._funnelList(cfg, field, rows.map((r) => r.funnel_key).filter(Boolean)),
