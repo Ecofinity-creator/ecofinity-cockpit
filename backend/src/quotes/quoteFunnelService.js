@@ -18,6 +18,7 @@
  * ('baseline'): de oude funnel heeft die al gemaild.
  */
 const T = require('../mail/mailTemplates');
+const FUNNEL_TEXTS = require('./quoteFunnelTexts');
 
 const SETTINGS_KEY = 'quote_funnel';
 const FIELDS_KEY = 'quote_funnel_fields';
@@ -150,14 +151,21 @@ function render(text, vars) {
   });
 }
 
-/** Tekst voor reeks + stap: eigen tekst van de reeks > algemene eigen tekst > standaard. */
+/**
+ * Tekst voor reeks + stap. Volgorde: eigen tekst van de reeks > standaardtekst van de reeks (MailCamp)
+ * > eigen algemene tekst > algemene standaard. Aan/uit hangt aan de eigen tekst van de reeks, anders de algemene.
+ */
 function resolveTemplate(cfg, funnelKey, step) {
   const own = cfg.templates[`${funnelKey}:${step}`];
   const gen = cfg.templates[`default:${step}`];
-  const src = (own && own.subject && own.body) ? own : ((gen && gen.subject && gen.body) ? gen : DEFAULT_TEMPLATES[step]);
-  // aan/uit: eigen tekst van de reeks beslist, anders de algemene
+  const fdef = (FUNNEL_TEXTS[funnelKey] || {})[step];
+  let src; let source;
+  if (own && own.subject && own.body) { src = own; source = 'reeks'; }
+  else if (fdef) { src = fdef; source = 'standaard reeks'; }
+  else if (gen && gen.subject && gen.body) { src = gen; source = 'algemeen'; }
+  else { src = DEFAULT_TEMPLATES[step]; source = 'standaard'; }
   const enabled = own ? own.enabled !== false : (gen ? gen.enabled !== false : true);
-  return { subject: src.subject, body: src.body, enabled, source: src === own ? 'reeks' : (src === gen ? 'algemeen' : 'standaard') };
+  return { subject: src.subject, body: src.body, enabled, source };
 }
 
 class QuoteFunnelService {
@@ -560,6 +568,7 @@ class QuoteFunnelService {
       field: field ? { found: true, label: field.label, type: field.type, options: field.options.length } : { found: false, error: fieldError, diag: this._fieldDiag || null },
       templates: cfg.templates,
       defaults: DEFAULT_TEMPLATES,
+      funnelDefaults: FUNNEL_TEXTS,
       funnels: this._funnelList(cfg, field, rows.map((r) => r.funnel_key).filter(Boolean)),
       placeholders: PLACEHOLDERS,
       footer: FOOTER,
