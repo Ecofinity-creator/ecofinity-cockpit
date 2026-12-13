@@ -49,8 +49,8 @@ assert.equal(resolveTemplate({ templates: { 'bat:3': { subject: 'B', body: 'b', 
 assert.equal(resolveTemplate({ templates: {} }, 'lucht-water', 2).source, 'standaard reeks', 'MailCamp-tekst per reeks');
 assert.match(resolveTemplate({ templates: {} }, 'lucht-water', 2).body, /€1.500 tot €6.000/);
 assert.equal(resolveTemplate({ templates: { 'default:1': { subject: 'A', body: 'a' } } }, 'monoblock', 1).source, 'standaard reeks', 'reeks-standaard gaat voor op algemene eigen tekst');
-assert.equal(resolveTemplate({ templates: { 'default:1': { subject: 'A', body: 'a' } } }, 'laadpunt', 1).source, 'algemeen', 'reeks zonder standaard -> algemeen');
-for (const k of ['zonnepanelen', 'thuisbatterij', 'geothermie', 'lucht-water', 'lucht-lucht', 'monoblock', 'warmtepompboiler']) {
+assert.equal(resolveTemplate({ templates: { 'default:1': { subject: 'A', body: 'a' } } }, 'andere-offerte', 1).source, 'algemeen', 'reeks zonder standaard -> algemeen');
+for (const k of ['zonnepanelen', 'thuisbatterij', 'geothermie', 'lucht-water', 'lucht-lucht', 'monoblock', 'warmtepompboiler', 'laadpunt']) {
   for (const st of [1, 2, 3]) {
     const t = resolveTemplate({ templates: {} }, k, st);
     assert.ok(t.body.startsWith('{aanspreking},'), `${k} ${st} begint met aanspreking`);

@@ -1,5 +1,5 @@
 /**
- * Standaardteksten per reeks (overgenomen uit MailCamp, volgorde rechtgezet dec 2026).
+ * Standaardteksten per reeks (overgenomen uit MailCamp, volgorde rechtgezet dec 2026; laadpunt nieuw).
  * Sleutel = keuzewaarde van het dealveld "Type offerte". Aanpasbaar in Instellingen > Offerte-mails.
  * **vet**, regels met "• " = opsomming. Afsluiter/handtekening zet de cockpit er zelf onder.
  */
@@ -100,6 +100,20 @@ module.exports = {
     "3": {
       "subject": "Nog iets te verduidelijken?",
       "body": "{aanspreking},\n\nDit is de laatste mail in deze reeks. Misschien vraag je je af of je boiler past bij je huidige installatie, of hoe snel je de investering terugverdient.\n\nWe overlopen het graag met je. Bel ons op **055 49 58 65** of antwoord op deze mail, dan plannen we een moment dat jou past."
+    }
+  },
+  "laadpunt": {
+    "1": {
+      "subject": "Je offerte goed ontvangen?",
+      "body": "{aanspreking},\n\nEen paar dagen geleden bezorgden we je onze offerte voor een **laadpunt** voor je elektrische wagen. We wilden even checken of alles goed is aangekomen en of de offerte voor jou duidelijk is.\n\nHeb je vragen over de plaats van het laadpunt, de kabeltrekking of de cijfers? Antwoord gerust op deze mail of bel ons op **055 49 58 65** — we helpen je met plezier verder."
+    },
+    "2": {
+      "subject": "De cijfers achter je offerte",
+      "body": "{aanspreking},\n\nThuis laden is voor de meeste bestuurders de eenvoudigste en goedkoopste manier om elektrisch te rijden. Een paar zaken die het verschil maken:\n\n• **Thuis laden is goedkoper** dan laden aan een publieke laadpaal of snellader — je betaalt gewoon je eigen stroomtarief.\n• **Slim laden houdt je piek laag.** Het laadpunt verdeelt het vermogen over je woning, zodat je hoofdzekering niet springt en je capaciteitstarief onder controle blijft.\n• **Met zonnepanelen laad je met je eigen stroom.** Het laadpunt kan je overschot aan zonne-energie rechtstreeks in je wagen steken.\n• **Een correcte installatie en keuring** door onze eigen techniekers, zodat alles veilig en in orde is.\n\nWil je weten wat dat voor jouw situatie betekent? Antwoord op deze mail of bel ons op **055 49 58 65**, dan overlopen we het samen."
+    },
+    "3": {
+      "subject": "Nog iets te verduidelijken?",
+      "body": "{aanspreking},\n\nDit is de laatste mail in deze reeks. Misschien twijfel je nog over het vermogen, de plaats van het laadpunt of de combinatie met je zonnepanelen.\n\nWe helpen je graag de juiste keuze maken. Bel ons op **055 49 58 65** of antwoord op deze mail, dan plannen we een moment dat jou past."
     }
   }
 };
