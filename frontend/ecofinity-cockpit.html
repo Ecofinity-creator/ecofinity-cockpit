@@ -2024,7 +2024,7 @@ async function tkLoad(){
   if(tk.loadingList) return; tk.loadingList = true;
   try{
     const [list, stats] = await Promise.all([tkApi(`/?filter=${encodeURIComponent(tk.filter)}&q=${encodeURIComponent(tk.q)}`), tkApi('/stats')]);
-    tk.list = list; tk.stats = stats; tk.statsAt = Date.now(); tk.error = null;
+    tk.list = list; tk.stats = stats; tk.statsAt = Date.now(); tk.listAt = Date.now(); tk.error = null;
   }catch(e){ tk.error = e.message; if(!tk.list) tk.list = []; }
   tk.loadingList = false; render();
 }
@@ -2078,7 +2078,13 @@ function tkStatusCell(t){
   return parts.join('');
 }
 function viewTickets(){
-  if(tk.list===null){ setTimeout(tkLoad, 0); }
+  // verversen bij openen van het scherm (lijst ouder dan 20 s) en elke minuut zolang het openstaat
+  if(tk.list===null || (state.connected && !tk.loadingList && Date.now()-(tk.listAt||0) > 20000)){ tk.listAt = Date.now(); setTimeout(tkLoad, 0); }
+  if(!tk.timer) tk.timer = setInterval(()=>{
+    const a = document.activeElement;
+    if(state.view!=='tickets' || !state.connected || tk.detail || tk.newOpen || tk.busy || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    tkLoad();
+  }, 60000);
   const s = tk.stats || {};
   const rows = tk.list || [];
   const table = `<table class="ledger"><thead><tr><th>Ticket</th><th>Klant</th><th>Status</th><th>Behandelaar</th><th>Laatste bericht</th></tr></thead><tbody>
