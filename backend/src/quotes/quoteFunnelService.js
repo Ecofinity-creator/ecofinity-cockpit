@@ -168,6 +168,8 @@ class QuoteFunnelService {
     this.mailService = mailService;
     this.running = false;
     this.lastRun = null;
+    this.lastOkAt = null; // laatste ronde die volledig doorliep (fase gevonden, geen fatale fout)
+    this.startedAt = Date.now();
   }
 
   get configured() { return !!(this.mailService && this.mailService.configured); }
@@ -290,6 +292,7 @@ class QuoteFunnelService {
           stats.baseline += 1;
         }
         console.log(`[offertemails] eerste ronde: ${stats.baseline} bestaande offertes genoteerd (geen mail)`);
+        this.lastOkAt = new Date(now.getTime());
         return stats;
       }
 
@@ -330,6 +333,7 @@ class QuoteFunnelService {
           } catch (e) { stats.failed += 1; stats.errors.push(`mail ${r.deal_id}: ${e.message}`); }
         }
       }
+      this.lastOkAt = new Date(now.getTime());
       if (stats.enrolled || stats.sent || stats.stopped || stats.errors.length) {
         console.log(`[offertemails] ${stats.enrolled} ingeschreven, ${stats.sent} verstuurd, ${stats.stopped} gestopt${stats.errors.length ? ` · fouten: ${stats.errors.slice(0, 3).join(' | ')}` : ''}`);
       }
@@ -342,6 +346,51 @@ class QuoteFunnelService {
       this.running = false;
       this.lastRun = stats;
     }
+  }
+
+  /**
+   * Gezondheidscontrole voor cron-job.org (/health/offertemails). Geen klantgegevens in het antwoord.
+   * ok=false (HTTP 503) bij: geen geslaagde ronde in 60 min, Microsoft 365 weigert, dealfase/-veld niet
+   * gevonden, mislukte mails in de laatste 24 u, of een mail die al > 1 dag over tijd is.
+   */
+  async health({ now = new Date() } = {}) {
+    const cfg = await this.getConfig();
+    if (!cfg.enabled) return { ok: true, status: 'uit', problems: [] };
+    const problems = [];
+    if (!this.configured) problems.push('Microsoft 365-koppeling ontbreekt');
+    else {
+      try { await this.mailService.mailer._getToken(); } catch (e) { problems.push(`Microsoft 365 weigert: ${String(e.message).slice(0, 120)}`); }
+    }
+    const upMin = (now.getTime() - this.startedAt) / 60000;
+    if (!this.lastOkAt) {
+      if (upMin > 20) problems.push(`geen geslaagde ronde sinds de herstart (${Math.round(upMin)} min)`);
+    } else {
+      const ago = (now.getTime() - this.lastOkAt.getTime()) / 60000;
+      if (ago > 60) problems.push(`laatste geslaagde ronde ${Math.round(ago)} min geleden`);
+    }
+    const errs = (this.lastRun && this.lastRun.errors) || [];
+    for (const e of errs) if (/dealfase|dealveld|niet gevonden/i.test(e)) problems.push(e);
+    const field = await this._getField(cfg).catch(() => null);
+    if (!field) problems.push(`dealveld "${cfg.fieldName}" niet gevonden in Teamleader`);
+    const failed = (await this.pool.query(`SELECT COUNT(*)::int AS n FROM quote_funnel_mails WHERE status = 'failed' AND sent_at > now() - interval '24 hours'`)).rows[0].n;
+    if (failed) problems.push(`${failed} mail(s) mislukt in de laatste 24 u`);
+    const active = (await this.pool.query(`SELECT * FROM quote_funnel WHERE status = 'active'`)).rows;
+    const late = active.filter((r) => {
+      const step = Number(r.next_step) || 1;
+      if (step > STEPS.length) return false;
+      const due = new Date(r.enrolled_at).getTime() + cfg.delays[step - 1] * 864e5;
+      return now.getTime() - due > 30 * 3600 * 1000; // > 30 u over tijd (zondag/avond inbegrepen)
+    }).length;
+    if (late) problems.push(`${late} mail(s) al meer dan een dag over tijd`);
+    const dead = (await this.pool.query(`SELECT COUNT(*)::int AS n FROM quote_funnel WHERE status = 'failed'`)).rows[0].n;
+    return {
+      ok: problems.length === 0,
+      status: problems.length ? 'probleem' : 'ok',
+      problems,
+      lastOkAt: this.lastOkAt ? this.lastOkAt.toISOString() : null,
+      active: active.length,
+      failedSeries: dead,
+    };
   }
 
   async _closedReason(dealId) {

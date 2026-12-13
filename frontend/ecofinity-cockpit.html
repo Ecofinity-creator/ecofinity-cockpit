@@ -4016,6 +4016,7 @@ function qfPanel(){
         <button class="q-btn ghost" data-qfrun ${dis || !f.enabled ? 'disabled' : ''} title="Nu een ronde: nieuwe offertes inschrijven en de mails versturen die aan de beurt zijn (ook buiten de verzenduren)">Ronde nu draaien</button>
       </div>
       ${qf.msg ? `<div class="q-msg ${qf.msg.ok?'ok':'err'}" style="margin-top:8px;">${esc(qf.msg.text)}</div>` : ''}
+      <div class="sub" style="margin-top:6px;">Bewaking: laat cron-job.org elk uur <span class="mono">${esc(state.apiBase)}/health/offertemails</span> aanroepen met "melding bij falen" aan — geeft een fout (503) zodra de reeks stilvalt.</div>
       ${d.lastRun ? `<div class="sub" style="margin-top:6px;">Laatste ronde ${fmtDateTime(d.lastRun.at)}: ${d.lastRun.skipped ? esc(d.lastRun.reason) : `${d.lastRun.enrolled||0} ingeschreven, ${d.lastRun.sent||0} verstuurd, ${d.lastRun.stopped||0} gestopt`}${(d.lastRun.errors||[]).length ? ` · <span style="color:#b5502b;">${esc(d.lastRun.errors.slice(0,3).join(' | '))}</span>` : ''}</div>` : ''}
       ${p ? `<div style="margin-top:12px;"><b>${p.phaseFound ? `${p.total} offerte(s) in "${esc(p.phaseName)}"` : `⚠ Dealfase "${esc(p.phaseName)}" niet gevonden in Teamleader`}</b>
         <table class="ledger" style="margin-top:6px;"><thead><tr><th>Klant</th><th>Offerte</th><th>Reeks</th><th>In de cockpit</th></tr></thead><tbody>

@@ -64,6 +64,8 @@ function setup({ deals, statuses = {}, rows = [] }) {
     if (/UPDATE quote_funnel SET to_email/.test(sql)) return { rows: [] };
     if (/UPDATE quote_funnel SET attempts/.test(sql)) { const r = db.funnel.get(p[0]); r.attempts = p[1]; if (p[1] >= 3) r.status = 'failed'; return { rows: [] }; }
     if (/INSERT INTO quote_funnel_mails/.test(sql)) { db.mails.push({ deal_id: p[0], step: p[2], to: p[3], subject: p[4], status: p[5] }); return { rows: [] }; }
+    if (/COUNT\(\*\)::int AS n FROM quote_funnel_mails WHERE status = 'failed'/.test(sql)) return { rows: [{ n: db.mails.filter((m) => m.status === 'failed').length }] };
+    if (/COUNT\(\*\)::int AS n FROM quote_funnel WHERE status = 'failed'/.test(sql)) return { rows: [{ n: [...db.funnel.values()].filter((r) => r.status === 'failed').length }] };
     if (/FROM quote_followup_log/.test(sql)) return { rows: db.log.filter((l) => l === p[0]).map(() => ({ 1: 1 })) };
     return { rows: [] };
   } };
@@ -81,7 +83,7 @@ function setup({ deals, statuses = {}, rows = [] }) {
   const sent = [];
   const mailService = {
     configured: true,
-    mailer: { from: 'info@ecofinity.eu', send: async (m) => { sent.push(m); } },
+    mailer: { from: 'info@ecofinity.eu', send: async (m) => { sent.push(m); }, _getToken: async () => 'tok' },
     getSettings: async () => ({ bcc: 'tl@track.teamleader.eu', copyBcc: '' }),
     _compose: async (b) => ({ html: b, attachments: [] }),
     _recipient: async (id) => ({ deal: { ...deals.find((x) => x.id === id), status: statuses[id] || 'open' }, emails: ['jan@klant.be'], aanspreking: 'Beste Jan', voornaam: 'Jan', klant: 'Jan Peeters' }),
@@ -158,6 +160,23 @@ function setup({ deals, statuses = {}, rows = [] }) {
   await t.svc.stopManually('d1', 'Steven');
   assert.equal(t.db.funnel.get('d1').status, 'stopped');
   await assert.rejects(() => t.svc.stopManually('d1', 'Steven'), /Er loopt geen mailreeks/);
+
+  // gezondheidscontrole
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'x', status: 'baseline' }] });
+  await t.svc.runDue({ now: monday });
+  let h = await t.svc.health({ now: new Date(monday.getTime() + 5 * 60000) });
+  assert.equal(h.ok, true, JSON.stringify(h.problems));
+  h = await t.svc.health({ now: new Date(monday.getTime() + 90 * 60000) });
+  assert.equal(h.ok, false);
+  assert.match(h.problems.join(), /laatste geslaagde ronde/);
+  t.svc.mailService.mailer._getToken = async () => { throw new Error('invalid_client'); };
+  h = await t.svc.health({ now: new Date(monday.getTime() + 60000) });
+  assert.match(h.problems.join(), /Microsoft 365 weigert/);
+  // mail die vastzit (> 1 dag over tijd)
+  t = setup({ deals: [deals[0]], rows: [{ deal_id: 'd1', funnel_key: 'thuisbatterij', status: 'active', next_step: 2, enrolled_at: '2026-11-01T08:00:00Z' }] });
+  t.svc.lastOkAt = new Date();
+  h = await t.svc.health();
+  assert.match(h.problems.join(), /over tijd/);
 
   console.log('quoteFunnel.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
