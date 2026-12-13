@@ -965,3 +965,72 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS invoice_at TIMESTAMPTZ;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS alert_sent_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_interventions_source_msg ON interventions(source_message_id) WHERE source_message_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_interventions_event ON interventions(event_id) WHERE event_id IS NOT NULL;
+
+-- Tickets (service@/support@ -> cockpit, dec 2026). Teamleader-tickets lopen uit in Teamleader.
+CREATE TABLE IF NOT EXISTS ticket_counters (year INT PRIMARY KEY, n INT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tickets (
+  id                 SERIAL PRIMARY KEY,
+  number             TEXT NOT NULL UNIQUE,           -- T-2026-0001
+  subject            TEXT NOT NULL,
+  status             TEXT NOT NULL DEFAULT 'open',   -- open | wacht_klant | wacht_partij | gesloten
+  priority           TEXT NOT NULL DEFAULT 'normaal',-- normaal | dringend
+  source             TEXT,                           -- mail | telefoon | cockpit
+  customer_type      TEXT,
+  customer_id        TEXT,
+  customer_name      TEXT,
+  customer_email     TEXT,
+  customer_phone     TEXT,
+  assignee_id        INTEGER,
+  assignee_name      TEXT,
+  assigned_at        TIMESTAMPTZ,
+  assigned_by        TEXT,
+  waiting_since      TIMESTAMPTZ,                    -- vraag aan de klant gesteld
+  customer_reminded_at TIMESTAMPTZ,
+  closed_at          TIMESTAMPTZ,
+  closed_reason      TEXT,
+  closed_by          TEXT,
+  last_in_at         TIMESTAMPTZ,
+  last_out_at        TIMESTAMPTZ,
+  unread             BOOLEAN NOT NULL DEFAULT TRUE,  -- nieuw bericht dat nog niemand bekeek
+  created_by         TEXT,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+CREATE INDEX IF NOT EXISTS idx_tickets_email ON tickets(lower(customer_email));
+CREATE TABLE IF NOT EXISTS ticket_parties (
+  id               SERIAL PRIMARY KEY,
+  ticket_id        INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  kind             TEXT NOT NULL DEFAULT 'leverancier', -- leverancier | groothandel | andere
+  supplier_id      INTEGER,
+  name             TEXT NOT NULL,
+  email            TEXT NOT NULL,
+  waiting          BOOLEAN NOT NULL DEFAULT FALSE,
+  waiting_since    TIMESTAMPTZ,
+  last_question    TEXT,
+  reminder_count   INTEGER NOT NULL DEFAULT 0,
+  last_reminder_at TIMESTAMPTZ,
+  gave_up_at       TIMESTAMPTZ,                       -- max. rappels bereikt zonder antwoord
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (ticket_id, email)
+);
+CREATE TABLE IF NOT EXISTS ticket_messages (
+  id                 SERIAL PRIMARY KEY,
+  ticket_id          INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  kind               TEXT NOT NULL,          -- mail_in | mail_out | note | system
+  party              TEXT,                   -- klant | partij | intern | andere
+  party_id           INTEGER,
+  from_email         TEXT,
+  from_name          TEXT,
+  to_emails          TEXT,
+  subject            TEXT,
+  body               TEXT,
+  attachments        JSONB,
+  graph_id           TEXT,
+  internet_message_id TEXT,
+  author             TEXT,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_messages_imid ON ticket_messages(internet_message_id) WHERE internet_message_id IS NOT NULL;
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS ticket_id INTEGER;

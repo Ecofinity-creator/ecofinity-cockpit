@@ -28,7 +28,7 @@ async function main() {
   // /api/quotes regelt zijn eigen CORS: lezen overal, schrijven naar Teamleader enkel vanaf
   // ALLOWED_ORIGINS (zie api/quoteRoutes.js).
   // /api/phase-advance (schrijft naar Teamleader) regelt eveneens zijn eigen, strikte CORS.
-  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/quote-funnel') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/quote-visits') || req.path.startsWith('/oproep') || req.path.startsWith('/mail') || req.path.startsWith('/finance') ? next() : corsAll(req, res, next)));
+  app.use('/api', (req, res, next) => (req.path.startsWith('/quotes') || req.path.startsWith('/quote-funnel') || req.path.startsWith('/phase-advance') || req.path.startsWith('/werk') || req.path.startsWith('/agenda') || req.path.startsWith('/invoice-holds') || req.path.startsWith('/quote-visits') || req.path.startsWith('/oproep') || req.path.startsWith('/mail') || req.path.startsWith('/finance') || req.path.startsWith('/tickets') ? next() : corsAll(req, res, next)));
 
   let dataProvider;
   let syncEngine = null;
@@ -47,6 +47,7 @@ async function main() {
   let appointmentNotices = null;
   let quoteFunnel = null;
   let interventions = null;
+  let tickets = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -267,6 +268,10 @@ async function main() {
     // interventies: installatie, facturatie, planning, werkbon, klantmails, alarm, mail uit info@
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
+    // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
+    tickets = new (require('./tickets/ticketService').TicketService)({ pool, client, mailService, mailConfig: config.mail, defaultMailbox: process.env.TICKET_MAILBOX || 'tickets@ecofinity.eu' });
+    tickets.interventions = interventions;
+    app.use('/api/tickets', require('./api/ticketRoutes')({ tickets, allowedOrigins: config.allowedOrigins }));
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });
     app.use('/api/herstel', require('./api/repairRoutes')({ repairs: repairService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
@@ -552,6 +557,7 @@ async function main() {
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
       if (interventions) interventions.runAlerts().catch((err) => console.warn(`[${source}] alarm interventies mislukt:`, err.message));
       if (quoteFunnel) quoteFunnel.runDue().catch((err) => console.warn(`[${source}] offertemails mislukt:`, err.message));
+      if (tickets) tickets.runDue().catch((err) => console.warn(`[${source}] tickets mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
