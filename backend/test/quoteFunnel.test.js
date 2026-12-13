@@ -46,6 +46,17 @@ assert.equal(resolveTemplate({ templates: {} }, 'bat', 2).subject, 'De cijfers a
 assert.equal(resolveTemplate({ templates: { 'default:2': { subject: 'A', body: 'a' } } }, 'bat', 2).source, 'algemeen');
 assert.equal(resolveTemplate({ templates: { 'default:2': { subject: 'A', body: 'a' }, 'bat:2': { subject: 'B', body: 'b' } } }, 'bat', 2).subject, 'B');
 assert.equal(resolveTemplate({ templates: { 'bat:3': { subject: 'B', body: 'b', enabled: false } } }, 'bat', 3).enabled, false);
+assert.equal(resolveTemplate({ templates: {} }, 'lucht-water', 2).source, 'standaard reeks', 'MailCamp-tekst per reeks');
+assert.match(resolveTemplate({ templates: {} }, 'lucht-water', 2).body, /€1.500 tot €6.000/);
+assert.equal(resolveTemplate({ templates: { 'default:1': { subject: 'A', body: 'a' } } }, 'monoblock', 1).source, 'standaard reeks', 'reeks-standaard gaat voor op algemene eigen tekst');
+assert.equal(resolveTemplate({ templates: { 'default:1': { subject: 'A', body: 'a' } } }, 'andere-offerte', 1).source, 'algemeen', 'reeks zonder standaard -> algemeen');
+for (const k of ['zonnepanelen', 'thuisbatterij', 'geothermie', 'lucht-water', 'lucht-lucht', 'monoblock', 'warmtepompboiler', 'laadpunt']) {
+  for (const st of [1, 2, 3]) {
+    const t = resolveTemplate({ templates: {} }, k, st);
+    assert.ok(t.body.startsWith('{aanspreking},'), `${k} ${st} begint met aanspreking`);
+    assert.ok(!/%%|Lucht-water warmtepomp — Mail|<[a-z]/i.test(t.body), `${k} ${st} geen MailCamp-resten`);
+  }
+}
 assert.equal(render('{aanspreking} {offerte} {x}', { aanspreking: 'Beste Jan', offerte: 'Batterij' }), 'Beste Jan Batterij {x}');
 
 // ronde met nep-database en nep-Teamleader

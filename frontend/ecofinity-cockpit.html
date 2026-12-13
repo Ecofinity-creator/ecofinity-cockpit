@@ -3969,8 +3969,10 @@ function qfTpl(funnel, step){
   if(qf.drafts[k]) return qf.drafts[k];
   const t = (qf.data.templates||{})[k];
   const gen = (qf.data.templates||{})['default:'+step];
-  const src = t || (funnel!=='default' && gen) || qf.data.defaults[step];
-  return {subject:src.subject, body:src.body, enabled: t ? t.enabled!==false : (gen ? gen.enabled!==false : true), own: !!t, inherited: !t ? (funnel!=='default' && gen ? 'algemene tekst' : 'standaardtekst') : null};
+  const fdef = funnel!=='default' ? ((qf.data.funnelDefaults||{})[funnel]||{})[step] : null;
+  const src = t || fdef || (funnel!=='default' && gen) || qf.data.defaults[step];
+  return {subject:src.subject, body:src.body, enabled: t ? t.enabled!==false : (gen ? gen.enabled!==false : true), own: !!t,
+    inherited: !t ? (fdef ? 'standaardtekst van deze reeks' : (funnel!=='default' && gen ? 'algemene tekst' : 'algemene standaardtekst')) : null};
 }
 function qfPanel(){
   if(!state.connected) return '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
@@ -4007,7 +4009,7 @@ function qfPanel(){
         <table class="ledger" style="margin-top:8px; max-width:620px;"><thead><tr><th>Keuzewaarde (= reeks)</th><th>Mails</th><th>Teksten</th></tr></thead><tbody>
           ${(d.funnels||[]).map(x=>`<tr><td>${esc(x.label)}${x.inField ? '' : ' <span class="sub">(niet meer in het veld)</span>'}</td>
             <td><label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" data-qfon="${esc(x.key)}" ${f.off.includes(x.key)?'':'checked'} ${dis}> versturen</label></td>
-            <td class="sub">${[1,2,3].filter(n=>(d.templates||{})[x.key+':'+n]).length ? [1,2,3].filter(n=>(d.templates||{})[x.key+':'+n]).map(n=>'mail '+n).join(', ')+' eigen tekst' : 'algemene tekst'}</td></tr>`).join('') || '<tr><td colspan="3" class="sub">Nog geen keuzewaarden gevonden.</td></tr>'}
+            <td class="sub">${[1,2,3].filter(n=>(d.templates||{})[x.key+':'+n]).length ? [1,2,3].filter(n=>(d.templates||{})[x.key+':'+n]).map(n=>'mail '+n).join(', ')+' eigen tekst' : ((d.funnelDefaults||{})[x.key] ? 'eigen standaardteksten' : 'algemene tekst')}</td></tr>`).join('') || '<tr><td colspan="3" class="sub">Nog geen keuzewaarden gevonden.</td></tr>'}
         </tbody></table>
       </div>
       <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">

@@ -208,7 +208,8 @@ function salutationFor(customer) {
 function toHtml(text, signature = '') {
   const esc = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const linked = esc.replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${linked.replace(/\n/g, '<br>')}</div>${signature || ''}`;
+  const bold = linked.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>'); // **vet**
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${bold.replace(/\n/g, '<br>')}</div>${signature || ''}`;
 }
 
 module.exports = { typeKeysFor, MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml, stripSignature };
