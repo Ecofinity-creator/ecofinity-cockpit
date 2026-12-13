@@ -1291,7 +1291,11 @@ const isoDay = d => d ? String(d).slice(0,10) : null;
 
 function demoWork(kind){
   const t = todayIso(), add = n => new Date(Date.now()+n*864e5).toISOString().slice(0,10);
-  if(kind==='interventions') return [];
+  if(kind==='interventions') return [
+    {id:11, kind:'interventie', customer_type:'contact', customer_id:'c9', customer_name:'Familie Maes', customer_phone:'0472 11 22 33', customer_address:'Nieuwstraat 8, 9660 Brakel', customer_email:'maes@voorbeeld.be', description:'Warmtepomp geeft foutcode E12, geen warm water sinds vanmorgen', urgency:'dringend', status:'open', billing:'garantie', device_brand:'Panasonic', device_model:'Aquarea 9 kW', project_title:'Warmtepomp lucht-water', source:'telefoon', created_at:new Date(Date.now()-3*864e5).toISOString(), created_by:'Isabel'},
+    {id:12, kind:'interventie', customer_type:'contact', customer_id:'c8', customer_name:'Familie Van Hecke', customer_phone:'0495 44 55 66', customer_address:'Kerkweg 2, 9600 Ronse', description:'Omvormer zonnepanelen valt telkens uit rond de middag', urgency:'dringend', status:'ingepland', planned_date:add(1), planned_start:'09:00', assigned_names:'Arne', billing:'betalend', device_brand:'SMA', device_model:'Sunny Boy 5.0', source:'mail', created_at:new Date(Date.now()-1*864e5).toISOString(), created_by:'Steven'},
+    {id:13, kind:'interventie', customer_type:'company', customer_id:'b1', customer_name:'Bakkerij Lemmens', customer_phone:'055 22 33 44', customer_address:'Markt 5, 9660 Brakel', description:'Airco lekt water binnen', urgency:'normaal', status:'ingepland', planned_date:add(3), planned_start:'13:00', assigned_names:'Jeffrey', billing:'te_bepalen', source:'telefoon', created_at:new Date(Date.now()-2*864e5).toISOString(), created_by:'Isabel', workorder:null},
+  ];
   return kind==='chores' ? [
     {id:1, customer_type:'contact', customer_name:'Familie De Smet', customer_phone:'0470 12 34 56', customer_address:'Stationsstraat 4, 9660 Brakel', description:'Buitenunit maakt lawaai bij opstart', urgency:'dringend', status:'open', planned_date:null, note:null, created_by:'Isabel', created_at:add(-3)},
     {id:2, customer_type:'contact', customer_name:'Familie Peeters', customer_phone:'0486 22 33 44', customer_address:'Kerkstraat 12, 9600 Ronse', description:'Filter ventilatie vervangen + nazicht', urgency:'normaal', status:'ingepland', planned_date:add(6), note:null, created_by:'Steven', created_at:add(-10)},
@@ -1357,6 +1361,9 @@ function loanState(l){
   return 'open';
 }
 function workBadge(key){
+  if(key==='interventions' && iv.alerts && iv.alerts.overdue && iv.alerts.overdue.length){
+    return ` <span class="mono" style="margin-left:auto; font-size:11px; background:#c0562e; color:#fff; padding:0 6px;" title="dringend en niet ingepland">!${iv.alerts.overdue.length}</span>`;
+  }
   if(isIv(key) && work[key]){
     const n = work[key].filter(i=>i.status==='open').length;
     const urgent = work[key].some(i=>i.status==='open' && i.urgency==='dringend');
@@ -1536,6 +1543,7 @@ function viewWork(kind){
   const src = state.connected ? 'live' : 'demo';
   if(work[kind]!==null && work.source && work.source[kind] && work.source[kind]!==src){ work[kind] = null; }
   if(work[kind]===null){ setTimeout(()=>loadWork(kind), 0); return `<div class="pagehead"><h1>${isIv(kind)?IV_KINDS[kind].title:'Uitleningen'}</h1><div class="desc">Laden…</div></div>`; }
+  if(kind==='interventions' && !(work.form && work.form.kind===kind && !work.form.intake)) return viewInterventions();
   const showAll = !!work.showAll[kind];
   if(isIv(kind) && !wtypes.list) setTimeout(loadWorkTypes, 0);
   const tf = isIv(kind) ? wtypes.filter : '';
@@ -1597,6 +1605,415 @@ function viewWork(kind){
     ${workForm(kind)}
     ${kind==='loans' ? returnDialog() + reminderDialog() + photoDialog() : ''}
     ${table}`;
+}
+
+/* ============================================================
+   INTERVENTIES (uitgewerkt): telefoon/mail -> installatie, garantie/betalend -> Planning -> werkbon -> verslag/factuur
+   ============================================================ */
+const iv = { detail:null, detailLoading:false, detailError:null, edit:null, busy:false, msg:null, inbox:null, inboxOpen:false, inboxError:null, inboxLoading:false,
+  projects:{}, alerts:null, alertsAt:0, settings:null, settingsForm:null, settingsMsg:null, woForm:null };
+const IV_BILLING = {te_bepalen:'Te bepalen', garantie:'Garantie', betalend:'Betalend'};
+const IV_BILLING_TONE = {te_bepalen:'unknown', garantie:'ok', betalend:'due'};
+async function ivApi(path, body){ return workApi('/interventions' + path, body); }
+async function ivLoadAlerts(force){
+  if(!state.connected) return;
+  if(!force && Date.now() - iv.alertsAt < 5*60*1000) return;
+  iv.alertsAt = Date.now();
+  try{ iv.alerts = await ivApi('/alerts'); render(); }catch(e){ /* stil */ }
+}
+function ivAlertBanner(){
+  if(state.connected) setTimeout(()=>ivLoadAlerts(false), 0);
+  const a = iv.alerts; if(!a || !a.overdue || !a.overdue.length) return '';
+  return `<div class="warnbox crit" style="margin-bottom:12px; cursor:pointer;" data-ivgo>
+    <b>⚠ ${a.overdue.length} dringende interventie${a.overdue.length>1?'s':''} al meer dan ${a.alertHours} uur niet ingepland:</b>
+    ${a.overdue.slice(0,4).map(x=>esc(x.customer_name)).join(', ')}${a.overdue.length>4?' …':''} — klik om te bekijken.</div>`;
+}
+function ivOverdue(i){
+  const h = (iv.alerts && iv.alerts.alertHours) || 48;
+  return i.urgency==='dringend' && i.status==='open' && (Date.now()-Date.parse(i.created_at)) > h*3600*1000;
+}
+function ivDevice(i){ return [i.device_brand, i.device_model].filter(Boolean).join(' ') + (i.device_serial ? ` · sn ${i.device_serial}` : ''); }
+
+function viewInterventions(){
+  const kind = 'interventions';
+  if(!wtypes.list) setTimeout(loadWorkTypes, 0);
+  if(!iv.alerts) setTimeout(()=>ivLoadAlerts(true), 0);
+  if(state.connected && work.interventions && !work.photoCountsIv){ work.photoCountsIv = true; setTimeout(()=>loadPhotoCounts('interventie'), 0); }
+  const showAll = !!work.showAll[kind];
+  const tf = wtypes.filter;
+  const rows = (work[kind] || []).filter(r => showAll || ['open','ingepland'].includes(r.status))
+    .filter(r => !tf || (tf==='none' ? !r.work_type_id : String(r.work_type_id)===tf));
+  const table = `<table class="ledger"><thead><tr><th>Klant</th><th>Probleem</th><th>Facturatie</th><th>Status</th><th>Gemeld</th><th></th></tr></thead><tbody>
+    ${rows.map(i=>{
+      const d = daysSince(i.created_at); const late = ivOverdue(i);
+      const wo = i.workorder;
+      return `<tr style="${late?'background:#FCEFE9;':''}">
+        <td style="min-width:200px;">${custView(i)}</td>
+        <td style="max-width:340px; white-space:normal;">${i.urgency==='dringend' ? '<span class="badge late" style="margin-right:6px;">Dringend</span>' : ''}${esc(i.description)}
+          ${ivDevice(i) ? `<div class="sub">🔧 ${esc(ivDevice(i))}${i.project_title?' · '+esc(i.project_title):''}</div>` : (i.project_title ? `<div class="sub">🔧 ${esc(i.project_title)}</div>` : '')}
+          ${(i.work_type_name||wtypeName(i.work_type_id)) ? `<div style="margin-top:3px;"><span class="op-chip" style="background:#EAF5E2; color:#2F6B1F;">${esc(i.work_type_name||wtypeName(i.work_type_id))}</span></div>` : ''}</td>
+        <td><span class="badge ${IV_BILLING_TONE[i.billing||'te_bepalen']}">${esc(IV_BILLING[i.billing||'te_bepalen'])}</span>${i.invoice_id?'<div class="sub">✓ conceptfactuur</div>':i.invoice_state==='fout'?'<div class="sub" style="color:#b5502b;">factuur mislukt</div>':''}</td>
+        <td>${i.status==='ingepland' ? `<b>📅 ${fmt(isoDay(i.planned_date))}</b>${i.planned_start?` ${esc(i.planned_start)}`:''}${i.assigned_names?`<div class="sub">${esc(i.assigned_names)}</div>`:''}` : esc(IV_STATUS_LABELS[i.status]||i.status)}
+          ${wo ? `<div class="sub">📝 werkbon${wo.by?' · '+esc(wo.by):''}${wo.followUp?' · <b>vervolgbezoek nodig</b>':''}</div>` : ''}
+          ${i.report_mail_at ? '<div class="sub">✉ verslag gemaild</div>' : ''}</td>
+        <td><span style="${late?'color:#c0562e; font-weight:700;':''}">${fmt(isoDay(i.created_at))}</span><div class="sub">${d!=null?d+' d. geleden':''}${i.source==='mail'?' · ✉ mail':i.source==='telefoon'?' · 📞':''}</div>${late?'<div style="color:#c0562e; font-size:12px; font-weight:600;">niet ingepland!</div>':''}</td>
+        <td style="white-space:nowrap;">
+          ${['open','ingepland'].includes(i.status) ? `<button class="q-btn ${i.status==='open'?'':'ghost'}" data-ivplan="${i.id}">📅 ${i.status==='open'?'Inplannen':'Verzetten'}</button>` : ''}
+          <button class="q-btn ghost" data-ivopen="${i.id}">Details</button>
+          ${photoBtn('interventie', i.id)}
+        </td></tr>`;
+    }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${showAll?'':'openstaande '}interventies.</td></tr>`}
+    </tbody></table>`;
+  return `<div class="pagehead"><h1>Interventies</h1><div class="desc">Dringende tussenkomsten bij klanten: melding via telefoon of mail → installatie en garantie → inplannen in de Planning (met bevestigingsmail en WhatsApp) → werkbon in de app → verslag aan de klant en, bij betalend, een conceptfactuur.</div></div>
+    ${ivAlertBanner()}
+    ${work.error[kind] ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(work.error[kind])}</div>` : ''}
+    ${iv.msg ? `<div class="q-msg ${iv.msg.ok?'ok':'err'}" style="margin-bottom:10px; max-width:760px;">${esc(iv.msg.text)}</div>` : ''}
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
+      ${work.form && work.form.kind===kind ? '' : `<button class="q-btn" data-ivnew>📞 Nieuwe interventie</button><button class="q-btn ghost" data-ivinbox>✉ Uit mail (info@)</button>`}
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-wall ${showAll?'checked':''}> toon ook afgewerkte en geannuleerde</label>
+      ${wtypes.list && wtypes.list.length ? `<select data-wtfilter style="font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid var(--line-strong);"><option value="">Alle soorten werk</option>${wtypes.list.map(t=>`<option value="${t.id}" ${tf===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="none" ${tf==='none'?'selected':''}>Zonder soort</option></select>` : ''}
+      ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
+    </div>
+    ${iv.inboxOpen ? ivInboxPanel() : ''}
+    ${ivIntakeForm()}
+    ${table}
+    ${ivDetailDrawer()}
+    ${photoDialog()}`;
+}
+
+/* ---------- binnenkomst: telefoonformulier (ook voor mail) ---------- */
+function ivOpenIntake(prefill){
+  work.cust = {q:'', results:null, loading:false, error:null};
+  const p = prefill || {};
+  work.form = {kind:'interventions', intake:true, customer: p.customer || null, values:{
+    description: p.description || '', urgency: p.urgency || 'dringend', work_type_id:'', billing:'te_bepalen', project_id:'', device_brand:'', device_model:'', device_serial:'', install_date:'',
+    customer_email: (p.customer && p.customer.email) || p.email || '', sendReceived: true, source: p.source || 'telefoon', sourceMessageId: p.sourceMessageId || null, mailFrom: p.mailFrom || null }};
+  iv.inboxOpen = false;
+  render();
+  setTimeout(()=>{ const q = document.getElementById(work.form.customer ? 'ivDesc' : 'wCustQ'); if(q) q.focus(); }, 0);
+}
+function ivProjectsFor(c){
+  if(!c || !c.id || !c.type) return null;
+  const key = c.id;
+  if(iv.projects[key] === undefined){
+    iv.projects[key] = null;
+    (async ()=>{ try{ iv.projects[key] = state.connected ? await ivApi('/projects?customerId=' + encodeURIComponent(c.id)) : [{projectId:'p1', title:'Warmtepomp lucht-water', installDate:'2025-05-12', warranty:{until:'2027-05-12', inWarranty:true}}]; }catch(e){ iv.projects[key] = []; } render(); })();
+  }
+  return iv.projects[key];
+}
+function ivInstallFields(v, customer, prefix){
+  const projs = ivProjectsFor(customer);
+  const sel = (projs||[]).find(p=>p.projectId===v.project_id);
+  const w = sel && sel.warranty ? sel.warranty : null;
+  const st = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  const inp = (id, val, ph, type='text') => `<input type="${type}" id="${prefix}${id}" value="${esc(val||'')}" placeholder="${ph}" style="${st}">`;
+  return `<div class="k" style="margin:10px 0 3px;">INSTALLATIE / TOESTEL</div>
+    ${customer && customer.id ? (projs===null ? '<div class="sub">Projecten van de klant laden…</div>'
+      : `<select id="${prefix}Proj" style="${st}"><option value="">— geen project gekoppeld —</option>${projs.map(p=>`<option value="${esc(p.projectId)}" ${v.project_id===p.projectId?'selected':''}>${esc(p.title||'project')}${p.installDate?' · geplaatst '+fmt(p.installDate):p.orderedOn?' · besteld '+fmt(isoDay(p.orderedOn)):''}</option>`).join('')}</select>`)
+      : '<div class="sub">Kies een klant uit Teamleader om zijn projecten te zien.</div>'}
+    ${w ? `<div class="sub" style="margin-top:3px;">${w.inWarranty ? `✓ Volgens de plaatsingsdatum nog in garantie tot ${fmt(w.until)}` : `Garantie (op basis van de plaatsingsdatum) liep af op ${fmt(w.until)}`}</div>` : ''}
+    <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:8px; margin-top:6px;">
+      ${inp('Brand', v.device_brand, 'merk')}${inp('Model', v.device_model, 'type / model')}${inp('Serial', v.device_serial, 'serienummer')}${inp('Inst', v.install_date ? String(v.install_date).slice(0,10) : (sel && sel.installDate) || '', 'plaatsingsdatum', 'date')}
+    </div>`;
+}
+function ivBillingSelect(id, val, warranty){
+  return `<select id="${id}" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${Object.entries(IV_BILLING).map(([k,l])=>`<option value="${k}" ${(val||'te_bepalen')===k?'selected':''}>${l}${k==='garantie'&&warranty&&warranty.inWarranty?' (voorstel)':''}</option>`).join('')}</select>`;
+}
+function ivIntakeForm(){
+  const f = work.form; if(!f || f.kind!=='interventions' || !f.intake) return '';
+  const v = f.values;
+  const st = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  const lbl = t => `<div class="k" style="margin:10px 0 3px;">${t}</div>`;
+  const projs = ivProjectsFor(f.customer); const sel = (projs||[]).find(p=>p.projectId===v.project_id);
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:820px;">
+    <h3 style="margin:0 0 4px; font-size:15px;">${v.source==='mail' ? '✉ Interventie uit mail' : '📞 Nieuwe interventie'}</h3>
+    ${v.mailFrom ? `<div class="sub">Mail van ${esc(v.mailFrom)}</div>` : ''}
+    ${lbl('KLANT')}${customerPicker()}
+    <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px;">
+      <div>${lbl('E-MAIL KLANT (VOOR DE MAILS)')}<input type="email" id="ivEmail" value="${esc(v.customer_email || (f.customer&&f.customer.email) || '')}" placeholder="naam@voorbeeld.be" style="${st}"></div>
+      <div>${lbl('URGENTIE')}<select id="ivUrg" style="${st}">${Object.entries(URGENCY_LABELS).map(([k,l])=>`<option value="${k}" ${v.urgency===k?'selected':''}>${l}</option>`).join('')}</select></div>
+    </div>
+    ${lbl('WAT IS HET PROBLEEM?')}<textarea id="ivDesc" rows="3" placeholder="bv. Warmtepomp geeft foutcode E12, geen warm water sinds vanmorgen" style="${st}">${esc(v.description||'')}</textarea>
+    ${ivInstallFields(v, f.customer, 'ivN')}
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div>${lbl('FACTURATIE')}${ivBillingSelect('ivBill', v.billing, sel && sel.warranty)}</div>
+      <div>${lbl('SOORT WERK')}${!wtypes.list ? '<div class="sub">Laden…</div>' : `<select id="ivType" style="${st}"><option value="">— iedereen —</option>${wtypes.list.filter(t=>t.active).map(t=>`<option value="${t.id}" ${String(v.work_type_id)===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`}</div>
+    </div>
+    <label style="display:flex; gap:6px; align-items:center; margin-top:10px; font-size:13px; cursor:pointer;"><input type="checkbox" id="ivMailRec" ${v.sendReceived?'checked':''}> Ontvangstbevestiging mailen naar de klant</label>
+    ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+      <button class="q-btn ghost" data-wcancel ${f.busy?'disabled':''}>Annuleren</button>
+      <button class="q-btn ghost" data-ivsave="plan" ${f.busy?'disabled':''}>Bewaren en inplannen</button>
+      <button class="q-btn" data-ivsave="1" ${f.busy?'disabled':''}>${f.busy?'Bezig…':'Bewaren'}</button>
+    </div>
+  </div>`;
+}
+function ivCaptureIntake(){
+  const f = work.form; if(!f || !f.intake) return;
+  const g = id => document.getElementById(id); const v = f.values;
+  if(g('ivEmail')) v.customer_email = g('ivEmail').value;
+  if(g('ivUrg')) v.urgency = g('ivUrg').value;
+  if(g('ivDesc')) v.description = g('ivDesc').value;
+  if(g('ivNProj')) v.project_id = g('ivNProj').value;
+  ['Brand','Model','Serial'].forEach(k=>{ if(g('ivN'+k)) v['device_'+k.toLowerCase()] = g('ivN'+k).value; });
+  if(g('ivNInst')) v.install_date = g('ivNInst').value;
+  if(g('ivBill')) v.billing = g('ivBill').value;
+  if(g('ivType')) v.work_type_id = g('ivType').value;
+  if(g('ivMailRec')) v.sendReceived = g('ivMailRec').checked;
+}
+async function ivSaveIntake(thenPlan){
+  ivCaptureIntake();
+  const f = work.form; const v = f.values;
+  if(!f.customer){ f.error = 'Kies een klant (of gebruik een vrije naam).'; return render(); }
+  if(!v.description.trim()){ f.error = 'Omschrijf het probleem.'; return render(); }
+  const body = { customer:{...f.customer, email: v.customer_email || null}, description:v.description, urgency:v.urgency, workTypeId:v.work_type_id||null, billing:v.billing,
+    projectId:v.project_id||null, deviceBrand:v.device_brand, deviceModel:v.device_model, deviceSerial:v.device_serial, installDate:v.install_date||null,
+    customerEmail: v.customer_email || null, source:v.source, sourceMessageId:v.sourceMessageId, sendReceived: !!v.sendReceived && !!(v.customer_email||'').trim(), author: quoteAuthor()||null };
+  f.busy = true; f.error = null; render();
+  try{
+    let row;
+    if(!state.connected){ row = {id: Date.now(), kind:'interventie', status:'open', created_at:new Date().toISOString(), customer_name:f.customer.name, customer_type:f.customer.type, customer_id:f.customer.id, customer_phone:f.customer.phone, customer_address:f.customer.address, description:v.description, urgency:v.urgency, billing:v.billing, device_brand:v.device_brand, device_model:v.device_model}; work.interventions = [row, ...(work.interventions||[])]; }
+    else{ row = await ivApi('', body); }
+    work.form = null;
+    const rm = row.receivedMail;
+    iv.msg = {ok: !(rm && rm.error), text: 'Interventie bewaard.' + (rm ? (rm.sent ? ' Ontvangstbevestiging gemaild naar ' + rm.to.join(', ') + '.' : rm.error ? ' Ontvangstmail niet verstuurd: ' + rm.error : '') : '')};
+    if(state.connected){ await loadWork('interventions'); ivLoadAlerts(true); }
+    if(thenPlan) ivPlan((work.interventions||[]).find(x=>x.id===row.id) || row);
+    else render();
+  }catch(err){ f.busy = false; f.error = err.message; render(); }
+}
+
+/* ---------- info@ -> interventie ---------- */
+async function ivOpenInbox(){
+  iv.inboxOpen = true; iv.inboxError = null; iv.inboxLoading = true; render();
+  try{
+    iv.inbox = state.connected ? await ivApi('/inbox') : {mailbox:'info@ecofinity.eu', messages:[{id:'demo-1', subject:'Warmtepomp in storing', fromName:'Jan Peeters', fromEmail:'jan@voorbeeld.be', at:new Date().toISOString(), preview:'Goedemorgen, onze warmtepomp geeft sinds gisteren een foutmelding E12…', interventionId:null}]};
+  }catch(err){ iv.inboxError = err.message; }
+  iv.inboxLoading = false; render();
+}
+function ivInboxPanel(){
+  const d = iv.inbox;
+  return `<div class="panel" style="margin-bottom:16px; max-width:820px; font-size:13px;">
+    <div style="display:flex; align-items:center; gap:10px;"><b>✉ Laatste mails in ${esc((d&&d.mailbox)||'info@')}</b><span style="flex:1"></span><button class="backlink" data-ivinboxclose style="margin:0; font-family:inherit; font-size:12px;">sluiten</button></div>
+    ${iv.inboxLoading ? '<div class="sub" style="margin-top:8px;">Mails ophalen…</div>' : iv.inboxError ? `<div class="warnbox crit" style="margin-top:8px;">${esc(iv.inboxError)}</div>` : ''}
+    ${d ? `<div style="margin-top:8px; max-height:340px; overflow:auto;">${d.messages.map(m=>`<div style="border-top:1px solid var(--line); padding:7px 0; display:flex; gap:10px; align-items:flex-start;">
+        <div style="flex:1; min-width:0;"><b>${esc(m.subject)}</b> <span class="sub">· ${esc(m.fromName||m.fromEmail||'')} · ${fmtDateTime(m.at)}</span><div class="sub" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(m.preview||'')}</div></div>
+        ${m.interventionId ? '<span class="badge ok">al omgezet</span>' : `<button class="q-btn ghost" data-ivfrommail="${esc(m.id)}">→ interventie</button>`}
+      </div>`).join('') || '<div class="sub">Geen mails.</div>'}</div>` : ''}
+  </div>`;
+}
+async function ivFromMail(id){
+  try{
+    const m = state.connected ? await ivApi('/inbox/' + encodeURIComponent(id)) : {id, subject:'Warmtepomp in storing', fromEmail:'jan@voorbeeld.be', fromName:'Jan Peeters', customer:null, suggestion:{description:'Warmtepomp in storing\n\nOnze warmtepomp geeft sinds gisteren foutmelding E12.'}};
+    ivOpenIntake({ customer: m.customer, email: m.fromEmail, description: m.suggestion.description, source:'mail', sourceMessageId: m.id, mailFrom: [m.fromName, m.fromEmail].filter(Boolean).join(' · ') });
+    if(!m.customer && m.fromName){ work.cust.q = m.fromName; setTimeout(()=>searchCustomers(m.fromName), 0); }
+  }catch(err){ iv.inboxError = err.message; render(); }
+}
+
+/* ---------- inplannen via de Planning ---------- */
+async function ivPlan(i){
+  if(!i) return;
+  const day = i.planned_date ? isoDay(i.planned_date) : nextWorkday();
+  ag.anchor = day;
+  goTo('agenda');
+  if(state.connected){ try{ await agLoad(false); }catch(e){ /* dialoog toch openen */ } }
+  const existing = i.event_id ? ((ag.data && ag.data.events) || []).find(e=>e.id===i.event_id) : null;
+  if(existing){ agOpenEvent(existing.id); if(ag.dlg){ ag.dlg.interventionId = i.id; render(); } return; }
+  agOpenNew(day, null, 8, 10);
+  const d = ag.dlg; if(!d) return;
+  d.title = `Interventie ${i.customer_name}${i.device_brand ? ' – ' + [i.device_brand, i.device_model].filter(Boolean).join(' ') : ''}`;
+  d.customer = i.customer_type && i.customer_id ? {type:i.customer_type, id:i.customer_id, name:i.customer_name} : null;
+  d.description = [i.description, ivDevice(i) ? 'Toestel: ' + ivDevice(i) : '', i.customer_phone ? 'Tel: ' + i.customer_phone : '', i.customer_address ? 'Adres: ' + i.customer_address : '',
+    'Facturatie: ' + IV_BILLING[i.billing||'te_bepalen'], `Interventie INT-${String(i.id).padStart(4,'0')}`].filter(Boolean).join('\n');
+  d.interventionId = i.id;
+  d.notifyMail = !!d.customer; d.notifyWa = !!d.customer;
+  const t = ((ag.data && ag.data.activityTypes) || []).find(x=>/interven|onderhoud|herstel|service|depannage|dépannage/i.test(x.name)); if(t) d.activityTypeId = t.id;
+  render();
+}
+
+/* ---------- detail ---------- */
+async function ivOpenDetail(id){
+  iv.detail = null; iv.detailError = null; iv.detailLoading = true; iv.edit = null; iv.woForm = null; iv.dmsg = null; render();
+  try{ iv.detail = state.connected ? await ivApi('/' + id + '/detail') : {...(work.interventions||[]).find(x=>x.id===id)}; }
+  catch(err){ iv.detailError = err.message; }
+  iv.detailLoading = false; render();
+}
+function ivDetailDrawer(){
+  if(!iv.detail && !iv.detailLoading && !iv.detailError) return '';
+  const i = iv.detail;
+  if(!i) return `<div class="modal-back" data-ivclose><div class="modal" onclick="event.stopPropagation()">${iv.detailError ? `<div class="warnbox crit">${esc(iv.detailError)}</div>` : '<div class="sub">Laden…</div>'}</div></div>`;
+  const e = iv.edit || {billing:i.billing||'te_bepalen', project_id:i.project_id||'', device_brand:i.device_brand||'', device_model:i.device_model||'', device_serial:i.device_serial||'', install_date:i.install_date?isoDay(i.install_date):'', customer_email:i.customer_email||''};
+  iv.edit = e;
+  const wo = i.workorder; const wf = iv.woForm;
+  const st = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  const cust = i.customer_type && i.customer_id ? {type:i.customer_type, id:i.customer_id} : null;
+  const dis = iv.busy ? 'disabled' : '';
+  return `<div class="modal-back" data-ivclose><div class="modal" style="max-width:760px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">
+    <div style="display:flex; gap:10px; align-items:flex-start;"><div style="flex:1;"><h3 style="margin:0;">INT-${String(i.id).padStart(4,'0')} · ${esc(i.customer_name)}</h3>
+      <div class="sub">${i.urgency==='dringend'?'<b style="color:#c0562e;">Dringend</b> · ':''}${esc(IV_STATUS_LABELS[i.status]||i.status)} · gemeld ${fmtDateTime(i.created_at)}${i.created_by?' door '+esc(i.created_by):''}${i.source==='mail'?' (via mail)':i.source==='telefoon'?' (telefoon)':''}</div></div>
+      <button class="backlink" data-ivclose style="margin:0; font-family:inherit;">✕</button></div>
+    ${iv.dmsg ? `<div class="q-msg ${iv.dmsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(iv.dmsg.text)}</div>` : ''}
+    <div style="margin-top:10px;">${custView(i)}</div>
+    <div class="k" style="margin:12px 0 3px;">PROBLEEM</div><div style="white-space:pre-wrap; font-size:13px;">${esc(i.description)}</div>
+    ${i.note ? `<div class="sub" style="white-space:pre-wrap; margin-top:4px;">${esc(i.note)}</div>` : ''}
+
+    <div class="k" style="margin:12px 0 3px;">PLANNING</div>
+    <div style="font-size:13px;">${i.planned_date ? `📅 <b>${fmt(isoDay(i.planned_date))}</b>${i.planned_start?' '+esc(i.planned_start)+(i.planned_end?'–'+esc(i.planned_end):''):''}${i.assigned_names?' · '+esc(i.assigned_names):''}` : '<span class="sub">Nog niet ingepland.</span>'}
+      ${['open','ingepland'].includes(i.status) ? ` <button class="q-btn ${i.planned_date?'ghost':''}" data-ivplan="${i.id}" style="margin-left:8px;">📅 ${i.planned_date?'Verzetten in de Planning':'Inplannen in de Planning'}</button>` : ''}</div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div><div class="k" style="margin:12px 0 3px;">FACTURATIE</div>${ivBillingSelect('ivDBill', e.billing, i.warranty)}
+        ${i.warranty ? `<div class="sub" style="margin-top:3px;">${i.warranty.inWarranty?'✓ Nog in garantie tot '+fmt(i.warranty.until):'Garantie liep af op '+fmt(i.warranty.until)} (plaatsingsdatum)</div>` : ''}</div>
+      <div><div class="k" style="margin:12px 0 3px;">E-MAIL KLANT</div><input type="email" id="ivDEmail" value="${esc(e.customer_email)}" style="${st}"></div>
+    </div>
+    ${ivInstallFields(e, cust, 'ivD')}
+    <div style="display:flex; justify-content:flex-end; margin-top:8px;"><button class="q-btn ghost" data-ivdsave ${dis}>Wijzigingen bewaren</button></div>
+
+    <div class="k" style="margin:14px 0 3px;">WERKBON</div>
+    ${wo ? `<div style="font-size:13px; border:1px solid var(--line); border-radius:8px; padding:10px 12px;">
+        <div class="sub">${esc(wo.by||'')} · ${fmtDateTime(wo.at)}${wo.followUp?' · <b style="color:#c0562e;">vervolgbezoek nodig</b>':''}</div>
+        <div style="white-space:pre-wrap; margin-top:4px;">${esc(wo.text)}</div>
+        <div class="sub" style="margin-top:4px;">${wo.hours?wo.hours+' u arbeid':'geen uren'}${wo.travel?' · verplaatsing':''}${(wo.materials||[]).length?' · materiaal: '+wo.materials.map(m=>`${m.qty}× ${esc(m.desc)}`).join(', '):''}</div>
+        ${wo.hasSignature ? `<div style="margin-top:6px;"><span class="sub">Getekend door ${esc(wo.signatureName||'de klant')}:</span><br><img data-ivsig="${i.id}" alt="handtekening" style="max-width:260px; border:1px solid var(--line); background:#fff;"></div>` : ''}
+      </div>` : '<div class="sub">Nog geen werkbon. De technieker vult die in de app in (Interventies), of je vult hem hieronder in.</div>'}
+    ${wf ? `<div style="border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-top:8px;">
+        <textarea id="ivWText" rows="3" placeholder="Wat werd er gedaan?" style="${st}">${esc(wf.text||'')}</textarea>
+        <div style="display:flex; gap:12px; align-items:center; margin-top:6px; font-size:13px; flex-wrap:wrap;">
+          <span>Uren <input type="number" id="ivWHours" min="0" step="0.25" value="${esc(wf.hours||'')}" style="width:70px;"></span>
+          <label><input type="checkbox" id="ivWTravel" ${wf.travel!==false?'checked':''}> verplaatsing</label>
+          <label><input type="checkbox" id="ivWFollow" ${wf.followUp?'checked':''}> vervolgbezoek nodig</label>
+          <label><input type="checkbox" id="ivWMail" ${wf.sendReport!==false?'checked':''}> verslag mailen</label>
+          ${i.billing==='betalend' ? `<label><input type="checkbox" id="ivWInv" ${wf.invoice!==false?'checked':''}> conceptfactuur maken</label>` : ''}
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;"><button class="q-btn ghost" data-ivwcancel>Annuleren</button><button class="q-btn" data-ivwsave ${dis}>Werkbon bewaren en afwerken</button></div>
+      </div>` : (['open','ingepland'].includes(i.status) ? `<div style="margin-top:6px;"><button class="q-btn ghost" data-ivwopen>📝 Werkbon invullen</button></div>` : '')}
+
+    <div class="k" style="margin:14px 0 3px;">KLANTMAILS & FACTUUR</div>
+    <div style="font-size:13px; display:flex; flex-direction:column; gap:4px;">
+      <div>${i.received_mail_at ? '✓ Ontvangstbevestiging gemaild op '+fmtDateTime(i.received_mail_at) : '<span class="sub">Geen ontvangstbevestiging gemaild.</span>'} <button class="backlink" data-ivmail="received" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;" ${dis}>(opnieuw) sturen</button></div>
+      <div>${i.report_mail_at ? '✓ Verslag gemaild op '+fmtDateTime(i.report_mail_at) : '<span class="sub">Geen verslag gemaild.</span>'} ${wo ? `<button class="backlink" data-ivmail="report" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;" ${dis}>(opnieuw) sturen</button>` : ''}</div>
+      <div>${i.invoice_id ? '✓ Conceptfactuur gemaakt in Teamleader'+(i.invoice_at?' op '+fmtDateTime(i.invoice_at):'') : i.invoice_state==='fout' ? `<span style="color:#b5502b;">Conceptfactuur mislukt: ${esc(i.invoice_error||'')}</span>` : '<span class="sub">Geen conceptfactuur.</span>'}
+        ${!i.invoice_id && i.billing==='betalend' && wo ? `<button class="backlink" data-ivinvoice style="margin:0 0 0 6px; font-family:inherit; font-size:12px;" ${dis}>conceptfactuur maken</button>` : ''}</div>
+    </div>
+    <div style="display:flex; gap:8px; margin-top:16px; flex-wrap:wrap;">
+      <button class="q-btn ghost" data-phopen="interventie:${i.id}">📷 Foto's${photoCount('interventie', i.id)?' ('+photoCount('interventie', i.id)+')':''}</button>
+      <span style="flex:1"></span>
+      ${['open','ingepland'].includes(i.status) ? `<button class="q-btn ghost" data-ivstatus="geannuleerd" ${dis}>Annuleren</button>` : `<button class="q-btn ghost" data-ivstatus="open" ${dis}>Terug open zetten</button>`}
+      <button class="q-btn ghost" data-ivlegacy="${i.id}">Alles bewerken…</button>
+    </div>
+  </div></div>`;
+}
+function ivCaptureDetail(){
+  const e = iv.edit; if(!e) return;
+  const g = id => document.getElementById(id);
+  if(g('ivDBill')) e.billing = g('ivDBill').value;
+  if(g('ivDEmail')) e.customer_email = g('ivDEmail').value;
+  if(g('ivDProj')) e.project_id = g('ivDProj').value;
+  ['Brand','Model','Serial'].forEach(k=>{ if(g('ivD'+k)) e['device_'+k.toLowerCase()] = g('ivD'+k).value; });
+  if(g('ivDInst')) e.install_date = g('ivDInst').value;
+  if(iv.woForm){ const w = iv.woForm; if(g('ivWText')) w.text = g('ivWText').value; if(g('ivWHours')) w.hours = g('ivWHours').value; if(g('ivWTravel')) w.travel = g('ivWTravel').checked; if(g('ivWFollow')) w.followUp = g('ivWFollow').checked; if(g('ivWMail')) w.sendReport = g('ivWMail').checked; if(g('ivWInv')) w.invoice = g('ivWInv').checked; }
+}
+async function ivDetailAction(fn, okText){
+  ivCaptureDetail();
+  iv.busy = true; iv.dmsg = null; render();
+  try{ const r = await fn(); iv.dmsg = {ok:true, text: typeof okText==='function' ? okText(r) : okText}; await ivOpenDetailSilent(iv.detail.id); if(state.connected) loadWork('interventions'); ivLoadAlerts(true); }
+  catch(err){ iv.dmsg = {ok:false, text: err.message}; }
+  iv.busy = false; render();
+}
+async function ivOpenDetailSilent(id){ if(!state.connected) return; try{ const keepMsg = iv.dmsg; iv.detail = await ivApi('/' + id + '/detail'); iv.edit = null; iv.dmsg = keepMsg; }catch(e){} }
+async function ivLoadSig(img){
+  try{ const r = await fetch(state.apiBase + '/api/werk/interventions/' + img.dataset.ivsig + '/signature'); if(r.ok) img.src = URL.createObjectURL(await r.blob()); }catch(e){}
+}
+
+function bindInterventions(main){
+  if(state.view!=='interventions') return;
+  main.querySelectorAll('[data-ivnew]').forEach(b=>b.addEventListener('click', ()=>ivOpenIntake()));
+  main.querySelectorAll('[data-ivinbox]').forEach(b=>b.addEventListener('click', ivOpenInbox));
+  main.querySelectorAll('[data-ivinboxclose]').forEach(b=>b.addEventListener('click', ()=>{ iv.inboxOpen = false; render(); }));
+  main.querySelectorAll('[data-ivfrommail]').forEach(b=>b.addEventListener('click', ()=>ivFromMail(b.dataset.ivfrommail)));
+  main.querySelectorAll('[data-ivsave]').forEach(b=>b.addEventListener('click', ()=>ivSaveIntake(b.dataset.ivsave==='plan')));
+  // installatie kiezen: plaatsingsdatum + garantievoorstel meteen tonen
+  ['ivNProj','ivDProj'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{
+    if(id==='ivNProj'){ ivCaptureIntake(); const v = work.form.values; const p = (ivProjectsFor(work.form.customer)||[]).find(x=>x.projectId===v.project_id);
+      if(p && p.installDate) v.install_date = p.installDate; if(p && p.warranty && v.billing==='te_bepalen') v.billing = p.warranty.inWarranty ? 'garantie' : 'betalend'; }
+    else{ ivCaptureDetail(); const e = iv.edit; const p = (ivProjectsFor({id:iv.detail.customer_id, type:iv.detail.customer_type})||[]).find(x=>x.projectId===e.project_id); if(p && p.installDate) e.install_date = p.installDate; }
+    render(); }); });
+  main.querySelectorAll('[data-ivplan]').forEach(b=>b.addEventListener('click', ()=>{ const id = +b.dataset.ivplan; const i = (iv.detail && iv.detail.id===id) ? iv.detail : (work.interventions||[]).find(x=>x.id===id); iv.detail = null; ivPlan(i); }));
+  main.querySelectorAll('[data-ivopen]').forEach(b=>b.addEventListener('click', ()=>ivOpenDetail(+b.dataset.ivopen)));
+  main.querySelectorAll('[data-ivclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; iv.detail = null; iv.detailError = null; iv.edit = null; iv.woForm = null; render(); }));
+  main.querySelectorAll('[data-ivgo]').forEach(b=>b.addEventListener('click', ()=>{ wtypes.filter = ''; render(); }));
+  main.querySelectorAll('[data-ivsig]').forEach(img=>ivLoadSig(img));
+  main.querySelectorAll('[data-ivdsave]').forEach(b=>b.addEventListener('click', ()=>ivDetailAction(async ()=>{
+    const e = iv.edit;
+    if(!state.connected) return;
+    return workWrite('interventions', iv.detail.id, {billing:e.billing, customerEmail:e.customer_email||null, projectId:e.project_id||null, deviceBrand:e.device_brand, deviceModel:e.device_model, deviceSerial:e.device_serial, installDate:e.install_date||null, author:quoteAuthor()||null});
+  }, 'Bewaard.')));
+  main.querySelectorAll('[data-ivwopen]').forEach(b=>b.addEventListener('click', ()=>{ ivCaptureDetail(); iv.woForm = {text:'', hours:'', travel:true, followUp:false, sendReport:true, invoice:true}; render(); }));
+  main.querySelectorAll('[data-ivwcancel]').forEach(b=>b.addEventListener('click', ()=>{ iv.woForm = null; render(); }));
+  main.querySelectorAll('[data-ivwsave]').forEach(b=>b.addEventListener('click', ()=>ivDetailAction(async ()=>{
+    const w = iv.woForm; if(!w.text.trim()) throw new Error('Beschrijf wat er gedaan is.');
+    if(!state.connected) throw new Error('Demo-modus: niet bewaard.');
+    const r = await ivApi('/' + iv.detail.id + '/werkbon', {text:w.text, hours:w.hours, travel:w.travel, followUp:w.followUp, sendReport:w.sendReport, invoice:w.invoice, author:quoteAuthor()||null});
+    iv.woForm = null; return r;
+  }, r=>`Werkbon bewaard${r.status==='afgewerkt'?', interventie afgewerkt':''}.${r.report ? (r.report.sent?' Verslag gemaild naar '+r.report.to.join(', ')+'.':r.report.error?' Verslag niet gemaild: '+r.report.error:''):''}${r.invoice ? (r.invoice.created?' Conceptfactuur gemaakt'+(r.invoice.zeroPrices?' (prijzen nakijken)':'')+'.':' Factuur: '+(r.invoice.error||r.invoice.reason)):''}`)));
+  main.querySelectorAll('[data-ivmail]').forEach(b=>b.addEventListener('click', ()=>{
+    const which = b.dataset.ivmail; if(!confirm(which==='received'?'Ontvangstbevestiging (opnieuw) mailen?':'Verslag (opnieuw) mailen?')) return;
+    ivDetailAction(async ()=>{ if(!state.connected) throw new Error('Demo-modus.'); const r = await ivApi('/' + iv.detail.id + (which==='received'?'/mail-received':'/mail-report'), {author:quoteAuthor()||null}); if(!r.sent) throw new Error(r.error || r.skipped || 'niet verstuurd'); return r; }, r=>'Gemaild naar '+r.to.join(', ')+'.');
+  }));
+  main.querySelectorAll('[data-ivinvoice]').forEach(b=>b.addEventListener('click', ()=>{ if(!confirm('Conceptfactuur maken in Teamleader?')) return;
+    ivDetailAction(async ()=>{ if(!state.connected) throw new Error('Demo-modus.'); const r = await ivApi('/' + iv.detail.id + '/invoice', {author:quoteAuthor()||null}); if(!r.created) throw new Error(r.reason||'niet gemaakt'); return r; }, r=>'Conceptfactuur gemaakt'+(r.zeroPrices?' — vul de prijzen aan in Teamleader.':'.')); }));
+  main.querySelectorAll('[data-ivstatus]').forEach(b=>b.addEventListener('click', ()=>{ const s = b.dataset.ivstatus; if(s==='geannuleerd' && !confirm('Interventie annuleren?')) return;
+    ivDetailAction(()=> state.connected ? workWrite('interventions', iv.detail.id, {status:s, author:quoteAuthor()||null}) : null, s==='geannuleerd'?'Geannuleerd.':'Terug open.'); }));
+  main.querySelectorAll('[data-ivlegacy]').forEach(b=>b.addEventListener('click', ()=>{ const i = (work.interventions||[]).find(x=>x.id===+b.dataset.ivlegacy) || iv.detail; iv.detail = null; openWorkForm('interventions', i); }));
+}
+
+/* ---------- Instellingen → Interventies ---------- */
+async function ivLoadSettings(){
+  if(!state.connected){ iv.settings = {settings:{alertHours:48, warrantyYears:2, hourlyRate:0, travelCost:0, vatRate:0.21, mailReceived:{enabled:true, subject:'We hebben je melding goed ontvangen', body:'{aanspreking},\n\n…'}, mailReport:{enabled:true, subject:'Verslag van ons bezoek', body:'{aanspreking},\n\n…'}}, placeholders:{mailReceived:[], mailReport:[]}, mailConfigured:false}; }
+  else{ try{ iv.settings = await ivApi('/settings'); }catch(e){ iv.settings = {error:e.message}; } }
+  if(iv.settings && iv.settings.settings) iv.settingsForm = JSON.parse(JSON.stringify(iv.settings.settings));
+  render();
+}
+function ivSettingsPanel(){
+  if(!iv.settings){ setTimeout(ivLoadSettings, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
+  if(iv.settings.error) return `<div class="panel"><div class="warnbox crit">${esc(iv.settings.error)}</div></div>`;
+  const f = iv.settingsForm; const ph = iv.settings.placeholders || {};
+  const manage = !auth.user || auth.user.role!=='user'; const dis = manage ? '' : 'disabled';
+  const n = (k, step, w=70) => `<input type="number" data-ivs="${k}" value="${esc(f[k])}" step="${step}" min="0" style="width:${w}px;" ${dis}>`;
+  const mailBox = (k, title, help) => `<div class="mailbox" style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
+      <label style="display:flex; gap:8px; align-items:center;"><input type="checkbox" data-ivsm="${k}" data-f="enabled" ${f[k].enabled?'checked':''} ${dis}> <b>${title}</b> <span class="sub">${help}</span></label>
+      <div class="lbl">ONDERWERP</div><input type="text" data-ivsm="${k}" data-f="subject" value="${esc(f[k].subject)}" ${dis}>
+      <div class="lbl">TEKST</div><textarea data-ivsm="${k}" data-f="body" style="min-height:150px;" ${dis}>${esc(f[k].body)}</textarea>
+      <div class="sub">Invulvelden: ${(ph[k]||[]).map(([key,h])=>`<span class="mono">{${esc(key)}}</span> ${esc(h)}`).join(' · ')}. **vet** wordt vet.</div>
+    </div>`;
+  return `<div class="section-title">INTERVENTIES</div>
+    <div class="panel" style="font-size:13px; margin-bottom:18px;">
+      ${!iv.settings.mailConfigured && state.connected ? '<div class="warnbox" style="margin-bottom:8px;">Mailen via Microsoft 365 is nog niet ingesteld (Klantmails).</div>' : ''}
+      <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+        <span>Alarm als een dringende interventie na ${n('alertHours',1)} uur nog niet ingepland is</span>
+        <span>Garantie: ${n('warrantyYears',1,60)} jaar na plaatsing (voorstel)</span>
+      </div>
+      <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+        <b>Conceptfactuur (betalend):</b>
+        <span>uurtarief € ${n('hourlyRate',0.5)}</span><span>verplaatsing € ${n('travelCost',0.5)}</span>
+        <span>btw <select data-ivs="vatRate" ${dis}><option value="0.21" ${f.vatRate===0.21?'selected':''}>21%</option><option value="0.06" ${f.vatRate===0.06?'selected':''}>6%</option></select></span>
+        <span class="sub">€ 0 = prijs in te vullen door de boekhouding (materiaal altijd).</span>
+      </div>
+      <div class="sub" style="margin-top:6px;">Het alarm verschijnt op het Overzicht en bij Interventies, en gaat één keer per interventie per mail naar de beheerders. De bevestiging bij het inplannen is de gewone bevestigingsmail van de Planning (+ WhatsApp-herinnering).</div>
+      ${mailBox('mailReceived','Ontvangstbevestiging','bij het registreren (vinkje in het formulier)')}
+      ${mailBox('mailReport','Verslag na afwerking','wanneer de werkbon afgewerkt wordt')}
+      <div style="display:flex; gap:8px; margin-top:10px;"><button class="q-btn" data-ivssave ${dis}>Bewaren</button></div>
+      ${iv.settingsMsg ? `<div class="q-msg ${iv.settingsMsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(iv.settingsMsg.text)}</div>` : ''}
+    </div>`;
+}
+function bindIvSettings(main){
+  main.querySelectorAll('[data-ivs]').forEach(el=>el.addEventListener(el.tagName==='SELECT'?'change':'input', ()=>{ if(iv.settingsForm) iv.settingsForm[el.dataset.ivs] = Number(el.value); }));
+  main.querySelectorAll('[data-ivsm]').forEach(el=>el.addEventListener(el.type==='checkbox'?'change':'input', ()=>{ if(!iv.settingsForm) return; iv.settingsForm[el.dataset.ivsm][el.dataset.f] = el.type==='checkbox' ? el.checked : el.value; }));
+  main.querySelectorAll('[data-ivssave]').forEach(b=>b.addEventListener('click', async ()=>{
+    try{ if(!state.connected) throw new Error('Demo-modus: niet bewaard.'); await ivApi('/settings', iv.settingsForm); iv.settingsMsg = {ok:true, text:'Bewaard.'}; iv.settings = null; }
+    catch(err){ iv.settingsMsg = {ok:false, text:err.message}; }
+    render();
+  }));
 }
 
 function returnDialog(){
@@ -2665,12 +3082,13 @@ async function saveReminderSettings(){
 }
 
 function bindCustResults(){
-  document.querySelectorAll('[data-wcust]').forEach(b=>b.addEventListener('click', ()=>{ const r = work.cust.results[+b.dataset.wcust]; work.form.customer = {...r};
+  document.querySelectorAll('[data-wcust]').forEach(b=>b.addEventListener('click', ()=>{ ivCaptureIntake(); const r = work.cust.results[+b.dataset.wcust]; work.form.customer = {...r};
     const em = document.getElementById('wEmail'); if(em && !em.value.trim()) work.form.values.customer_email = r.email || null; render(); }));
-  document.querySelectorAll('[data-wcust-free]').forEach(b=>b.addEventListener('click', ()=>{ work.form.customer = {name: work.cust.q.trim(), type:null, id:null}; render(); }));
+  document.querySelectorAll('[data-wcust-free]').forEach(b=>b.addEventListener('click', ()=>{ ivCaptureIntake(); work.form.customer = {name: work.cust.q.trim(), type:null, id:null}; render(); }));
 }
 function bindWork(main){
   const kind = state.view; if(!isIv(kind) && kind!=='loans') return;
+  bindInterventions(main);
   main.querySelectorAll('[data-wnew]').forEach(b=>b.addEventListener('click', ()=>openWorkForm(kind, null)));
   main.querySelectorAll('[data-wedit]').forEach(b=>b.addEventListener('click', ()=>openWorkForm(kind, (work[kind]||[]).find(x=>String(x.id)===b.dataset.wedit))));
   main.querySelectorAll('[data-wdone]').forEach(b=>b.addEventListener('click', ()=>quickWork(kind, +b.dataset.wdone, {status:'afgewerkt'})));
@@ -2704,7 +3122,7 @@ function bindWork(main){
   main.querySelectorAll('[data-wall]').forEach(b=>b.addEventListener('change', ()=>{ work.showAll[kind] = b.checked; loadWork(kind); }));
   main.querySelectorAll('[data-wcancel]').forEach(b=>b.addEventListener('click', ()=>{ work.form = null; render(); }));
   main.querySelectorAll('[data-wsave]').forEach(b=>b.addEventListener('click', saveWork));
-  main.querySelectorAll('[data-wcust-clear]').forEach(b=>b.addEventListener('click', ()=>{ work.form.customer = null; render(); setTimeout(()=>{ const q=document.getElementById('wCustQ'); if(q) q.focus(); },0); }));
+  main.querySelectorAll('[data-wcust-clear]').forEach(b=>b.addEventListener('click', ()=>{ ivCaptureIntake(); work.form.customer = null; render(); setTimeout(()=>{ const q=document.getElementById('wCustQ'); if(q) q.focus(); },0); }));
   const q = main.querySelector('#wCustQ');
   if(q) q.addEventListener('input', ()=>searchCustomers(q.value));
   bindCustResults();
@@ -2746,6 +3164,7 @@ function viewDashboard(){
 
   return `
     ${lmraStopBanner()}
+    ${ivAlertBanner().replace('data-ivgo', 'data-ivgodash')}
     <div class="pagehead">
       <h1>Overzicht</h1>
       <div class="desc">Alle telkaarten volgen rechtstreeks uit de bestaande Teamleader-fasen. Klik op een kaart om de bestelwachtrij gefilterd te openen.</div>
@@ -7150,7 +7569,7 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'],
 ];
 function workTypesPanel(){
   if(!wtypes.list){ setTimeout(loadWorkTypes, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
@@ -7206,6 +7625,7 @@ function viewSettings(){
   if(tab==='mails') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${mailSettingsSection()}`;
   if(tab==='mailbox') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${mailboxSection()}`;
   if(tab==='documenten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${docsSettingsSection()}`;
+  if(tab==='interventies') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${ivSettingsPanel()}`;
   if(tab==='offertemails') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${qfPanel()}`;
   if(tab==='leveranciers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${leverRappelPanel()}`;
   if(tab==='keuringen') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${inspSettingsPanel()}`;
@@ -8661,6 +9081,9 @@ function viewAgenda(){
       ${toPlan.length ? toPlan.slice(0,40).map((p,i)=>`<div class="it" data-open="${p.id}"><b>${i+1}. ${esc(p.customer)}</b><div class="sub">${esc(p.type||'')}</div><div class="sub">besteld ${esc(fmt(p.dealClosedAt))} · prioriteit #${p.priority}</div></div>`).join('')
         : '<div class="it sub" style="cursor:default">Niets in te plannen.</div>'}
       <div class="it sub" style="cursor:default">Klik een klant om het project te openen en de uitvoering voor te stellen.</div>
+      ${(()=>{ if(work.interventions===null || work.interventions===undefined){ setTimeout(()=>loadWork('interventions'), 0); return ''; }
+        const open = (work.interventions||[]).filter(i=>i.status==='open').sort((a,b)=>(a.urgency==='dringend'?0:1)-(b.urgency==='dringend'?0:1) || Date.parse(a.created_at)-Date.parse(b.created_at));
+        return `<h3 style="margin-top:14px;">Interventies in te plannen (${open.length})</h3>` + (open.length ? open.slice(0,20).map(i=>`<div class="it" data-agiv="${i.id}"><b>${i.urgency==='dringend'?'<span style="color:#c0562e;">●</span> ':''}${esc(i.customer_name)}</b><div class="sub">${esc(String(i.description).slice(0,70))}</div></div>`).join('') : '<div class="it sub" style="cursor:default">Geen open interventies.</div>'); })()}
     </div>` : '';
   const step = ag.mode==='dag' ? 'd' : ag.mode==='maand' ? 'm' : 'w';
   const legend = ag.mode==='maand'
@@ -8944,6 +9367,7 @@ async function agSave(){
   const d = ag.dlg; if(!d || d.busy) return;
   const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate||null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
+  if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
   if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: !!d.notifyMail, whatsapp: !!d.notifyWa };
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
@@ -8972,6 +9396,7 @@ async function agSave(){
     if(d.mode==='new' && body.activityTypeId){ ag.typeId = body.activityTypeId; agSavePrefs(); }
     const inTl = body.kind==='afspraak' && body.userIds.some(u=>!u.startsWith('x'));
     ag.dlg = null; ag.msg = (d.mode==='new' ? 'Toegevoegd' : 'Bijgewerkt') + (inTl ? ' in Teamleader' : ' in de cockpit');
+    if(d.interventionId){ ag.msg += ' · gekoppeld aan de interventie'; work.interventions = null; iv.alertsAt = 0; }
     if(!state.connected && body.notify){ if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }
     if(noticeOut){
       if(noticeOut.mail && noticeOut.mail.sent) ag.msg += ' · bevestiging gemaild naar ' + noticeOut.mail.to.join(', ');
@@ -9004,6 +9429,7 @@ function agGo(anchor){ ag.anchor = anchor; agLoad(false); }
 let agResizeT = null;
 window.addEventListener('resize', ()=>{ clearTimeout(agResizeT); agResizeT = setTimeout(()=>{ if(state.view==='agenda' && ag.mode==='week') render(); }, 250); });
 function bindAgenda(main){
+  main.querySelectorAll('[data-agiv]').forEach(b=>b.addEventListener('click', ()=>ivPlan((work.interventions||[]).find(x=>x.id===+b.dataset.agiv))));
   document.body.classList.toggle('ag-full', state.view==='agenda' && ag.full);
   if(state.view!=='agenda') return;
   const q = s => main.querySelectorAll(s);
@@ -9156,6 +9582,8 @@ function render(){
   bindInsp(main);
   bindLeverRappels(main);
   bindQf(main);
+  bindIvSettings(main);
+  main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindMailFolders(main);
   bindMailArchive(main);
@@ -9167,7 +9595,7 @@ function render(){
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
-  if(state.view==='repairs' || state.view==='loans') bindPhotos(main);
+  if(state.view==='repairs' || state.view==='loans' || state.view==='interventions') bindPhotos(main);
   bindMailSettings(main);
   bindFinance(main);
   bindMargins(main);

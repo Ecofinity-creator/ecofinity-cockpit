@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -42,8 +42,19 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
     return out;
   };
   const saved = (req, out) => { if (onSaved && req.body && req.body.dealId) { try { onSaved(); } catch (e) { /* niet kritiek */ } } return out; };
-  router.post('/events', wrap(async (req) => saved(req, await withNotice(req, await agenda.create(req.body || {}, author(req))))));
-  router.put('/events/:id', wrap(async (req) => saved(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req))))));
+  // afspraak vanuit een interventie: koppelen (status ingepland, datum, techniekers)
+  const linkIv = async (req, out) => {
+    const ivId = req.body && req.body.interventionId;
+    if (!interventions || !ivId || !out || !out.id) return out;
+    try {
+      const ev = validateEventInput(req.body, { requireType: false });
+      await interventions.linkEvent(ivId, out.id, { ...ev, userNames: Array.isArray(req.body.userNames) ? req.body.userNames.map((x) => String(x).slice(0, 60)) : null }, author(req));
+      out.interventionLinked = true;
+    } catch (e) { console.warn('[agenda] interventie koppelen:', e.message); out.interventionError = e.message; }
+    return out;
+  };
+  router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await agenda.create(req.body || {}, author(req)))))));
+  router.put('/events/:id', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req)))))));
   router.get('/events/:id/notice', wrap(async (req) => ({ notice: notices ? await notices.get(String(req.params.id)) : null })));
   router.get('/notices/config', wrap(async () => (notices ? notices.config() : { mail: false, whatsapp: false })));
   router.post('/notices/whatsapp', wrap(async (req) => {
@@ -64,6 +75,7 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved }) {
   router.post('/events/:id/cancel', wrap(async (req) => {
     const out = await agenda.cancel(req.params.id, author(req));
     if (notices) await notices.cancel(String(req.params.id)).catch(() => {});
+    if (interventions) await interventions.unlinkEvent(String(req.params.id));
     return out;
   }));
   return router;

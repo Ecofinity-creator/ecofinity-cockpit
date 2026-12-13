@@ -46,6 +46,7 @@ async function main() {
   let callService = null;
   let appointmentNotices = null;
   let quoteFunnel = null;
+  let interventions = null;
 
   if (config.mockMode) {
     console.log('▶ MOCK_MODE actief — ingebakken voorbeelddata, geen echte Teamleader-koppeling of database nodig.');
@@ -263,7 +264,9 @@ async function main() {
     const openPoints = new OpenPointsService({ pool, client, mailer: mailService.mailer, appUrl: process.env.APP_URL || 'https://ecofinity-creator.github.io/ecofinity-cockpit/app/' });
     installations.openPoints = openPoints;
     app.use('/api/werk/punten', require('./api/openPointsRoutes')({ openPoints, allowedOrigins: config.allowedOrigins }));
-    app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders }));
+    // interventies: installatie, facturatie, planning, werkbon, klantmails, alarm, mail uit info@
+    interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
+    app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });
     app.use('/api/herstel', require('./api/repairRoutes')({ repairs: repairService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
@@ -289,7 +292,7 @@ async function main() {
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
       pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda,
     });
-    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins,
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, interventions,
       // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)
       onSaved: () => setTimeout(() => installations.run().catch((e) => console.warn('[agenda] na bewaren:', e.message)), 2000) }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
@@ -547,6 +550,7 @@ async function main() {
       if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
       if (lmraService) lmraService.runReminders().catch((err) => console.warn(`[${source}] herinneringen risicoanalyse mislukt:`, err.message));
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
+      if (interventions) interventions.runAlerts().catch((err) => console.warn(`[${source}] alarm interventies mislukt:`, err.message));
       if (quoteFunnel) quoteFunnel.runDue().catch((err) => console.warn(`[${source}] offertemails mislukt:`, err.message));
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
