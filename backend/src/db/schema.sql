@@ -1035,6 +1035,10 @@ CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_messages_imid ON ticket_messages(internet_message_id) WHERE internet_message_id IS NOT NULL;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS forwarded_notice_at TIMESTAMPTZ;
+-- samengevoegde tickets (klant maakte 2x een ticket): het oude ticket verwijst naar het ticket waarin het opging
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS merged_into_id INTEGER;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS merged_at TIMESTAMPTZ;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS merged_by TEXT;
 
 -- Werkbonnen (dec 2026): één overzicht, uit interventies én uit afspraken in de Planning. PDF per werkbon.
 -- Werkbonnen in Teamleader worden niet meer gebruikt.
