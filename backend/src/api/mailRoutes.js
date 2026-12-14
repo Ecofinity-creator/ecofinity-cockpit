@@ -80,6 +80,7 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
       extra.keuringsdatum = require('../inspections/inspectionService').longDate(day);
       extra.keuringslink = url;
     }
+    if (phase === 'ku' && getInspections() && getInspections().days) Object.assign(extra, await getInspections().days.mailExtra(projectId));
     res.json(await mailService.preview(projectId, phase, typeKeys, extra));
   }));
 
@@ -89,10 +90,12 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
     const b = req.body || {};
     const phaseCode = String(b.phaseCode || '');
-    if (!['lev', 'levw', 'kp'].includes(phaseCode)) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
+    if (!['lev', 'levw', 'kp', 'ku'].includes(phaseCode)) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
     const out = await mailService.send(projectId, { phaseCode, to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) });
     // voorstel keuringsdag verstuurd vanuit de keuringspopup -> aanvraag actief (formulier), kaart "wacht op klant"
     if (phaseCode === 'kp' && getInspections() && !(out && out.sent === false)) await getInspections().markSent(projectId);
+    // uur van de keuring gemaild (dagfiche) -> fiche toont "uur gemaild"
+    if (phaseCode === 'ku' && getInspections() && getInspections().days && !(out && out.sent === false)) await getInspections().days.markTimeMailed(projectId);
     res.json(out);
   }));
 

@@ -17,6 +17,8 @@ const MAIL_PHASES = [
   { code: '06', label: 'Uitvoering afgewerkt' },
   // kaart naar "Keuring in te plannen": voorstel keuringsdag + formulier (rijksregisternummer, EAN)
   { code: 'kp', label: 'Voorstel keuringsdatum (Keuring in te plannen)' },
+  // geen fase: uur van de keuring, vanaf de dagfiche van de keuringsdag
+  { code: 'ku', label: 'Uur van de keuring (dagfiche keuringsdag)' },
   { code: '07', label: 'Administratie afgewerkt' },
   // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
   { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
@@ -39,6 +41,7 @@ const PLACEHOLDERS = [
   { key: 'uitvoeringsdatum', help: 'geplande uitvoeringsdatum (indien gekend); bij meerdere dagen "8 december 2026 tot en met 10 december 2026"' },
   { key: 'keuringsdatum', help: 'voorgestelde keuringsdag (eerstvolgende keuringsdag met vrije plaats)' },
   { key: 'keuringslink', help: 'persoonlijke link naar het formulier (datum bevestigen, rijksregisternummer, EAN)' },
+  { key: 'keuringsuur', help: 'gepland uur van de keuring, bv. "9:30" (dagfiche keuringsdag)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'afspraak', help: 'titel van de afspraak in de Planning (mail "Bevestiging afspraak")' },
@@ -106,6 +109,13 @@ const DEFAULT_TEMPLATES = {
       + '- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;\n'
       + '- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.\n\n'
       + '{keuringslink}\n\nDe link is persoonlijk; uw gegevens komen rechtstreeks in uw klantdossier.' + SIGNATURE,
+  },
+  ku: {
+    subject: 'Uur van uw keuring op {keuringsdatum}',
+    body: '{aanspreking},\n\nDe planning van de keuringsdag is rond. De keurder komt op {keuringsdatum} omstreeks {keuringsuur} langs voor de keuring van uw installatie ({projecttype}).\n\n'
+      + 'De keurder doet die dag een ronde langs meerdere klanten; door het verkeer of een vorige keuring kan het iets vroeger of later worden. '
+      + 'Zorg er a.u.b. voor dat de keurder vlot bij de installatie en de elektriciteitskast kan.\n\n'
+      + 'Past dit uur echt niet? Laat het ons dan zo snel mogelijk weten door op deze mail te antwoorden of te bellen naar 055 49 58 65.' + SIGNATURE,
   },
   '05': {
     subject: 'Bevestiging uitvoeringsdatum – {projecttype}',

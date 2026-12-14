@@ -136,6 +136,7 @@ class CustomerMailService {
         uitvoeringsdatum,
         keuringsdatum: extra.keuringsdatum || null,
         keuringslink: extra.keuringslink || null,
+        keuringsuur: extra.keuringsuur || null,
         uur,
         wachtenop,
         reviewlink: settings.reviewUrl || null,
@@ -152,7 +153,7 @@ class CustomerMailService {
     const subject = T.render(tpl.subject, vars);
     const body = T.stripSignature(T.render(tpl.body, vars));
     // leverdatum- en voorstelmails mogen meermaals (bij elke wijziging): geen waarschuwing 'al verstuurd'
-    const sent = ['lev', 'levw', '05v', 'kp'].includes(phaseCode) ? null : (await this.pool.query(
+    const sent = ['lev', 'levw', '05v', 'kp', 'ku'].includes(phaseCode) ? null : (await this.pool.query(
       'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',
       [projectId, phaseCode, 'sent'])).rows[0] || null;
     return {

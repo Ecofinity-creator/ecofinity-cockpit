@@ -307,7 +307,9 @@ async function main() {
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
     inspections = new (require('./inspections/inspectionService').InspectionService)({ pool, client, notes: new QuotesApi(client), publicBaseUrl: config.publicBaseUrl });
     app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));
-    app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, allowedOrigins: config.allowedOrigins }));
+    // dagfiche per keuringsdag (volgorde, uren, routevoorstel, mail met het uur)
+    inspections.days = new (require('./inspections/inspectionDayService').InspectionDayService)({ pool, client, geo: new (require('./geo/housePhotoService').HousePhotoService)() });
+    app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService, appointments, inspections,

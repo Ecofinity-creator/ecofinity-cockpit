@@ -154,6 +154,7 @@ class InspectionService {
       customer: q.customer, project: q.project_title, proposed, proposedLabel: proposed ? longDate(proposed) : null,
       chosen: iso(q.chosen_day), chosenLabel: q.chosen_day ? longDate(q.chosen_day) : null,
       status: q.status, rrnOk: !!q.rrn_ok, eanOk: !!q.ean_ok,
+      pref: q.pref_kind ? { kind: q.pref_kind, time: q.pref_time || null } : null,
       otherDays: other.map((d) => ({ day: d.day, label: longDate(d.day) })),
     };
   }
@@ -174,17 +175,19 @@ class InspectionService {
       day = String(b.otherDay);
     } else status = 'review';
     const note = b.note ? String(b.note).trim().slice(0, 1000) : null;
+    const pref = parsePref(b);
     await this.pool.query(
       `UPDATE inspection_requests SET status = $2, chosen_day = $3, customer_note = $4, responded_at = now(),
-         rrn_pending = COALESCE($5, rrn_pending), ean_pending = COALESCE($6, ean_pending) WHERE project_id = $1`,
-      [q.project_id, status, day, note, rrn, ean]);
+         rrn_pending = COALESCE($5, rrn_pending), ean_pending = COALESCE($6, ean_pending), pref_kind = $7, pref_time = $8 WHERE project_id = $1`,
+      [q.project_id, status, day, note, rrn, ean, pref.kind, pref.time]);
     console.log(`[keuring] ${q.project_id} ${q.customer}: ${status === 'confirmed' ? `bevestigd ${day}` : 'geen van de dagen past → nakijken'}`);
     await this.pushToTeamleader(q.project_id).catch((e) => console.warn('[keuring] Teamleader:', e.message));
     if (this.notes && q.deal_id) {
       const txt = status === 'confirmed'
         ? `🔎 Keuring: klant bevestigde ${longDate(day)} via het formulier (uur volgt na de dagplanning).`
         : '🔎 Keuring: geen van de voorgestelde keuringsdagen past voor de klant — graag contact opnemen.';
-      await this.notes.addDealNote(q.deal_id, `${txt}${note ? `\nOpmerking klant: ${note}` : ''}\nRijksregisternummer en EAN ingevuld via het formulier (staan op de klantfiche).`).catch(() => {});
+      const pl = pref.kind !== 'geen' ? `\nVoorkeur tijdstip: ${require('./roundPlanner').prefLabel(pref)}` : '';
+      await this.notes.addDealNote(q.deal_id, `${txt}${pl}${note ? `\nOpmerking klant: ${note}` : ''}\nRijksregisternummer en EAN ingevuld via het formulier (staan op de klantfiche).`).catch(() => {});
     }
     return { status, day, dayLabel: day ? longDate(day) : null };
   }
@@ -254,9 +257,23 @@ class InspectionService {
         `INSERT INTO inspection_requests (project_id, token, proposed_day, status) VALUES ($1,$2,$3,'confirmed') ON CONFLICT (project_id) DO NOTHING`,
         [projectId, token, day]);
     }
+    // andere dag of terug op wachten: uur en volgorde van de vorige dagfiche vervallen
+    await this.pool.query(
+      `UPDATE inspection_requests SET planned_time = NULL, planned_order = NULL, fixed_time = FALSE
+       WHERE project_id = $1 AND (status <> 'confirmed' OR $2 <> 'confirmed' OR COALESCE(chosen_day, proposed_day) IS DISTINCT FROM $3::date)`,
+      [projectId, status, status === 'confirmed' ? day : null]);
     await this.pool.query('UPDATE inspection_requests SET status = $2, chosen_day = $3 WHERE project_id = $1', [projectId, status, status === 'confirmed' ? day : null]);
     return view(await this.get(projectId));
   }
+}
+
+/** Voorkeur voor het tijdstip uit het formulier: geen | vm | nm | na | voor (+ uur). */
+function parsePref(b) {
+  const kind = ['geen', 'vm', 'nm', 'na', 'voor'].includes(b.pref) ? b.pref : 'geen';
+  const raw = kind === 'na' ? (b.prefTimeNa || b.prefTime) : kind === 'voor' ? (b.prefTimeVoor || b.prefTime) : null;
+  const t = /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(raw || '')) ? String(raw).padStart(5, '0') : null;
+  if ((kind === 'na' || kind === 'voor') && !t) return { kind: 'geen', time: null };
+  return { kind, time: kind === 'na' || kind === 'voor' ? t : null };
 }
 
 function view(x) {
@@ -264,7 +281,8 @@ function view(x) {
   return {
     status: x.status, proposedDay: iso(x.proposed_day), chosenDay: iso(x.chosen_day), rrnOk: !!x.rrn_ok, eanOk: !!x.ean_ok,
     respondedAt: x.responded_at || null, tlError: x.tl_error || null, note: x.customer_note || null,
+    plannedTime: x.planned_time || null, pref: x.pref_kind ? { kind: x.pref_kind, time: x.pref_time || null } : null,
   };
 }
 
-module.exports = { InspectionService, validRrn, validEan, longDate };
+module.exports = { InspectionService, validRrn, validEan, longDate, parsePref };
