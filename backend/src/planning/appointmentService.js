@@ -236,6 +236,7 @@ class AppointmentService {
           const r = await this.client.call('events.create', { ...body, activity_type_id: String(activityTypeId) });
           eventId = (r && r.data && r.data.id) || null;
           event = { created: true, id: eventId };
+          await require('./agendaService').enforceAttendees(this.client, eventId, tlUsers);
         }
       } catch (err) {
         console.error('[planning] afspraak in Teamleader mislukt:', err.message);
