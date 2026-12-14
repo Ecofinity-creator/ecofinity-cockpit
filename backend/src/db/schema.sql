@@ -681,6 +681,31 @@ CREATE TABLE IF NOT EXISTS inspection_requests (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Keuringsdag: voorkeur van de klant, adres/ligging, uur en volgorde in de ronde, mail met het uur.
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS pref_kind TEXT;        -- geen | vm | nm | na | voor | om
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS pref_time TEXT;        -- 'HH:MM' bij na/voor/om
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS office_note TEXT;      -- interne opmerking (bv. klant belde)
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS address TEXT;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS address_manual BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS geo_error TEXT;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS planned_time TEXT;     -- 'HH:MM'
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS planned_order INT;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS fixed_time BOOLEAN NOT NULL DEFAULT FALSE; -- uur vastgelegd (routevoorstel past het niet aan)
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS time_mailed TEXT;      -- uur dat in de mail stond
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS time_mailed_at TIMESTAMPTZ;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS start_time TEXT;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS slot_minutes INT;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS start_address TEXT;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS start_lat DOUBLE PRECISION;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS start_lng DOUBLE PRECISION;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS return_home BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS planned_at TIMESTAMPTZ;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS round_km NUMERIC;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS round_drive_min INT;
+ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS route_source TEXT;
+
 -- Leveranciers: rappel bij verstreken leverdatum
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS reminder_email TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;

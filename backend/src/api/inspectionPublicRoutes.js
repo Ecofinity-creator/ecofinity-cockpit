@@ -28,8 +28,18 @@ button{margin-top:18px;width:100%;font-size:17px;font-weight:700;padding:14px;bo
 </style></head><body><div class="wrap"><div class="brand">ECOFI<span>N</span>ITY</div><div class="muted">Energy &amp; Building Solutions</div>${body}</div></body></html>`;
 }
 
-function form(d, token, err, v = {}) {
+const TIMES = []; for (let h = 8; h <= 17; h += 1) { TIMES.push(`${String(h).padStart(2, '0')}:00`); if (h < 17) TIMES.push(`${String(h).padStart(2, '0')}:30`); }
+/** Uurkeuze bij "niet vóór" / "ten laatste om" (aparte velden: het formulier werkt zonder JavaScript). */
+function timeSelect(kind, v) {
+  const name = kind === 'na' ? 'prefTimeNa' : 'prefTimeVoor';
+  const cur = String(v[name] || '') || (kind === 'na' ? '10:00' : '12:00');
+  return `<select name="${name}" style="width:auto;display:inline-block;padding:4px 6px;font-size:15px">${TIMES.map((t) => `<option value="${t}" ${t === cur ? 'selected' : ''}>${t.replace(/^0/, '')}</option>`).join('')}</select>`;
+}
+
+function form(d, token, err, v0 = {}) {
+  const v = !v0.pref && d.pref ? { ...v0, pref: d.pref.kind, [d.pref.kind === 'na' ? 'prefTimeNa' : 'prefTimeVoor']: d.pref.time } : v0;
   const pick = v.choice || 'ok';
+  const pref = v.pref || (d.pref && d.pref.kind) || 'geen';
   return page('Keuring', `<div class="card">
   <h1>Keuring van uw installatie</h1>
   <p>Beste ${esc(d.customer)},<br>voor de keuring van uw installatie (${esc(d.project || '')}) stellen wij volgende dag voor:</p>
@@ -41,6 +51,14 @@ function form(d, token, err, v = {}) {
     ${d.otherDays.length ? `<label class="opt"><input type="radio" name="choice" value="other" ${pick === 'other' ? 'checked' : ''}> <span><b>Liever een andere keuringsdag</b><br>
       <select name="otherDay">${d.otherDays.map((o) => `<option value="${esc(o.day)}" ${v.otherDay === o.day ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></span></label>` : ''}
     <label class="opt"><input type="radio" name="choice" value="none" ${pick === 'none' ? 'checked' : ''}> <span><b>Geen van deze dagen past</b><br><span class="muted">Wij nemen contact met u op.</span></span></label>
+    <div class="f"><b>Voorkeur voor het tijdstip</b> <span class="muted">(optioneel)</span>
+      <small style="margin:0 0 6px;">De keurder doet die dag een ronde langs meerdere klanten. We houden zoveel mogelijk rekening met uw voorkeur.</small>
+      <label class="opt"><input type="radio" name="pref" value="geen" ${pref === 'geen' ? 'checked' : ''}> <span>Geen voorkeur, ik ben de hele dag thuis</span></label>
+      <label class="opt"><input type="radio" name="pref" value="vm" ${pref === 'vm' ? 'checked' : ''}> <span>Liefst in de voormiddag</span></label>
+      <label class="opt"><input type="radio" name="pref" value="nm" ${pref === 'nm' ? 'checked' : ''}> <span>Liefst in de namiddag</span></label>
+      <label class="opt"><input type="radio" name="pref" value="na" ${pref === 'na' ? 'checked' : ''}> <span>Niet vóór ${timeSelect('na', v)}</span></label>
+      <label class="opt"><input type="radio" name="pref" value="voor" ${pref === 'voor' ? 'checked' : ''}> <span>Ten laatste om ${timeSelect('voor', v)}</span></label>
+    </div>
     ${d.rrnOk ? '<p class="muted">✓ Uw rijksregisternummer hebben we al ontvangen.</p>' : `<div class="f"><b>Uw rijksregisternummer</b>
       <input type="text" name="rrn" inputmode="numeric" placeholder="00.00.00-000.00" value="${esc(v.rrn || '')}" required>
       <small>Op de achterkant van uw identiteitskaart. Nodig om uw installatie na de keuring aan te melden.</small></div>`}
