@@ -4923,8 +4923,10 @@ function inspSettingsPanel(){
       ${f ? (f.ok ? `<div class="sub" style="margin-top:8px;">✓ Teamleader-velden gevonden: "Rijksregister nummer" en "EAN" (contacten)${f.fields && f.fields.company && f.fields.company.rrn ? ' en bij bedrijven' : ''}.</div>`
         : `<div class="warnbox" style="margin-top:8px;">Teamleader-velden "Rijksregister nummer" / "EAN" niet gevonden${f.error ? `: ${esc(f.error)}` : ''}. Controleer of ze bestaan bij contacten (Instellingen in Teamleader → Eigen velden) en of de integratie het recht heeft om contacten en instellingen te lezen/wijzigen.</div>`) : ''}
       <table class="ledger" style="margin-top:10px;"><thead><tr><th>Keuringsdag</th><th>Max.</th><th>Voorgesteld/bevestigd</th><th>Vrij</th><th>Opmerking</th><th></th></tr></thead><tbody>
-        ${(insp.days||[]).map(d=>`<tr><td>${esc(new Date(d.day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'long', day:'numeric', month:'long', year:'numeric'}))}</td><td>${d.capacity}</td><td>${d.booked}</td><td>${d.free ? `<b>${d.free}</b>` : '<span class="sub">volzet</span>'}</td><td class="sub">${esc(d.note||'')}</td>
-          <td><button class="pill-btn" data-inspdel="${esc(d.day)}" ${insp.busy||d.booked?'disabled':''} title="${d.booked?'Er zijn al klanten voor deze dag':'Verwijderen'}">✕</button></td></tr>`).join('') || '<tr><td colspan="6" class="sub">Nog geen keuringsdagen. Zonder keuringsdag kan er geen voorstel vertrekken.</td></tr>'}
+        ${(insp.days||[]).map(d=>`<tr><td>${esc(new Date(d.day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'long', day:'numeric', month:'long', year:'numeric'}))}</td><td><input type="number" data-inspcap="${esc(d.day)}" value="${d.capacity}" min="${Math.max(1,d.booked)}" max="50" style="width:60px;" title="Maximum aantal keuringen"></td><td>${d.booked}</td><td>${d.free ? `<b>${d.free}</b>` : '<span class="sub">volzet</span>'}</td>
+          <td><input type="text" data-inspnote="${esc(d.day)}" value="${esc(d.note||'')}" placeholder="opmerking" style="width:100%; min-width:120px;"></td>
+          <td style="white-space:nowrap;"><button class="pill-btn" data-inspupd="${esc(d.day)}" ${insp.busy?'disabled':''} title="Wijzigingen bewaren">Bewaren</button>
+          <button class="pill-btn" data-inspdel="${esc(d.day)}" ${insp.busy||d.booked?'disabled':''} title="${d.booked?'Er zijn al klanten voor deze dag':'Verwijderen'}">✕</button></td></tr>`).join('') || '<tr><td colspan="6" class="sub">Nog geen keuringsdagen. Zonder keuringsdag kan er geen voorstel vertrekken.</td></tr>'}
       </tbody></table>
       <div class="row" style="display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap;">
         <input type="date" id="inspNewDay" value="${esc(insp.newDay)}" min="${new Date().toISOString().slice(0,10)}">
@@ -4970,7 +4972,19 @@ function bindInsp(main){
   on('#inspDay','change', el=>{ if(insp.dlg) insp.dlg.day = el.value; });
   main.querySelectorAll('[data-inspadd]').forEach(b=>b.addEventListener('click', async ()=>{
     insp.busy = true; insp.msg = null; render();
+    const nd = main.querySelector('#inspNewDay'), nc = main.querySelector('#inspNewCap'), nn = main.querySelector('#inspNewNote');
+    if(nd) insp.newDay = nd.value; if(nc) insp.newCap = nc.value; if(nn) insp.newNote = nn.value;
+    if(!insp.newDay){ insp.busy = false; insp.msg = {ok:false, text:'Kies eerst een datum. Een bestaande dag pas je aan in de tabel hierboven.'}; render(); return; }
+    if((insp.days||[]).some(d=>d.day===insp.newDay)){ insp.busy = false; insp.msg = {ok:false, text:'Deze keuringsdag bestaat al. Pas het maximum of de opmerking aan in de tabel hierboven.'}; render(); return; }
     try{ await inspPost('/days', {day:insp.newDay, capacity:insp.newCap, note:insp.newNote}); insp.msg = {ok:true, text:'Keuringsdag bewaard.'}; insp.newDay = ''; insp.newNote = ''; insp.days = null; }
+    catch(err){ insp.msg = {ok:false, text:err.message}; }
+    insp.busy = false; render();
+  }));
+  main.querySelectorAll('[data-inspupd]').forEach(b=>b.addEventListener('click', async ()=>{
+    const day = b.dataset.inspupd;
+    const cap = (main.querySelector(`[data-inspcap="${day}"]`)||{}).value, note = (main.querySelector(`[data-inspnote="${day}"]`)||{}).value || '';
+    insp.busy = true; insp.msg = null; render();
+    try{ await inspPost('/days', {day, capacity:cap, note}); insp.msg = {ok:true, text:'Keuringsdag aangepast.'}; insp.days = null; }
     catch(err){ insp.msg = {ok:false, text:err.message}; }
     insp.busy = false; render();
   }));
