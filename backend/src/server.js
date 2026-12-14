@@ -84,7 +84,6 @@ async function main() {
     const buildOAuthRouter = require('./oauth/routes');
     const buildWebhookRouter = require('./webhooks/receiver');
     const { registerWebhooks } = require('./teamleader/webhooksApi');
-    const startPollJob = require('./jobs/pollJob');
 
     const settingsRepo = new SettingsRepo(pool);
     const dealsRepo = new DealsRepo(pool);
@@ -529,8 +528,11 @@ async function main() {
     let chainRunning = false;
     let lastRoundAt = null;
     let memPeak = 0;
+    const { roundDue, isWorkTime, settings: roundSettings } = require('./jobs/roundSchedule');
+    let lastRoundMs = 0;
     const runRound = (source) => {
-      lastRoundAt = new Date().toISOString();
+      lastRoundMs = Date.now();
+      lastRoundAt = new Date(lastRoundMs).toISOString();
       // geheugengebruik in de logs, om een lek of een piek terug te vinden (Render-limiet: 512 MB)
       const m = process.memoryUsage();
       memPeak = Math.max(memPeak, m.rss);
@@ -574,12 +576,17 @@ async function main() {
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
         .finally(() => { doneAg(); require('./memlog').memlog('agenda einde'); });
     };
-    setInterval(() => runRound('planner'), 5 * 60 * 1000);
+    // elke minuut kijken of er een ronde moet draaien: in de werkuren om de 5 min, daarbuiten om de 30 min
+    setInterval(() => { if (roundDue(lastRoundMs)) runRound('planner'); }, 60 * 1000);
     setTimeout(() => runRound('planner'), 60 * 1000);
 
+    // cron-job.org: volgt hetzelfde ritme (geen extra rondes); ?force=1 forceert een ronde
     app.post('/admin/sync-now', (req, res) => {
-      res.status(202).json({ started: true, lastRoundAt, message: 'Ronde live projectsync gestart. Volg via /admin/sync-status.' });
-      runRound('admin');
+      const due = req.query.force === '1' || roundDue(lastRoundMs);
+      const s = roundSettings();
+      res.status(202).json({ started: due, lastRoundAt, workTime: isWorkTime(), everyMinutes: isWorkTime() ? s.workMinutes : s.quietMinutes,
+        message: due ? 'Ronde live projectsync gestart. Volg via /admin/sync-status.' : 'Overgeslagen: de vorige ronde is nog recent genoeg.' });
+      if (due) runRound('admin');
     });
 
     // Behouden voor compatibiliteit: doet nu hetzelfde als sync-now (één volledige live ronde).
@@ -610,7 +617,7 @@ async function main() {
       }
     });
 
-    startPollJob(liveSync);
+    // live projectsync zit in de gewone ronde (runRound); geen aparte planning meer, anders dubbel verkeer
   }
 
   const buildQuoteRouter = require('./api/quoteRoutes');
