@@ -4899,6 +4899,14 @@ function inspChip(p){
   const extra = i.status==='confirmed' ? ` ${i.rrnOk?'':'· RRN ontbreekt'}${i.eanOk?'':' · EAN ontbreekt'}${i.tlError?' · ⚠ Teamleader':''}` : '';
   return `<button class="fu-chip ap-${s.code}" data-insp="${esc(p.projectId)}" title="Klik voor details">${s.code==='ok'?'✅':s.code==='wait'?'⏳':s.code==='reply'?'✉':'❔'} <b>${esc(s.text)}</b>${esc(extra)}</button>`;
 }
+/** Kaart in "Keuring ingepland": de keuringsdag, klikken om te verzetten. */
+function inspPlannedChip(p){
+  const i = p.inspection || {}, day = i.status==='confirmed' ? (i.chosenDay || i.proposedDay) : null;
+  const past = day && day < todayIso();
+  const long = day ? new Date(day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'short', day:'2-digit', month:'2-digit', year:'numeric'}) : '';
+  const miss = day ? [i.rrnOk?'':'RRN ontbreekt', i.eanOk?'':'EAN ontbreekt'].filter(Boolean).join(' · ') : '';
+  return `<button class="fu-chip ${day?'ap-ok':'empty'} ${past?'late':''}" data-insp="${esc(p.projectId)}" title="Klik om de keuringsdag te wijzigen">🔍 ${day ? `keuring <b>${esc(long)}</b>${past?' — voorbij':''}` : 'keuringsdag invullen'}${miss?`<br><span class="sub">${esc(miss)}</span>`:''}</button>`;
+}
 async function inspPost(path, body, method='POST'){
   const r = await fetch(state.apiBase + '/api/werk/keuringen' + path, {method, headers:{'Content-Type':'application/json'}, body: method==='DELETE' ? undefined : JSON.stringify(body||{})});
   const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
@@ -4951,25 +4959,29 @@ function inspModal(){
       ${i.tlError ? `<div class="warnbox" style="margin-top:8px;">Teamleader: ${esc(i.tlError)} <button class="pill-btn" data-inspretry>Opnieuw proberen</button></div>` : ''}
       ${i.status!=='confirmed' ? `<div style="margin-top:12px;"><button class="q-btn" data-inspsend ${insp.busy?'disabled':''}>📨 ${i.status==='sent' ? 'Voorstel opnieuw versturen' : 'Voorstel keuringsdatum versturen'}</button>
         <div class="sub" style="margin-top:4px;">Je ziet de mail eerst; de eerstvolgende keuringsdag met vrije plaats wordt voorgesteld.</div></div>` : ''}
-      ${!p.inspection ? '' : `
-      <div style="margin-top:12px; font-size:13px;"><b>Zelf aanpassen</b> (bv. klant belde):</div>
+      ${!p.inspection && p.currentPhaseCode!=='06b' ? '' : `
+      <div style="margin-top:12px; font-size:13px;"><b>${i.status==='confirmed' ? 'Keuringsdag wijzigen' : 'Zelf aanpassen'}</b> (bv. klant belde):</div>
+      ${(insp.days||[]).length ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">${insp.days.map(k=>{ const cur = k.day===(i.chosenDay||''); const sel = (d.day||'')===k.day;
+        return `<button class="pill-btn" data-inspick="${esc(k.day)}" ${!k.free && !cur ? 'disabled' : ''} style="${sel?'background:var(--green); color:#fff; border-color:var(--green);':''}" title="${esc(k.note||'')}">${esc(new Date(k.day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'short', day:'2-digit', month:'2-digit'}))} · ${cur?'huidige':k.free?k.free+' vrij':'volzet'}</button>`; }).join('')}</div>` : ''}
       <div class="row" style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
         <input type="date" id="inspDay" value="${esc(d.day || i.chosenDay || i.proposedDay || '')}">
-        <button class="q-btn" data-inspset="confirmed" ${insp.busy?'disabled':''}>✅ Bevestigd op deze dag</button>
+        <button class="q-btn" data-inspset="confirmed" ${insp.busy?'disabled':''}>✅ ${i.status==='confirmed' ? 'Keuring verzetten naar deze dag' : 'Bevestigd op deze dag'}</button>
         ${i.status==='confirmed' ? `<button class="q-btn ghost" data-inspset="sent" ${insp.busy?'disabled':''}>↩ Terug naar wachten</button>` : ''}
-      </div>`}
+      </div>
+      <div class="sub" style="margin-top:4px;">De klant krijgt hiervan geen mail; laat het hem zelf weten.</div>`}
       ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
       <div class="row"><button class="q-btn ghost" data-inspcancel>Sluiten</button></div>
     </div></div>`;
 }
 function bindInsp(main){
-  main.querySelectorAll('[data-insp]').forEach(b=>{ b.addEventListener('mousedown', e=>e.stopPropagation()); b.addEventListener('click', e=>{ e.stopPropagation(); e.preventDefault(); insp.dlg = {projectId:b.dataset.insp}; render(); }); });
+  main.querySelectorAll('[data-insp]').forEach(b=>{ b.addEventListener('mousedown', e=>e.stopPropagation()); b.addEventListener('click', e=>{ e.stopPropagation(); e.preventDefault(); insp.dlg = {projectId:b.dataset.insp}; if(state.connected){ insp.days = null; insp.error = null; loadInspDays(); } render(); }); });
   main.querySelectorAll('[data-inspcancel]').forEach(el=>el.addEventListener('click', e=>{ if(e.target!==el) return; insp.dlg = null; render(); }));
   const on = (sel, ev, fn)=>{ const el = main.querySelector(sel); if(el) el.addEventListener(ev, ()=>fn(el)); };
   on('#inspNewDay','change', el=>{ insp.newDay = el.value; });
   on('#inspNewCap','change', el=>{ insp.newCap = el.value; });
   on('#inspNewNote','input', el=>{ insp.newNote = el.value; });
   on('#inspDay','change', el=>{ if(insp.dlg) insp.dlg.day = el.value; });
+  main.querySelectorAll('[data-inspick]').forEach(b=>b.addEventListener('click', ()=>{ if(insp.dlg){ insp.dlg.day = b.dataset.inspick; render(); } }));
   main.querySelectorAll('[data-inspadd]').forEach(b=>b.addEventListener('click', async ()=>{
     insp.busy = true; insp.msg = null; render();
     const nd = main.querySelector('#inspNewDay'), nc = main.querySelector('#inspNewCap'), nn = main.querySelector('#inspNewNote');
@@ -5751,6 +5763,7 @@ function followupChip(p, code){
   }
   if(code==='05') return apChip(p);
   if(code==='06a') return inspChip(p);
+  if(code==='06b') return inspPlannedChip(p);
   if(code==='03b'){
     const w = p.waiting;
     return `<button class="fu-chip ${w&&w.reason?'':'empty'}" data-fu="waiting" data-fu-id="${esc(p.projectId)}" title="Waarop wachten we?">
