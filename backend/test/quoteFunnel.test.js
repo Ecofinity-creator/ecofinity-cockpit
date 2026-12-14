@@ -191,3 +191,16 @@ function setup({ deals, statuses = {}, rows = [] }) {
 
   console.log('quoteFunnel.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// verzenduren: weekend en nacht tellen niet mee voor "over tijd"
+{
+  const { sendHoursBetween } = require('../src/quotes/quoteFunnelService');
+  const sat1930 = Date.parse('2026-12-12T18:30:00Z'); // za 19:30 Brussel
+  const mon0656 = Date.parse('2026-12-14T05:56:00Z'); // ma 06:56
+  const mon1200 = Date.parse('2026-12-14T11:00:00Z'); // ma 12:00
+  const tue1200 = Date.parse('2026-12-15T11:00:00Z'); // di 12:00
+  if (sendHoursBetween(sat1930, mon0656) !== 0) throw new Error('weekend telt mee');
+  if (sendHoursBetween(sat1930, mon1200) !== 4) throw new Error('ma 8-12 = 4 u');
+  if (!(sendHoursBetween(sat1930, tue1200) > 11)) throw new Error('dinsdag middag is te laat');
+  console.log('verzenduren: ok');
+}

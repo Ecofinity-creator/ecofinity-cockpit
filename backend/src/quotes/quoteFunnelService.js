@@ -142,6 +142,14 @@ function inSendHours(now = new Date()) {
   return parts.weekday !== 'Sun' && h >= 8 && h < 19;
 }
 
+/** Aantal verzenduren (ma–za 8–19 u) tussen twee momenten, per kwartier geteld (max. 14 dagen). */
+function sendHoursBetween(from, to) {
+  const step = 15 * 60000;
+  let t = Math.max(from, to - 14 * 864e5); let n = 0;
+  for (; t < to; t += step) if (inSendHours(new Date(t))) n += 1;
+  return n / 4;
+}
+
 function render(text, vars) {
   return String(text || '').replace(/\{([a-z]+)\}/gi, (m, key) => {
     const k = key.toLowerCase();
@@ -397,7 +405,9 @@ class QuoteFunnelService {
       const step = Number(r.next_step) || 1;
       if (step > STEPS.length) return false;
       const due = new Date(r.enrolled_at).getTime() + cfg.delays[step - 1] * 864e5;
-      return now.getTime() - due > 30 * 3600 * 1000; // > 30 u over tijd (zondag/avond inbegrepen)
+      // over tijd = meer dan een volledige verzenddag (11 verzenduren) voorbij zonder dat de mail vertrok;
+      // nachten en zondagen tellen niet mee (dan wordt er bewust niet gemaild)
+      return due < now.getTime() && sendHoursBetween(due, now.getTime()) > 11;
     }).length;
     if (late) problems.push(`${late} mail(s) al meer dan een dag over tijd`);
     const dead = (await this.pool.query(`SELECT COUNT(*)::int AS n FROM quote_funnel WHERE status = 'failed'`)).rows[0].n;
@@ -635,4 +645,4 @@ async function bccFor(mailService) {
   return CustomerMailService.bccList(await mailService.getSettings());
 }
 
-module.exports = { QuoteFunnelService, matchFunnel, keyOf, isDue, inSendHours, render, resolveTemplate, KNOWN, DEFAULT_TEMPLATES, FOOTER };
+module.exports = { sendHoursBetween, QuoteFunnelService, matchFunnel, keyOf, isDue, inSendHours, render, resolveTemplate, KNOWN, DEFAULT_TEMPLATES, FOOTER };
