@@ -8,9 +8,10 @@ import punten from './punten';
 import werkjes from './werkjes';
 import handleidingen from './handleidingen';
 import interventies from './interventies';
+import werkbonnen from './werkbonnen';
 
 /** Alle modules, in de volgorde van het menu. */
-export const MODULES: AppModule[] = [werf, interventies, punten, werkjes, herstellingen, uitleningen, bestellen, handleidingen];
+export const MODULES: AppModule[] = [werf, werkbonnen, interventies, punten, werkjes, herstellingen, uitleningen, bestellen, handleidingen];
 
 export const visibleModules = (role: Role | undefined): AppModule[] =>
   MODULES.filter((m) => !m.roles || !m.roles.length || (role && m.roles.includes(role)));

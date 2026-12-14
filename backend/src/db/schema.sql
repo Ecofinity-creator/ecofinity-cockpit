@@ -1035,3 +1035,53 @@ CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_messages_imid ON ticket_messages(internet_message_id) WHERE internet_message_id IS NOT NULL;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS forwarded_notice_at TIMESTAMPTZ;
+
+-- Werkbonnen (dec 2026): één overzicht, uit interventies én uit afspraken in de Planning. PDF per werkbon.
+-- Werkbonnen in Teamleader worden niet meer gebruikt.
+CREATE TABLE IF NOT EXISTS work_orders (
+  id               SERIAL PRIMARY KEY,
+  source           TEXT NOT NULL,                  -- interventie | planning
+  intervention_id  BIGINT REFERENCES interventions(id) ON DELETE SET NULL,
+  event_id         TEXT,                           -- afspraak in de Planning (Teamleader-id of L<nummer>)
+  work_date        DATE NOT NULL,
+  start_time       TEXT,
+  end_time         TEXT,
+  customer_name    TEXT,
+  customer_type    TEXT,
+  customer_id      TEXT,
+  customer_email   TEXT,
+  customer_address TEXT,
+  deal_id          TEXT,
+  project_id       TEXT,
+  title            TEXT,
+  text             TEXT NOT NULL,
+  hours            NUMERIC(6,2) NOT NULL DEFAULT 0,
+  travel           BOOLEAN NOT NULL DEFAULT FALSE,
+  materials        JSONB NOT NULL DEFAULT '[]',
+  follow_up        BOOLEAN NOT NULL DEFAULT FALSE,
+  technicians      TEXT,
+  signature_name   TEXT,
+  signature_png    TEXT,
+  legacy_key       TEXT UNIQUE,                    -- interventie: iv-<id>-<tijdstip> (geen dubbels)
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by       TEXT,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_work_orders_event ON work_orders(event_id) WHERE source = 'planning';
+CREATE INDEX IF NOT EXISTS idx_work_orders_date ON work_orders(work_date DESC);
+CREATE INDEX IF NOT EXISTS idx_work_orders_iv ON work_orders(intervention_id);
+CREATE INDEX IF NOT EXISTS idx_work_orders_event_any ON work_orders(event_id);
+-- bestaande werkbonnen van interventies overnemen (eenmalig; legacy_key voorkomt dubbels)
+INSERT INTO work_orders (source, intervention_id, event_id, work_date, start_time, end_time, customer_name, customer_type, customer_id, customer_email,
+  customer_address, project_id, title, text, hours, travel, materials, follow_up, technicians, signature_name, signature_png, legacy_key, created_by, created_at, updated_by, updated_at)
+SELECT 'interventie', i.id, i.event_id,
+       COALESCE((((i.workorder->>'at')::timestamptz) AT TIME ZONE 'Europe/Brussels')::date, i.planned_date, CURRENT_DATE),
+       i.planned_start, i.planned_end, i.customer_name, i.customer_type, i.customer_id, i.customer_email, i.customer_address, i.project_id,
+       left(i.description, 200), i.workorder->>'text', COALESCE((i.workorder->>'hours')::numeric, 0), COALESCE((i.workorder->>'travel')::boolean, FALSE),
+       COALESCE(i.workorder->'materials', '[]'::jsonb), COALESCE((i.workorder->>'followUp')::boolean, FALSE), i.assigned_names,
+       i.workorder->>'signatureName', i.workorder->>'signaturePng', 'iv-' || i.id || '-' || COALESCE(i.workorder->>'at', ''),
+       i.workorder->>'by', COALESCE((i.workorder->>'at')::timestamptz, now()), i.workorder->>'by', COALESCE((i.workorder->>'at')::timestamptz, now())
+  FROM interventions i
+ WHERE i.workorder IS NOT NULL AND COALESCE(i.workorder->>'text', '') <> ''
+ON CONFLICT (legacy_key) DO NOTHING;

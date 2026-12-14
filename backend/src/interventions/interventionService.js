@@ -287,6 +287,18 @@ class InterventionService {
          event_id = CASE WHEN $5 THEN NULL ELSE event_id END
        WHERE id = $1`,
       [iv.id, JSON.stringify(wo), status, wo.by, followUp && finish]);
+    // ook in het werkbonnen-overzicht (elke werkbon apart, ook bij een vervolgbezoek)
+    try {
+      await this.pool.query(
+        `INSERT INTO work_orders (source, intervention_id, event_id, work_date, start_time, end_time, customer_name, customer_type, customer_id, customer_email,
+           customer_address, project_id, title, text, hours, travel, materials, follow_up, technicians, signature_name, signature_png, legacy_key, created_by, updated_by)
+         VALUES ('interventie', $1, $2, (now() AT TIME ZONE 'Europe/Brussels')::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21)
+         ON CONFLICT (legacy_key) DO NOTHING`,
+        [iv.id, iv.event_id || null, iv.planned_start || null, iv.planned_end || null, iv.customer_name, iv.customer_type || null, iv.customer_id || null,
+          iv.customer_email || null, iv.customer_address || null, iv.project_id || null, String(iv.description || '').slice(0, 200),
+          wo.text, wo.hours, wo.travel, JSON.stringify(wo.materials), wo.followUp, iv.assigned_names || null, wo.signatureName, wo.signaturePng,
+          `iv-${iv.id}-${wo.at}`, wo.by]);
+    } catch (e) { console.warn('[interventies] werkbon in overzicht:', e.message); }
     const out = { ok: true, status, followUp };
     if (finish && sendReport) out.report = await this.sendReport(iv.id, wo.by);
     if (finish && invoice && iv.billing === 'betalend' && !followUp) {

@@ -1199,6 +1199,7 @@ const NAV = [
   {group:'service', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>', label:'Service', items:[
     {key:'tickets', label:'Tickets'},
     {key:'interventions', label:'Interventies'},
+    {key:'workorders', label:'Werkbonnen'},
     {key:'chores', label:'Losse werkjes'},
     {key:'openpoints', label:'Open punten'},
     {key:'loans', label:'Uitleningen'},
@@ -3057,6 +3058,221 @@ async function showAppQr(){
   }catch(err){ draw(null, 'QR-code maken mislukt (' + err.message + '). Gebruik de link hieronder.'); }
 }
 
+/* ---------- Werkbonnen (uit interventies en uit afspraken in de Planning; pdf per werkbon) ---------- */
+const wbo = { items:null, source:null, loading:false, error:null, q:'', src:'', from:'', to:'', followUp:false, dlg:null, sigs:{} };
+const WB_SRC = {interventie:'Interventie', planning:'Planning'};
+const wbApi = async (path, opt) => {
+  const r = await fetch(state.apiBase + '/api/werk/werkbonnen' + path, opt);
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+};
+function wbDemo(){
+  const t = todayIso();
+  return [
+    {id:3, ref:'WB-0003', source:'planning', eventId:'e3', date:t, start:'13:00', end:'17:00', customer:'Familie Maes', title:'Onderhoud warmtepomp', text:'Jaarlijks onderhoud, filters gereinigd, druk gecontroleerd.', hours:2, travel:true, materials:[{desc:'Filter', qty:1}], followUp:false, technicians:'Arne', hasSignature:false, createdBy:'Arne', createdAt:new Date().toISOString(), photos:0},
+    {id:2, ref:'WB-0002', source:'interventie', interventionId:7, date:agAdd(t,-1), customer:'Jan Peeters', title:'Warmtepomp geeft fout E12', text:'Druk bijgevuld, expansievat vervangen.', hours:1.5, travel:true, materials:[{desc:'Expansievat 8 l', qty:1}], followUp:false, technicians:'Jeffrey', hasSignature:true, signatureName:'J. Peeters', createdBy:'Jeffrey', createdAt:new Date().toISOString(), photos:2},
+    {id:1, ref:'WB-0001', source:'planning', eventId:'e1', date:agAdd(t,-2), customer:'Familie De Smet', title:'Plaatsing zonnepanelen', text:'Panelen geplaatst, omvormer nog op te starten.', hours:16, travel:true, materials:[], followUp:true, technicians:'Arne, Peter', hasSignature:false, createdBy:'Peter', createdAt:new Date().toISOString(), photos:0},
+  ];
+}
+async function wbLoad(){
+  const src = state.connected ? 'live' : 'demo';
+  wbo.loading = true; wbo.error = null;
+  try{
+    if(!state.connected) wbo.items = wbDemo().filter(w=>(!wbo.src || w.source===wbo.src) && (!wbo.followUp || w.followUp) && (!wbo.q || (w.customer+' '+w.text).toLowerCase().includes(wbo.q.toLowerCase())));
+    else{
+      const p = new URLSearchParams(); if(wbo.q.trim()) p.set('q', wbo.q.trim()); if(wbo.src) p.set('source', wbo.src);
+      if(wbo.from) p.set('from', wbo.from); if(wbo.to) p.set('to', wbo.to); if(wbo.followUp) p.set('followUp','1');
+      wbo.items = await wbApi('/?' + p.toString());
+      loadPhotoCounts('werkbon');
+    }
+    wbo.source = src;
+  }catch(err){ wbo.error = err.message; wbo.items = wbo.items || []; }
+  wbo.loading = false; render();
+}
+function viewWorkOrders(){
+  const src = state.connected ? 'live' : 'demo';
+  if(wbo.items && wbo.source!==src) wbo.items = null;
+  if(wbo.items===null){ if(!wbo.loading) setTimeout(wbLoad, 0); return `<div class="pagehead"><h1>Werkbonnen</h1><div class="desc">Laden…</div></div>`; }
+  const rows = wbo.items;
+  const hrs = rows.reduce((s,w)=>s+(Number(w.hours)||0), 0);
+  const st = "font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);";
+  return `<div class="pagehead"><h1>Werkbonnen</h1><div class="desc">Alle werkbonnen, van interventies en van afspraken in de Planning. Een werkbon maak je in de app (met foto's en handtekening van de klant), of hier via de afspraak in de Planning of via de interventie.</div></div>
+    ${wbo.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(wbo.error)}</div>` : ''}
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
+      <input type="search" id="wbQ" value="${esc(wbo.q)}" placeholder="Zoek klant, werk of technieker…" style="width:280px; ${st}">
+      <select id="wbSrc" style="${st}"><option value="">Interventies en Planning</option><option value="interventie" ${wbo.src==='interventie'?'selected':''}>Enkel interventies</option><option value="planning" ${wbo.src==='planning'?'selected':''}>Enkel Planning</option></select>
+      <label class="sub" style="display:flex; align-items:center; gap:4px;">van <input type="date" id="wbFrom" value="${esc(wbo.from)}" style="${st}"></label>
+      <label class="sub" style="display:flex; align-items:center; gap:4px;">t/m <input type="date" id="wbTo" value="${esc(wbo.to)}" style="${st}"></label>
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="wbFu" ${wbo.followUp?'checked':''}> enkel met vervolgbezoek</label>
+      ${state.connected ? '' : '<span class="sub">Demo-modus: voorbeeldwerkbonnen.</span>'}
+      ${wbo.loading ? '<span class="sub">Laden…</span>' : ''}
+    </div>
+    <table class="ledger"><thead><tr><th>Werkbon</th><th>Datum</th><th>Klant</th><th>Uitgevoerde werken</th><th>Door</th><th class="r">Uren</th><th></th></tr></thead><tbody>
+    ${rows.map(w=>`<tr>
+        <td style="white-space:nowrap;"><a href="#" data-wbopen="${w.id}" style="font-weight:700;">${esc(w.ref)}</a>
+          <div class="sub">${w.source==='interventie' ? `Interventie INT-${String(w.interventionId||'').padStart(4,'0')}` : 'Planning'}</div></td>
+        <td style="white-space:nowrap;">${fmt(w.date)}${w.start?`<div class="sub">${esc(w.start)}${w.end?'–'+esc(w.end):''}</div>`:''}</td>
+        <td style="min-width:150px;"><b>${esc(w.customer||'—')}</b>${w.title?`<div class="sub">${esc(w.title)}</div>`:''}</td>
+        <td style="max-width:340px; white-space:normal;">${esc(String(w.text||'').slice(0,180))}${String(w.text||'').length>180?'…':''}
+          ${w.followUp?'<div style="color:#c0562e; font-size:12px; font-weight:600;">vervolgbezoek nodig</div>':''}
+          <div class="sub">${[w.materials.length?w.materials.length+' materiaal':'', w.travel?'verplaatsing':'', w.hasSignature?'✍ getekend':'niet getekend'].filter(Boolean).join(' · ')}</div></td>
+        <td>${esc(w.technicians||w.createdBy||'—')}</td>
+        <td class="r">${String(w.hours).replace('.',',')}</td>
+        <td style="white-space:nowrap;"><button class="q-btn ghost" data-wbpdf="${w.id}">PDF</button>${photoBtn('werkbon', w.id)}</td>
+      </tr>`).join('') || `<tr><td colspan="7" class="sub" style="padding:16px;">Geen werkbonnen${wbo.q||wbo.src||wbo.from||wbo.to||wbo.followUp?' voor deze filters':''}.</td></tr>`}
+    ${rows.length ? `<tr class="tot"><td colspan="5">${rows.length} werkbon${rows.length===1?'':'nen'}</td><td class="r">${String(Math.round(hrs*100)/100).replace('.',',')}</td><td></td></tr>` : ''}
+    </tbody></table>
+    ${rows.length>=300 ? '<div class="sub" style="margin-top:6px;">Enkel de laatste 300 getoond. Gebruik de filters om te zoeken.</div>' : ''}
+    ${wbDialog()}${photoDialog()}`;
+}
+/** Werkbon bekijken (dlg.mode 'view') of invullen bij een afspraak (dlg.mode 'edit'). */
+function wbDialog(){
+  const d = wbo.dlg; if(!d) return '';
+  const st = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  const head = (t, sub) => `<div style="display:flex; gap:10px; align-items:flex-start;"><div style="flex:1;"><h3 style="margin:0;">${t}</h3>${sub?`<div class="sub">${sub}</div>`:''}</div><button class="backlink" data-wbclose style="margin:0; font-family:inherit;">✕</button></div>`;
+  let body = '';
+  if(d.loading) body = head('Werkbon') + '<div class="sub" style="margin-top:8px;">Laden…</div>';
+  else if(d.mode==='view'){
+    const w = d.wo;
+    body = head(`${esc(w.ref)} · ${esc(w.customer||'')}`, `${fmt(w.date)}${w.start?' '+esc(w.start)+(w.end?'–'+esc(w.end):''):''} · ${w.source==='interventie'?'Interventie INT-'+String(w.interventionId||'').padStart(4,'0'):'Planning'+(w.title?' — '+esc(w.title):'')}`)
+      + `<div style="font-size:13px; margin-top:10px;">
+        ${w.projectTitle?`<div>Project: <b>${esc(w.projectTitle)}</b></div>`:''}
+        <div>Uitgevoerd door: ${esc(w.technicians||w.createdBy||'—')}</div>
+        <div class="k" style="margin:12px 0 3px;">UITGEVOERDE WERKEN</div><div style="white-space:pre-wrap;">${esc(w.text)}</div>
+        <div class="k" style="margin:12px 0 3px;">PRESTATIES</div>
+        <div>${String(w.hours).replace('.',',')} uur arbeid${w.travel?' · verplaatsing':''}</div>
+        ${w.materials.length?`<ul style="margin:6px 0 0 18px; padding:0;">${w.materials.map(m=>`<li>${String(m.qty).replace('.',',')} × ${esc(m.desc)}</li>`).join('')}</ul>`:''}
+        ${w.followUp?'<div style="color:#c0562e; font-weight:600; margin-top:8px;">Nog niet opgelost: vervolgbezoek nodig.</div>':''}
+        ${w.hasSignature?`<div style="margin-top:10px;"><span class="sub">Getekend door ${esc(w.signatureName||'de klant')}:</span><br><img data-wbsig="${w.id}" alt="handtekening" style="max-width:260px; border:1px solid var(--line); background:#fff;"></div>`:'<div class="sub" style="margin-top:10px;">Niet ondertekend door de klant.</div>'}
+        <div class="sub" style="margin-top:10px;">Opgemaakt door ${esc(w.createdBy||'—')} op ${fmtDateTime(w.createdAt)}${w.updatedBy && w.updatedAt!==w.createdAt?' · aangepast door '+esc(w.updatedBy)+' op '+fmtDateTime(w.updatedAt):''}</div>
+      </div>
+      ${d.error?`<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>`:''}
+      <div class="row" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; gap:8px;">${w.source==='planning' && state.connected && ['admin','supervisor'].includes((auth.user||{}).role) ? `<button class="q-btn ghost" data-wbdel="${w.id}" style="color:var(--brick); border-color:var(--brick);">Verwijderen</button>` : ''}</div>
+        <div style="display:flex; gap:8px;">
+          ${w.source==='interventie' ? `<button class="q-btn ghost" data-wbiv="${w.interventionId}">Open interventie</button>` : `<button class="q-btn ghost" data-wbedit="${esc(w.eventId)}">Aanpassen</button>`}
+          <button class="q-btn ghost" data-wbphoto="${w.id}">📷 Foto's${w.photos?' ('+w.photos+')':''}</button>
+          <button class="q-btn" data-wbpdf="${w.id}">PDF</button>
+        </div>
+      </div>`;
+  } else {
+    const e = d.event || {}; const f = d.form;
+    if(e.interventionId){
+      body = head('Werkbon', esc(e.customer||e.title||'')) + `<div style="font-size:13px; margin-top:10px;">Deze afspraak hoort bij interventie <b>INT-${String(e.interventionId).padStart(4,'0')}</b>. De werkbon vul je in bij de interventie (in de app of hier).</div>
+        <div class="row"><button class="q-btn ghost" data-wbclose>Sluiten</button><button class="q-btn" data-wbiv="${e.interventionId}">Open interventie</button></div>`;
+    } else body = head(d.existingId ? 'Werkbon aanpassen' : 'Werkbon maken', `${esc(e.customer||'(geen klant)')} · ${fmt(e.date)}${e.start?' '+esc(e.start)+(e.end?'–'+esc(e.end):''):''}${e.title?' · '+esc(e.title):''}`)
+      + `${e.projectTitle?`<div style="font-size:13px; margin-top:6px;">Project: <b>${esc(e.projectTitle)}</b></div>`:''}
+      ${e.technicians?`<div class="sub">Ingepland: ${esc(e.technicians)}</div>`:''}
+      <div class="k" style="margin:12px 0 3px;">WAT WERD ER GEDAAN?</div><textarea id="wbText" rows="5" style="${st} resize:vertical;" placeholder="bv. Warmtepomp geplaatst, leidingen gevuld en ontlucht, toestel opgestart en uitleg gegeven">${esc(f.text)}</textarea>
+      <div style="display:flex; gap:14px; align-items:flex-end; margin-top:8px;">
+        <div><div class="k" style="margin:0 0 3px;">UREN (ARBEID)</div><input type="text" inputmode="decimal" id="wbHours" value="${esc(f.hours)}" placeholder="1,5" style="${st} width:90px;"></div>
+        <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer; padding-bottom:6px;"><input type="checkbox" id="wbTravel" ${f.travel?'checked':''}> verplaatsing</label>
+      </div>
+      <div class="k" style="margin:12px 0 3px;">GEBRUIKT MATERIAAL</div>
+      ${f.materials.map((m,i)=>`<div style="display:flex; gap:6px; margin-bottom:6px;"><input type="text" inputmode="decimal" data-wbmq="${i}" value="${esc(m.qty)}" style="${st} width:70px;"><input type="text" data-wbmd="${i}" value="${esc(m.desc)}" placeholder="omschrijving" style="${st}"><button class="backlink" data-wbmdel="${i}" style="margin:0; font-family:inherit;">✕</button></div>`).join('')}
+      <button class="q-btn ghost" data-wbmadd>+ materiaal</button>
+      <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer; margin-top:10px;"><input type="checkbox" id="wbFollow" ${f.followUp?'checked':''}> Nog niet afgewerkt: vervolgbezoek nodig</label>
+      <div class="sub" style="margin-top:8px;">${d.hasSignature?'✍ De klant tekende al in de app; die handtekening blijft bewaard.':'De handtekening van de klant zet de technieker in de app.'}</div>
+      ${d.error?`<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>`:''}
+      <div class="row"><button class="q-btn ghost" data-wbclose ${d.busy?'disabled':''}>Annuleren</button><button class="q-btn" data-wbsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Werkbon bewaren'}</button></div>`;
+  }
+  return `<div class="modal-back" data-wbclose><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
+}
+async function wbOpen(id){
+  if(!state.connected){ const w = (wbo.items||wbDemo()).find(x=>x.id===id); if(w){ wbo.dlg = {mode:'view', wo:w}; render(); } return; }
+  wbo.dlg = {mode:'view', loading:true}; render();
+  try{ wbo.dlg = {mode:'view', wo: await wbApi('/' + id)}; }
+  catch(err){ wbo.dlg = null; wbo.error = err.message; }
+  render();
+}
+/** Werkbon bij een afspraak uit de Planning (nieuw of aanvullen). */
+async function wbOpenForEvent(eventId){
+  wbo.dlg = {mode:'edit', loading:true, eventId}; render();
+  const blank = {text:'', hours:'', travel:true, materials:[], followUp:false};
+  if(!state.connected){
+    const e = ((ag.data && ag.data.events) || []).find(x=>x.id===eventId) || {};
+    wbo.dlg = {mode:'edit', eventId, event:{eventId, title:e.title, date:e.date, start:e.start, end:e.end, customer:e.customer&&e.customer.name}, form:blank}; render(); return;
+  }
+  try{
+    const r = await wbApi('/afspraak/' + encodeURIComponent(eventId));
+    const w = r.workOrder;
+    wbo.dlg = {mode:'edit', eventId, event:r.event, existingId:w?w.id:null, hasSignature:!!(w&&w.hasSignature),
+      form: w ? {text:w.text, hours:String(w.hours).replace('.',','), travel:w.travel, materials:w.materials.map(m=>({desc:m.desc, qty:String(m.qty).replace('.',',')})), followUp:w.followUp} : blank};
+  }catch(err){ wbo.dlg = {mode:'edit', eventId, event:{}, form:blank, error:err.message}; }
+  render();
+}
+function wbCapture(){
+  const d = wbo.dlg; if(!d || d.mode!=='edit' || !d.form) return;
+  const v = id => { const el = document.getElementById(id); return el ? el : null; };
+  if(v('wbText')) d.form.text = v('wbText').value;
+  if(v('wbHours')) d.form.hours = v('wbHours').value;
+  if(v('wbTravel')) d.form.travel = v('wbTravel').checked;
+  if(v('wbFollow')) d.form.followUp = v('wbFollow').checked;
+  document.querySelectorAll('[data-wbmq]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmq]; if(m) m.qty = el.value; });
+  document.querySelectorAll('[data-wbmd]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmd]; if(m) m.desc = el.value; });
+}
+async function wbSave(){
+  wbCapture(); const d = wbo.dlg; const f = d.form;
+  if(!f.text.trim()){ d.error = 'Beschrijf wat er gedaan is.'; render(); return; }
+  if(!state.connected){ d.error = 'Demo-modus: niet bewaard.'; render(); return; }
+  d.busy = true; d.error = null; render();
+  try{
+    const r = await wbApi('/afspraak/' + encodeURIComponent(d.eventId), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+      text:f.text, hours:String(f.hours||'0').replace(',','.'), travel:f.travel, followUp:f.followUp, author:quoteAuthor()||null,
+      materials:f.materials.filter(m=>m.desc.trim()).map(m=>({desc:m.desc.trim(), qty:Number(String(m.qty).replace(',','.'))||1})),
+    })});
+    wbo.items = null; // overzicht opnieuw laden
+    if(state.view==='agenda' && typeof agLoad==='function'){ ag.dlg = null; agLoad(true); }
+    wbo.dlg = {mode:'view', loading:true}; render();
+    wbo.dlg = {mode:'view', wo: await wbApi('/' + r.id)};
+  }catch(err){ d.busy = false; d.error = err.message; wbo.dlg = d; }
+  render();
+}
+async function wbPdf(id){
+  if(!state.connected){ alert('Demo-modus: de pdf is enkel live beschikbaar.'); return; }
+  const w = window.open('', '_blank');
+  try{
+    const r = await fetch(state.apiBase + '/api/werk/werkbonnen/' + id + '/pdf');
+    if(!r.ok){ const d = await r.json().catch(()=>({})); throw new Error(d.error || ('HTTP '+r.status)); }
+    const u = URL.createObjectURL(await r.blob());
+    if(w) w.location.href = u; else window.location.href = u;
+  }catch(err){ if(w) w.close(); alert('PDF maken mislukt: ' + err.message); }
+}
+async function wbLoadSig(img){
+  const id = img.dataset.wbsig; if(!state.connected) return; if(wbo.sigs[id]){ img.src = wbo.sigs[id]; return; }
+  try{ const r = await fetch(state.apiBase + '/api/werk/werkbonnen/' + id + '/signature'); if(r.ok){ wbo.sigs[id] = URL.createObjectURL(await r.blob()); img.src = wbo.sigs[id]; } }catch(e){}
+}
+function bindWorkOrders(main){
+  const q = s => main.querySelectorAll(s);
+  q('[data-agwb]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agwb; ag.dlg = null; wbOpenForEvent(id); }));
+  if(state.view==='workorders'){
+    const reload = () => { wbo.items = wbo.items || []; wbLoad(); };
+    const s = main.querySelector('#wbQ'); let t = null;
+    if(s) s.addEventListener('input', ()=>{ wbo.q = s.value; clearTimeout(t); t = setTimeout(()=>{ reload(); }, 350); });
+    const sel = main.querySelector('#wbSrc'); if(sel) sel.addEventListener('change', ()=>{ wbo.src = sel.value; reload(); });
+    const fr = main.querySelector('#wbFrom'); if(fr) fr.addEventListener('change', ()=>{ wbo.from = fr.value; reload(); });
+    const to = main.querySelector('#wbTo'); if(to) to.addEventListener('change', ()=>{ wbo.to = to.value; reload(); });
+    const fu = main.querySelector('#wbFu'); if(fu) fu.addEventListener('change', ()=>{ wbo.followUp = fu.checked; reload(); });
+    bindPhotos(main);
+  }
+  q('[data-wbopen]').forEach(a=>a.addEventListener('click', e=>{ e.preventDefault(); wbOpen(+a.dataset.wbopen); }));
+  q('[data-wbpdf]').forEach(b=>b.addEventListener('click', ()=>wbPdf(+b.dataset.wbpdf)));
+  q('[data-wbsig]').forEach(img=>wbLoadSig(img));
+  q('[data-wbclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b && !b.matches('button')) return; wbo.dlg = null; render(); }));
+  q('[data-wbedit]').forEach(b=>b.addEventListener('click', ()=>wbOpenForEvent(b.dataset.wbedit)));
+  q('[data-wbiv]').forEach(b=>b.addEventListener('click', ()=>{ const id = +b.dataset.wbiv; wbo.dlg = null; ag.dlg = null; goTo('interventions'); ivOpenDetail(id); }));
+  q('[data-wbphoto]').forEach(b=>b.addEventListener('click', ()=>{ const w = wbo.dlg && wbo.dlg.wo; wbo.dlg = null; openPhotos('werkbon', b.dataset.wbphoto, w ? w.ref + ' ' + (w.customer||'') : ''); }));
+  q('[data-wbmadd]').forEach(b=>b.addEventListener('click', ()=>{ wbCapture(); wbo.dlg.form.materials.push({desc:'', qty:'1'}); render(); }));
+  q('[data-wbmdel]').forEach(b=>b.addEventListener('click', ()=>{ wbCapture(); wbo.dlg.form.materials.splice(+b.dataset.wbmdel, 1); render(); }));
+  q('[data-wbsave]').forEach(b=>b.addEventListener('click', wbSave));
+  q('[data-wbdel]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!confirm('Deze werkbon definitief verwijderen?')) return;
+    try{ await wbApi('/' + b.dataset.wbdel, {method:'DELETE'}); wbo.dlg = null; wbo.items = null; if(state.view==='agenda') agLoad(true); render(); }
+    catch(err){ wbo.dlg.error = err.message; render(); }
+  }));
+}
+
 /* ---------- Foto's (herstellingen & uitleningen; opgeslagen in SharePoint via /api/fotos) ---------- */
 const pho = { counts:{}, dlg:null, urls:{}, ready:{} };
 async function loadPhotoCounts(kind){
@@ -3115,6 +3331,7 @@ async function phResize(file){
 function bindPhotos(main){
   main.querySelectorAll('[data-phopen]').forEach(b=>b.addEventListener('click', e=>{
     e.preventDefault(); const [kind, id] = b.dataset.phopen.split(':');
+    if(kind==='werkbon'){ const w = (wbo.items||[]).find(x=>String(x.id)===id); openPhotos(kind, id, w ? w.ref + ' ' + (w.customer||'') : ''); return; }
     const row = kind==='herstelling' ? (rep.items||[]).find(x=>String(x.id)===id) : kind==='bestelling' ? (reo.items||[]).find(x=>String(x.id)===id) : (work.loans||[]).find(x=>String(x.id)===id);
     rep.detail = null;
     openPhotos(kind, id, row ? (kind==='herstelling' ? row.ref + ' ' + row.brand : kind==='bestelling' ? row.description : row.customer_name + ' – ' + row.item) : '');
@@ -9612,7 +9829,7 @@ function viewAgenda(){
       <div class="ag-scroll">${body}</div>
       ${side}
     </div>
-    ${agTeamDialog(m)}${agDialog()}`;
+    ${agTeamDialog(m)}${agDialog()}${wbDialog()}${photoDialog()}`;
 }
 
 function agTeamDialog(m){
@@ -9788,7 +10005,8 @@ function agDialog(){
     ${lbl('BESCHRIJVING')}<textarea id="ag_description" rows="4" style="width:100%; resize:vertical;">${esc(d.description)}</textarea>
     ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
     <div class="row" style="justify-content:space-between;">
-      <div>${d.mode==='edit' ? `<button class="q-btn ghost" data-agcancelev ${d.busy?'disabled':''} style="color:var(--brick); border-color:var(--brick);">${isLeave?'Verlof verwijderen':'Afspraak annuleren'}</button>` : ''}</div>
+      <div style="display:flex; gap:8px;">${d.mode==='edit' ? `<button class="q-btn ghost" data-agcancelev ${d.busy?'disabled':''} style="color:var(--brick); border-color:var(--brick);">${isLeave?'Verlof verwijderen':'Afspraak annuleren'}</button>` : ''}
+        ${d.mode==='edit' && !isLeave ? `<button class="q-btn ghost" data-agwb="${esc(d.id)}" ${d.busy?'disabled':''}>📝 ${d.workOrder?'Werkbon bekijken / aanpassen':'Werkbon maken'}</button>` : ''}</div>
       <div style="display:flex; gap:8px;"><button class="q-btn ghost" data-agclose ${d.busy?'disabled':''}>Sluiten</button>
       <button class="q-btn" data-agsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':d.mode==='new'?'Toevoegen':'Opslaan'}</button></div>
     </div>
@@ -10015,6 +10233,7 @@ function render(){
       case 'quotes': html = viewQuotes(); break;
       case 'tickets': html = viewTickets(); break;
       case 'interventions': html = viewWork('interventions'); break;
+      case 'workorders': html = viewWorkOrders(); break;
       case 'chores': html = viewWork('chores'); break;
       case 'loans': html = viewWork('loans'); break;
       case 'repairs': html = viewRepairs(); break;
@@ -10084,7 +10303,8 @@ function render(){
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
-  if(state.view==='repairs' || state.view==='loans' || state.view==='interventions') bindPhotos(main);
+  bindWorkOrders(main);
+  if(state.view==='repairs' || state.view==='loans' || state.view==='interventions' || state.view==='agenda') bindPhotos(main);
   bindMailSettings(main);
   bindFinance(main);
   bindMargins(main);

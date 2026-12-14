@@ -513,4 +513,4 @@ class LmraService {
   }
 }
 
-module.exports = { LmraService, DEFAULT_CHECKLIST, evaluate, suggestedBlocks, buildPdf, RESULT_LABEL };
+module.exports = { LmraService, DEFAULT_CHECKLIST, evaluate, suggestedBlocks, buildPdf, RESULT_LABEL, decoratePages };
