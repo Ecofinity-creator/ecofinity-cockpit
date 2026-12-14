@@ -1,0 +1,344 @@
+/**
+ * Werkbonnen: één overzicht van alle werkbonnen, met een pdf per werkbon.
+ *
+ * Een werkbon ontstaat op twee plaatsen:
+ *  - bij een interventie (InterventionService.saveWorkOrder schrijft hier ook een rij weg;
+ *    elke werkbon blijft bewaard, ook bij een vervolgbezoek);
+ *  - bij een afspraak in de Planning (Teamleader-afspraak of afspraak enkel in de cockpit).
+ *    Eén werkbon per afspraak; nadien aanvullen kan.
+ *
+ * Werkbonnen in Teamleader worden niet meer gebruikt (beslissing dec 2026).
+ */
+const PDFDocument = require('pdfkit');
+const Sig = require('../mail/mailSignature');
+const { decoratePages } = require('../safety/lmraService');
+const { cleanWorkOrder } = require('../interventions/interventionService');
+const { toItem, localToItem } = require('../planning/agendaService');
+
+const TZ = 'Europe/Brussels';
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const EVENT_RE = /^(L\d{1,9}|[A-Za-z0-9-]{8,64})$/;
+const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const FMT_LONG = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' });
+const FMT_DT = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const today = () => FMT_DAY.format(new Date());
+const addDays = (date, n) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dstr = (d) => (d instanceof Date ? FMT_DAY.format(d) : String(d || '').slice(0, 10));
+const ref = (id) => `WB-${String(id).padStart(4, '0')}`;
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const canManage = (user) => !user || ['admin', 'supervisor'].includes(user.role);
+
+/** Filters van het overzicht (pure functie, getest). */
+function listFilters(q = {}) {
+  const from = DATE_RE.test(String(q.from || '')) ? String(q.from) : null;
+  const to = DATE_RE.test(String(q.to || '')) ? String(q.to) : null;
+  if (from && to && to < from) throw fail(400, 'Einde van de periode ligt voor het begin.');
+  const source = ['interventie', 'planning'].includes(q.source) ? q.source : null;
+  const search = String(q.q || '').replace(/[%_]/g, '').trim().slice(0, 80) || null;
+  const limit = Math.min(Math.max(parseInt(q.limit, 10) || 300, 1), 1000);
+  return { from, to, source, search, limit, followUp: q.followUp === '1' };
+}
+
+/** Rij uit de database -> werkbon voor de cockpit en de app (zonder handtekening-data). */
+function toView(r) {
+  return {
+    id: Number(r.id), ref: ref(r.id), source: r.source,
+    interventionId: r.intervention_id ? Number(r.intervention_id) : null, eventId: r.event_id || null,
+    date: dstr(r.work_date), start: r.start_time || null, end: r.end_time || null,
+    customer: r.customer_name || null, customerType: r.customer_type || null, customerId: r.customer_id || null,
+    customerAddress: r.customer_address || null, customerEmail: r.customer_email || null,
+    dealId: r.deal_id || null, projectId: r.project_id || null, projectTitle: r.project_title || null, title: r.title || null,
+    text: r.text, hours: Number(r.hours) || 0, travel: !!r.travel, materials: Array.isArray(r.materials) ? r.materials : [],
+    followUp: !!r.follow_up, technicians: r.technicians || null,
+    signatureName: r.signature_name || null, hasSignature: !!(r.has_signature || r.signature_png),
+    createdBy: r.created_by || null, createdAt: r.created_at, updatedBy: r.updated_by || null, updatedAt: r.updated_at,
+    photos: r.photo_count != null ? Number(r.photo_count) : undefined,
+  };
+}
+
+/** Wie staat er bij de afspraak? (ids -> namen; pure functie, getest) */
+function technicianNames(userIds, users) {
+  const byId = new Map((users || []).map((u) => [String(u.id), u.name]));
+  return (userIds || []).map((id) => byId.get(String(id))).filter(Boolean).join(', ') || null;
+}
+
+/** Is de aangemelde gebruiker ingepland op deze afspraak? (pure functie, getest) */
+function isMine(item, user, users) {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase();
+  const name = norm(user.name);
+  return (item.userIds || []).some((id) => {
+    const u = (users || []).find((x) => String(x.id) === String(id));
+    if (!u) return false;
+    if (u.userId && user.id && String(u.userId) === String(user.id)) return true;
+    if (email && u.email && String(u.email).toLowerCase() === email) return true;
+    return !!name && norm(u.name) === name;
+  });
+}
+
+const SELECT = `SELECT w.*, (w.signature_png IS NOT NULL) AS has_signature, p.project_title,
+  (SELECT count(*) FROM photos f WHERE f.kind = 'werkbon' AND f.entity_id = w.id) AS photo_count
+  FROM work_orders w LEFT JOIN LATERAL (SELECT project_title FROM projects WHERE project_id = w.project_id LIMIT 1) p ON TRUE`;
+
+class WorkOrderService {
+  constructor({ pool, getAgenda = () => null, client = null }) {
+    this.pool = pool;
+    this.getAgenda = getAgenda;
+    this.client = client;
+  }
+
+  async _q(sql, params) { return this.pool.query(sql, params); }
+
+  // ---------- overzicht ----------
+  async list(query = {}) {
+    const f = listFilters(query);
+    const where = []; const p = [];
+    if (f.from) { p.push(f.from); where.push(`w.work_date >= $${p.length}`); }
+    if (f.to) { p.push(f.to); where.push(`w.work_date <= $${p.length}`); }
+    if (f.source) { p.push(f.source); where.push(`w.source = $${p.length}`); }
+    if (f.followUp) where.push('w.follow_up');
+    if (f.search) {
+      p.push(`%${f.search}%`);
+      where.push(`(w.customer_name ILIKE $${p.length} OR w.text ILIKE $${p.length} OR w.title ILIKE $${p.length} OR w.technicians ILIKE $${p.length} OR w.created_by ILIKE $${p.length})`);
+    }
+    p.push(f.limit);
+    const r = await this._q(`${SELECT.replace('w.*,', `w.id, w.source, w.intervention_id, w.event_id, w.work_date, w.start_time, w.end_time, w.customer_name, w.customer_type, w.customer_id,
+      w.customer_address, w.customer_email, w.deal_id, w.project_id, w.title, w.text, w.hours, w.travel, w.materials, w.follow_up, w.technicians,
+      w.signature_name, w.created_by, w.created_at, w.updated_by, w.updated_at,`)}
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY w.work_date DESC, w.created_at DESC LIMIT $${p.length}`, p);
+    return r.rows.map(toView);
+  }
+
+  async _row(id) {
+    const n = parseInt(id, 10);
+    if (!(n > 0)) throw fail(400, 'Ongeldige werkbon.');
+    const r = await this._q(`${SELECT} WHERE w.id = $1`, [n]);
+    if (!r.rows[0]) throw fail(404, 'Werkbon niet gevonden.');
+    return r.rows[0];
+  }
+
+  async get(id) { return toView(await this._row(id)); }
+
+  async signature(id) {
+    const r = await this._row(id);
+    const m = String(r.signature_png || '').match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) throw fail(404, 'Geen handtekening.');
+    return Buffer.from(m[1], 'base64');
+  }
+
+  // ---------- afspraken uit de Planning ----------
+  _agenda() {
+    const a = this.getAgenda();
+    if (!a) throw fail(503, 'De Planning is nog niet beschikbaar.');
+    return a;
+  }
+
+  async _people() {
+    const agenda = this._agenda();
+    const { users } = await agenda.lookups();
+    let extras = [];
+    try {
+      const r = await this._q('SELECT id, name, user_id FROM agenda_members');
+      extras = r.rows.map((m) => ({ id: `x${m.id}`, name: m.name, userId: m.user_id }));
+    } catch (e) { /* geen extra teamleden */ }
+    return [...(users || []), ...extras];
+  }
+
+  /** Eén afspraak (Teamleader of cockpit) als agenda-item met klantnaam. */
+  async _event(eventId) {
+    const id = String(eventId || '');
+    if (!EVENT_RE.test(id)) throw fail(400, 'Ongeldige afspraak.');
+    const agenda = this._agenda();
+    let item;
+    if (id.startsWith('L')) {
+      const r = await this._q('SELECT * FROM agenda_local_events WHERE id = $1', [Number(id.slice(1))]);
+      if (!r.rows[0] || r.rows[0].kind === 'verlof') throw fail(404, 'Afspraak niet gevonden.');
+      item = localToItem(r.rows[0]);
+    } else {
+      const r = await agenda.source.client.call('events.info', { id }).catch((e) => { throw fail(e.status === 404 ? 404 : 502, `Afspraak niet gevonden in Teamleader (${e.message}).`); });
+      if (!r || !r.data) throw fail(404, 'Afspraak niet gevonden.');
+      item = toItem(r.data);
+      const ex = await this._q('SELECT member_id FROM agenda_event_extras WHERE tl_event_id = $1', [id]).catch(() => ({ rows: [] }));
+      item.userIds = [...item.userIds, ...ex.rows.map((x) => `x${x.member_id}`)];
+    }
+    await agenda._fillNames([item]);
+    return item;
+  }
+
+  async _projectFor(dealId) {
+    if (!dealId) return null;
+    const r = await this._q(`SELECT project_id, project_title FROM projects WHERE deal_id = $1 ORDER BY COALESCE(closed, FALSE), project_id LIMIT 1`, [dealId]).catch(() => ({ rows: [] }));
+    return r.rows[0] || null;
+  }
+
+  /** Afspraken voor de app: gisteren t/m morgen (of een eigen periode), met of er al een werkbon is. */
+  async appointments({ user = null, mine = true, from = null, to = null } = {}) {
+    const t = today();
+    const f = DATE_RE.test(String(from || '')) ? String(from) : addDays(t, -2);
+    const e = DATE_RE.test(String(to || '')) ? String(to) : addDays(t, 1);
+    const agenda = this._agenda();
+    const week = await agenda.week(f, e);
+    const people = await this._people();
+    const ids = week.events.map((x) => x.id);
+    const wo = ids.length ? (await this._q("SELECT id, event_id FROM work_orders WHERE source = 'planning' AND event_id = ANY($1)", [ids])).rows : [];
+    const woBy = new Map(wo.map((r) => [r.event_id, Number(r.id)]));
+    const ivs = ids.length ? (await this._q("SELECT id, event_id FROM interventions WHERE event_id = ANY($1)", [ids]).catch(() => ({ rows: [] }))).rows : [];
+    const ivBy = new Map(ivs.map((r) => [r.event_id, Number(r.id)]));
+    return week.events
+      .filter((x) => x.kind !== 'verlof')
+      .map((x) => ({
+        eventId: x.id, title: x.title, date: x.date, start: x.start, end: x.end, endDate: x.endDate,
+        customer: x.customer ? x.customer.name : null, dealId: x.dealId || null,
+        technicians: technicianNames(x.userIds, people), mine: isMine(x, user, people),
+        workOrderId: woBy.get(x.id) || null, interventionId: ivBy.get(x.id) || null,
+      }))
+      .filter((x) => !mine || x.mine)
+      .sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+  }
+
+  /** Afspraak + bestaande werkbon (om in te vullen of aan te vullen). */
+  async forEvent(eventId) {
+    const item = await this._event(eventId);
+    const people = await this._people();
+    const proj = await this._projectFor(item.dealId);
+    const r = await this._q(`${SELECT} WHERE w.source = 'planning' AND w.event_id = $1`, [item.id]);
+    const iv = await this._q('SELECT id FROM interventions WHERE event_id = $1 LIMIT 1', [item.id]).catch(() => ({ rows: [] }));
+    return {
+      event: {
+        eventId: item.id, title: item.title, description: item.description || '', date: item.date, start: item.start, end: item.end,
+        customer: item.customer ? item.customer.name : null, dealId: item.dealId || null,
+        projectId: proj ? proj.project_id : null, projectTitle: proj ? proj.project_title : null,
+        technicians: technicianNames(item.userIds, people), interventionId: iv.rows[0] ? Number(iv.rows[0].id) : null,
+      },
+      workOrder: r.rows[0] ? toView(r.rows[0]) : null,
+    };
+  }
+
+  /** Werkbon bij een afspraak bewaren (nieuw of aanvullen). */
+  async saveForEvent(eventId, body = {}, user = null) {
+    const item = await this._event(eventId);
+    const iv = await this._q('SELECT id FROM interventions WHERE event_id = $1 LIMIT 1', [item.id]).catch(() => ({ rows: [] }));
+    if (iv.rows[0]) throw fail(409, `Deze afspraak hoort bij interventie INT-${String(iv.rows[0].id).padStart(4, '0')}. Vul de werkbon daar in.`);
+    const wo = cleanWorkOrder(body);
+    const who = (user && user.name) || String(body.author || '').trim().slice(0, 80) || null;
+    // een collega mag aanvullen; created_by blijft wie de werkbon maakte, updated_by wie het laatst aanpaste
+    const existing = (await this._q("SELECT id, signature_png, signature_name FROM work_orders WHERE source = 'planning' AND event_id = $1", [item.id])).rows[0];
+    const people = await this._people();
+    const proj = await this._projectFor(item.dealId);
+    const sigPng = wo.signaturePng || (existing ? existing.signature_png : null);
+    const sigName = wo.signatureName || (existing ? existing.signature_name : null);
+    const r = await this._q(
+      `INSERT INTO work_orders (source, event_id, work_date, start_time, end_time, customer_name, customer_type, customer_id, deal_id, project_id, title,
+         text, hours, travel, materials, follow_up, technicians, signature_name, signature_png, created_by, updated_by)
+       VALUES ('planning', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19)
+       ON CONFLICT (event_id) WHERE source = 'planning' DO UPDATE SET
+         work_date = EXCLUDED.work_date, start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time,
+         customer_name = EXCLUDED.customer_name, customer_type = EXCLUDED.customer_type, customer_id = EXCLUDED.customer_id,
+         deal_id = EXCLUDED.deal_id, project_id = EXCLUDED.project_id, title = EXCLUDED.title,
+         text = EXCLUDED.text, hours = EXCLUDED.hours, travel = EXCLUDED.travel, materials = EXCLUDED.materials, follow_up = EXCLUDED.follow_up,
+         technicians = EXCLUDED.technicians, signature_name = EXCLUDED.signature_name, signature_png = EXCLUDED.signature_png,
+         updated_by = EXCLUDED.updated_by, updated_at = now()
+       RETURNING id, (xmax = 0) AS inserted`,
+      [item.id, item.date, item.start || null, item.end || null, item.customer ? item.customer.name : null,
+        item.customer ? item.customer.type : null, item.customer ? item.customer.id : null, item.dealId || null,
+        proj ? proj.project_id : null, String(item.title || '').slice(0, 200), wo.text, wo.hours, wo.travel, JSON.stringify(wo.materials),
+        wo.followUp, technicianNames(item.userIds, people), sigName, sigPng, who]);
+    if (this.getAgenda() && this.getAgenda().invalidate) this.getAgenda().invalidate();
+    return { ok: true, id: Number(r.rows[0].id), ref: ref(r.rows[0].id), created: !!r.rows[0].inserted };
+  }
+
+  /** Werkbon verwijderen (enkel beheerders/supervisors; enkel werkbonnen uit de Planning). */
+  async remove(id, user) {
+    if (!canManage(user)) throw fail(403, 'Enkel voor supervisors en beheerders.');
+    const row = await this._row(id);
+    if (row.source !== 'planning') throw fail(400, 'Een werkbon van een interventie blijft bewaard bij de interventie.');
+    await this._q('DELETE FROM work_orders WHERE id = $1', [row.id]);
+    if (this.getAgenda() && this.getAgenda().invalidate) this.getAgenda().invalidate();
+    return { ok: true };
+  }
+
+  // ---------- pdf ----------
+  async pdf(id) {
+    const row = await this._row(id);
+    let company = null;
+    try { const r = await this._q("SELECT value FROM settings WHERE key = 'customer_mail'"); company = r.rows[0] && r.rows[0].value && r.rows[0].value.signature; } catch (e) { /* standaard */ }
+    let extra = {};
+    if (row.intervention_id) {
+      const r = await this._q('SELECT description, device_brand, device_model, device_serial, billing, customer_address, customer_phone FROM interventions WHERE id = $1', [row.intervention_id]).catch(() => ({ rows: [] }));
+      extra = r.rows[0] || {};
+    }
+    const buffer = await buildPdf(toView(row), { company, signaturePng: row.signature_png, intervention: extra });
+    return { buffer, filename: `${ref(row.id)} ${String(row.customer_name || '').replace(/[^\w\- ]+/g, '').trim()}`.trim() + '.pdf' };
+  }
+}
+
+/** PDF van een werkbon (Buffer). */
+function buildPdf(w, { company = null, signaturePng = null, intervention = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const comp = Sig.normalizeSignature(company);
+    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: 104, bottom: 76, left: 40, right: 40 }, info: { Title: `Werkbon ${w.ref}`, Author: 'Ecofinity BV' } });
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    const grey = '#666666'; const ink = '#222222';
+    const L = 40; const W = doc.page.width - 80;
+    doc.fontSize(18).fillColor('#5a9a23').text(`Werkbon ${w.ref}`);
+    doc.moveDown(0.6);
+    const row = (k, v) => {
+      if (!v) return;
+      const y = doc.y;
+      doc.fontSize(10).fillColor(grey).text(k, L, y, { width: 120 });
+      doc.fillColor(ink).text(String(v), L + 125, y, { width: W - 125 });
+      doc.x = L; doc.moveDown(0.15);
+    };
+    const date = DATE_RE.test(w.date) ? FMT_LONG.format(new Date(`${w.date}T12:00:00Z`)) : w.date;
+    row('Klant', w.customer || '-');
+    row('Adres', intervention.customer_address || w.customerAddress);
+    row('Datum', `${date}${w.start ? `, ${w.start}${w.end ? `–${w.end}` : ''}` : ''}`);
+    row('Bron', w.source === 'interventie' ? `Interventie INT-${String(w.interventionId || '').padStart(4, '0')}` : `Afspraak in de Planning${w.title ? ` — ${w.title}` : ''}`);
+    row('Project', w.projectTitle);
+    const device = [intervention.device_brand, intervention.device_model].filter(Boolean).join(' ');
+    row('Toestel', device ? `${device}${intervention.device_serial ? ` (sn ${intervention.device_serial})` : ''}` : null);
+    row('Uitgevoerd door', w.technicians || w.createdBy);
+    if (intervention.description) {
+      doc.moveDown(0.5).fontSize(12).fillColor(ink).text('Melding', L, doc.y, { underline: true });
+      doc.moveDown(0.2).fontSize(10).text(intervention.description, { width: W });
+    }
+    doc.moveDown(0.6).fontSize(12).fillColor(ink).text('Uitgevoerde werken', L, doc.y, { underline: true });
+    doc.moveDown(0.2).fontSize(10).text(w.text || '-', { width: W });
+    doc.moveDown(0.6).fontSize(12).text('Prestaties', { underline: true });
+    doc.moveDown(0.2).fontSize(10);
+    row('Arbeid', `${String(w.hours).replace('.', ',')} uur`);
+    row('Verplaatsing', w.travel ? 'ja' : 'nee');
+    if (w.materials.length) {
+      doc.moveDown(0.5).fontSize(12).fillColor(ink).text('Gebruikt materiaal', L, doc.y, { underline: true });
+      doc.moveDown(0.3).fontSize(10);
+      for (const m of w.materials) {
+        if (doc.y > 740) doc.addPage();
+        const y = doc.y;
+        doc.fillColor(ink).text(String(m.qty).replace('.', ','), L, y, { width: 50, align: 'right' });
+        doc.text(m.desc, L + 62, y, { width: W - 62 });
+        doc.x = L; doc.moveDown(0.1);
+      }
+    }
+    if (w.followUp) doc.moveDown(0.5).fontSize(11).fillColor('#c2780c').text('Nog niet volledig opgelost: vervolgbezoek nodig.', L, doc.y, { width: W });
+    // handtekening
+    if (doc.y > 640) doc.addPage();
+    doc.moveDown(1).fontSize(12).fillColor(ink).text('Handtekening klant', L, doc.y, { underline: true });
+    doc.moveDown(0.3);
+    const m = String(signaturePng || '').match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
+    if (m) {
+      const y = doc.y;
+      try { doc.image(Buffer.from(m[1], 'base64'), L, y, { fit: [220, 90] }); } catch (e) { /* onleesbare handtekening */ }
+      doc.y = y + 94;
+    } else doc.fontSize(10).fillColor(grey).text('Niet ondertekend.');
+    doc.fontSize(10).fillColor(ink).text(w.signatureName || w.customer || '', L, doc.y);
+    doc.moveDown(0.8).fontSize(8).fillColor(grey).text(`Opgemaakt door ${w.createdBy || '-'} op ${FMT_DT.format(new Date(w.createdAt || Date.now()))}${w.updatedAt && w.updatedBy && String(w.updatedAt) !== String(w.createdAt) ? ` · laatst aangepast door ${w.updatedBy}` : ''}.`, L, doc.y, { width: W });
+    decoratePages(doc, comp, `Werkbon ${w.ref}`);
+    doc.end();
+  });
+}
+
+module.exports = { WorkOrderService, buildPdf, listFilters, toView, technicianNames, isMine, ref };

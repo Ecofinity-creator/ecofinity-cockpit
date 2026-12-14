@@ -445,12 +445,16 @@ class AgendaService {
     const tlIds = hit.items.map((it) => it.id);
     const ex = tlIds.length ? (await this._q('SELECT tl_event_id, member_id FROM agenda_event_extras WHERE tl_event_id = ANY($1)', [tlIds])).rows : [];
     this._checkWorkOrders(hit.items);
+    const local = (await this._q("SELECT * FROM agenda_local_events WHERE kind <> 'verlof' AND start_date <= $2 AND end_date >= $1", [from, to])).rows.map(localToItem);
+    // werkbonnen uit de cockpit (Planning of interventie)
+    const allIds = [...tlIds, ...local.map((l) => l.id)];
+    const cwo = new Set(allIds.length ? (await this._q('SELECT DISTINCT event_id FROM work_orders WHERE event_id = ANY($1)', [allIds]).catch(() => ({ rows: [] }))).rows.map((r) => r.event_id) : []);
+    for (const l of local) l.workOrder = cwo.has(l.id);
     const items = hit.items.map((it) => {
       const add = ex.filter((r) => r.tl_event_id === it.id).map((r) => `x${r.member_id}`);
       const wo = this._wo.get(it.id);
-      return { ...it, userIds: [...it.userIds, ...add], workOrder: !!(wo && wo.has) };
+      return { ...it, userIds: [...it.userIds, ...add], workOrder: !!(wo && wo.has) || cwo.has(it.id) };
     });
-    const local = (await this._q("SELECT * FROM agenda_local_events WHERE kind <> 'verlof' AND start_date <= $2 AND end_date >= $1", [from, to])).rows.map(localToItem);
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
     return {
       from, to, events: [...items, ...local], leave: leaves, leaveError: hit.leaveError,

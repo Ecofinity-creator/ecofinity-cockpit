@@ -266,6 +266,10 @@ async function main() {
     installations.openPoints = openPoints;
     app.use('/api/werk/punten', require('./api/openPointsRoutes')({ openPoints, allowedOrigins: config.allowedOrigins }));
     // interventies: installatie, facturatie, planning, werkbon, klantmails, alarm, mail uit info@
+    // werkbonnen: overzicht + pdf, uit interventies en uit afspraken in de Planning (vóór /api/werk)
+    const woHolder = { agenda: null };
+    const workOrders = new (require('./workorders/workOrderService').WorkOrderService)({ pool, client, getAgenda: () => woHolder.agenda });
+    app.use('/api/werk/werkbonnen', require('./api/workOrderRoutes')({ workOrders, allowedOrigins: config.allowedOrigins }));
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
@@ -286,6 +290,7 @@ async function main() {
     // Planning: weekrooster per medewerker (voorlopig met de Teamleader-agenda als bron)
     const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
     const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
+    woHolder.agenda = agenda;
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints, agenda });
     // Offerte-opvolging: afgelopen bezoeken uit de agenda voorstellen als opvolging
     const { QuoteVisitService } = require('./quotes/quoteVisitService');

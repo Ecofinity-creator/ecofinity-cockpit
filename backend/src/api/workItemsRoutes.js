@@ -17,7 +17,7 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const corsMw = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
   router.use(corsMw);
-  router.use(express.json());
+  router.use(express.json({ limit: '1mb' })); // werkbon met handtekening
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!isAllowed(req.get('origin'))) return res.status(403).json({ error: 'Enkel vanuit de cockpit.' });
