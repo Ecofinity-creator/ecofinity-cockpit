@@ -622,6 +622,9 @@ async function main() {
 
   const buildQuoteRouter = require('./api/quoteRoutes');
   app.use('/api/quotes', buildQuoteRouter(quoteService, { allowedOrigins: config.allowedOrigins }));
+  // foto van de woning (luchtfoto Vlaanderen; Street View als GOOGLE_MAPS_API_KEY ingesteld is)
+  { const { HousePhotoService, buildHousePhotoRouter } = require('./geo/housePhotoService');
+    app.use('/api/woningfoto', buildHousePhotoRouter(new HousePhotoService())); }
   app.use('/api', buildCockpitRouter(dataProvider));
 
   app.get('/health', (req, res) => res.json({ ok: true, mockMode: config.mockMode }));
