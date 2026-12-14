@@ -8995,10 +8995,16 @@ async function saveQuoteFeedback(prefix, followDate, opts){
     const sibTxt = sib.length ? ` Ook gezet op ${sib.length - sibFail} andere offerte${sib.length - sibFail===1?'':'s'} van deze klant${sibFail ? ` (${sibFail} mislukt)` : ''}.` : '';
     const msg = {ok:!sibFail, text: (state.connected ? 'Notitie opgeslagen op de deal in Teamleader' : 'Demo: notitie lokaal bewaard (niet naar Teamleader)') + (followDate ? ` — opnieuw opvolgen op ${fmt(followDate)}.` : '.') + sibTxt};
     quotes.busy = false;
+    // intussen een andere offerte aangeklikt? Dan die niet wegklikken en de melding daar niet tonen
+    if(quotes.selectedId!==id){ render(); return; }
     await openQuote(id); // herlaadt de notities uit Teamleader (en wist het concept)
-    quotes.msg = msg; render();
+    if(quotes.selectedId===id){ quotes.msg = msg; }
+    render();
   }catch(err){
-    quotes.busy = false; quotes.msg = {ok:false, text:'Niet opgeslagen: '+err.message}; render();
+    quotes.busy = false;
+    if(quotes.selectedId===id) quotes.msg = {ok:false, text:'Niet opgeslagen: '+err.message};
+    else alert('Opvolging NIET opgeslagen: '+err.message);
+    render();
   }
 }
 
@@ -9014,9 +9020,10 @@ async function saveQuoteFollowUp(){
       item.estimatedClosingDate = date;
       item.followUp = demoFollow(daysBetween(state.connected? new Date(new Date().setHours(0,0,0,0)) : REF_DATE, pd(date)));
     }
-    quotes.msg = {ok:true, text: state.connected ? 'Opvolgdatum bijgewerkt in Teamleader (verwachte afsluitdatum).' : 'Demo: opvolgdatum lokaal aangepast.'};
+    if(quotes.selectedId===id) quotes.msg = {ok:true, text: state.connected ? 'Opvolgdatum bijgewerkt in Teamleader (verwachte afsluitdatum).' : 'Demo: opvolgdatum lokaal aangepast.'};
   }catch(err){
-    quotes.msg = {ok:false, text:'Niet opgeslagen: '+err.message};
+    if(quotes.selectedId===id) quotes.msg = {ok:false, text:'Niet opgeslagen: '+err.message};
+    else alert('Opvolgdatum NIET opgeslagen: '+err.message);
   }
   quotes.busy = false; render();
 }
