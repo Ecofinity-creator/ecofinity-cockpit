@@ -7456,7 +7456,8 @@ function draftCheckSection(d){
   const ageOf = x => { const dt = x.date || x.createdAt; return dt ? Math.floor((today - new Date(dt+'T12:00:00'))/86400000) : null; };
   const rows = ys.draftList.map(x => {
     const age = ageOf(x), reasons = [];
-    if(!linked.has(x.id)) reasons.push('niet gekoppeld aan een lopend project');
+    const dg = (d.draftDiagnosis || {})[x.id];
+    if(!linked.has(x.id) && !(dg && dg.linkedProjectId)) reasons.push(dg && dg.reason ? dg.reason : 'niet gekoppeld aan een lopend project');
     if(age!=null && age > DRAFT_MAX_AGE_DAYS) reasons.push(`${age} dagen oud`);
     return {x, age, reasons};
   }).filter(r => r.reasons.length).sort((a,b) => (b.age||0) - (a.age||0));
