@@ -11,7 +11,7 @@ const { extractContactInfo } = require('../quotes/quoteHelpers');
 const { longDate } = require('./inspectionService');
 
 const SETTINGS_KEY = 'inspection_round';
-const DEFAULTS = { startTime: '08:30', slotMinutes: 45, startAddress: '', returnHome: true, roundMinutes: 15 };
+const DEFAULTS = { startTime: '08:30', slotMinutes: 45, startAddress: 'Riedeplein 15, 9660 Brakel', returnHome: true, roundMinutes: 15 };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });

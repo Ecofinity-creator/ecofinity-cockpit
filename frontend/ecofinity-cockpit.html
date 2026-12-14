@@ -4979,7 +4979,7 @@ function inspSettingsPanel(){
         <label>Eerste keuring om <input type="time" id="kdDefStart" value="${esc(kd.defaults.startTime)}" step="900" style="width:92px;"></label>
         <label>Duur per keuring <input type="number" id="kdDefSlot" value="${kd.defaults.slotMinutes}" min="10" max="240" step="5" style="width:64px;"> min</label>
         <label>Uren afronden op <select id="kdDefRound">${[5,10,15,30].map(n=>`<option value="${n}" ${n===kd.defaults.roundMinutes?'selected':''}>${n} min</option>`).join('')}</select></label>
-        <label style="flex:1; min-width:240px;">Vertrekpunt keurder <input type="text" id="kdDefAddr" value="${esc(kd.defaults.startAddress||'')}" placeholder="adres (leeg = start bij de eerste klant)" style="width:100%; box-sizing:border-box;"></label>
+        <label style="flex:1; min-width:240px;">Vertrekpunt keurder <input type="text" id="kdDefAddr" value="${esc(kd.defaults.startAddress||'')}" placeholder="Riedeplein 15, 9660 Brakel" style="width:100%; box-sizing:border-box;"></label>
         <label><input type="checkbox" id="kdDefRet" ${kd.defaults.returnHome?'checked':''}> terugrit meetellen</label>
         <button class="q-btn" data-kddefsave>Bewaren</button></div>` : '<div class="sub" style="margin-top:8px;">Laden…</div>'}
       ${kd.defMsg ? `<div class="q-msg ${kd.defMsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(kd.defMsg.text)}</div>` : ''}
