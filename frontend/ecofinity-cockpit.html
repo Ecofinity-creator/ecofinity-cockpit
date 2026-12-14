@@ -2294,6 +2294,7 @@ function tkDetailModal(){
       ${(t.interventions||[]).map(i=>`<span class="op-chip">INT-${String(i.id).padStart(4,'0')} · ${esc(IV_STATUS_LABELS[i.status]||i.status)}${i.planned_date?' · 📅 '+fmt(isoDay(i.planned_date)):''}</span>`).join('') || '<span class="sub">geen</span>'}
       <button class="q-btn ghost" data-tkiv ${dis}>🔧 Interventie aanmaken & inplannen</button>
     </div>
+    ${tkMergeHtml(t, dis, st)}
     <div id="tkThread" style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:4px 10px; max-height:46vh; overflow:auto; background:#FAFAF8;">
       ${(t.messages||[]).map(tkMsgHtml).join('') || '<div class="sub" style="padding:10px;">Nog geen berichten.</div>'}
     </div>
@@ -2311,6 +2312,26 @@ function tkDetailModal(){
       ${tk.dmsg ? `<div class="q-msg ${tk.dmsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(tk.dmsg.text)}</div>` : ''}
     </div>
   </div></div>`;
+}
+function tkMergeHtml(t, dis, st){
+  if(t.mergedInto) return `<div class="warnbox" style="margin-top:10px;">Dit ticket werd samengevoegd met <b>${esc(t.mergedInto.number)}</b>${t.merged_by?' door '+esc(t.merged_by):''}. Alle berichten staan daar. <button class="backlink" data-tkgo="${t.mergedInto.id}" style="font-family:inherit; font-size:12px;">Open ${esc(t.mergedInto.number)}</button></div>`;
+  const dups = t.duplicates || []; const from = t.mergedFrom || [];
+  return `<div style="margin-top:10px; font-size:13px;">
+    ${from.length ? `<div class="sub" style="margin-bottom:6px;">Bevat ook: ${from.map(x=>`<b>${esc(x.number)}</b> (${esc(x.subject)})`).join(', ')} — mails met die nummers komen hier terecht.</div>` : ''}
+    ${dups.length ? `<div class="warnbox" style="margin-bottom:6px;"><b>Mogelijk dubbel:</b> deze klant heeft nog ${dups.length===1?'een ander ticket':dups.length+' andere tickets'}.
+      ${dups.map(x=>`<div style="display:flex; gap:8px; align-items:center; padding:4px 0;">
+        <div style="flex:1;"><span class="mono">${esc(x.number)}</span> · ${esc(x.subject)} <span class="sub">· ${esc(TK_STATUS[x.status]||x.status)} · ${fmtDateTime(x.created_at)}</span></div>
+        <button class="q-btn ghost" data-tkgo="${x.id}" ${dis}>Bekijken</button>
+        <button class="q-btn" data-tkmerge="${esc(x.number)}" ${dis}>⇢ Samenvoegen in dit ticket</button></div>`).join('')}</div>` : ''}
+    <details ${tk.mergeOpen?'open':''} data-tkmergedet><summary class="sub" style="cursor:pointer;">Ander ticket samenvoegen in dit ticket…</summary>
+      <div style="display:flex; gap:6px; margin-top:6px; max-width:420px;"><input id="tkMergeNr" placeholder="Ticketnummer, bv. T-2026-0012" style="${st}" ${dis}><button class="q-btn" data-tkmergenr ${dis}>Samenvoegen</button></div></details>
+  </div>`;
+}
+function tkMerge(nr){
+  const t = tk.detail; nr = String(nr||'').trim().toUpperCase();
+  if(!nr){ tk.dmsg = {ok:false, text:'Vul het ticketnummer in.'}; render(); return; }
+  if(!confirm(`${nr} samenvoegen in ${t.number}?\n\nAlle berichten, leveranciers en interventies van ${nr} verhuizen naar ${t.number}. ${nr} wordt gesloten; antwoordt de klant daar nog op, dan komt dat bij ${t.number}.`)) return;
+  tkAction(()=>tkApi(`/${t.id}/merge`, {source:nr, author:quoteAuthor()||null}), (r)=>`${r.merged} samengevoegd in ${r.target}.`);
 }
 function tkCaptureCompose(){
   const c = tk.compose; const g = id => document.getElementById(id);
@@ -2388,6 +2409,10 @@ function bindTickets(main){
   main.querySelectorAll('[data-tkprio]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); tkAction(()=>tkApi(`/${tk.detail.id}/status`, {priority:b.dataset.tkprio}), 'Prioriteit aangepast.'); }));
   main.querySelectorAll('[data-tkstopparty]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); tkAction(()=>tkApi(`/${tk.detail.id}/parties/${b.dataset.tkstopparty}/stop`, {author:quoteAuthor()||null}), 'Er wordt niet meer gerappelleerd.'); }));
   main.querySelectorAll('[data-tkiv]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); tkMakeIntervention(); }));
+  main.querySelectorAll('[data-tkmerge]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); tkMerge(b.dataset.tkmerge); }));
+  main.querySelectorAll('[data-tkmergenr]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); const i = main.querySelector('#tkMergeNr'); tkMerge(i && i.value); }));
+  main.querySelectorAll('[data-tkmergedet]').forEach(d=>d.addEventListener('toggle', ()=>{ tk.mergeOpen = d.open; }));
+  main.querySelectorAll('[data-tkgo]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); tkOpen(Number(b.dataset.tkgo)); }));
   main.querySelectorAll('[data-tkcustedit]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); const t = tk.detail; tk.custEdit = true;
     tk.custPick = t.customer_id ? {type:t.customer_type, id:t.customer_id, name:t.customer_name, phone:t.customer_phone} : null;
     tk.custEditVals = {email:t.customer_email||'', phone:t.customer_phone||''};

@@ -8,6 +8,8 @@
  *  - Vanuit het ticket: mail naar de klant (eventueel als vraag: na 3 d rappel, na 7 d sluiten met uitleg),
  *    mail naar leverancier/groothandel (wacht op update: automatisch rappel om de 3 d, max. 3 keer), interne notities.
  *  - Interventies kunnen vanuit het ticket aangemaakt en ingepland worden (interventions.ticket_id).
+ *  - Dubbele tickets (klant mailde opnieuw zonder ticketnummer) kunnen samengevoegd worden: berichten,
+ *    partijen en interventies verhuizen; mails met het oude nummer komen daarna bij het overblijvende ticket.
  * Alle mails vertrekken vanaf de ticketmailbox, met het ticketnummer in het onderwerp, zodat antwoorden terugkomen.
  */
 const GraphMailer = require('../mail/graphMailer');
@@ -255,7 +257,12 @@ class TicketService {
       closeAt: new Date(new Date(t.waiting_since).getTime() + s.customerCloseDays * 864e5).toISOString(),
     } : null;
     const salutation = t.customer_email ? await this._salutation(t) : 'Beste klant';
-    return { ...t, salutation, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, deadlines, mailbox: s.mailbox };
+    const [duplicates, mergedFrom, mergedInto] = await Promise.all([
+      this._duplicates(t),
+      this.pool.query('SELECT id, number, subject, created_at, merged_at, merged_by FROM tickets WHERE merged_into_id = $1 ORDER BY id', [t.id]).then((r) => r.rows).catch(() => []),
+      t.merged_into_id ? this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [t.merged_into_id]).then((r) => r.rows[0] || null).catch(() => null) : null,
+    ]);
+    return { ...t, salutation, duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, deadlines, mailbox: s.mailbox };
   }
 
   async _log(ticketId, m) {
@@ -368,6 +375,7 @@ class TicketService {
       t = (await this.pool.query(`SELECT * FROM tickets WHERE lower(customer_email) = $1 AND lower(subject) = lower($2) AND created_at > now() - interval '60 days' ORDER BY id DESC LIMIT 1`,
         [fromEmail, cleanSubject(m.subject)])).rows[0] || null;
     }
+    t = await this._followMerge(t);
     if (t) {
       if (auto) { await this._log(t.id, { ...base, party: 'andere' }); return 'automatisch'; }
       const domain = fromEmail.split('@')[1];
@@ -627,6 +635,102 @@ class TicketService {
       [t.id, ['contact', 'company'].includes(c.type) ? c.type : null, c.id || null, c.name || null, email, c.phone || null]);
     await this._system(t.id, `Klant gekoppeld: ${c.name || email || '—'}${author ? ` (${author})` : ''}.`, author);
     return { ok: true };
+  }
+
+  // ---------- samenvoegen ----------
+  /** Volg de keten van samengevoegde tickets tot het ticket dat overblijft. */
+  async _followMerge(t) {
+    for (let i = 0; t && t.merged_into_id && i < 10; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const next = (await this.pool.query('SELECT * FROM tickets WHERE id = $1', [t.merged_into_id])).rows[0];
+      if (!next) break;
+      t = next;
+    }
+    return t;
+  }
+
+  /** Andere tickets van dezelfde klant (zelfde Teamleader-klant of zelfde e-mailadres) — mogelijk dubbel. */
+  async _duplicates(t) {
+    if (t.merged_into_id || (!t.customer_email && !t.customer_id)) return [];
+    const r = await this.pool.query(
+      `SELECT id, number, subject, status, created_at, last_in_at FROM tickets
+        WHERE id <> $1 AND merged_into_id IS NULL
+          AND ((($2::text IS NOT NULL AND lower(customer_email) = lower($2)) OR ($3::text IS NOT NULL AND customer_id = $3)))
+          AND (status <> 'gesloten' OR closed_at > now() - interval '30 days')
+        ORDER BY created_at DESC LIMIT 10`, [t.id, t.customer_email || null, t.customer_id || null]).catch(() => ({ rows: [] }));
+    return r.rows;
+  }
+
+  /**
+   * Ticket `sourceRef` (id of nummer) opgaan in ticket `id`: berichten, partijen en interventies verhuizen,
+   * het oude ticket wordt gesloten met een verwijzing. Mails met het oude nummer komen daarna hier terecht.
+   */
+  async merge(id, { source } = {}, author) {
+    const target = await this._ticket(id);
+    if (target.merged_into_id) throw fail(400, 'Dit ticket is zelf al samengevoegd met een ander ticket.');
+    const ref = String(source == null ? '' : source).trim();
+    if (!ref) throw fail(400, 'Kies het ticket dat je wil samenvoegen.');
+    const nr = numberFromSubject(ref);
+    const src = (nr
+      ? await this.pool.query('SELECT * FROM tickets WHERE number = $1', [nr])
+      : /^\d+$/.test(ref) ? await this.pool.query('SELECT * FROM tickets WHERE id = $1', [Number(ref)]) : { rows: [] }).rows[0];
+    if (!src) throw fail(404, `Ticket ${ref} niet gevonden.`);
+    if (src.id === target.id) throw fail(400, 'Een ticket kan niet met zichzelf samengevoegd worden.');
+    if (src.merged_into_id) throw fail(400, `${src.number} is al samengevoegd met een ander ticket.`);
+
+    const db = this.pool.connect ? await this.pool.connect() : this.pool;
+    try {
+      await db.query('BEGIN');
+      // partijen: zelfde adres in beide tickets -> één partij houden (wachten blijft als één van beide wachtte)
+      const tParties = (await db.query('SELECT * FROM ticket_parties WHERE ticket_id = $1', [target.id])).rows;
+      const sParties = (await db.query('SELECT * FROM ticket_parties WHERE ticket_id = $1', [src.id])).rows;
+      for (const p of sParties) {
+        const same = tParties.find((x) => norm(x.email) === norm(p.email));
+        if (!same) {
+          await db.query('UPDATE ticket_parties SET ticket_id = $2 WHERE id = $1', [p.id, target.id]); // eslint-disable-line no-await-in-loop
+          continue;
+        }
+        await db.query('UPDATE ticket_messages SET party_id = $2 WHERE party_id = $1', [p.id, same.id]); // eslint-disable-line no-await-in-loop
+        if (p.waiting && !same.waiting) {
+          // eslint-disable-next-line no-await-in-loop
+          await db.query(`UPDATE ticket_parties SET waiting = TRUE, waiting_since = $2, last_question = $3, reminder_count = $4, last_reminder_at = $5, gave_up_at = $6 WHERE id = $1`,
+            [same.id, p.waiting_since, p.last_question, p.reminder_count, p.last_reminder_at, p.gave_up_at]);
+        }
+        await db.query('DELETE FROM ticket_parties WHERE id = $1', [p.id]); // eslint-disable-line no-await-in-loop
+      }
+      await db.query('UPDATE ticket_messages SET ticket_id = $2 WHERE ticket_id = $1', [src.id, target.id]);
+      await db.query('UPDATE interventions SET ticket_id = $2 WHERE ticket_id = $1', [src.id, target.id]);
+      // ontbrekende klantgegevens overnemen, dringend blijft dringend, recentste activiteit telt
+      const reopen = target.status === 'gesloten' && src.status !== 'gesloten';
+      await db.query(
+        `UPDATE tickets t SET
+           customer_type = COALESCE(t.customer_type, s.customer_type), customer_id = COALESCE(t.customer_id, s.customer_id),
+           customer_name = COALESCE(t.customer_name, s.customer_name), customer_email = COALESCE(t.customer_email, s.customer_email),
+           customer_phone = COALESCE(t.customer_phone, s.customer_phone),
+           assignee_id = COALESCE(t.assignee_id, s.assignee_id), assignee_name = CASE WHEN t.assignee_id IS NULL THEN s.assignee_name ELSE t.assignee_name END,
+           priority = CASE WHEN s.priority = 'dringend' THEN 'dringend' ELSE t.priority END,
+           last_in_at = GREATEST(t.last_in_at, s.last_in_at), last_out_at = GREATEST(t.last_out_at, s.last_out_at),
+           unread = t.unread OR s.unread, forwarded_notice_at = COALESCE(t.forwarded_notice_at, s.forwarded_notice_at),
+           status = CASE WHEN $3 THEN 'open' ELSE t.status END,
+           closed_at = CASE WHEN $3 THEN NULL ELSE t.closed_at END, closed_reason = CASE WHEN $3 THEN NULL ELSE t.closed_reason END,
+           updated_at = now()
+         FROM tickets s WHERE t.id = $1 AND s.id = $2`, [target.id, src.id, reopen]);
+      // als er nu een partij wacht en het ticket stond gewoon open -> wacht op partij
+      await db.query(`UPDATE tickets SET status = 'wacht_partij' WHERE id = $1 AND status = 'open' AND EXISTS (SELECT 1 FROM ticket_parties WHERE ticket_id = $1 AND waiting)`, [target.id]);
+      await db.query(
+        `UPDATE tickets SET status = 'gesloten', closed_at = now(), closed_reason = $2, closed_by = $3, waiting_since = NULL, customer_reminded_at = NULL,
+           unread = FALSE, merged_into_id = $4, merged_at = now(), merged_by = $3, updated_at = now() WHERE id = $1`,
+        [src.id, `samengevoegd met ${target.number}`, author || null, target.id]);
+      await db.query('COMMIT');
+    } catch (e) {
+      await db.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      if (db !== this.pool && db.release) db.release();
+    }
+    await this._system(target.id, `Ticket ${src.number} (${src.subject}) samengevoegd in dit ticket${author ? ` door ${author}` : ''}. Mails met ${src.number} komen voortaan hier terecht.`, author);
+    await this._log(src.id, { kind: 'system', party: 'intern', body: `Samengevoegd met ${target.number}${author ? ` door ${author}` : ''}. Alle berichten staan nu bij ${target.number}.`, author });
+    return { ok: true, target: target.number, merged: src.number };
   }
 
   async users() {
