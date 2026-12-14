@@ -154,10 +154,23 @@ class QuoteFollowupService {
   }
 
   async _log(dealId, action, content, author, extra = null) {
-    await this.pool.query(
+    const q = () => this.pool.query(
       `INSERT INTO quote_followup_log (deal_id, action, content, author, extra) VALUES ($1,$2,$3,$4,$5)`,
       [dealId, action, content, author || null, extra ? JSON.stringify(extra) : null]
     );
+    // een korte hapering van de databank (bv. Neon die wakker wordt) mag een opvolging niet doen mislukken
+    try { await q(); } catch (e) {
+      await new Promise((r) => { setTimeout(r, 1500); });
+      await q();
+    }
+  }
+
+  /** Na een geslaagde schrijfactie in Teamleader: cockpit-log bijhouden zonder de actie te laten mislukken. */
+  async _logAfterWrite(dealId, action, content, author, extra = null) {
+    try { await this._log(dealId, action, content, author, extra); return null; } catch (e) {
+      console.error(`[offertes] log ${action} voor deal ${dealId} mislukt (Teamleader is wel bijgewerkt):`, e.message);
+      return 'Opgeslagen in Teamleader, maar niet in het cockpit-logboek (scorebord/laatste feedback).';
+    }
   }
 
   async listOpenQuotes({ refresh = false, now = new Date() } = {}) {
@@ -555,8 +568,8 @@ class QuoteFollowupService {
     await this.api.addDealNote(dealId, `Opvolging offerte${who ? ` (${who})` : ''} via cockpit:\n${text}${m ? `\n\nGevoel bij het gesprek: ${m.icon} ${m.label}` : ''}`);
     // sameCall: hetzelfde telefoontje, ook genoteerd op een andere offerte van dezelfde klant (telt niet als extra belpoging)
     const extra = { ...(mood ? { mood } : {}), ...(sameCall ? { sameCall: true } : {}) };
-    await this._log(dealId, 'note', text, who, Object.keys(extra).length ? extra : null);
-    return { ok: true };
+    const warning = await this._logAfterWrite(dealId, 'note', text, who, Object.keys(extra).length ? extra : null);
+    return { ok: true, ...(warning ? { warning } : {}) };
   }
 
   /** Per deal het laatst aangeduide gevoel bij een gesprek (toon voor de volgende opvolging). */
@@ -596,12 +609,12 @@ class QuoteFollowupService {
   async setFollowUpDate(dealId, { date, author }) {
     if (!isIsoDate(date)) throw badRequest('Ongeldige datum (verwacht JJJJ-MM-DD).');
     await this.api.setEstimatedClosingDate(dealId, date);
-    await this._log(dealId, 'follow_up', `Volgende opvolging: ${date}`, sanitizeText(author, 80), { date });
     if (this._list) {
       const d = this._list.deals.find((x) => x.id === dealId);
       if (d) d.estimated_closing_date = date;
     }
-    return { ok: true };
+    const warning = await this._logAfterWrite(dealId, 'follow_up', `Volgende opvolging: ${date}`, sanitizeText(author, 80), { date });
+    return { ok: true, ...(warning ? { warning } : {}) };
   }
 
   async markLost(dealId, { reasonId, extraInfo, author, confirm, bulk = false }) {
