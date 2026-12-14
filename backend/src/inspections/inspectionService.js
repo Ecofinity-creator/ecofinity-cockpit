@@ -61,6 +61,9 @@ class InspectionService {
     if (!DATE_RE.test(String(day || ''))) throw fail(400, 'Ongeldige datum.');
     const cap = parseInt(capacity, 10);
     if (!(cap >= 1 && cap <= 50)) throw fail(400, 'Aantal keuringen tussen 1 en 50.');
+    const used = (await this.pool.query(
+      "SELECT count(*)::int AS n FROM inspection_requests WHERE COALESCE(chosen_day, proposed_day) = $1 AND status IN ('sent','confirmed')", [day])).rows[0].n;
+    if (cap < used) throw fail(409, `Er zijn al ${used} klant(en) voor deze dag voorgesteld of bevestigd. Het maximum kan niet lager dan ${used}.`);
     await this.pool.query(
       `INSERT INTO inspection_days (day, capacity, note) VALUES ($1,$2,$3)
        ON CONFLICT (day) DO UPDATE SET capacity = EXCLUDED.capacity, note = EXCLUDED.note`,
