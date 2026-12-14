@@ -8825,6 +8825,10 @@ function bindQuoteVisits(main){
   q('[data-qvclose]').forEach(b=>b.addEventListener('click', ()=>{ if(quotes.visitDlg && quotes.visitDlg.busy) return; quotes.visitDlg = null; render(); }));
   q('[data-qvmood]').forEach(b=>b.addEventListener('click', ()=>{ qvCapture(); const d = quotes.visitDlg; d.mood = d.mood===b.dataset.qvmood ? null : b.dataset.qvmood; render(); }));
   q('[data-qvdate]').forEach(b=>b.addEventListener('click', ()=>{ qvCapture(); quotes.visitDlg.followDate = b.dataset.qvdate; render(); }));
+  // tekst meteen bewaren tijdens het typen: de lijst ververst op de achtergrond en tekent de pagina opnieuw
+  q('#qvText').forEach(t=>t.addEventListener('input', ()=>{ if(quotes.visitDlg) quotes.visitDlg.text = t.value; }));
+  q('#qvFollow').forEach(t=>t.addEventListener('change', ()=>{ if(quotes.visitDlg) quotes.visitDlg.followDate = t.value; }));
+  q('[data-qvdeal]').forEach(c=>c.addEventListener('change', qvCapture));
   q('[data-qvdis]').forEach(b=>b.addEventListener('click', async ()=>{
     const id = b.dataset.qvdis;
     try{ if(state.connected){ const r = await fetch(state.apiBase+'/api/quote-visits/'+encodeURIComponent(id)+'/dismiss', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}); if(!r.ok) throw new Error('HTTP '+r.status); }
@@ -10372,6 +10376,8 @@ function render(){
   const oldDrawer = main.querySelector('.q-drawer');
   const drawerScroll = oldDrawer ? oldDrawer.scrollTop : null;
   const focusedId = document.activeElement && document.activeElement.id;
+  // cursorpositie in het tekstveld bewaren (anders springt de cursor bij elke automatische verversing naar het begin)
+  let caret = null; try{ const a = document.activeElement; if(a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.selectionStart!=null) caret = [a.selectionStart, a.selectionEnd]; }catch(e){}
   const winScroll = window.scrollY;
   // scrollpositie van lijsten behouden bij het hertekenen (bv. klantenlijst bij Documenten)
   const keepScroll = ['docsCustList'].map(id=>{ const el = document.getElementById(id); return el ? [id, el.scrollTop] : null; }).filter(Boolean);
@@ -10379,7 +10385,7 @@ function render(){
   keepScroll.forEach(([id, top])=>{ const el = document.getElementById(id); if(el) el.scrollTop = top; });
   const newDrawer = main.querySelector('.q-drawer');
   if(newDrawer && drawerScroll!=null) newDrawer.scrollTop = drawerScroll;
-  if(focusedId && focusedId!=='qSearch'){ const f=document.getElementById(focusedId); if(f && f.tagName!=='BUTTON') f.focus({preventScroll:true}); }
+  if(focusedId && focusedId!=='qSearch'){ const f=document.getElementById(focusedId); if(f && f.tagName!=='BUTTON') { f.focus({preventScroll:true}); if(caret) try{ f.setSelectionRange(caret[0], caret[1]); }catch(e){} } }
   window.scrollTo(0, winScroll);
 
   main.querySelectorAll('[data-kpi]').forEach(el=>{
