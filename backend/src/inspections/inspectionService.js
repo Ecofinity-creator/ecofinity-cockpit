@@ -19,7 +19,7 @@ const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric'
 const FMT_LONG = new Intl.DateTimeFormat('nl-BE', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const iso = (d) => (d ? (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10)) : null);
+const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null); // DATE-kolom = lokale middernacht
 const longDate = (d) => FMT_LONG.format(new Date(`${iso(d)}T12:00:00Z`));
 const todayIso = () => FMT_DAY.format(new Date());
 
@@ -247,6 +247,13 @@ class InspectionService {
   async setStatus(projectId, { status, day }) {
     if (!['confirmed', 'review', 'sent'].includes(status)) throw fail(400, 'Ongeldige status.');
     if (status === 'confirmed' && !DATE_RE.test(String(day || ''))) throw fail(400, 'Kies de keuringsdag.');
+    // nog geen voorstel (bv. kaart rechtstreeks naar "Keuring ingepland" gesleept): aanvraag aanmaken
+    if (status === 'confirmed' && !(await this.get(projectId))) {
+      const token = crypto.randomBytes(24).toString('base64url');
+      await this.pool.query(
+        `INSERT INTO inspection_requests (project_id, token, proposed_day, status) VALUES ($1,$2,$3,'confirmed') ON CONFLICT (project_id) DO NOTHING`,
+        [projectId, token, day]);
+    }
     await this.pool.query('UPDATE inspection_requests SET status = $2, chosen_day = $3 WHERE project_id = $1', [projectId, status, status === 'confirmed' ? day : null]);
     return view(await this.get(projectId));
   }
