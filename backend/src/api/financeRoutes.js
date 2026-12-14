@@ -28,7 +28,11 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     const { projects, pending } = await financeService.projectTotals();
     let monthBalances = [];
     try { monthBalances = await financeService.monthEndBalances(year); } catch (err) { console.warn('[financieel] maandstanden:', err.message); }
-    return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, monthBalances, lastBatch: financeService.lastBatch || null, lastProjectError: financeService.lastProjectError || null, failedProjects: financeService.lastFailed || null, generatedAt: new Date().toISOString() };
+    let draftDiagnosis = {};
+    if (yearData && Array.isArray(yearData.draftList)) {
+      try { draftDiagnosis = await financeService.diagnoseDrafts(yearData.draftList, projects); } catch (err) { console.warn('[financieel] controle concepten:', err.message); }
+    }
+    return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, draftDiagnosis, monthBalances, lastBatch: financeService.lastBatch || null, lastProjectError: financeService.lastProjectError || null, failedProjects: financeService.lastFailed || null, generatedAt: new Date().toISOString() };
   };
 
   router.get('/overview', async (req, res) => {

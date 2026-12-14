@@ -142,6 +142,53 @@ class FinanceService {
   }
 
   /**
+   * Controle conceptfacturen: waarom hangt een concept niet aan een lopend project?
+   * Geeft per concept { linkedProjectId, reason } terug. linkedProjectId = het concept hangt in Teamleader
+   * wél aan een lopend project (de factuurlijst van dat project was verouderd; die wordt opnieuw opgehaald).
+   */
+  async diagnoseDrafts(draftList, openProjects) {
+    const linked = new Set();
+    for (const pr of Object.values(openProjects || {})) for (const i of (pr.invoices || [])) if (i.status === 'draft') linked.add(i.id);
+    const todo = (draftList || []).filter((d) => !linked.has(d.id));
+    const out = {};
+    if (!todo.length) return out;
+    const ids = todo.map((d) => d.id);
+    const projRefs = todo.map((d) => d.projectRef).filter(Boolean);
+    const dealRefs = todo.map((d) => d.dealRef).filter(Boolean);
+    const cache = (await this.pool.query(
+      `SELECT elem->>'id' AS invoice_id, p.project_id, p.project_title, p.closed
+         FROM project_invoice_totals t JOIN projects p ON p.project_id = t.project_id,
+              jsonb_array_elements(COALESCE(t.invoices, '[]'::jsonb)) elem
+        WHERE elem->>'id' = ANY($1)`, [ids])).rows;
+    const projs = (projRefs.length || dealRefs.length) ? (await this.pool.query(
+      `SELECT p.project_id, p.legacy_project_id, p.deal_id, p.project_title, p.closed, p.local_only
+         FROM projects p WHERE p.legacy_project_id = ANY($1) OR p.project_id = ANY($1) OR p.deal_id = ANY($2)`,
+      [projRefs, dealRefs])).rows : [];
+    const title = (p) => (p.project_title ? `"${p.project_title}"` : 'een project');
+    const stale = new Set();
+    for (const d of todo) {
+      const c = cache.find((x) => x.invoice_id === d.id);
+      const byProj = d.projectRef ? projs.find((p) => p.legacy_project_id === d.projectRef || p.project_id === d.projectRef) : null;
+      const byDeal = d.dealRef ? projs.filter((p) => p.deal_id === d.dealRef) : [];
+      let r = null;
+      if (byProj && !byProj.closed) { r = { linkedProjectId: byProj.project_id }; stale.add(byProj.project_id); }
+      else if (c && c.closed) r = { reason: `hangt aan ${title(c)}, dat in de cockpit al afgesloten is` };
+      else if (byProj && byProj.closed) r = { reason: `hangt aan ${title(byProj)}, dat in de cockpit al afgesloten is` };
+      else if (d.projectRef && !byProj) r = { reason: 'hangt aan een project in Teamleader dat niet in de cockpit staat (afgesloten of oud project)' };
+      else if (byDeal.length) {
+        const open = byDeal.find((p) => !p.closed);
+        if (open && !open.legacy_project_id && !open.local_only) r = { reason: `hangt aan de deal van ${title(open)}, maar dat project is niet gekoppeld aan de Teamleader-projectmodule` };
+        else if (open) r = { reason: `hangt enkel aan de deal, niet aan het project ${title(open)}` };
+        else r = { reason: 'hangt aan een deal waarvan het project in de cockpit al afgesloten is' };
+      }
+      if (r) out[d.id] = r;
+    }
+    // verouderde factuurlijsten opnieuw laten ophalen bij de volgende ronde
+    for (const id of stale) await this.invalidateProject(id).catch(() => {});
+    return out;
+  }
+
+  /**
    * Documenten van een jaar ophalen, nieuwste eerst; stoppen zodra we vóór 1 januari zitten.
    * Werkt ook als Teamleader een filter niet kent (die worden stil genegeerd): we filteren zelf
    * nog eens op datum.
@@ -179,7 +226,9 @@ class FinanceService {
       if (i.status === 'draft') {
         draftTotal += amt; nDrafts += 1; months[m].drafts += amt;
         draftList.push({ id: i.id, date: dt, createdAt: i.created_at ? String(i.created_at).slice(0, 10) : null,
-          customer: (i.invoicee && i.invoicee.name) || null, totalExcl: round2(amt) });
+          customer: (i.invoicee && i.invoicee.name) || null, totalExcl: round2(amt),
+          // koppeling zoals Teamleader ze meegeeft (indien aanwezig), voor de controle conceptfacturen
+          projectRef: (i.project && i.project.id) || i.project_id || null, dealRef: (i.deal && i.deal.id) || i.deal_id || null });
       } else {
         booked += amt; nBooked += 1; months[m].booked += amt;
         const inc = i.total && i.total.tax_inclusive ? Number(i.total.tax_inclusive.amount) : NaN;
