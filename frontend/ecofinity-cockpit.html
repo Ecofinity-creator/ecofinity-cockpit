@@ -9375,8 +9375,59 @@ function quoteContactBlock(d){
     ${c.phones.map(p=>row('📞', `<a href="tel:${esc(tel(p.number))}">${esc(p.number)}</a> <span class="sub">${esc(p.label)}</span>`)).join('')}
     ${c.emails.map(e=>row('✉️', `<a href="mailto:${esc(e)}">${esc(e)}</a>`)).join('')}
     ${c.addresses.map(a=>row('📍', `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.text)}" target="_blank" rel="noopener">${esc(a.text)}</a>`)).join('')}
+    ${c.addresses.length ? housePhotoHtml(c.addresses[0].text) : ''}
   </div>`;
 }
+
+/* ---------- foto van de woning (luchtfoto Vlaanderen / Google Street View) ---------- */
+const housePhotos = {};
+function housePhotoLoad(addr){
+  const h = housePhotos[addr] = {loading:true, info:null, urls:{}, tab:null, error:null};
+  (async ()=>{
+    try{
+      if(!state.connected){ h.info = {luchtfoto:false, streetview:false, demo:true, mapsUrl:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(addr)}; }
+      else{
+        const r = await fetch(state.apiBase + '/api/woningfoto/info?adres=' + encodeURIComponent(addr));
+        const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+        h.info = d;
+        h.tab = d.streetview ? 'streetview' : d.luchtfoto ? 'luchtfoto' : null;
+        if(h.tab) await housePhotoImg(addr, h.tab);
+      }
+    }catch(e){ h.error = e.message; }
+    h.loading = false; render();
+  })();
+}
+async function housePhotoImg(addr, soort){
+  const h = housePhotos[addr]; if(!h || h.urls[soort]) return;
+  try{
+    const r = await fetch(state.apiBase + '/api/woningfoto/beeld?soort=' + soort + '&adres=' + encodeURIComponent(addr));
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    h.urls[soort] = URL.createObjectURL(await r.blob());
+  }catch(e){ h.urls[soort] = 'fout'; }
+}
+function housePhotoHtml(addr){
+  if(!housePhotos[addr]) housePhotoLoad(addr);
+  const h = housePhotos[addr]; const i = h.info || {};
+  if(h.loading) return '<div class="sub" style="margin-top:6px;">Foto van de woning laden…</div>';
+  if(h.error) return '';
+  const tabs = [i.streetview && ['streetview','🏠 Straat'], i.luchtfoto && ['luchtfoto','🛰 Luchtfoto']].filter(Boolean);
+  const url = h.tab && h.urls[h.tab];
+  const link = i.streetviewUrl ? `<a href="${esc(i.streetviewUrl)}" target="_blank" rel="noopener">Street View openen ↗</a>` : `<a href="${esc(i.mapsUrl||'#')}" target="_blank" rel="noopener">Google Maps ↗</a>`;
+  const img = !h.tab ? `<div class="sub">Geen foto gevonden voor dit adres${i.luchtfoto===false && !i.demo ? ' (luchtfoto enkel voor adressen in Vlaanderen)' : ''}.</div>`
+    : !url ? '<div class="sub">Laden…</div>'
+    : url==='fout' ? '<div class="sub">Foto kon niet geladen worden.</div>'
+    : `<a href="${esc(i.streetviewUrl||i.mapsUrl||'#')}" target="_blank" rel="noopener"><img src="${url}" alt="Woning" style="width:100%; max-width:480px; aspect-ratio:480/300; object-fit:cover; border-radius:8px; border:1px solid var(--line); display:block;"></a>`;
+  return `<div style="margin-top:8px;">
+    ${tabs.length>1 ? `<div style="display:flex; gap:6px; margin-bottom:6px;">${tabs.map(([k,l])=>`<button class="q-btn ${h.tab===k?'':'ghost'}" style="padding:3px 10px; font-size:12px;" data-hphoto="${k}" data-hpaddr="${esc(addr)}">${l}</button>`).join('')}</div>` : ''}
+    ${img}
+    <div class="sub" style="margin-top:3px; font-size:11px;">${h.tab==='luchtfoto'?'Luchtfoto: Digitaal Vlaanderen':h.tab==='streetview'?`Google Street View${i.streetviewDate?' · '+esc(i.streetviewDate):''}`:''}${h.tab?' · ':''}${link}${!i.streetviewConfigured && !i.demo ? ' · straatbeeld nog niet ingesteld' : ''}</div>
+  </div>`;
+}
+document.addEventListener('click', (ev)=>{
+  const b = ev.target.closest && ev.target.closest('[data-hphoto]'); if(!b) return;
+  const addr = b.dataset.hpaddr; const h = housePhotos[addr]; if(!h) return;
+  h.tab = b.dataset.hphoto; render(); housePhotoImg(addr, h.tab).then(render);
+});
 
 function quoteDrawer(){
   const q = quotes.items.find(x=>x.dealId===quotes.selectedId);
