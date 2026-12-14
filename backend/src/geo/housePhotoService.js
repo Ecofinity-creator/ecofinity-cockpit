@@ -17,14 +17,19 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 
 /** Varianten van een adres om te zoeken: volledig, zonder gemeente, straat + postcode (pure functie, getest). */
 function addressVariants(text) {
-  const a = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!a) return [];
+  const raw = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return [];
+  // huisnummers zoals "20+" of "20 +" (Teamleader) kent de Vlaamse adresdienst niet
+  const a = raw.replace(/(\d)\s*[+*]+/g, '$1');
   const out = [a];
   const m = /^(.*?\d+\s*[a-z]?(?:\s*(?:bus|\/)\s*\S+)?)\s*,\s*(\d{4})\s+(.+)$/i.exec(a);
   if (m) {
     out.push(`${m[1].replace(/\s*(bus|\/)\s*\S+$/i, '')}, ${m[2]}`);
     out.push(`${m[1].replace(/\s*(bus|\/)\s*\S+$/i, '')} ${m[3]}`);
   }
+  // laatste redmiddel: huisnummer zonder letter/toevoeging (bv. 12A -> 12)
+  const plain = a.replace(/(\d+)\s*[a-z](?=\s*,|\s*$)/i, '$1');
+  if (plain !== a) out.push(plain);
   return [...new Set(out)];
 }
 

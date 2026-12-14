@@ -2,6 +2,8 @@ const assert = require('assert');
 const { HousePhotoService, addressVariants, orthoBbox } = require('../src/geo/housePhotoService');
 assert.deepStrictEqual(addressVariants('Bambruggedorp 15, 9420 Erpe-Mere'), ['Bambruggedorp 15, 9420 Erpe-Mere', 'Bambruggedorp 15, 9420', 'Bambruggedorp 15 Erpe-Mere']);
 assert.deepStrictEqual(addressVariants('Kerkstraat 3 bus 2, 9660 Brakel')[1], 'Kerkstraat 3, 9660');
+assert.strictEqual(addressVariants('Lepelstraat 20+, 9660 Brakel')[0], 'Lepelstraat 20, 9660 Brakel');
+assert.ok(addressVariants('Kerkstraat 12A, 9660 Brakel').includes('Kerkstraat 12, 9660 Brakel'));
 const b = orthoBbox(100000, 170000); assert.strictEqual(b[2] - b[0], 70); assert.ok(Math.abs((b[3] - b[1]) - 43.8) < 0.1);
 (async () => {
   const calls = [];
