@@ -149,10 +149,19 @@ class InspectionDayService {
   async _config(day) {
     const [d0, def] = await Promise.all([this._day(day), this.defaults()]);
     const d = d0 || { capacity: null }; // klant zelf op een dag gezet die (nog) geen keuringsdag is
+    const startAddress = d.start_address != null ? d.start_address : def.startAddress;
+    let startLat = d.start_address != null ? d.start_lat : null; let startLng = d.start_address != null ? d.start_lng : null;
+    // standaardadres (of nooit opgezocht): ligging opzoeken en onthouden
+    if (startAddress && startLat == null) {
+      this._startCache = this._startCache || new Map();
+      if (!this._startCache.has(startAddress)) this._startCache.set(startAddress, await this.locate(startAddress));
+      const loc = this._startCache.get(startAddress);
+      if (loc) { startLat = loc.lat; startLng = loc.lng; } else this._startCache.delete(startAddress); // volgende keer opnieuw proberen
+    }
     return {
       day, label: longDate(day), capacity: d.capacity, note: d.note || null,
       startTime: d.start_time || def.startTime, slotMinutes: d.slot_minutes || def.slotMinutes, roundMinutes: def.roundMinutes,
-      startAddress: d.start_address != null ? d.start_address : def.startAddress, startLat: d.start_lat, startLng: d.start_lng,
+      startAddress, startLat, startLng,
       returnHome: d.start_address != null ? d.return_home !== false : def.returnHome,
       plannedAt: d.planned_at || null, roundKm: d.round_km != null ? Number(d.round_km) : null, roundDriveMin: d.round_drive_min, routeSource: d.route_source || null,
     };
