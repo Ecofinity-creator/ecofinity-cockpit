@@ -155,6 +155,27 @@ function leaveConflicts(ev, memberIds, leaves) {
     .filter((l) => wins.some(([s, e]) => s < `${l.endDate} ${l.end}` && `${l.date} ${l.start}` < e));
 }
 
+/**
+ * Teamleader zet de gekoppelde (OAuth-)gebruiker van de cockpit automatisch mee als deelnemer
+ * bij events.create. Daarna exact de gekozen deelnemers terugzetten, zodat bv. een afspraak die
+ * Matthias voor Arne maakt niet ook in de agenda van de koppelende gebruiker belandt.
+ * Faalt dit, dan blijft de afspraak gewoon bestaan (enkel een waarschuwing).
+ */
+async function enforceAttendees(client, id, userIds) {
+  if (!id || !Array.isArray(userIds) || !userIds.length) return false;
+  try {
+    const r = await client.call('events.info', { id });
+    const cur = ((r && r.data && r.data.attendees) || []).filter((a) => a && a.type === 'user').map((a) => String(a.id));
+    const want = userIds.map(String);
+    if (!cur.length || cur.every((u) => want.includes(u))) return false;
+    await client.call('events.update', { id, attendees: want.map((u) => ({ type: 'user', id: u })) });
+    return true;
+  } catch (e) {
+    console.warn('[planning] deelnemers rechtzetten mislukt:', e.message);
+    return false;
+  }
+}
+
 class TeamleaderAgendaSource {
   constructor(client) { this.client = client; }
 
@@ -186,7 +207,9 @@ class TeamleaderAgendaSource {
       starts_at: brusselsToUtc(ev.date, ev.start), ends_at: brusselsToUtc(ev.endDate, ev.end),
       attendees: ev.userIds.map((id) => ({ type: 'user', id })), links: ev.links,
     });
-    return (r && r.data && r.data.id) || null;
+    const id = (r && r.data && r.data.id) || null;
+    await enforceAttendees(this.client, id, ev.userIds);
+    return id;
   }
 
   async update(id, ev) {
@@ -549,4 +572,4 @@ class AgendaService {
   }
 }
 
-module.exports = { scheduleOff, AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };
+module.exports = { enforceAttendees, scheduleOff, AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };
