@@ -1155,5 +1155,6 @@ CREATE TABLE IF NOT EXISTS delivery_mails (
   error           TEXT,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS mailbox TEXT;
 CREATE INDEX IF NOT EXISTS idx_delivery_mails_state ON delivery_mails(state);
 CREATE INDEX IF NOT EXISTS idx_delivery_mails_project ON delivery_mails(project_id);

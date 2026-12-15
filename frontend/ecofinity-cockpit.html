@@ -4741,7 +4741,7 @@ function opBlock(p){
     </div>`;
 }
 /* ---------- Leveringsmails van leveranciers ---------- */
-const DLV_STATUS = {verzonden:'🚚 verzonden', klaar:'📦 staat klaar', geleverd:'✅ geleverd volgens leverancier'};
+const DLV_STATUS = {bevestigd:'🧾 orderbevestiging', verzonden:'🚚 verzonden', klaar:'📦 staat klaar', geleverd:'✅ geleverd volgens leverancier'};
 function dlvStatusLine(p){
   const d = p.delivery; if(!d || !(d.status || d.trackingUrl)) return '';
   return `<br><span class="sub">${d.status ? DLV_STATUS[d.status]||esc(d.status) : ''}${d.trackingUrl ? ` · <a href="${esc(d.trackingUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">track &amp; trace</a>` : ''}</span>`;
@@ -4780,7 +4780,7 @@ function viewDeliveries(){
     const att = x.attachments.map(a=>`<a href="#" data-dlvatt="${x.id}" data-att="${esc(a.id)}">📎 ${esc(a.name)}</a>`).join(' ');
     const head = `<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:baseline;"><b>${esc(x.supplier ? x.supplier.name : (x.fromName || x.from))}</b><span>${esc(x.subject||'')}</span>
       <span class="sub" style="margin-left:auto;">${x.receivedAt ? new Date(x.receivedAt).toLocaleString('nl-BE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : ''}${x.webLink ? ` · <a href="${esc(x.webLink)}" target="_blank" rel="noopener">mail openen</a>` : ''}</span></div>
-      <div class="sub" style="margin-top:3px;">${x.status && x.status!=='onbekend' ? (DLV_STATUS[x.status]||esc(x.status))+' · ' : ''}${x.deliveryDate ? 'levering '+f(x.deliveryDate)+(x.dateSource==='geschat'?' (geschat: werkdag na verzending)':'')+' · ' : ''}${x.shipmentNo ? 'zending '+esc(x.shipmentNo)+' · ' : ''}${x.trackingUrl ? `<a href="${esc(x.trackingUrl)}" target="_blank" rel="noopener">track &amp; trace</a> · ` : ''}${x.refs && x.refs.length ? 'ref: '+x.refs.map(esc).join(', ') : 'geen referentie gevonden'}</div>
+      <div class="sub" style="margin-top:3px;">${x.status && x.status!=='onbekend' ? (DLV_STATUS[x.status]||esc(x.status))+' · ' : ''}${x.deliveryDate ? 'levering '+f(x.deliveryDate)+(x.dateSource==='geschat'?' (geschat: werkdag na verzending)':x.dateSource==='week'?' (maandag van de leverweek)':'')+' · ' : ''}${x.shipmentNo ? 'zending '+esc(x.shipmentNo)+' · ' : ''}${x.trackingUrl ? `<a href="${esc(x.trackingUrl)}" target="_blank" rel="noopener">track &amp; trace</a> · ` : ''}${x.refs && x.refs.length ? 'ref: '+x.refs.map(esc).join(', ') : 'geen referentie gevonden'}</div>
       ${att ? `<div style="margin-top:4px; font-size:12.5px;">${att}</div>` : ''}`;
     if(x.state==='unknown_supplier') return `<div class="panel" style="font-size:13px; margin-bottom:10px;">${head}
       <div class="warnbox" style="margin-top:8px;">Onbekende afzender <b>${esc(x.from)}</b>. Is dit een leverancier? Dan herkent de cockpit voortaan zijn leveringsmails.</div>
@@ -4803,7 +4803,7 @@ function viewDeliveries(){
   }).join('');
   const open = d.items.filter(x=>x.state==='pending'||x.state==='unknown_supplier').length;
   return `<div class="pagehead"><h1>Leveringsmails</h1>
-      <div class="desc">Leveringsmails van leveranciers uit ${esc(d.mailbox||'de mailbox')}. Is het project zeker, dan koppelt de cockpit de mail automatisch: leverdatum en leverancier bij het project, status en track &amp; trace op de kaart, PDF in het dossier (map Leveringen). Fasen verschuif je zelf na controle van de levering. Hieronder de mails die nog toegewezen moeten worden.</div></div>
+      <div class="desc">Orderbevestigingen en leveringsmails van leveranciers uit ${esc(d.mailbox||'de mailbox')}. Is het project zeker, dan koppelt de cockpit de mail automatisch: leverdatum en leverancier bij het project, status en track &amp; trace op de kaart, PDF in het dossier (map Leveringen). Fasen verschuif je zelf na controle van de levering. Hieronder de mails die nog toegewezen moeten worden.</div></div>
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
       <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dlvall ${dlv.showAll?'checked':''}> ook gekoppelde en genegeerde (laatste 60 dagen)</label>
       <span class="sub">${esc(dlv.msg)}</span></div>

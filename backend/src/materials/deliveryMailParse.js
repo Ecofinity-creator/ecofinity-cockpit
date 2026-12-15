@@ -11,9 +11,10 @@ const MONTHS = { jan: 1, januari: 1, january: 1, feb: 2, februari: 2, february: 
   mei: 5, may: 5, jun: 6, juni: 6, june: 6, jul: 7, juli: 7, july: 7, aug: 8, augustus: 8, august: 8, sep: 9, sept: 9, september: 9,
   okt: 10, oct: 10, oktober: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
 
-const DELIVERY_WORDS = /\b(geladen|verzonden|verstuurd|onderweg|geleverd|afgeleverd|levering|leveringsbon|leverbon|leverdatum|leveringsdatum|pakbon|zending|track\s*(&|and)?\s*trace|delivery|delivered|shipped|dispatched|shipment|packing\s*slip|lieferschein|livraison|bon de livraison)\b/i;
+const DELIVERY_WORDS = /\b(orderbevestiging|bestelbevestiging|opdrachtbevestiging|order\s*confirmation|auftragsbest\w*|confirmation\s+de\s+commande|geladen|verzonden|verstuurd|onderweg|geleverd|afgeleverd|levering|leveringsbon|leverbon|leverdatum|leveringsdatum|pakbon|zending|track\s*(&|and)?\s*trace|delivery|delivered|shipped|dispatched|shipment|packing\s*slip|lieferschein|livraison|bon de livraison)\b/i;
 const STATUS_DELIVERED = /\b(is\s+(af)?geleverd|werd\s+(af)?geleverd|(af)?geleverd\s+op|delivered|livré)\b/i;
 const STATUS_SHIPPED = /\b(geladen|verzonden|verstuurd|onderweg|vertrokken|shipped|dispatched|on its way|expédié)\b/i;
+const STATUS_CONFIRMED = /\b(orderbevestiging|bestelbevestiging|opdrachtbevestiging|bevestiging\s+van\s+(uw|je|jouw)\s+(bestelling|order)|order\s*confirmation|auftragsbest\w*|confirmation\s+de\s+commande)\b/i;
 const STATUS_READY = /\b(staat klaar|ligt klaar|klaar voor afhaling|kan afgehaald|ready for pick-?up)\b/i;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -23,6 +24,13 @@ const iso = (y, m, d) => {
   const dt = new Date(Date.UTC(yy, m - 1, d));
   return dt.getUTCMonth() === m - 1 ? `${yy}-${pad(m)}-${pad(d)}` : null;
 };
+/** Maandag van ISO-week w in jaar y. */
+function isoWeekMonday(y, w) {
+  if (!(w >= 1 && w <= 53)) return null;
+  const jan4 = new Date(Date.UTC(y, 0, 4));
+  const mon = new Date(jan4); mon.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7) + (w - 1) * 7);
+  return mon.toISOString().slice(0, 10);
+}
 /** Eerste datum in een stuk tekst (dd/mm/jjjj, dd-mm-jj, 16 december 2026, 2026-12-16). */
 function firstDate(t) {
   const s = String(t || '');
@@ -35,12 +43,18 @@ function firstDate(t) {
   return null;
 }
 
+/** Sterker signaal, enkel op het onderwerp: voor afzenders die (nog) geen gekende leverancier zijn. */
+const STRONG_SUBJECT = /(orderbevestiging|bestelbevestiging|opdrachtbevestiging|order\s*confirmation|auftragsbest|leveringsbon|leverbon|pakbon|delivery\s*note|packing\s*slip|\bis\s+(geladen|verzonden|verstuurd|onderweg)|(bestelling|order|levering|zending)\b.{0,40}\b(verzonden|geladen|onderweg|klaar|geleverd|shipped|dispatched))/i;
+function looksLikeSupplierMail(subject) {
+  const s = String(subject || '');
+  return !/^\s*(re|antw|aw|fw|fwd|tr|wg)\s*:/i.test(s) && STRONG_SUBJECT.test(s);
+}
 /** Ziet dit eruit als een leveringsmail? */
 function looksLikeDelivery({ subject = '', text = '' } = {}) {
   return DELIVERY_WORDS.test(`${subject}\n${text}`);
 }
 
-const DATE_LABEL = /(lever(ings)?datum|leverdag|levering\s+(op|voorzien|gepland)|verwachte\s+levering|wordt\s+geleverd\s+op|geleverd\s+op|afgeleverd\s+op|delivery\s+date|expected\s+delivery|date\s+de\s+livraison|liefertermin|lieferdatum)\s*[:\-]?\s*([^\n]{0,40})/ig;
+const DATE_LABEL = /(verwachte\s+lever(ings)?datum|voorziene\s+lever(ings)?datum|lever(ings)?datum|leverdag|levering\s+(op|voorzien|gepland)|verwachte\s+levering|wordt\s+geleverd\s+op|geleverd\s+op|afgeleverd\s+op|delivery\s+date|expected\s+delivery|date\s+de\s+livraison|liefertermin|lieferdatum)\s*[:\-]?\s*([^\n]{0,40})/ig;
 
 /** Status, datum, zending en link uit onderwerp + tekst + PDF-tekst. */
 function extract({ subject = '', body = '', pdfText = '', receivedAt = null } = {}) {
@@ -50,10 +64,16 @@ function extract({ subject = '', body = '', pdfText = '', receivedAt = null } = 
   if (STATUS_DELIVERED.test(head)) status = 'geleverd';
   else if (STATUS_SHIPPED.test(head)) status = 'verzonden';
   else if (STATUS_READY.test(head)) status = 'klaar';
+  else if (STATUS_CONFIRMED.test(head) || STATUS_CONFIRMED.test(pdfText)) status = 'bevestigd';
   else if (STATUS_SHIPPED.test(pdfText)) status = 'verzonden';
 
   let date = null; let dateSource = null;
   for (const m of all.matchAll(DATE_LABEL)) { const d = firstDate(m[m.length - 1]); if (d) { date = d; dateSource = 'mail'; break; } }
+  if (!date) {
+    // "Leverweek 51" / "levering week 51/2026" -> maandag van die week
+    const w = /\b(?:lever(?:ings)?week|leverweek|levering\s+(?:in\s+)?week|delivery\s+week|week\s+van\s+levering|kw)\s*[:.]?\s*(\d{1,2})(?:\s*[/-]\s*(20\d\d))?/i.exec(all);
+    if (w) { const d = isoWeekMonday(+(w[2] || new Date(receivedAt || Date.now()).getUTCFullYear()), +w[1]); if (d) { date = d; dateSource = 'week'; } }
+  }
   const received = receivedAt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date(receivedAt)) : null;
   if (!date && received) {
     if (status === 'geleverd') { date = received; dateSource = 'ontvangen'; }
@@ -135,4 +155,4 @@ function supplierFor(fromAddress, suppliers) {
   return best;
 }
 
-module.exports = { looksLikeDelivery, extract, references, matchProjects, supplierFor, supplierDomains, domainOf, firstDate, nameKeys };
+module.exports = { isoWeekMonday, looksLikeSupplierMail, looksLikeDelivery, extract, references, matchProjects, supplierFor, supplierDomains, domainOf, firstDate, nameKeys };

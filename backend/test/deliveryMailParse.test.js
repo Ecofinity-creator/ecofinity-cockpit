@@ -45,3 +45,21 @@ assert.strictEqual(P.supplierFor('administratie@meb.mee.com', sup).id, 2);
 assert.strictEqual(P.supplierFor('Verkoop@FACQ.be', sup).id, 1);
 assert.strictEqual(P.supplierFor('info@onbekend.be', sup), null);
 console.log('deliveryMailParse OK');
+// orderbevestigingen (info@)
+{
+  const oc = { subject: 'Orderbevestiging 4500123456', body: 'Bedankt voor uw bestelling.', pdfText: 'ORDERBEVESTIGING\nUw referentie: Familie De Smet\nVerwachte leverdatum: 22/12/2026\nOrdernummer: 4500123456', receivedAt: '2026-12-15T13:00:00Z' };
+  assert.ok(P.looksLikeDelivery(oc));
+  const e = P.extract(oc);
+  assert.strictEqual(e.status, 'bevestigd'); assert.strictEqual(e.date, '2026-12-22'); assert.strictEqual(e.orderNo, '4500123456');
+  const w = P.extract({ subject: 'Order confirmation', pdfText: 'Leverweek: 2/2027', receivedAt: '2026-12-15T13:00:00Z' });
+  assert.strictEqual(w.date, '2027-01-11'); assert.strictEqual(w.dateSource, 'week');
+  assert.strictEqual(P.isoWeekMonday(2026, 51), '2026-12-14');
+  // zonder datum: geen gok
+  assert.strictEqual(P.extract({ subject: 'Bestelbevestiging', body: 'Wij bevestigen uw bestelling.', receivedAt: '2026-12-15T13:00:00Z' }).date, null);
+  // onbekende afzenders: enkel sterk onderwerp, geen antwoorden
+  assert.ok(P.looksLikeSupplierMail('Orderbevestiging 12345'));
+  assert.ok(P.looksLikeSupplierMail('Uw bestelling Peeters is verzonden'));
+  assert.ok(!P.looksLikeSupplierMail('RE: Orderbevestiging 12345'));
+  assert.ok(!P.looksLikeSupplierMail('Vraag over de levering van mijn warmtepomp'));
+  console.log('orderbevestiging OK');
+}
