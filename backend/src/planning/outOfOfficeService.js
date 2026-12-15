@@ -251,7 +251,7 @@ class OutOfOfficeService {
         } catch (e) {
           if (e.status === 404) row.result = 'geen Microsoft 365-postvak met dit e-mailadres';
           else if (e.status === 403 || e.status === 401) {
-            blocked = 'geen toestemming in Microsoft 365 (applicatierecht MailboxSettings.ReadWrite ontbreekt)';
+            blocked = `geen toestemming in Microsoft 365 (applicatierecht MailboxSettings.ReadWrite ontbreekt) — Microsoft: ${String(e.message || '').slice(0, 200)}`;
             row.result = blocked;
           } else { row.result = `fout: ${e.message}`; console.warn(`[afwezig] ${u.name}:`, e.message); }
         }
