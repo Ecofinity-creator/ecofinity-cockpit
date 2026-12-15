@@ -75,3 +75,24 @@ assert.throws(() => appLink('https://ecofinity-creator.github.io/x/', 'p-1', ori
   assert.deepStrictEqual(w.groups.map((g) => [g.section, g.items.map((i) => i.description)]), [['WP', ['Ecodan']]], 'sectie zonder materiaal valt weg');
   console.log('enkel materiaal OK');
 }
+(async () => {
+  const { MaterialFicheService } = require('../src/projects/materialFicheService');
+  const subs = ['01 Offerte & bestelling', '02 Technisch & plannen', "03 Foto's", '05 Facturen'];
+  const kids = { DOSSIER: [{ id: 'F01', name: subs[0], folder: {} }, { id: 'F02', name: subs[1], folder: {} }, { id: 'F03', name: subs[2], folder: {} }, { id: 'F05', name: subs[3], folder: {} }],
+    F02: [{ id: 'PDF02', name: 'Ontwerp.pdf', size: 5, file: { mimeType: 'application/pdf' } }], F03: [{ id: 'IMG03', name: 'luchtfoto.jpg', size: 3, file: { mimeType: 'image/jpeg' } }] };
+  const graph = { request: async (m, url) => {
+    const c = /items\/([^/?]+)\/children/.exec(url); if (c) return { value: kids[c[1]] || [] };
+    const i = /items\/([^/?]+)\?/.exec(url)[1];
+    const parent = { PDF02: 'F02', IMG03: 'F03', OFFERTE01: 'F01', FACT05: 'F05' }[i];
+    return { id: i, name: i, file: {}, parentReference: { id: parent }, '@microsoft.graph.downloadUrl': `https://dl/${i}` };
+  } };
+  const pool = { query: async (sql, p) => (/FROM document_folders/.test(sql) ? { rows: p[0] === 'p-1' ? [{ folder_id: 'DOSSIER' }] : [] } : { rows: [] }) };
+  const svc = new MaterialFicheService({ pool, documents: { configured: true, graph, drive: async () => ({ driveId: 'd' }), getSettings: async () => ({ subfolders: subs }) } });
+  const d = await svc.werfDocs('p-1');
+  assert.deepStrictEqual(d.folders.map((f) => [f.name, f.files.map((x) => x.name)]), [['02 Technisch & plannen', ['Ontwerp.pdf']], ["03 Foto's", ['luchtfoto.jpg']]]);
+  assert.strictEqual((await svc.werfDocUrl('p-1', 'PDF02')).url, 'https://dl/PDF02');
+  await assert.rejects(svc.werfDocUrl('p-1', 'OFFERTE01'), /hoort niet/, 'offerte niet zichtbaar');
+  await assert.rejects(svc.werfDocUrl('p-1', 'FACT05'), /hoort niet/, 'factuur niet zichtbaar');
+  assert.deepStrictEqual(await svc.werfDocs('p-zonder-dossier'), { folders: [] });
+  console.log('werfdocumenten OK');
+})().catch((e) => { console.error(e); process.exit(1); });
