@@ -75,7 +75,7 @@ function customerFolders(rows, source) {
 
 /**
  * Klantmap -> project (pure functie, getest). projects: [{projectId, customer, title, closed}]
- * Score: klantnaam (alle kenmerkende woorden) 80, deel van de naam 30; type past bij de categorie +15, past niet -40.
+ * Score: klantnaam (alle kenmerkende woorden) 80, deel van de naam 30; type past bij de categorie +15, past niet -40; afgewerkt project -10.
  * Automatisch: één project >= 80 en geen tweede >= 60 (een project van een ander type telt niet mee).
  */
 function matchFolder(folder, projects) {
@@ -92,7 +92,8 @@ function matchFolder(folder, projects) {
     if (typeRe) {
       if (typeRe.test(`${p.title || ''}`)) { score += 15; why.push('type past'); } else { score -= 40; why.push('ander type'); }
     }
-    if (score > 0) scored.push({ projectId: p.projectId, customer: p.customer, title: p.title || null, score, why });
+    if (p.closed) { score -= 10; why.push('afgewerkt'); }
+    if (score > 0) scored.push({ projectId: p.projectId, customer: p.customer, title: p.title || null, closed: !!p.closed, score, why });
   }
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0];
@@ -129,8 +130,9 @@ class NasMigrationService {
   constructor({ pool, documents }) { this.pool = pool; this.documents = documents; }
 
   async _projects() {
+    // ook afgewerkte projecten: een klantmap kan nog bij een (al afgesloten) project horen
     const r = await this.pool.query(`SELECT p.project_id, p.project_title, d.title AS deal_title, d.customer, COALESCE(p.closed, FALSE) AS closed
-      FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE NOT COALESCE(p.closed, FALSE)`);
+      FROM projects p JOIN deals d ON d.deal_id = p.deal_id`);
     return r.rows.map((x) => ({ projectId: x.project_id, customer: x.customer, title: x.project_title || x.deal_title, closed: x.closed }));
   }
 

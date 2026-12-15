@@ -95,3 +95,12 @@ console.log('nasMigration OK');
   assert.strictEqual(where('notities.docx'), 'oud');
   console.log('nas plan+sorteren OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+{
+  // klantmap onder Batterijen, maar het (afgewerkte) project is zonnepanelen -> voorstel, geen automatische koppeling
+  const m = N.matchFolder({ name: 'Anke Verleysen', category: 'Batterijen' }, [{ projectId: 'a1', customer: 'Anke Verleysen', title: 'Zonnepanelen', closed: true }]);
+  assert.ok(!m.auto); assert.strictEqual(m.candidates[0].projectId, 'a1'); assert.ok(m.candidates[0].closed);
+  // lopend project gaat voor op een afgewerkt project van hetzelfde type
+  const m2 = N.matchFolder({ name: 'Anke Verleysen', category: 'PV' }, [{ projectId: 'old', customer: 'Anke Verleysen', title: 'Zonnepanelen', closed: true }, { projectId: 'new', customer: 'Anke Verleysen', title: 'Zonnepanelen uitbreiding' }]);
+  assert.strictEqual(m2.best.projectId, 'new'); assert.ok(!m2.auto, 'twee zonnepanelenprojecten -> twijfel');
+  console.log('afgewerkte projecten OK');
+}
