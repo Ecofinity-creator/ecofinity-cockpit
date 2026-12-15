@@ -215,12 +215,14 @@ function QueuePage() {
   );
 }
 
-interface Fiche { projectId: string; customer: string; city: string | null; type: string | null; priority: number | null; dealRef: string | null; phase: string | null; closed: boolean; installDate: string | null; installStart: string | null }
+interface WorkItem { quantity: number | null; unit: string | null; description: string; details: string | null }
+interface Fiche { projectId: string; customer: string; city: string | null; type: string | null; priority: number | null; dealRef: string | null; phase: string | null; closed: boolean; installDate: string | null; installStart: string | null;
+  work?: { quotation: string | null; groups: { section: string | null; items: WorkItem[] }[] } | null }
 
 /** Project van een gescande materiaalfiche: voor welke klant is dit materiaal, en wanneer gaat het weg? */
 function ProjectPage({ id }: { id: string }) {
   const [f, setF] = useState<Fiche | null>(null); const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api<Fiche>(`/api/materiaalfiche/${encodeURIComponent(id)}`).then(setF).catch((e) => setError((e as Error).message)); }, [id]);
+  useEffect(() => { api<Fiche>(`/api/materiaalfiche/${encodeURIComponent(id)}?lines=1`).then(setF).catch((e) => setError((e as Error).message)); }, [id]);
   return (
     <Page title="Materiaal" backTo="/scan">
       {error ? <ErrorBox error={error} /> : !f ? <Spinner /> : (
@@ -236,6 +238,30 @@ function ProjectPage({ id }: { id: string }) {
           </div>
         </Card>
       )}
+      {f ? (
+        <Card>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>Mee naar de werf</div>
+          {!f.work || !f.work.groups.length ? <div style={{ color: '#666' }}>Geen aanvaarde offerte gevonden in Teamleader.</div> : (
+            <>
+              {f.work.quotation ? <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>Volgens de aanvaarde offerte: {f.work.quotation}</div> : null}
+              {f.work.groups.map((g, gi) => (
+                <div key={gi} style={{ marginBottom: 10 }}>
+                  {g.section ? <div style={{ fontSize: 13, fontWeight: 700, color: '#6BA82E', textTransform: 'uppercase', letterSpacing: 0.5, margin: '6px 0 4px' }}>{g.section}</div> : null}
+                  {g.items.map((it, i) => (
+                    <div key={i} style={{ display: 'flex', gap: 10, padding: '6px 0', borderTop: '1px solid #eee' }}>
+                      <div style={{ minWidth: 48, fontWeight: 700, textAlign: 'right' }}>{it.quantity == null ? '' : `${String(it.quantity).replace('.', ',')}${it.unit ? ` ${it.unit}` : '×'}`}</div>
+                      <div style={{ flex: 1 }}>
+                        <div>{it.description}</div>
+                        {it.details ? <details style={{ fontSize: 13, color: '#555' }}><summary>details</summary><div style={{ whiteSpace: 'pre-wrap' }}>{it.details}</div></details> : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </>
+          )}
+        </Card>
+      ) : null}
     </Page>
   );
 }

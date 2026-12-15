@@ -20,7 +20,7 @@ function buildMaterialFicheRouter({ fiches, allowedOrigins }) {
     }
   };
   const who = (req) => (req.user && req.user.name) || (req.body && typeof req.body.author === 'string' ? req.body.author.slice(0, 80) : null);
-  router.get('/:projectId', wrap((req) => fiches.get(req.params.projectId, { appBase: req.query.app || null })));
+  router.get('/:projectId', wrap((req) => fiches.get(req.params.projectId, { appBase: req.query.app || null, lines: req.query.lines === '1' })));
   router.post('/:projectId/printed', wrap((req) => fiches.logPrint(req.params.projectId, who(req))));
   return router;
 }
