@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -32,6 +32,12 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
   router.get('/privacy', wrap(async (req) => { manager(req); return agenda.privacySettings(); }));
   router.post('/privacy', wrap(async (req) => { manager(req); return agenda.savePrivacy((req.body || {}).privateIds); }));
   const guard = (req) => agenda.assertVisible(req.params.id, req.user || null);
+  // afwezigheidsmelding in Outlook bij verlof
+  const ooo = () => { if (!outOfOffice) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 }); return outOfOffice; };
+  router.get('/afwezig', wrap(async (req) => { manager(req); return ooo().config(); }));
+  router.post('/afwezig', wrap(async (req) => { manager(req); return ooo().saveSettings(req.body || {}); }));
+  router.post('/afwezig/preview', wrap(async (req) => { manager(req); return ooo().preview((req.body || {}).text); }));
+  router.post('/afwezig/run', wrap(async (req) => { manager(req); return (await ooo().run()) || { busy: true }; }));
   // na het bewaren: bevestigingsmail en/of WhatsApp-herinnering; een fout daarbij maakt de afspraak niet ongedaan
   const withNotice = async (req, out) => {
     const n = (req.body && req.body.notify) || null;
