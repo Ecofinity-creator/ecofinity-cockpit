@@ -453,6 +453,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-cell .hl.major{border-top:1px solid #E2E9DA;}
 .ag-ev{position:absolute; border-radius:6px; padding:3px 6px; color:#fff; font-size:11px; line-height:1.25; overflow:hidden; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.15); z-index:2;}
 .ag-ev:hover{filter:brightness(1.07); z-index:3;}
+.ag-ev.priv, .wb-c.ev.priv{cursor:default;}
 .ag-ev.done{background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58)); color:#2F3A2A; box-shadow:none;}
 .ag-ev.done .tag{background:rgba(0,0,0,.08);}
 .ag-people{display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px;}
@@ -8503,8 +8504,42 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'],
 ];
+/** Instellingen → Afgeschermde agenda's: personeel (rol Gebruiker) ziet daar enkel "Bezet". */
+const agPriv = {data:null, loading:false, error:null, msg:'', busy:false};
+async function loadAgPriv(){
+  agPriv.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/agenda/privacy'); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); agPriv.data = j; agPriv.error = null; }
+  catch(err){ agPriv.error = err.message; }
+  agPriv.loading = false; if(state.view==='settings') render();
+}
+function agPrivPanel(){
+  if(!state.connected) return '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
+  if(auth.user && auth.user.role==='user') return '<div class="panel"><div class="sub">Enkel voor supervisors en beheerders.</div></div>';
+  if(!agPriv.data){ if(!agPriv.loading && !agPriv.error) setTimeout(loadAgPriv,0);
+    return `<div class="panel"><div class="sub">${agPriv.error ? '⚠ '+esc(agPriv.error) : 'Laden…'}</div></div>`; }
+  const sel = new Set(agPriv.data.privateIds||[]);
+  const boxes = (agPriv.data.people||[]).map(p=>`<label style="display:inline-flex; gap:5px; align-items:center; margin:0 16px 8px 0; font-size:13px; cursor:pointer;"><input type="checkbox" data-agpriv="${esc(p.id)}" ${sel.has(p.id)?'checked':''}> ${esc(p.name)}</label>`).join('');
+  return `<div class="section-title">AFGESCHERMDE AGENDA'S</div>
+    <div class="panel" style="font-size:13px;">
+      <div class="sub" style="margin-bottom:12px;">Van de aangevinkte agenda's ziet personeel (rol <b>Gebruiker</b>) in de Planning en de app enkel <b>"Bezet"</b> met begin- en einduur; verlof verschijnt als <b>"Afwezig"</b>. Titel, klant, adres en notities worden niet doorgestuurd. Supervisors en beheerders zien alles. Zit er ook een collega met een open agenda bij de afspraak, dan blijft ze zichtbaar. Inplannen in een afgeschermde agenda kan wel; bij overlap krijgt u een melding zonder inhoud.</div>
+      <div>${boxes || '<span class="sub">Geen teamleden gevonden.</span>'}</div>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:8px;"><button class="pill-btn" data-agprivsave ${agPriv.busy?'disabled':''}>Opslaan</button><span class="sub">${esc(agPriv.msg)}</span></div>
+      <div class="sub" style="margin-top:10px;">Let op: wie zelf een Teamleader-account heeft, kan de agenda daar mogelijk nog bekijken. Dat regelt u in de gebruikersrechten van Teamleader.</div>
+    </div>`;
+}
+function bindAgPriv(){
+  document.querySelectorAll('[data-agprivsave]').forEach(b=>b.addEventListener('click', async ()=>{
+    const ids = [...document.querySelectorAll('[data-agpriv]')].filter(x=>x.checked).map(x=>x.dataset.agpriv);
+    agPriv.busy = true; agPriv.msg = ''; render();
+    try{ const r = await fetch(state.apiBase + '/api/agenda/privacy', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({privateIds: ids})});
+      const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+      agPriv.data.privateIds = j.privateIds; agPriv.msg = 'Opgeslagen.'; }
+    catch(err){ agPriv.msg = '⚠ ' + err.message; }
+    agPriv.busy = false; render();
+  }));
+}
 function workTypesPanel(){
   if(!wtypes.list){ setTimeout(loadWorkTypes, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
   const manage = !auth.user || auth.user.role!=='user';
@@ -8565,6 +8600,7 @@ function viewSettings(){
   if(tab==='leveranciers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${leverRappelPanel()}`;
   if(tab==='keuringen') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${inspSettingsPanel()}`;
   if(tab==='soorten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${workTypesPanel()}`;
+  if(tab==='agendaprive') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${agPrivPanel()}`;
   if(tab==='werf') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${lmraSettingsPanel() || '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>'}`;
   return viewSettingsGeneral(tabs);
 }
@@ -9958,8 +9994,8 @@ function agTimeCell(c, day, events, orphans, isT, we){
         const w = 100/sg.lanes, pr = agProjectFor(e.dealId);
         const multi = e.endDate!==e.date ? ` · dag ${Math.round((Date.parse(day)-Date.parse(e.date))/864e5)+1}` : '';
         const fin = e.done || e.workOrder, main = agLabel(e), sub = main!==e.title ? e.title : '';
-        return `<div class="ag-ev ${e.proposal?'prop':''} ${fin?'done':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}"
-          style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); background-color:${c.color};">
+        return `<div class="ag-ev ${e.proposal?'prop':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}"
+          style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); background-color:${e.private?'#9AA39A':c.color};">
           ${h < 40 ? `<div class="ti" style="white-space:nowrap;"><span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${esc(main)}</div>` : `<div class="t">${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${esc(main)}</div>`}
           ${h>54 && sub ? `<div class="cu">${esc(sub)}</div>` : ''}
@@ -10031,7 +10067,7 @@ function agWeekBoard(days, cols, events, orphans){
       const echips = evs.map(e=>{
         const iv = agEventIv(e, day), fin = e.done || e.workOrder;
         const multi = e.endDate!==e.date ? (day===e.date ? ' →' : ' ↳') : '';
-        return `<div class="wb-c ev ${fin?'done':''} ${e.proposal?'prop':''}" data-agev="${esc(e.id)}" style="--c:${c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}"><span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${esc(agLabel(e))}${multi}</div>`;
+        return `<div class="wb-c ev ${fin?'done':''} ${e.proposal?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--c:${e.private?'#9AA39A':c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}"><span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${esc(agLabel(e))}${multi}</div>`;
       }).join('');
       const free = ld.amFree && ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|17">vrij</div>`
         : (ld.amFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|12">vm vrij</div>` : '') + (ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|13|17">nm vrij</div>` : '');
@@ -10201,6 +10237,7 @@ function agOpenNew(day, userId, hour, endHour){
 }
 function agOpenEvent(id){
   const e = ((ag.data && ag.data.events) || []).find(x=>x.id===id); if(!e) return;
+  if(e.private) return; // afgeschermde agenda: enkel bezet
   ag.cust = {q:'', results:null, loading:false, error:null};
   ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, done:!!e.done, workOrder:!!e.workOrder, busy:false, error:null };
   render();
@@ -10590,6 +10627,7 @@ function render(){
   bindTickets(main);
   bindTkSettings(main);
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
+  bindAgPriv();
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindMailFolders(main);
   bindMailArchive(main);

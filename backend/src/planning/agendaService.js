@@ -176,6 +176,48 @@ async function enforceAttendees(client, id, userIds) {
   }
 }
 
+
+// ---------- afgeschermde agenda's ----------
+/** Agenda's waarvan personeel (rol "user") enkel "Bezet" ziet. Instelbaar; standaard Isabel en Steven. */
+const PRIVATE_KEY = 'agenda_private_members';
+const DEFAULT_PRIVATE_FIRST_NAMES = ['isabel', 'steven'];
+const normName = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const canSeeAll = (viewer) => !viewer || ['admin', 'supervisor'].includes(viewer.role);
+/** Standaardkeuze zolang niets bewaard is: teamleden met voornaam Isabel of Steven (pure functie, getest). */
+function defaultPrivateIds(people) {
+  return (people || []).filter((p) => DEFAULT_PRIVATE_FIRST_NAMES.includes(normName(p.name).split(/\s+/)[0])).map((p) => String(p.id));
+}
+/** Welke agenda-ids horen bij de aangemelde gebruiker? (Teamleader via e-mail, extra teamlid via login of naam) */
+function viewerIds(viewer, people) {
+  if (!viewer) return [];
+  const email = String(viewer.email || '').toLowerCase();
+  const name = normName(viewer.name);
+  return (people || []).filter((p) => (p.userId && viewer.id && String(p.userId) === String(viewer.id))
+    || (email && p.email && String(p.email).toLowerCase() === email)
+    || (name && normName(p.name) === name)).map((p) => String(p.id));
+}
+/** Is deze afspraak afgeschermd voor de kijker? Enkel als ALLE deelnemers een afgeschermde agenda hebben
+ *  en de kijker er zelf niet bij is. Gaat Steven mee met Arne, dan blijft de afspraak zichtbaar. */
+function isHidden(userIds, privateIds, mine) {
+  const ids = (userIds || []).map(String);
+  if (!ids.length || !privateIds.size) return false;
+  if (ids.some((id) => mine.includes(id))) return false;
+  return ids.every((id) => privateIds.has(id));
+}
+/** Weekoverzicht afschermen voor de kijker (pure functie, getest). Inhoud gaat er echt uit, niet enkel verborgen. */
+function redactWeek(week, { privateIds, mine }) {
+  const events = week.events.map((ev) => (!isHidden(ev.userIds, privateIds, mine) ? ev : {
+    id: ev.id, kind: ev.kind, source: ev.source, date: ev.date, start: ev.start, endDate: ev.endDate, end: ev.end,
+    userIds: ev.userIds, done: ev.done, workOrder: false, proposal: false,
+    title: 'Bezet', description: '', customer: null, dealId: null, activityTypeId: null, private: true,
+  }));
+  const leave = week.leave.map((l) => (!privateIds.has(String(l.memberId)) || mine.includes(String(l.memberId)) ? l : {
+    id: l.id, memberId: l.memberId, source: l.source, status: l.status, date: l.date, endDate: l.endDate, start: l.start, end: l.end,
+    label: 'Afwezig', private: true,
+  }));
+  return { ...week, events, leave };
+}
+
 class TeamleaderAgendaSource {
   constructor(client) { this.client = client; }
 
@@ -427,6 +469,60 @@ class AgendaService {
     throw fail(409, `${users.get(l.memberId) || 'Een medewerker'} heeft verlof (${l.label}) op ${fmt(l.date)}${l.endDate !== l.date ? ` t/m ${fmt(l.endDate)}` : ''}. Er kan dan niets ingepland worden.`);
   }
 
+
+  // ---------- afgeschermde agenda's ----------
+  async _people() {
+    const { users } = await this.lookups();
+    let extras = [];
+    try { extras = (await this._q('SELECT id, name, user_id FROM agenda_members')).rows.map((m) => ({ id: `x${m.id}`, name: m.name, userId: m.user_id })); } catch (e) { /* geen */ }
+    return [...(users || []), ...extras];
+  }
+
+  async privateIds() {
+    const r = await this._q('SELECT value FROM settings WHERE key = $1', [PRIVATE_KEY]).catch(() => ({ rows: [] }));
+    if (r.rows[0] && Array.isArray(r.rows[0].value)) return new Set(r.rows[0].value.map(String));
+    return new Set(defaultPrivateIds(await this._people()));
+  }
+
+  async privacySettings() {
+    const [ids, people] = await Promise.all([this.privateIds(), this._people()]);
+    return { privateIds: [...ids], people: people.map((p) => ({ id: String(p.id), name: p.name })) };
+  }
+
+  async savePrivacy(ids) {
+    if (!Array.isArray(ids)) throw fail(400, 'Ongeldige lijst.');
+    const clean = [...new Set(ids.map(String).filter((id) => ID_RE.test(id)))].slice(0, 50);
+    await this._q('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [PRIVATE_KEY, JSON.stringify(clean)]);
+    return { ok: true, privateIds: clean };
+  }
+
+  async _viewerCtx(viewer) {
+    if (canSeeAll(viewer)) return null;
+    const [privateIds, people] = await Promise.all([this.privateIds(), this._people()]);
+    return { privateIds, mine: viewerIds(viewer, people) };
+  }
+
+  /** Deelnemers van één afspraak (voor de controle bij openen/wijzigen/annuleren). */
+  async _eventUserIds(id) {
+    if (LOCAL_RE.test(id)) {
+      const r = await this._q('SELECT member_ids FROM agenda_local_events WHERE id = $1', [Number(id.slice(1))]);
+      return r.rows[0] ? (r.rows[0].member_ids || []).map((m) => `x${m}`) : [];
+    }
+    const r = await this.source.client.call('events.info', { id });
+    const tl = (((r && r.data && r.data.attendees) || [])).filter((a) => a.type === 'user').map((a) => a.id);
+    const ex = (await this._q('SELECT member_id FROM agenda_event_extras WHERE tl_event_id = $1', [id])).rows.map((x) => `x${x.member_id}`);
+    return [...tl, ...ex];
+  }
+
+  /** Gooit 403 als de kijker deze afspraak niet mag zien of wijzigen. */
+  async assertVisible(id, viewer) {
+    const ctx = await this._viewerCtx(viewer);
+    if (!ctx || !ctx.privateIds.size) return;
+    const users = await this._eventUserIds(String(id || ''));
+    if (isHidden(users, ctx.privateIds, ctx.mine)) throw fail(403, 'Deze afspraak staat in een afgeschermde agenda.');
+  }
+
+
   // ---------- weekoverzicht ----------
   async _fillNames(items) {
     const want = new Map();
@@ -443,7 +539,7 @@ class AgendaService {
     for (const it of items) if (it.customer) it.customer.name = this._names.get(it.customer.id) || null;
   }
 
-  async week(from, to, { fresh = false } = {}) {
+  async week(from, to, { fresh = false, viewer = null } = {}) {
     ({ from, to } = validateRange(from, to));
     const key = `${from}|${to}`;
     const { users, activityTypes } = await this.lookups();
@@ -479,10 +575,12 @@ class AgendaService {
       return { ...it, userIds: [...it.userIds, ...add], workOrder: !!(wo && wo.has) || cwo.has(it.id) };
     });
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
-    return {
+    const out = {
       from, to, events: [...items, ...local], leave: leaves, leaveError: hit.leaveError,
       users: [...users, ...extras], activityTypes, fetchedAt: new Date(hit.at).toISOString(),
     };
+    const ctx = await this._viewerCtx(viewer);
+    return ctx ? redactWeek(out, ctx) : out;
   }
 
   // ---------- schrijven ----------
@@ -572,4 +670,4 @@ class AgendaService {
   }
 }
 
-module.exports = { enforceAttendees, scheduleOff, AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };
+module.exports = { redactWeek, isHidden, viewerIds, defaultPrivateIds, enforceAttendees, scheduleOff, AgendaService, TeamleaderAgendaSource, validateEventInput, validateRange, toItem, localToItem, leaveFromTl, leaveConflicts, eventWindows, overlaps };

@@ -26,7 +26,12 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     }
   };
 
-  router.get('/', wrap((req) => agenda.week(req.query.from, req.query.to, { fresh: req.query.fresh === '1' })));
+  router.get('/', wrap((req) => agenda.week(req.query.from, req.query.to, { fresh: req.query.fresh === '1', viewer: req.user || null })));
+  const manager = (req) => { if (req.user && !['admin', 'supervisor'].includes(req.user.role)) throw Object.assign(new Error('Enkel voor supervisors en beheerders.'), { status: 403 }); };
+  // afgeschermde agenda's (personeel ziet daar enkel "Bezet")
+  router.get('/privacy', wrap(async (req) => { manager(req); return agenda.privacySettings(); }));
+  router.post('/privacy', wrap(async (req) => { manager(req); return agenda.savePrivacy((req.body || {}).privateIds); }));
+  const guard = (req) => agenda.assertVisible(req.params.id, req.user || null);
   // na het bewaren: bevestigingsmail en/of WhatsApp-herinnering; een fout daarbij maakt de afspraak niet ongedaan
   const withNotice = async (req, out) => {
     const n = (req.body && req.body.notify) || null;
@@ -54,8 +59,8 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     return out;
   };
   router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await agenda.create(req.body || {}, author(req)))))));
-  router.put('/events/:id', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req)))))));
-  router.get('/events/:id/notice', wrap(async (req) => ({ notice: notices ? await notices.get(String(req.params.id)) : null })));
+  router.put('/events/:id', wrap(async (req) => { await guard(req); return saved(req, await linkIv(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req))))); }));
+  router.get('/events/:id/notice', wrap(async (req) => { await guard(req); return { notice: notices ? await notices.get(String(req.params.id)) : null }; }));
   router.get('/notices/config', wrap(async () => (notices ? notices.config() : { mail: false, whatsapp: false })));
   router.post('/notices/whatsapp', wrap(async (req) => {
     if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
@@ -73,6 +78,7 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
   router.post('/members', wrap((req) => agenda.addMember(req.body || {}, author(req))));
   router.put('/members/:id', wrap((req) => agenda.updateMember(req.params.id, req.body || {})));
   router.post('/events/:id/cancel', wrap(async (req) => {
+    await guard(req);
     const out = await agenda.cancel(req.params.id, author(req));
     if (notices) await notices.cancel(String(req.params.id)).catch(() => {});
     if (interventions) await interventions.unlinkEvent(String(req.params.id));

@@ -178,7 +178,7 @@ class WorkOrderService {
     const f = DATE_RE.test(String(from || '')) ? String(from) : addDays(t, -2);
     const e = DATE_RE.test(String(to || '')) ? String(to) : addDays(t, 1);
     const agenda = this._agenda();
-    const week = await agenda.week(f, e);
+    const week = await agenda.week(f, e, { viewer: user });
     const people = await this._people();
     const ids = week.events.map((x) => x.id);
     const wo = ids.length ? (await this._q("SELECT id, event_id FROM work_orders WHERE source = 'planning' AND event_id = ANY($1)", [ids])).rows : [];
@@ -186,7 +186,7 @@ class WorkOrderService {
     const ivs = ids.length ? (await this._q("SELECT id, event_id FROM interventions WHERE event_id = ANY($1)", [ids]).catch(() => ({ rows: [] }))).rows : [];
     const ivBy = new Map(ivs.map((r) => [r.event_id, Number(r.id)]));
     return week.events
-      .filter((x) => x.kind !== 'verlof')
+      .filter((x) => x.kind !== 'verlof' && !x.private) // afgeschermde agenda: niet in de app
       .map((x) => ({
         eventId: x.id, title: x.title, date: x.date, start: x.start, end: x.end, endDate: x.endDate,
         customer: x.customer ? x.customer.name : null, dealId: x.dealId || null,
@@ -198,7 +198,8 @@ class WorkOrderService {
   }
 
   /** Afspraak + bestaande werkbon (om in te vullen of aan te vullen). */
-  async forEvent(eventId) {
+  async forEvent(eventId, user = null) {
+    if (this.getAgenda() && this.getAgenda().assertVisible) await this.getAgenda().assertVisible(String(eventId || ''), user);
     const item = await this._event(eventId);
     const people = await this._people();
     const proj = await this._projectFor(item.dealId);
@@ -217,6 +218,7 @@ class WorkOrderService {
 
   /** Werkbon bij een afspraak bewaren (nieuw of aanvullen). */
   async saveForEvent(eventId, body = {}, user = null) {
+    if (this.getAgenda() && this.getAgenda().assertVisible) await this.getAgenda().assertVisible(String(eventId || ''), user);
     const item = await this._event(eventId);
     const iv = await this._q('SELECT id FROM interventions WHERE event_id = $1 LIMIT 1', [item.id]).catch(() => ({ rows: [] }));
     if (iv.rows[0]) throw fail(409, `Deze afspraak hoort bij interventie INT-${String(iv.rows[0].id).padStart(4, '0')}. Vul de werkbon daar in.`);

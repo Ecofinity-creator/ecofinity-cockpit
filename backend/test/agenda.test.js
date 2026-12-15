@@ -226,3 +226,37 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.strictEqual(leaveConflicts({ date: '2026-12-10', endDate: '2026-12-10', start: '08:00', end: '12:00' }, ['x1'], scheduleOff(koen, '2026-12-10', '2026-12-10')).length, 1);
   console.log('agenda werkdagen OK');
 }
+
+// --- afgeschermde agenda's (Isabel, Steven) ---
+{
+  const { redactWeek, isHidden, viewerIds, defaultPrivateIds } = require('../src/planning/agendaService');
+  const people = [{ id: 'u-steven', name: 'Steven de Guchteneire', email: 'steven@x.be' }, { id: 'u-isa', name: 'Isabel V', email: 'isabel@x.be' }, { id: 'u-arne', name: 'Arne', email: 'arne@x.be' }, { id: 'x3', name: 'Koen', userId: 7 }];
+  assert.deepStrictEqual(defaultPrivateIds(people), ['u-steven', 'u-isa']);
+  const priv = new Set(['u-steven', 'u-isa']);
+  assert.deepStrictEqual(viewerIds({ id: 7, name: 'Koen', email: 'koen@x.be' }, people), ['x3']);
+  assert.deepStrictEqual(viewerIds({ id: 2, name: 'Arne B', email: 'ARNE@x.be' }, people), ['u-arne']);
+  assert.strictEqual(isHidden(['u-steven'], priv, ['u-arne']), true);
+  assert.strictEqual(isHidden(['u-steven', 'u-arne'], priv, ['x3']), false); // Steven gaat mee met Arne -> zichtbaar
+  assert.strictEqual(isHidden(['u-isa'], priv, ['u-isa']), false); // eigen agenda
+  assert.strictEqual(isHidden(['u-arne'], priv, ['x3']), false);
+  assert.strictEqual(isHidden(['u-steven'], new Set(), ['x3']), false);
+  const week = {
+    events: [
+      { id: 'e1', date: '2026-12-15', endDate: '2026-12-15', start: '09:00', end: '10:00', userIds: ['u-steven'], title: 'Gesprek bank', description: 'geheim', customer: { id: 'c', name: 'Bank' }, dealId: 'd1', source: 'teamleader' },
+      { id: 'e2', date: '2026-12-15', endDate: '2026-12-15', start: '09:00', end: '12:00', userIds: ['u-arne'], title: 'Plaatsing', customer: { id: 'c2', name: 'Peeters' }, source: 'teamleader' },
+    ],
+    leave: [{ id: 'l1', memberId: 'u-isa', label: 'Dokter', date: '2026-12-16', endDate: '2026-12-16', start: '00:00', end: '23:59' }, { id: 'l2', memberId: 'u-arne', label: 'Verlof', date: '2026-12-16', endDate: '2026-12-16' }],
+  };
+  const r = redactWeek(week, { privateIds: priv, mine: ['x3'] });
+  assert.strictEqual(r.events[0].title, 'Bezet');
+  assert.strictEqual(r.events[0].private, true);
+  assert.strictEqual(r.events[0].customer, null);
+  assert.strictEqual(r.events[0].description, '');
+  assert.strictEqual(r.events[0].dealId, null);
+  assert.ok(!JSON.stringify(r).includes('geheim') && !JSON.stringify(r).includes('Gesprek bank') && !JSON.stringify(r).includes('Dokter'));
+  assert.strictEqual(r.events[0].start, '09:00');
+  assert.strictEqual(r.events[1].title, 'Plaatsing');
+  assert.strictEqual(r.leave[0].label, 'Afwezig');
+  assert.strictEqual(r.leave[1].label, 'Verlof');
+  console.log('agenda afscherming OK');
+}
