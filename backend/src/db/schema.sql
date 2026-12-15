@@ -1158,3 +1158,26 @@ CREATE TABLE IF NOT EXISTS delivery_mails (
 ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS mailbox TEXT;
 CREATE INDEX IF NOT EXISTS idx_delivery_mails_state ON delivery_mails(state);
 CREATE INDEX IF NOT EXISTS idx_delivery_mails_project ON delivery_mails(project_id);
+
+-- Verhuis NAS -> SharePoint: klantmappen van de NAS en hun koppeling aan een project.
+CREATE TABLE IF NOT EXISTS nas_folders (
+  id                SERIAL PRIMARY KEY,
+  source            TEXT NOT NULL,            -- projecten (W:) | offertes (Y:)
+  path              TEXT NOT NULL,            -- relatief, bv. PV\Bjorn Van Riet
+  category          TEXT,
+  name              TEXT NOT NULL,
+  files             INTEGER NOT NULL DEFAULT 0,
+  bytes             BIGINT NOT NULL DEFAULT 0,
+  candidates        JSONB NOT NULL DEFAULT '[]',
+  auto_project_id   TEXT,
+  decision          TEXT,                     -- chosen | skip
+  chosen_project_id TEXT,
+  decided_by        TEXT,
+  decided_at        TIMESTAMPTZ,
+  imported_by       TEXT,
+  imported_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  copied_at         TIMESTAMPTZ,
+  sorted_at         TIMESTAMPTZ,
+  sort_result       JSONB,
+  UNIQUE (source, path)
+);

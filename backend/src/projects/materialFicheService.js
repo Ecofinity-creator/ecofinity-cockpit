@@ -62,8 +62,8 @@ function appLink(appBase, projectId, allowedOrigins) {
 }
 
 class MaterialFicheService {
-  constructor({ pool, client, qrcode, allowedOrigins = [] }) {
-    this.pool = pool; this.client = client; this.qrcode = qrcode; this.allowedOrigins = allowedOrigins;
+  constructor({ pool, client, qrcode, allowedOrigins = [], documents = null }) {
+    this.pool = pool; this.client = client; this.qrcode = qrcode; this.allowedOrigins = allowedOrigins; this.documents = documents;
     this._tl = new Map(); // deal-id -> { ref, city, at }
   }
 
@@ -94,7 +94,7 @@ class MaterialFicheService {
   }
 
   /** Gegevens voor de fiche (en de projectpagina in de app). */
-  async get(projectId, { appBase = null, lines = false } = {}) {
+  async get(projectId, { appBase = null, lines = false, docs = false } = {}) {
     const id = String(projectId || '');
     if (!ID_RE.test(id)) throw fail(400, 'Ongeldig project.');
     const r = await this.pool.query(`SELECT p.project_id, p.project_title, p.current_phase_code, p.cockpit_phase_code, p.closed,
@@ -119,11 +119,50 @@ class MaterialFicheService {
       prints: { count: prints.rows[0].n || 0, last: prints.rows[0].last || null },
     };
     if (lines) out.work = tl.lines; // wat moet er mee naar de werf (zonder prijzen)
+    if (docs) out.docs = await this.werfDocs(row.project_id).catch((e) => ({ error: e.message, folders: [] }));
     if (appBase && this.qrcode) {
       out.link = appLink(appBase, row.project_id, this.allowedOrigins);
       out.qr = await this.qrcode.toString(out.link, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 });
     }
     return out;
+  }
+
+  /** Werfmappen van het dossier: "02 Technisch & plannen" en "03 Foto's" (geen offertes of facturen). */
+  async _werfFolders(projectId) {
+    if (!this.documents || !this.documents.configured) return null;
+    const known = (await this.pool.query('SELECT folder_id FROM document_folders WHERE project_id = $1', [projectId])).rows[0];
+    if (!known) return null; // nog geen dossier: niets aanmaken bij een scan
+    const { driveId } = await this.documents.drive();
+    const { subfolders } = await this.documents.getSettings();
+    const want = subfolders.filter((n) => /^0?2\b|technisch|plannen/i.test(n) || /^0?3\b|foto/i.test(n));
+    const g = this.documents.graph;
+    const kids = (await g.request('GET', `/drives/${driveId}/items/${known.folder_id}/children?$select=id,name,folder&$top=100`)).value || [];
+    return { driveId, folders: kids.filter((k) => k.folder && want.includes(k.name)) };
+  }
+
+  async werfDocs(projectId) {
+    const w = await this._werfFolders(projectId);
+    if (!w) return { folders: [] };
+    const g = this.documents.graph;
+    const out = [];
+    for (const f of w.folders) {
+      // eslint-disable-next-line no-await-in-loop
+      const items = (await g.request('GET', `/drives/${w.driveId}/items/${f.id}/children?$select=id,name,size,file,folder,lastModifiedDateTime&$top=200`)).value || [];
+      const files = items.filter((i) => i.file).map((i) => ({ id: i.id, name: i.name, size: i.size || 0, mimeType: i.file.mimeType || null, modifiedAt: i.lastModifiedDateTime || null }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'nl', { numeric: true }));
+      out.push({ name: f.name, files });
+    }
+    return { folders: out };
+  }
+
+  /** Downloadlink voor een bestand uit een werfmap van dit project (anders 403). */
+  async werfDocUrl(projectId, itemId) {
+    if (!/^[A-Za-z0-9!_-]{5,100}$/.test(String(itemId || ''))) throw fail(400, 'Ongeldig bestand.');
+    const w = await this._werfFolders(String(projectId || ''));
+    if (!w) throw fail(404, 'Geen dossier voor dit project.');
+    const r = await this.documents.graph.request('GET', `/drives/${w.driveId}/items/${itemId}?$select=id,name,parentReference,file,@microsoft.graph.downloadUrl`);
+    if (!r.file || !w.folders.some((f) => r.parentReference && r.parentReference.id === f.id)) throw fail(403, 'Dit bestand hoort niet bij de werfdocumenten van dit project.');
+    return { url: r['@microsoft.graph.downloadUrl'], name: r.name };
   }
 
   async logPrint(projectId, author) {

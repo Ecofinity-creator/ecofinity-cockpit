@@ -217,12 +217,22 @@ function QueuePage() {
 
 interface WorkItem { quantity: number | null; unit: string | null; description: string; details: string | null }
 interface Fiche { projectId: string; customer: string; city: string | null; type: string | null; priority: number | null; dealRef: string | null; phase: string | null; closed: boolean; installDate: string | null; installStart: string | null;
-  work?: { quotation: string | null; groups: { section: string | null; items: WorkItem[] }[] } | null }
+  work?: { quotation: string | null; groups: { section: string | null; items: WorkItem[] }[] } | null;
+  docs?: { error?: string; folders: { name: string; files: { id: string; name: string; size: number; mimeType: string | null }[] }[] } }
+
+/** Bestand uit de werfmappen openen (tijdelijke downloadlink van SharePoint). */
+async function openWerfDoc(projectId: string, itemId: string) {
+  const w = window.open('', '_blank'); // meteen openen, anders blokkeert de browser het venster
+  try {
+    const r = await api<{ url: string }>(`/api/materiaalfiche/${encodeURIComponent(projectId)}/docs/${encodeURIComponent(itemId)}`);
+    if (w) w.location.href = r.url; else window.location.href = r.url;
+  } catch (e) { if (w) w.close(); alert((e as Error).message); }
+}
 
 /** Project van een gescande materiaalfiche: voor welke klant is dit materiaal, en wanneer gaat het weg? */
 function ProjectPage({ id }: { id: string }) {
   const [f, setF] = useState<Fiche | null>(null); const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api<Fiche>(`/api/materiaalfiche/${encodeURIComponent(id)}?lines=1`).then(setF).catch((e) => setError((e as Error).message)); }, [id]);
+  useEffect(() => { api<Fiche>(`/api/materiaalfiche/${encodeURIComponent(id)}?lines=1&docs=1`).then(setF).catch((e) => setError((e as Error).message)); }, [id]);
   return (
     <Page title="Materiaal" backTo="/scan">
       {error ? <ErrorBox error={error} /> : !f ? <Spinner /> : (
@@ -238,6 +248,23 @@ function ProjectPage({ id }: { id: string }) {
           </div>
         </Card>
       )}
+      {f && f.docs && f.docs.folders.some((d) => d.files.length) ? (
+        <Card>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>Werfdocumenten</div>
+          {f.docs.folders.filter((d) => d.files.length).map((d) => (
+            <div key={d.name} style={{ marginBottom: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#6BA82E', textTransform: 'uppercase', letterSpacing: 0.5, margin: '6px 0 4px' }}>{d.name.replace(/^\d+\s*/, '')}</div>
+              {d.files.map((file) => (
+                <button key={file.id} type="button" onClick={() => openWerfDoc(id, file.id)}
+                  style={{ display: 'flex', width: '100%', gap: 8, padding: '9px 0', border: 0, borderTop: '1px solid #eee', background: 'none', textAlign: 'left', font: 'inherit', cursor: 'pointer' }}>
+                  <span>{/pdf/i.test(file.mimeType || file.name) ? '📄' : /image|video/i.test(file.mimeType || '') ? '🖼️' : '📎'}</span>
+                  <span style={{ flex: 1, color: '#1d5fa8' }}>{file.name}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </Card>
+      ) : null}
       {f ? (
         <Card>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Mee naar de werf</div>

@@ -254,6 +254,10 @@ async function main() {
     const { DeliveryMailService } = require('./materials/deliveryMailService');
     const deliveryMails = new DeliveryMailService({ pool, projectsRepo, documents, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url) });
     mailboxWatcher.deliveries = deliveryMails;
+    // verhuis NAS -> SharePoint (koppeling, kopieerplan, sorteren)
+    const { NasMigrationService } = require('./documents/nasMigration');
+    const nasMigration = new NasMigrationService({ pool, documents });
+    app.use('/api/nas', require('./api/nasRoutes')({ nas: nasMigration, allowedOrigins: config.allowedOrigins }));
     app.use('/api/leveringsmails', require('./api/deliveryMailRoutes')({ deliveries: deliveryMails, allowedOrigins: config.allowedOrigins }));
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });
@@ -297,7 +301,7 @@ async function main() {
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
     // Materiaalfiche (A5 op het geleverde materiaal) bij "Geleverd, wachten op OK"
     const { MaterialFicheService } = require('./projects/materialFicheService');
-    app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins }), allowedOrigins: config.allowedOrigins }));
+    app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins, documents }), allowedOrigins: config.allowedOrigins }));
     // Planning: weekrooster per medewerker (voorlopig met de Teamleader-agenda als bron)
     const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
     const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
