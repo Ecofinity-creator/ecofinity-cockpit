@@ -44,3 +44,17 @@ assert.throws(() => appLink('https://ecofinity-creator.github.io/x/', 'p-1', ori
   assert.deepStrictEqual(logged[0], ['p-1', 'Steven']);
   console.log('materialFiche OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+{
+  const { workLines } = require('../src/projects/materialFicheService');
+  const w = workLines({ name: 'Offerte WP De Smet', grouped_lines: [
+    { section: { title: 'Warmtepomp' }, line_items: [{ quantity: 1, description: '**Mitsubishi Ecodan 8 kW**', extended_description: 'Buitenunit + hydrobox\n[datasheet](https://x)', unit_price: { amount: 6500 }, purchase_price: { amount: 4000 } }, { quantity: 2, unit: { name: 'm' }, description: 'Koelleiding', unit_price: { amount: 30 } }] },
+    { section: { title: 'Leeg' }, line_items: [] },
+  ] });
+  assert.strictEqual(w.quotation, 'Offerte WP De Smet');
+  assert.strictEqual(w.groups.length, 1);
+  assert.deepStrictEqual(w.groups[0].items[0], { quantity: 1, unit: null, description: 'Mitsubishi Ecodan 8 kW', details: 'Buitenunit + hydrobox\ndatasheet' });
+  assert.strictEqual(w.groups[0].items[1].unit, 'm');
+  assert.ok(!JSON.stringify(w).match(/6500|4000|amount/), 'geen prijzen');
+  assert.strictEqual(workLines(null), null);
+  console.log('workLines OK');
+}

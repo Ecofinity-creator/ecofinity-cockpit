@@ -8,6 +8,25 @@
  * (deals.info + contacts.info/companies.info) en worden onthouden.
  */
 const { phaseByCode, COCKPIT_PHASES } = require('../phases/phaseModel');
+const { pickAcceptedQuotation } = require('../billing/billingPlan');
+
+/** Platte tekst uit een (markdown-)omschrijving van Teamleader. */
+const plain = (t) => String(t || '').replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+/** Wat moet er mee naar de werf: lijnen van de aanvaarde offerte, ZONDER prijzen (pure functie, getest). */
+function workLines(quotation) {
+  if (!quotation) return null;
+  const groups = [];
+  for (const g of quotation.grouped_lines || []) {
+    const items = (g.line_items || []).map((l) => ({
+      quantity: l.quantity == null ? null : Number(l.quantity),
+      unit: l.unit && l.unit.name ? String(l.unit.name) : null,
+      description: plain(l.description).slice(0, 300),
+      details: plain(l.extended_description).slice(0, 1500) || null,
+    })).filter((l) => l.description);
+    if (items.length) groups.push({ section: g.section && g.section.title ? String(g.section.title) : null, items });
+  }
+  return { quotation: quotation.name || null, groups };
+}
 
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -40,11 +59,17 @@ class MaterialFicheService {
   async _tlInfo(dealId, custType, custId) {
     const c = this._tl.get(dealId);
     if (c && Date.now() - c.at < 6 * 3600 * 1000) return c;
-    let ref = null; let city = null;
+    let ref = null; let city = null; let lines = null;
     if (this.client) {
       try {
         const d = (await this.client.call('deals.info', { id: dealId })).data || {};
         ref = d.reference || null;
+        const qs = [];
+        for (const q of d.quotations || []) {
+          // eslint-disable-next-line no-await-in-loop
+          try { qs.push((await this.client.call('quotations.info', { id: q.id })).data); } catch (e) { console.warn('[materiaalfiche] offerte:', e.message); }
+        }
+        lines = workLines(pickAcceptedQuotation(qs));
         const lead = (d.lead && d.lead.customer) || null;
         if (lead) { custType = lead.type; custId = lead.id; }
       } catch (e) { console.warn('[materiaalfiche] deal:', e.message); }
@@ -52,13 +77,13 @@ class MaterialFicheService {
         try { city = cityOf((await this.client.call(`${custType === 'company' ? 'companies' : 'contacts'}.info`, { id: custId })).data); } catch (e) { console.warn('[materiaalfiche] klant:', e.message); }
       }
     }
-    const out = { ref, city, at: Date.now() };
+    const out = { ref, city, lines, at: Date.now() };
     this._tl.set(dealId, out);
     return out;
   }
 
   /** Gegevens voor de fiche (en de projectpagina in de app). */
-  async get(projectId, { appBase = null } = {}) {
+  async get(projectId, { appBase = null, lines = false } = {}) {
     const id = String(projectId || '');
     if (!ID_RE.test(id)) throw fail(400, 'Ongeldig project.');
     const r = await this.pool.query(`SELECT p.project_id, p.project_title, p.current_phase_code, p.cockpit_phase_code, p.closed,
@@ -82,6 +107,7 @@ class MaterialFicheService {
       installDate: dstr(row.install_date), installStart: row.start_time ? String(row.start_time).slice(0, 5) : null,
       prints: { count: prints.rows[0].n || 0, last: prints.rows[0].last || null },
     };
+    if (lines) out.work = tl.lines; // wat moet er mee naar de werf (zonder prijzen)
     if (appBase && this.qrcode) {
       out.link = appLink(appBase, row.project_id, this.allowedOrigins);
       out.qr = await this.qrcode.toString(out.link, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 });
@@ -98,4 +124,4 @@ class MaterialFicheService {
   }
 }
 
-module.exports = { MaterialFicheService, cityOf, appLink };
+module.exports = { MaterialFicheService, cityOf, appLink, workLines };
