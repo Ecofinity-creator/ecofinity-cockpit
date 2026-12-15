@@ -11,7 +11,7 @@ const { DeliveryMailService } = require('../src/materials/deliveryMailService');
     if (/UPDATE suppliers SET mail_domains = \$2 WHERE id = \$1 AND/.test(sql)) { suppliers.find((s) => s.id === p[0]).mail_domains = p[1]; return { rows: [] }; }
     if (/SELECT 1 FROM delivery_mails WHERE message_key/.test(sql)) return { rows: mails.filter((m) => m.message_key === p[0]) };
     if (/FROM projects p JOIN deals d/.test(sql)) return { rows: [{ project_id: 'a', customer: 'Davy Pollaert', project_title: 'WP', current_phase_code: '03' }, { project_id: 'b', customer: 'Familie De Smet', current_phase_code: '02' }] };
-    if (/INSERT INTO delivery_mails/.test(sql)) { const id = mails.length + 1; mails.push({ id, message_key: p[0], graph_id: p[1], supplier_id: p[7], status: p[8], delivery_date: p[9], tracking_url: p[11], attachments: JSON.parse(p[15]), candidates: JSON.parse(p[16]), state: p[17] }); return { rows: [{ id }] }; }
+    if (/INSERT INTO delivery_mails/.test(sql)) { const id = mails.length + 1; mails.push({ id, message_key: p[0], graph_id: p[1], supplier_id: p[7], status: p[8], delivery_date: p[9], tracking_url: p[11], attachments: JSON.parse(p[15]), candidates: JSON.parse(p[16]), state: p[17], mailbox: p[18] }); return { rows: [{ id }] }; }
     if (/SELECT \* FROM delivery_mails WHERE id/.test(sql)) return { rows: mails.filter((m) => m.id === p[0]) };
     if (/UPDATE projects SET delivery_status/.test(sql)) { projUpd.push(p); return { rows: [] }; }
     if (/UPDATE delivery_mails SET state = 'linked'/.test(sql)) { Object.assign(mails.find((m) => m.id === p[0]), { state: 'linked', project_id: p[1], linked_by: p[2] }); return { rows: [] }; }
@@ -49,5 +49,15 @@ const { DeliveryMailService } = require('../src/materials/deliveryMailService');
   assert.deepStrictEqual(followups.at(-1), ['b', { deliveryDate: '2026-12-20', deliverySupplierId: 7 }, 'Steven']);
   await assert.rejects(svc.link(mails[1].id, { projectId: 'a' }), /leverancier/);
   await assert.rejects(svc.link(pend.id, { projectId: 'zz' }), /niet gevonden/);
+  assert.strictEqual(mails[0].mailbox, 'steven@ecofinity.eu');
+  // orderbevestiging in info@: bijlagen uit info@ ophalen, status 'bevestigd' overschrijft 'verzonden' niet
+  calls.length = 0;
+  projects.a.delivery_status = 'verzonden';
+  await svc.handleInbox([msg('m7', 'orders@meb.mee.com', 'Orderbevestiging 4500998877', 'Uw referentie: Davy Pollaert\nVerwachte leverdatum: 22/12/2026', true)], { fullText: async (m) => m.bodyPreview, mailbox: 'info@ecofinity.eu' });
+  const oc = mails.find((m) => m.message_key === 'dlv:<m7>');
+  assert.strictEqual(oc.mailbox, 'info@ecofinity.eu'); assert.strictEqual(oc.state, 'linked');
+  assert.ok(calls.some((u) => u.includes('/users/info%40ecofinity.eu/messages/m7/attachments')));
+  assert.deepStrictEqual(projUpd.at(-1), ['a', null, null], 'status niet teruggezet naar bevestigd');
+  assert.deepStrictEqual(followups.at(-1)[1].deliveryDate, '2026-12-22');
   console.log('deliveryMailService OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -107,7 +107,12 @@ class AppointmentReplyWatcher extends MailboxWatcher {
     this._running = true;
     const stats = { at: new Date().toISOString(), messages: 0, replies: 0, confirmed: 0, mailed: 0, review: 0, errors: [] };
     try {
-      const msgs = (await this._newMessages('inbox')).filter((m) => !m.isDraft && !isAutomatic(m));
+      const all = (await this._newMessages('inbox')).filter((m) => !m.isDraft);
+      // orderbevestigingen en leveringsmails van leveranciers (ook van no-reply-adressen)
+      if (this.deliveries && all.length) {
+        try { stats.deliveries = await this.deliveries.handleInbox(all, { fullText: (m) => this._fullText(m), mailbox: this.mailbox }); } catch (e) { stats.errors.push(`leveringen: ${e.message}`); }
+      }
+      const msgs = all.filter((m) => !isAutomatic(m));
       stats.messages = msgs.length;
       for (const m of msgs) {
         // eslint-disable-next-line no-await-in-loop

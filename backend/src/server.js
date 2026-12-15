@@ -341,6 +341,11 @@ async function main() {
     // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
     const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
     replyWatcher = new AppointmentReplyWatcher({ mailer: mailService.mailer, mailbox: config.mail.replyMailbox, pool, appointments, mailService, notes: new QuotesApi(client) });
+    // orderbevestigingen komen in info@: ook daar leveringsmails van leveranciers verwerken
+    if (deliveryMails && config.mail.replyMailbox && config.mail.replyMailbox.toLowerCase() !== String(config.mail.watchMailbox || '').toLowerCase()) {
+      replyWatcher.deliveries = deliveryMails;
+      deliveryMails.extraMailboxes.push(config.mail.replyMailbox.toLowerCase());
+    }
     replyWatcher.funnel = quoteFunnel;
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
