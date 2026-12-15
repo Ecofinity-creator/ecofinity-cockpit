@@ -46,6 +46,8 @@ class GraphMailer {
         message: {
           subject,
           body: { contentType: 'HTML', content: html },
+          // herkenning in de Exchange-mailregel (sluiting): cockpitmails hebben de melding al in de handtekening
+          internetMessageHeaders: [{ name: 'X-Ecofinity-Cockpit', value: '1' }],
           toRecipients: to.map(addr),
           ...(cc.length ? { ccRecipients: cc.map(addr) } : {}),
           ...(bcc.length ? { bccRecipients: bcc.map(addr) } : {}),

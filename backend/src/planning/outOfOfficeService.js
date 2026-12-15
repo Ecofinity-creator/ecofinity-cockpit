@@ -76,15 +76,39 @@ function leavePeriods(blocks, { minHours = 6 } = {}) {
   return out;
 }
 
+/** Verlof + sluitingen -> periodes. Sluitingsdagen gaan uit het persoonlijk verlof; een sluiting is een
+ *  eigen periode (type "closure") met de sluitingstekst. (pure functie, getest) */
+function periodsWith(blocks, closures, { minHours = 6 } = {}) {
+  const inClosure = (d) => (closures || []).some((c) => c.from <= d && d <= c.to);
+  const days = [];
+  for (const b of blocks || []) {
+    if (!b || !b.date) continue;
+    const end = b.endDate || b.date;
+    if (end === b.date) { if (!inClosure(b.date)) days.push(b); continue; }
+    for (let d = b.date; d <= end; d = addDays(d, 1)) {
+      if (inClosure(d) || isWeekend(d) || isHoliday(d)) continue; // weekends/feestdagen vult de samenvoeging weer op
+      const first = d === b.date; const last = d === end;
+      days.push({ ...b, date: d, endDate: d, start: first ? b.start : '00:00', end: last ? b.end : '23:59' });
+    }
+  }
+  const own = leavePeriods(days, { minHours }).map((p) => ({ ...p, type: 'leave' }));
+  const cl = (closures || []).map((c) => ({ from: c.from, to: c.to, type: 'closure', closure: c }));
+  return [...own, ...cl].sort((a, b) => a.from.localeCompare(b.from));
+}
+
 /** De periode waarvoor nu een melding moet staan: de eerste die nog niet voorbij is (binnen de horizon). */
 function currentPeriod(periods, now = new Date()) {
   const nowMs = now.getTime();
   const horizon = nowMs + HORIZON_DAYS * 864e5;
-  for (const p of periods) {
+  for (let i = 0; i < periods.length; i += 1) {
+    const p = periods[i];
     const startMs = Date.parse(brusselsToUtc(p.from, '00:00'));
     const back = nextWorkday(p.to);
-    const endMs = Date.parse(brusselsToUtc(back, BACK_TIME));
-    if (endMs > nowMs && startMs < horizon) return { ...p, back, startMs, endMs, key: `${p.from}|${p.to}` };
+    let endMs = Date.parse(brusselsToUtc(back, BACK_TIME));
+    // verlof vlak voor een sluiting: stoppen waar de sluiting begint (geen overlap)
+    const nx = periods[i + 1];
+    if (nx && nx.type === 'closure') endMs = Math.min(endMs, Date.parse(brusselsToUtc(nx.from, '00:00')));
+    if (endMs > nowMs && startMs < horizon) return { ...p, back, startMs, endMs, key: `${p.type === 'closure' ? 'S|' : ''}${p.from}|${p.to}` };
   }
   return null;
 }
@@ -93,8 +117,8 @@ const fill = (text, vals) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => 
 
 /** HTML van de melding met de standaardhandtekening (naam = de persoon zelf, logo via URL). */
 function replyHtml({ text, person, period, signature, logoUrl }) {
-  const vals = { naam: person, tot: fmt(period.to), terug: `${DAYS[weekday(period.back)]} ${fmt(period.back)}` };
-  const sig = Sig.signatureHtml({ ...Sig.normalizeSignature(signature), name: person }, logoUrl);
+  const vals = { naam: person, van: fmt(period.from || period.to), tot: fmt(period.to), terug: `${DAYS[weekday(period.back)]} ${fmt(period.back)}` };
+  const sig = Sig.signatureHtml({ ...Sig.normalizeSignature(signature), name: person }, logoUrl, { notice: false });
   return T.toHtml(fill(text, vals), sig);
 }
 
@@ -121,12 +145,13 @@ function decide(cur, st, want, now = new Date()) {
     if (ours && st.key === want.key && st.endMs === want.endMs && st.hash === want.hash) return { action: 'none', reason: 'melding staat klaar', state: st };
     return { action: 'set', reason: 'melding ingesteld', state: next };
   }
-  if (ours && st.endMs > now.getTime()) return { action: 'disable', reason: 'verlof geannuleerd: melding uitgezet', state: null };
+  if (ours && st.endMs > now.getTime()) return { action: 'disable', reason: 'verlof of sluiting geannuleerd: melding uitgezet', state: null };
   return { action: 'none', reason: own ? 'eigen melding actief in Outlook' : 'geen verlof', state: null };
 }
 
 class OutOfOfficeService {
-  constructor({ pool, graph, agenda, mailService, publicBaseUrl }) {
+  constructor({ pool, graph, agenda, mailService, publicBaseUrl, closures = null }) {
+    this.closures = closures;
     this.pool = pool;
     this.graph = graph;
     this.agenda = agenda;
@@ -188,6 +213,7 @@ class OutOfOfficeService {
       const { signature } = await this.mailService.getSettings();
       const today = new Date(now.getTime()).toISOString().slice(0, 10);
       const states = (await this._get(STATE_KEY, {})) || {};
+      const closures = this.closures ? await this.closures.active(now) : [];
       const out = [];
       let blocked = null;
       for (const u of users) {
@@ -199,10 +225,11 @@ class OutOfOfficeService {
         try {
           // eslint-disable-next-line no-await-in-loop
           const blocks = await this.agenda._tlLeaves([u.id], addDays(today, -31), addDays(today, HORIZON_DAYS));
-          const p = currentPeriod(leavePeriods(blocks, { minHours: s.minHours }), now);
-          const html = p ? replyHtml({ text: s.text, person: u.name, period: p, signature, logoUrl: this.logoUrl }) : null;
+          const p = currentPeriod(periodsWith(blocks, closures, { minHours: s.minHours }), now);
+          const text = p && p.type === 'closure' ? p.closure.reply : s.text;
+          const html = p ? replyHtml({ text, person: u.name, period: p, signature, logoUrl: this.logoUrl }) : null;
           const want = p ? { ...p, hash: crypto.createHash('sha1').update(html).digest('hex') } : null;
-          if (p) row.period = { from: p.from, to: p.to, back: p.back };
+          if (p) row.period = { from: p.from, to: p.to, back: p.back, closure: p.type === 'closure' };
           // eslint-disable-next-line no-await-in-loop
           const cur = await this.graph.request('GET', `/users/${mail}/mailboxSettings/automaticRepliesSetting`);
           const d = decide(cur, states[u.email], want, now);
@@ -217,7 +244,7 @@ class OutOfOfficeService {
           } else if (d.action === 'disable') {
             // eslint-disable-next-line no-await-in-loop
             await this.graph.request('PATCH', `/users/${mail}/mailboxSettings`, { automaticRepliesSetting: { status: 'disabled' } });
-            console.log(`[afwezig] ${u.name}: melding uitgezet (verlof geannuleerd)`);
+            console.log(`[afwezig] ${u.name}: melding uitgezet (verlof of sluiting geannuleerd)`);
           }
           if (d.state) states[u.email] = d.state; else delete states[u.email];
           row.result = d.reason;
@@ -244,4 +271,4 @@ class OutOfOfficeService {
   }
 }
 
-module.exports = { OutOfOfficeService, leavePeriods, currentPeriod, nextWorkday, isHoliday, decide, replyHtml, DEFAULT_TEXT };
+module.exports = { OutOfOfficeService, periodsWith, leavePeriods, currentPeriod, nextWorkday, isHoliday, decide, replyHtml, DEFAULT_TEXT };

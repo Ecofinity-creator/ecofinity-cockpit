@@ -8504,8 +8504,75 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'], ['sluitingen','Sluitingsperiodes'],
 ];
+/** Instellingen → Sluitingsperiodes: melding in cockpitmails, sluitingstekst als autoreply, mailregel voor Outlook. */
+const cl = {data:null, loading:false, error:null, msg:'', busy:false, edit:null, removed:null, copied:null};
+async function clCall(path, method, body){
+  const r = await fetch(state.apiBase + '/api/agenda/sluitingen' + path, method ? {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})} : undefined);
+  const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j;
+}
+async function loadCl(){
+  cl.loading = true;
+  try{ cl.data = await clCall(''); cl.error = null; }catch(err){ cl.error = err.message; }
+  cl.loading = false; if(state.view==='settings') render();
+}
+function clPanel(){
+  if(!state.connected) return '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
+  if(auth.user && auth.user.role==='user') return '<div class="panel"><div class="sub">Enkel voor supervisors en beheerders.</div></div>';
+  if(!cl.data){ if(!cl.loading && !cl.error) setTimeout(loadCl,0);
+    return `<div class="panel"><div class="sub">${cl.error ? '⚠ '+esc(cl.error) : 'Laden…'}</div></div>`; }
+  const d = cl.data, e = cl.edit, f = x => x ? x.split('-').reverse().join('/') : '';
+  const form = e ? `<div class="panel" style="font-size:13px; margin-bottom:14px;">
+      <h3>${e.id ? 'Sluiting wijzigen' : 'Nieuwe sluiting'}</h3>
+      <div style="display:flex; gap:12px; flex-wrap:wrap;">
+        <div><div class="lbl">EERSTE SLUITINGSDAG</div><input type="date" id="clFrom" value="${esc(e.from||'')}"></div>
+        <div><div class="lbl">LAATSTE SLUITINGSDAG</div><input type="date" id="clTo" value="${esc(e.to||'')}"></div>
+        <div style="flex:1; min-width:180px;"><div class="lbl">OMSCHRIJVING (INTERN)</div><input type="text" id="clLabel" value="${esc(e.label||'')}" placeholder="bv. Kerstverlof"></div>
+      </div>
+      <div class="lbl" style="margin-top:10px;">MELDING IN DE MAILS (VANAF ${d.noticeDays} DAGEN VOORAF)</div>
+      <textarea id="clNotice" style="min-height:60px;">${esc(e.notice||d.defaultNotice)}</textarea>
+      <div class="lbl" style="margin-top:10px;">AFWEZIGHEIDSMELDING TIJDENS DE SLUITING (VOOR IEDEREEN)</div>
+      <textarea id="clReply" style="min-height:100px;">${esc(e.reply||d.defaultReply)}</textarea>
+      <div class="sub">Velden: ${d.fields.map(x=>`<span class="mono">{${x}}</span>`).join(' ')} — {van}/{tot} = eerste/laatste sluitingsdag, {terug} = eerste werkdag erna. Onder de afwezigheidsmelding komt de standaardhandtekening met de naam van de persoon.</div>
+      <div style="display:flex; gap:10px; margin-top:10px; align-items:center;"><button class="pill-btn" data-clsave ${cl.busy?'disabled':''}>Opslaan</button><button class="pill-btn" data-clcancel>Annuleren</button><span class="sub">${esc(cl.msg)}</span></div>
+    </div>` : '';
+  const items = d.items.filter(c=>!c.past).map(c=>`<div class="panel" style="font-size:13px; margin-bottom:12px;">
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <b>${esc(c.label||'Sluiting')}</b><span>${f(c.from)} t/m ${f(c.to)}</span><span class="sub">terug op ${f(c.back)} · melding in mails vanaf ${f(c.noticeFrom)}</span>
+        <span style="margin-left:auto; display:flex; gap:8px;"><button class="pill-btn" data-cledit="${esc(c.id)}">Wijzigen</button><button class="pill-btn" data-cldel="${esc(c.id)}" style="color:var(--brick);">Verwijderen</button></span>
+      </div>
+      <div style="margin-top:8px;">✓ Cockpitmails: melding automatisch van ${f(c.noticeFrom)} t/m ${f(c.to)}<br>✓ Afwezigheidsmelding: automatisch voor iedereen met een Teamleader-account tijdens de sluiting</div>
+      <div style="margin-top:10px;"><b>Outlook-mails van medewerkers</b> — Microsoft laat niet toe hun handtekening aan te passen. Voer deze opdracht één keer uit in PowerShell (als M365-beheerder); Exchange zet de melding dan zelf aan op ${f(c.noticeFrom)} en uit na ${f(c.to)}, bovenaan elke mail naar buiten.
+        ${c.ruleDone ? '<span class="badge ok">uitgevoerd</span>' : '<span class="badge warn">nog uit te voeren</span>'}</div>
+      <pre class="mono" style="white-space:pre-wrap; font-size:11px; background:var(--paper-raised); border:1px solid var(--line); padding:8px; margin-top:6px; max-height:220px; overflow:auto;">${esc(c.powershell)}</pre>
+      <div style="display:flex; gap:10px; align-items:center;"><button class="pill-btn" data-clcopy="${esc(c.id)}">${cl.copied===c.id?'Gekopieerd ✓':'Kopiëren'}</button>
+        <label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" data-cldone="${esc(c.id)}" ${c.ruleDone?'checked':''}> opdracht uitgevoerd</label></div>
+    </div>`).join('');
+  return `<div class="section-title">SLUITINGSPERIODES</div>
+    ${cl.removed ? `<div class="warnbox" style="margin-bottom:12px;">Sluiting verwijderd. Werd de mailregel al aangemaakt, verwijder die dan ook:<pre class="mono" style="white-space:pre-wrap; font-size:11px;">${esc(cl.removed)}</pre></div>` : ''}
+    ${!e ? `<div style="margin-bottom:12px;"><button class="pill-btn" data-clnew>+ Nieuwe sluiting</button> <span class="sub">${esc(cl.msg)}</span></div>` : ''}
+    ${form}
+    ${items || (!e ? '<div class="panel"><div class="sub">Geen komende sluitingen.</div></div>' : '')}`;
+}
+function bindCl(){
+  const g = id => document.getElementById(id);
+  const find = id => cl.data.items.find(x=>x.id===id);
+  const act = (sel, fn) => document.querySelectorAll(sel).forEach(b=>b.addEventListener(b.type==='checkbox'?'change':'click', async ()=>{
+    cl.busy = true; cl.msg = '';
+    try{ await fn(b); }catch(err){ cl.msg = '⚠ ' + err.message; }
+    cl.busy = false; render();
+  }));
+  act('[data-clnew]', async ()=>{ cl.edit = {}; cl.removed = null; });
+  act('[data-clcancel]', async ()=>{ cl.edit = null; });
+  act('[data-cledit]', async b=>{ cl.edit = {...find(b.dataset.cledit)}; });
+  act('[data-clsave]', async ()=>{ await clCall('', 'POST', {id:cl.edit.id, from:g('clFrom').value, to:g('clTo').value, label:g('clLabel').value, notice:g('clNotice').value, reply:g('clReply').value}); cl.edit = null; cl.data = await clCall(''); cl.msg = 'Opgeslagen.'; });
+  act('[data-cldel]', async b=>{ const c = find(b.dataset.cldel); if(!confirm(`Sluiting ${c.from} t/m ${c.to} verwijderen?`)) return; const r = await clCall('/'+encodeURIComponent(c.id)+'/delete', 'POST'); cl.removed = r.removeScript; cl.data = await clCall(''); });
+  act('[data-cldone]', async b=>{ const c = find(b.dataset.cldone); await clCall('', 'POST', {...c, ruleDone:b.checked}); cl.data = await clCall(''); });
+  document.querySelectorAll('[data-clcopy]').forEach(b=>b.addEventListener('click', async ()=>{
+    try{ await navigator.clipboard.writeText(find(b.dataset.clcopy).powershell); cl.copied = b.dataset.clcopy; render(); }catch(e){ cl.msg = '⚠ Kopiëren lukte niet; selecteer de tekst.'; render(); }
+  }));
+}
 /** Instellingen → Afwezigheidsmelding: Outlook-melding bij verlof uit Teamleader. */
 const ooo = {data:null, loading:false, error:null, msg:'', busy:false, draft:null, preview:null};
 async function oooCall(path, method, body){
@@ -8658,6 +8725,7 @@ function viewSettings(){
   if(tab==='leveranciers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${leverRappelPanel()}`;
   if(tab==='keuringen') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${inspSettingsPanel()}`;
   if(tab==='soorten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${workTypesPanel()}`;
+  if(tab==='sluitingen') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${clPanel()}`;
   if(tab==='afwezig') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${oooPanel()}`;
   if(tab==='agendaprive') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${agPrivPanel()}`;
   if(tab==='werf') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${lmraSettingsPanel() || '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>'}`;
@@ -10686,7 +10754,7 @@ function render(){
   bindTickets(main);
   bindTkSettings(main);
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
-  bindAgPriv(); bindOoo();
+  bindAgPriv(); bindOoo(); bindCl();
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindMailFolders(main);
   bindMailArchive(main);

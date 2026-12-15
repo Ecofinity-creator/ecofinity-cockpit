@@ -32,9 +32,15 @@ function normalizeSignature(v) {
 
 const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** HTML van de handtekening. logoSrc: standaard de inline-bijlage (cid). */
-function signatureHtml(sig, logoSrc = `cid:${LOGO_CID}`) {
+/** Tijdelijke melding boven de handtekening (bv. sluitingsperiode), gezet door ClosureService. */
+let _notice = null;
+function setNotice(html) { _notice = html || null; }
+function currentNotice() { return _notice; }
+
+/** HTML van de handtekening. logoSrc: standaard de inline-bijlage (cid). notice:false = zonder sluitingsmelding. */
+function signatureHtml(sig, logoSrc = `cid:${LOGO_CID}`, { notice = true } = {}) {
   const s = normalizeSignature(sig);
+  const pre = notice && _notice ? _notice : '';
   const lbl = (t) => `<b style="color:${ORANGE};">${t}</b>&nbsp;`;
   const link = 'color:#333333;text-decoration:none;';
   const web = s.website.replace(/^https?:\/\//, '');
@@ -44,7 +50,7 @@ function signatureHtml(sig, logoSrc = `cid:${LOGO_CID}`) {
       web ? `${lbl('W')}<a href="https://${esc(web)}" style="${link}">${esc(web)}</a>` : ''].filter(Boolean).join('&nbsp;&nbsp;'),
     s.address ? esc(s.address) : '',
   ].filter(Boolean).map((l) => `<div>${l}</div>`).join('');
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;margin-top:18px;">
+  return `${pre}<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;margin-top:18px;">
 ${s.greeting ? `<div style="margin-bottom:14px;">${esc(s.greeting)}</div>` : ''}
 <table cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#333333;line-height:1.45;">
 <tr>
@@ -67,4 +73,4 @@ function logoAttachment() {
   return { name: 'ecofinity-logo.png', contentType: 'image/png', contentBytes: _logo, contentId: LOGO_CID, isInline: true };
 }
 
-module.exports = { DEFAULT_SIGNATURE, FIELDS, LOGO_CID, normalizeSignature, signatureHtml, logoAttachment };
+module.exports = { DEFAULT_SIGNATURE, FIELDS, LOGO_CID, normalizeSignature, signatureHtml, logoAttachment, setNotice, currentNotice };
