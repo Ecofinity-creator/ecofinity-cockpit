@@ -19,7 +19,7 @@ function buildQuoteVisitRouter({ visits, allowedOrigins }) {
     }
   };
   const author = (req) => (req.body && req.body.author ? String(req.body.author).slice(0, 80) : null) || (req.user && req.user.name) || null;
-  router.get('/', wrap(() => visits.list()));
+  router.get('/', wrap((req) => visits.list({ viewer: req.user || null })));
   router.post('/:eventId/register', wrap((req) => visits.register(req.params.eventId, req.body || {}, author(req))));
   router.post('/:eventId/dismiss', wrap((req) => visits.dismiss(req.params.eventId, author(req))));
   return router;

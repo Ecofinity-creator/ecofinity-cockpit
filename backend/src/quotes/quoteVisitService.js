@@ -75,10 +75,10 @@ class QuoteVisitService {
     return at;
   }
 
-  async list({ now = new Date() } = {}) {
+  async list({ now = new Date(), viewer = null } = {}) {
     const today = FMT_BE.format(now);
     const [week, open, handled] = await Promise.all([
-      this.agenda.week(addDays(today, -LOOKBACK_DAYS), today),
+      this.agenda.week(addDays(today, -LOOKBACK_DAYS), today, { viewer }),
       this.quotes.listOpenQuotes(),
       this._handled(),
     ]);

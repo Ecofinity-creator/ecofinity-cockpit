@@ -39,7 +39,7 @@ function buildWorkOrderRouter({ workOrders, allowedOrigins }) {
 
   router.get('/', wrap((req) => workOrders.list(req.query)));
   router.get('/afspraken', wrap((req) => workOrders.appointments({ user: req.user, mine: req.query.all !== '1', from: req.query.from, to: req.query.to })));
-  router.get('/afspraak/:eventId', wrap((req) => workOrders.forEvent(req.params.eventId)));
+  router.get('/afspraak/:eventId', wrap((req) => workOrders.forEvent(req.params.eventId, req.user)));
   router.post('/afspraak/:eventId', wrap((req) => workOrders.saveForEvent(req.params.eventId, req.body || {}, req.user)));
   router.get('/:id', wrap((req) => workOrders.get(req.params.id)));
   router.get('/:id/pdf', raw(async (req, res) => {
