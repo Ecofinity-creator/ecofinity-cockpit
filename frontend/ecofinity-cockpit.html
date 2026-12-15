@@ -5738,31 +5738,38 @@ async function ficheFill(w, projectId){
   const inst = f.installDate ? `${DAYS[new Date(f.installDate+'T12:00:00').getDay()]} ${fmt(f.installDate)}${f.installStart ? ' om '+esc(f.installStart) : ''}` : '';
   w.document.open();
   w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>Materiaalfiche – ${esc(f.customer||'')}</title>
-    <style>@page{size:A5 portrait;margin:10mm}body{font-family:Arial,Helvetica,sans-serif;color:#222;margin:0}
-    .wrap{border:3px solid #222;padding:7mm;min-height:170mm;box-sizing:border-box;display:flex;flex-direction:column}
+    <style>@page{size:A4 portrait;margin:0}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#222}
+    /* A5 liggend = halve A4: eerst bovenaan afdrukken, daarna hetzelfde blad opnieuw invoeren voor de onderste helft */
+    .sheet{width:210mm;height:148.5mm;box-sizing:border-box;padding:8mm}
+    body.onder .sheet{margin-top:148.5mm}
+    .wrap{border:3px solid #222;height:100%;box-sizing:border-box;padding:6mm 7mm;display:flex;gap:7mm}
+    .main{flex:1;display:flex;flex-direction:column;min-width:0}
     .lbl{font-size:10pt;color:#6BA82E;font-weight:bold;letter-spacing:1.5px}
-    .cust{font-size:34pt;font-weight:bold;line-height:1.1;margin:5mm 0 2mm;word-break:break-word}
-    .city{font-size:22pt;font-weight:bold;color:#444}
-    .type{font-size:16pt;margin-top:5mm;padding-top:4mm;border-top:2px solid #F7941D}
-    .meta{display:flex;gap:10mm;margin-top:5mm;font-size:13pt}.meta b{font-size:18pt;display:block}
-    .inst{margin-top:6mm;border:2px solid #6BA82E;padding:3mm 4mm;font-size:15pt;font-weight:bold}
-    .bottom{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;padding-top:6mm}
-    .qr svg{width:38mm;height:38mm}.foot{font-size:8.5pt;color:#666}
+    .cust{font-size:32pt;font-weight:bold;line-height:1.08;margin:3mm 0 1.5mm;word-break:break-word}
+    .city{font-size:20pt;font-weight:bold;color:#444}
+    .type{font-size:15pt;margin-top:4mm;padding-top:3mm;border-top:2px solid #F7941D}
+    .meta{display:flex;gap:10mm;margin-top:4mm;font-size:12pt}.meta b{font-size:17pt;display:block}
+    .inst{margin-top:auto;border:2px solid #6BA82E;padding:2.5mm 4mm;font-size:14pt;font-weight:bold}
+    .side{width:44mm;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center}
+    .qr svg{width:42mm;height:42mm}.foot{font-size:8pt;color:#666;margin-top:2mm}
+    .noprint{padding:10px 14px;font-size:13px}.noprint button{margin-right:6px}
     @media print{.noprint{display:none}}</style></head><body>
-    <div class="noprint" style="margin:10px 0 14px;"><button onclick="window.print()">Afdrukken</button> <span style="font-size:12px;color:#666;">A5 — op het materiaal hangen.</span>${err ? ` <span style="font-size:12px;color:#b5502b;">⚠ ${esc(err)} (fiche zonder QR-code)</span>` : ''}</div>
-    <div class="wrap">
-      <div class="lbl">ECOFINITY · GELEVERD MATERIAAL</div>
-      <div class="cust">${esc(f.customer || 'Onbekende klant')}</div>
-      ${f.city ? `<div class="city">${esc(f.city)}</div>` : ''}
-      ${f.type ? `<div class="type">${esc(f.type)}</div>` : ''}
-      <div class="meta"><div>Bestelprioriteit<b>#${esc(String(f.priority==null?'—':f.priority).padStart(3,'0'))}</b></div>${f.dealRef ? `<div>Deal<b>${esc(f.dealRef)}</b></div>` : ''}</div>
-      ${inst ? `<div class="inst">Uitvoering: ${inst}</div>` : ''}
-      <div class="bottom"><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}<br>Scan de code met "Label scannen" in de Ecofinity-app.</div><div class="qr">${f.qr || ''}</div></div>
-    </div></body></html>`);
+    <div class="noprint"><button onclick="document.body.classList.remove('onder');window.print()">Afdrukken op bovenste helft</button><button onclick="document.body.classList.add('onder');window.print()">Afdrukken op onderste helft</button>
+      <span style="color:#666;">A4-papier, halve pagina per fiche: druk eerst de bovenste helft af, steek hetzelfde blad opnieuw in de printer en kies dan de onderste helft. Kies in het afdrukvenster A4 en "werkelijke grootte" (100%).</span>${err ? ` <span style="color:#b5502b;">⚠ ${esc(err)} (fiche zonder QR-code)</span>` : ''}</div>
+    <div class="sheet"><div class="wrap">
+      <div class="main">
+        <div class="lbl">ECOFINITY · GELEVERD MATERIAAL</div>
+        <div class="cust">${esc(f.customer || 'Onbekende klant')}</div>
+        ${f.city ? `<div class="city">${esc(f.city)}</div>` : ''}
+        ${f.type ? `<div class="type">${esc(f.type)}</div>` : ''}
+        <div class="meta"><div>Bestelprioriteit<b>#${esc(String(f.priority==null?'—':f.priority).padStart(3,'0'))}</b></div>${f.dealRef ? `<div>Deal<b>${esc(f.dealRef)}</b></div>` : ''}</div>
+        ${inst ? `<div class="inst">Uitvoering: ${inst}</div>` : ''}
+      </div>
+      <div class="side"><div class="qr">${f.qr || ''}</div><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}<br>Scan met "Label scannen" in de Ecofinity-app</div></div>
+    </div></div></body></html>`);
   w.document.close();
   if(state.connected){
-    let logged = false;
-    const log = () => { if(logged) return; logged = true; fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
+    const log = () => { fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
     try{ w.addEventListener('afterprint', log); }catch(e){}
   }
   setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 300);
