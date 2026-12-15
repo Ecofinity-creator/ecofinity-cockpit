@@ -46,6 +46,7 @@ async function main() {
   let callService = null;
   let appointmentNotices = null;
   let outOfOffice = null;
+  let closures = null;
   let quoteFunnel = null;
   let interventions = null;
   let tickets = null;
@@ -305,8 +306,11 @@ async function main() {
       pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda,
     });
     // afwezigheidsmelding in Outlook bij verlof uit Teamleader (Graph: MailboxSettings.ReadWrite)
-    outOfOffice = new (require('./planning/outOfOfficeService').OutOfOfficeService)({ pool, graph, agenda, mailService, publicBaseUrl: config.publicBaseUrl });
-    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, interventions, outOfOffice,
+    // sluitingsperiodes: melding in de cockpitmails (2 weken vooraf) + sluitingstekst als afwezigheidsmelding
+    closures = new (require('./planning/closureService').ClosureService)({ pool, onChange: () => { if (outOfOffice) { outOfOffice._lastRun = 0; } } });
+    closures.refreshNotice().catch((e) => console.warn('[sluiting]', e.message));
+    outOfOffice = new (require('./planning/outOfOfficeService').OutOfOfficeService)({ pool, graph, agenda, mailService, publicBaseUrl: config.publicBaseUrl, closures });
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, interventions, outOfOffice, closures,
       // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)
       onSaved: () => setTimeout(() => installations.run().catch((e) => console.warn('[agenda] na bewaren:', e.message)), 2000) }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
@@ -578,6 +582,7 @@ async function main() {
       if (inspections) inspections.retryPending().catch(() => {});
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
+      if (closures) closures.refreshNotice().catch(() => {});
       if (outOfOffice) outOfOffice.runDue().catch((err) => console.warn(`[${source}] afwezigheidsmeldingen mislukt:`, err.message));
       if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');

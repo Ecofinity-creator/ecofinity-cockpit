@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null, closures = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -37,6 +37,11 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
   router.get('/afwezig', wrap(async (req) => { manager(req); return ooo().config(); }));
   router.post('/afwezig', wrap(async (req) => { manager(req); return ooo().saveSettings(req.body || {}); }));
   router.post('/afwezig/preview', wrap(async (req) => { manager(req); return ooo().preview((req.body || {}).text); }));
+  // sluitingsperiodes
+  const cl = () => { if (!closures) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 }); return closures; };
+  router.get('/sluitingen', wrap(async (req) => { manager(req); return cl().overview(); }));
+  router.post('/sluitingen', wrap(async (req) => { manager(req); return cl().upsert(req.body || {}); }));
+  router.post('/sluitingen/:id/delete', wrap(async (req) => { manager(req); return cl().remove(req.params.id); }));
   router.post('/afwezig/run', wrap(async (req) => { manager(req); return (await ooo().run()) || { busy: true }; }));
   // na het bewaren: bevestigingsmail en/of WhatsApp-herinnering; een fout daarbij maakt de afspraak niet ongedaan
   const withNotice = async (req, out) => {
