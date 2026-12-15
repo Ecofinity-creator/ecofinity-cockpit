@@ -5742,16 +5742,16 @@ async function ficheFill(w, projectId){
     /* A5 liggend = halve A4: eerst bovenaan afdrukken, daarna hetzelfde blad opnieuw invoeren voor de onderste helft */
     .sheet{width:210mm;height:148.5mm;box-sizing:border-box;padding:8mm}
     body.onder .sheet{margin-top:148.5mm}
-    .wrap{border:3px solid #222;height:100%;box-sizing:border-box;padding:6mm 7mm;display:flex;gap:7mm}
+    .wrap{border:3px solid #222;height:100%;box-sizing:border-box;padding:6mm 7mm;display:flex;gap:6mm;overflow:hidden}
     .main{flex:1;display:flex;flex-direction:column;min-width:0}
-    .lbl{font-size:10pt;color:#6BA82E;font-weight:bold;letter-spacing:1.5px}
-    .cust{font-size:32pt;font-weight:bold;line-height:1.08;margin:3mm 0 1.5mm;word-break:break-word}
-    .city{font-size:20pt;font-weight:bold;color:#444}
-    .type{font-size:15pt;margin-top:4mm;padding-top:3mm;border-top:2px solid #F7941D}
-    .meta{display:flex;gap:10mm;margin-top:4mm;font-size:12pt}.meta b{font-size:17pt;display:block}
-    .inst{margin-top:auto;border:2px solid #6BA82E;padding:2.5mm 4mm;font-size:14pt;font-weight:bold}
-    .side{width:44mm;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center}
-    .qr svg{width:42mm;height:42mm}.foot{font-size:8pt;color:#666;margin-top:2mm}
+    .lbl{font-size:11pt;color:#6BA82E;font-weight:bold;letter-spacing:1.5px}
+    .cust{font-size:56pt;font-weight:bold;line-height:1.02;margin:2mm 0 1.5mm}
+    .city{font-size:30pt;font-weight:bold;color:#444;line-height:1.1}
+    .type{font-size:20pt;margin-top:3mm;padding-top:2.5mm;border-top:3px solid #F7941D}
+    .meta{display:flex;gap:12mm;margin-top:3mm;font-size:13pt}.meta b{font-size:24pt;display:block}
+    .inst{margin-top:auto;border:3px solid #6BA82E;padding:2.5mm 4mm;font-size:18pt;font-weight:bold}
+    .side{width:52mm;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center}
+    .qr svg{width:50mm;height:50mm}.foot{font-size:8pt;color:#666;margin-top:2mm}
     .noprint{padding:10px 14px;font-size:13px}.noprint button{margin-right:6px}
     @media print{.noprint{display:none}}</style></head><body>
     <div class="noprint"><button onclick="document.body.classList.remove('onder');window.print()">Afdrukken op bovenste helft</button><button onclick="document.body.classList.add('onder');window.print()">Afdrukken op onderste helft</button>
@@ -5768,6 +5768,12 @@ async function ficheFill(w, projectId){
       <div class="side"><div class="qr">${f.qr || ''}</div><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}<br>Scan met "Label scannen" in de Ecofinity-app</div></div>
     </div></div></body></html>`);
   w.document.close();
+  try{
+    const d = w.document, main = d.querySelector('.main'), cust = d.querySelector('.cust'), wrap = d.querySelector('.wrap');
+    let size = 56;
+    while(size > 22 && (main.scrollHeight > main.clientHeight + 1 || cust.scrollWidth > cust.clientWidth + 1 || wrap.scrollHeight > wrap.clientHeight + 1)){ size -= 2; cust.style.fontSize = size + 'pt'; }
+    if(cust.scrollWidth > cust.clientWidth + 1) cust.style.overflowWrap = 'anywhere';
+  }catch(e){}
   if(state.connected){
     const log = () => { fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
     try{ w.addEventListener('afterprint', log); }catch(e){}
