@@ -22,7 +22,7 @@ const FOLDERS = [
   { key: 'inbox', direction: 'in' },
   { key: 'sentitems', direction: 'out' },
 ];
-const SELECT = 'subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,internetMessageId,bodyPreview,isDraft';
+const SELECT = 'subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,internetMessageId,bodyPreview,isDraft,hasAttachments,webLink';
 const MAX_TEXT = 2000;
 const SHIFT_DAYS = 5;
 // adressen die geen klant zijn (nieuwsbrieven, leveranciers): 7 dagen onthouden, zodat Teamleader niet telkens bevraagd wordt
@@ -81,7 +81,8 @@ function indexOpenDeals(deals, included) {
 }
 
 class MailboxWatcher {
-  constructor({ mailer, mailbox, pool, quoteService, client, ownDomains = ['ecofinity.eu'], fetchImpl } = {}) {
+  constructor({ mailer, mailbox, pool, quoteService, client, ownDomains = ['ecofinity.eu'], fetchImpl, deliveries = null } = {}) {
+    this.deliveries = deliveries; // leveringsmails van leveranciers (zie materials/deliveryMailService)
     this.mailer = mailer;
     this.mailbox = norm(mailbox);
     this.pool = pool;
@@ -214,15 +215,21 @@ class MailboxWatcher {
     try {
       const batches = [];
       const viewMails = [];
+      const inbox = [];
       for (const f of FOLDERS) {
         try {
           // eslint-disable-next-line no-await-in-loop
           const all = (await this._newMessages(f.key)).filter((m) => !m.isDraft);
           if (f.direction === 'in') viewMails.push(...all.filter((m) => isViewSubject(m.subject)));
+          if (f.direction === 'in') inbox.push(...all);
           const msgs = all.filter((m) => !isViewSubject(m.subject) && !isAutomatic(m));
           stats.messages += msgs.length;
           if (msgs.length) batches.push({ f, msgs });
         } catch (e) { stats.errors.push(`${f.key}: ${e.message}`); }
+      }
+      // leveringsmails van leveranciers (ook van no-reply-adressen)
+      if (this.deliveries && inbox.length) {
+        try { stats.deliveries = await this.deliveries.handleInbox(inbox, { fullText: (m) => this._fullText(m) }); } catch (e) { stats.errors.push(`leveringen: ${e.message}`); }
       }
       // open offertes enkel ophalen als er nieuwe mails zijn
       let index = null;

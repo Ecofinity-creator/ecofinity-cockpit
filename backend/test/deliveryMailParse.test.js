@@ -1,0 +1,47 @@
+const assert = require('assert');
+const P = require('../src/materials/deliveryMailParse');
+
+// Mitsubishi: "Uw bestelling Davy Pollaert is geladen"
+const mee = { subject: 'Uw bestelling Davy Pollaert is geladen', body: 'Beste klant,\n\nIn bijlage ontvangt u een overzicht van het materiaal dat voor u werd geladen.\n\nZending 99468221 is verzonden via GHEERAERT,\nLink: https://my.gheeraert.be/TrackOrder?TrackID=ME99468221\n', receivedAt: '2026-12-15T09:08:00Z' };
+assert.ok(P.looksLikeDelivery(mee));
+let x = P.extract(mee);
+assert.strictEqual(x.status, 'verzonden');
+assert.strictEqual(x.date, '2026-12-16'); assert.strictEqual(x.dateSource, 'geschat');
+assert.strictEqual(x.trackingUrl, 'https://my.gheeraert.be/TrackOrder?TrackID=ME99468221');
+assert.strictEqual(x.shipmentNo, '99468221');
+assert.deepStrictEqual(P.references(mee), ['Davy Pollaert']);
+
+// Facq: referentie in het onderwerp, expliciete leverdatum in de PDF
+const facq = { subject: '834578 - 31589690 Ref : THIBAULT VO-DIKKELE vvw aanvoer', body: 'Jouw Facq-bestelling staat klaar.', pdfText: 'LEVERINGSBON\nLeverdatum: 18-12-2026\nUw referentie: THIBAULT VO-DIKKELE', receivedAt: '2026-12-15T03:46:00Z' };
+x = P.extract(facq);
+assert.strictEqual(x.status, 'klaar'); assert.strictEqual(x.date, '2026-12-18'); assert.strictEqual(x.dateSource, 'mail');
+assert.ok(P.references(facq).some((r) => /THIBAULT VO-DIKKELE/.test(r)));
+// geleverd zonder datum -> ontvangstdag; vrijdag verzonden -> maandag
+assert.strictEqual(P.extract({ subject: 'Uw bestelling werd geleverd', receivedAt: '2026-12-15T10:00:00Z' }).date, '2026-12-15');
+assert.strictEqual(P.extract({ subject: 'Bestelling verzonden', receivedAt: '2026-12-18T10:00:00Z' }).date, '2026-12-21');
+assert.strictEqual(P.firstDate('levering op 5 januari 2027'), '2027-01-05');
+assert.strictEqual(P.firstDate('31/02/2026'), null);
+assert.ok(!P.looksLikeDelivery({ subject: 'The wait is over. Bold Keypad is here!', text: 'Pre-order yours today' }));
+
+// projecten koppelen
+const projects = [
+  { projectId: 'a', customer: 'Davy Pollaert', supplierId: 3 },
+  { projectId: 'b', customer: 'Familie De Smet' },
+  { projectId: 'c', customer: 'Thibault Vandenbossche' },
+  { projectId: 'd', customer: 'Peeters BV', orderRef: 'PO-55821' },
+];
+let m = P.matchProjects({ refs: ['Davy Pollaert'], fullText: mee.subject + mee.body, supplierId: 3 }, projects);
+assert.ok(m.auto); assert.strictEqual(m.best.projectId, 'a'); assert.strictEqual(m.best.score, 90);
+m = P.matchProjects({ refs: ['THIBAULT VO-DIKKELE vvw aanvoer'], fullText: facq.subject }, projects);
+assert.ok(!m.auto, 'enkel voornaam -> niet zeker'); assert.strictEqual(m.best && m.best.projectId, undefined === m.best ? undefined : m.best.projectId);
+m = P.matchProjects({ refs: [], fullText: 'Leveringsbon voor order PO-55821' }, projects);
+assert.ok(m.auto); assert.strictEqual(m.best.projectId, 'd');
+m = P.matchProjects({ refs: ['De Smet'], fullText: '' }, [...projects, { projectId: 'e', customer: 'Jan De Smet' }]);
+assert.ok(!m.auto, 'twee kandidaten -> manueel'); assert.ok(m.candidates.length >= 2);
+
+// leverancier aan het afzenderdomein
+const sup = [{ id: 1, name: 'Facq', email: 'verkoop@facq.be' }, { id: 2, name: 'Mitsubishi', mail_domains: 'mee.com' }, { id: 3, name: 'X', webshop_url: 'https://shop.x.be' }];
+assert.strictEqual(P.supplierFor('administratie@meb.mee.com', sup).id, 2);
+assert.strictEqual(P.supplierFor('Verkoop@FACQ.be', sup).id, 1);
+assert.strictEqual(P.supplierFor('info@onbekend.be', sup), null);
+console.log('deliveryMailParse OK');
