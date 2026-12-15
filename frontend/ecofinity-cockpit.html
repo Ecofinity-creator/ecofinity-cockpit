@@ -5738,11 +5738,10 @@ async function ficheFill(w, projectId){
   const inst = f.installDate ? `${DAYS[new Date(f.installDate+'T12:00:00').getDay()]} ${fmt(f.installDate)}${f.installStart ? ' om '+esc(f.installStart) : ''}` : '';
   w.document.open();
   w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>Materiaalfiche – ${esc(f.customer||'')}</title>
-    <style>@page{size:A4 portrait;margin:0}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#222}
-    /* staande A5, 90° gedraaid op een halve A4: eerst bovenaan, daarna hetzelfde blad opnieuw voor de onderste helft */
-    .sheet{position:relative;width:210mm;height:148.5mm;overflow:hidden}
-    body.onder .sheet{margin-top:148.5mm}
-    .rot{position:absolute;left:0;top:0;width:148.5mm;height:210mm;box-sizing:border-box;padding:8mm;transform-origin:top left;transform:translateY(148.5mm) rotate(-90deg)}
+    <style>@page{size:A4 landscape;margin:0}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#222}
+    /* A4 liggend, staande A5 op de linker- of rechterhelft: eerst links, daarna hetzelfde blad opnieuw voor rechts */
+    .sheet{width:148.5mm;height:210mm;box-sizing:border-box;padding:8mm}
+    body.onder .sheet{margin-left:148.5mm}
     .wrap{border:3px solid #222;height:100%;box-sizing:border-box;padding:6mm;display:flex;flex-direction:column}
     .lbl{font-size:10pt;color:#6BA82E;font-weight:bold;letter-spacing:1.5px}
     .cust{font-size:32pt;font-weight:bold;line-height:1.08;margin:5mm 0 2mm;word-break:break-word}
@@ -5754,9 +5753,9 @@ async function ficheFill(w, projectId){
     .qr svg{width:38mm;height:38mm}.foot{font-size:8pt;color:#666}
     .noprint{padding:10px 14px;font-size:13px}.noprint button{margin-right:6px}
     @media print{.noprint{display:none}}</style></head><body>
-    <div class="noprint"><button onclick="document.body.classList.remove('onder');window.print()">Afdrukken op bovenste helft</button><button onclick="document.body.classList.add('onder');window.print()">Afdrukken op onderste helft</button>
-      <span style="color:#666;">A4-papier, halve pagina per fiche (staand na het knippen): druk eerst de bovenste helft af, steek hetzelfde blad opnieuw in de printer en kies dan de onderste helft. Kies in het afdrukvenster A4 en "werkelijke grootte" (100%).</span>${err ? ` <span style="color:#b5502b;">⚠ ${esc(err)} (fiche zonder QR-code)</span>` : ''}</div>
-    <div class="sheet"><div class="rot"><div class="wrap">
+    <div class="noprint"><button onclick="document.body.classList.remove('onder');window.print()">Afdrukken op linkerhelft</button><button onclick="document.body.classList.add('onder');window.print()">Afdrukken op rechterhelft</button>
+      <span style="color:#666;">A4 liggend, twee fiches per blad: druk eerst de linkerhelft af, steek hetzelfde blad opnieuw in de printer en kies dan de rechterhelft. Kies in het afdrukvenster A4, liggend en "werkelijke grootte" (100%).</span>${err ? ` <span style="color:#b5502b;">⚠ ${esc(err)} (fiche zonder QR-code)</span>` : ''}</div>
+    <div class="sheet"><div class="wrap">
       <div class="lbl">ECOFINITY · GELEVERD MATERIAAL</div>
       <div class="cust">${esc(f.customer || 'Onbekende klant')}</div>
       ${f.city ? `<div class="city">${esc(f.city)}</div>` : ''}
@@ -5764,7 +5763,7 @@ async function ficheFill(w, projectId){
       <div class="meta"><div>Bestelprioriteit<b>#${esc(String(f.priority==null?'—':f.priority).padStart(3,'0'))}</b></div>${f.dealRef ? `<div>Deal<b>${esc(f.dealRef)}</b></div>` : ''}</div>
       ${inst ? `<div class="inst">Uitvoering: ${inst}</div>` : ''}
       <div class="bottom"><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}<br>Scan met "Label scannen"<br>in de Ecofinity-app</div><div class="qr">${f.qr || ''}</div></div>
-    </div></div></div></body></html>`);
+    </div></div></body></html>`);
   w.document.close();
   if(state.connected){
     const log = () => { fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
