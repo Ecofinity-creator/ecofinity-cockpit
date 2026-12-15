@@ -58,3 +58,20 @@ assert.throws(() => appLink('https://ecofinity-creator.github.io/x/', 'p-1', ori
   assert.strictEqual(workLines(null), null);
   console.log('workLines OK');
 }
+{
+  const { workLines, isMaterial } = require('../src/projects/materialFicheService');
+  const L = (description, extra = {}) => ({ quantity: 1, description, ...extra });
+  assert.ok(isMaterial(L('Mitsubishi Ecodan 8 kW', { purchase_price: { amount: 4000 } })));
+  assert.ok(isMaterial(L('Koelleiding 1/4-3/8', { unit: { name: 'm' } })));
+  assert.ok(isMaterial(L('Installatiemateriaal (bevestiging, kabels)')));
+  assert.ok(!isMaterial(L('Werkuren technieker', { unit: { name: 'uur' }, purchase_price: { amount: 30 } })));
+  assert.ok(!isMaterial(L('Plaatsing en indienststelling')));
+  assert.ok(!isMaterial(L('Verplaatsingskosten')));
+  assert.ok(!isMaterial(L('Documentatie')));
+  assert.ok(!isMaterial(L('Onderhoud', { purchase_price: { amount: 0 } })));
+  assert.ok(!isMaterial(L('Installatie warmtepomp')));
+  assert.ok(!isMaterial(L('Premie Mijn VerbouwPremie')));
+  const w = workLines({ grouped_lines: [{ section: { title: 'Plaatsing' }, line_items: [L('Werkuren', { unit: { name: 'u' } })] }, { section: { title: 'WP' }, line_items: [L('Ecodan', { purchase_price: { amount: 1 } }), L('Montage')] }] });
+  assert.deepStrictEqual(w.groups.map((g) => [g.section, g.items.map((i) => i.description)]), [['WP', ['Ecodan']]], 'sectie zonder materiaal valt weg');
+  console.log('enkel materiaal OK');
+}
