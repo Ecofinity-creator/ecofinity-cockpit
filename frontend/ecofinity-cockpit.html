@@ -1196,6 +1196,7 @@ const NAV = [
     {key:'queue', label:'Bestelwachtrij'},
     {key:'planning', label:'Planningswachtrij'},
     {key:'inspday', label:'Keuringsdagen'},
+    {key:'deliveries', label:'Leveringsmails'},
     {key:'duration', label:'Doorlooptijd'},
   ]},
   {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
@@ -1231,10 +1232,10 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadOpOverview(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadOpOverview(); loadDeliveries(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
-  const badge = key => key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
+  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => !(item.key==='finance' || item.key==='margins' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
@@ -4739,6 +4740,98 @@ function opBlock(p){
       </div>
     </div>`;
 }
+/* ---------- Leveringsmails van leveranciers ---------- */
+const DLV_STATUS = {verzonden:'🚚 verzonden', klaar:'📦 staat klaar', geleverd:'✅ geleverd volgens leverancier'};
+function dlvStatusLine(p){
+  const d = p.delivery; if(!d || !(d.status || d.trackingUrl)) return '';
+  return `<br><span class="sub">${d.status ? DLV_STATUS[d.status]||esc(d.status) : ''}${d.trackingUrl ? ` · <a href="${esc(d.trackingUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">track &amp; trace</a>` : ''}</span>`;
+}
+function dlvChip(p){
+  const d = p.delivery || {};
+  return `<button class="fu-chip" data-fu="delivery" data-fu-id="${esc(p.projectId)}" title="Uit de leveringsmail van de leverancier">📦 ${d.date ? `levering <b>${fmt(d.date)}</b>` : 'levering'}${dlvStatusLine(p)}</button>`;
+}
+const dlv = {data:null, loading:false, error:null, busy:null, msg:'', showAll:false, pick:{}, date:{}, sup:{}};
+function dlvBadge(){ const n = dlv.data ? dlv.data.items.filter(x=>x.state==='pending'||x.state==='unknown_supplier').length : 0; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; }
+async function loadDeliveries(){
+  if(!state.connected || dlv.loading) return;
+  dlv.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/leveringsmails' + (dlv.showAll ? '?all=1' : '')); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); dlv.data = j; dlv.error = null; }
+  catch(err){ dlv.error = err.message; }
+  dlv.loading = false; if(state.view==='deliveries') render(); else renderNav();
+}
+async function dlvCall(id, action, body){
+  dlv.busy = id; dlv.msg = ''; render();
+  try{
+    const r = await fetch(`${state.apiBase}/api/leveringsmails/${id}/${action}`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...(body||{}), author: quoteAuthor()})});
+    const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+    dlv.busy = null; await loadDeliveries(); if(state.connected) setTimeout(refreshCockpitData, 800);
+    return j;
+  }catch(err){ dlv.busy = null; dlv.msg = '⚠ ' + err.message; render(); return null; }
+}
+function viewDeliveries(){
+  if(!state.connected) return `<div class="pagehead"><h1>Leveringsmails</h1></div><div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>`;
+  if(!dlv.data){ if(!dlv.loading && !dlv.error) setTimeout(loadDeliveries,0); return `<div class="pagehead"><h1>Leveringsmails</h1></div><div class="panel"><div class="sub">${dlv.error ? '⚠ '+esc(dlv.error) : 'Laden…'}</div></div>`; }
+  const d = dlv.data, f = x => x ? x.split('-').reverse().join('/') : '';
+  const projOpts = sel => (d.projects||[]).slice().sort((a,b)=>String(a.customer).localeCompare(String(b.customer))).map(p=>`<option value="${esc(p.projectId)}" ${sel===p.projectId?'selected':''}>${esc(p.customer)}${p.title?' — '+esc(p.title):''} (${esc((phaseByCode(p.phase)||{}).label||p.phase)})</option>`).join('');
+  const sups = ((mat.data&&mat.data.suppliers)||[]);
+  if(!mat.data && !mat.loading) setTimeout(()=>{ try{ loadMaterials(); }catch(e){} },0);
+  const rows = d.items.filter(x=>dlv.showAll || x.state==='pending' || x.state==='unknown_supplier').map(x=>{
+    const busy = dlv.busy===x.id;
+    const att = x.attachments.map(a=>`<a href="#" data-dlvatt="${x.id}" data-att="${esc(a.id)}">📎 ${esc(a.name)}</a>`).join(' ');
+    const head = `<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:baseline;"><b>${esc(x.supplier ? x.supplier.name : (x.fromName || x.from))}</b><span>${esc(x.subject||'')}</span>
+      <span class="sub" style="margin-left:auto;">${x.receivedAt ? new Date(x.receivedAt).toLocaleString('nl-BE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : ''}${x.webLink ? ` · <a href="${esc(x.webLink)}" target="_blank" rel="noopener">mail openen</a>` : ''}</span></div>
+      <div class="sub" style="margin-top:3px;">${x.status && x.status!=='onbekend' ? (DLV_STATUS[x.status]||esc(x.status))+' · ' : ''}${x.deliveryDate ? 'levering '+f(x.deliveryDate)+(x.dateSource==='geschat'?' (geschat: werkdag na verzending)':'')+' · ' : ''}${x.shipmentNo ? 'zending '+esc(x.shipmentNo)+' · ' : ''}${x.trackingUrl ? `<a href="${esc(x.trackingUrl)}" target="_blank" rel="noopener">track &amp; trace</a> · ` : ''}${x.refs && x.refs.length ? 'ref: '+x.refs.map(esc).join(', ') : 'geen referentie gevonden'}</div>
+      ${att ? `<div style="margin-top:4px; font-size:12.5px;">${att}</div>` : ''}`;
+    if(x.state==='unknown_supplier') return `<div class="panel" style="font-size:13px; margin-bottom:10px;">${head}
+      <div class="warnbox" style="margin-top:8px;">Onbekende afzender <b>${esc(x.from)}</b>. Is dit een leverancier? Dan herkent de cockpit voortaan zijn leveringsmails.</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; align-items:center;">
+        <select data-dlvsup="${x.id}"><option value="">— bestaande leverancier —</option>${sups.map(s=>`<option value="${s.id}" ${String(dlv.sup[x.id]||'')===String(s.id)?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+        <span class="sub">of nieuw:</span><input type="text" data-dlvsupname="${x.id}" placeholder="naam leverancier" style="max-width:200px;">
+        <button class="pill-btn" data-dlvsupadd="${x.id}" ${busy?'disabled':''}>Leverancier toevoegen</button>
+        <button class="pill-btn" data-dlvignore="${x.id}" ${busy?'disabled':''}>Geen leverancier</button></div></div>`;
+    if(x.state==='linked' || x.state==='ignored') return `<div class="panel" style="font-size:13px; margin-bottom:10px; opacity:.85;">${head}
+      <div style="margin-top:8px;">${x.state==='linked' ? `✓ gekoppeld aan <b>${esc(x.project ? x.project.customer : '')}</b>${x.project && x.project.title ? ' — '+esc(x.project.title) : ''} <span class="sub">(${esc(x.linkedBy||'')})</span>${x.docUrl ? ` · <a href="${esc(x.docUrl)}" target="_blank" rel="noopener">in dossier</a>` : ''}${x.error ? ` <span class="sub" style="color:#b5502b;">${esc(x.error)}</span>` : ''}
+        <button class="pill-btn" data-dlvunlink="${x.id}" ${busy?'disabled':''} style="margin-left:8px;">Loskoppelen</button>` : '<span class="sub">genegeerd</span>'}</div></div>`;
+    const cands = (x.candidates||[]).map(c=>`<button class="pill-btn" data-dlvcand="${x.id}" data-pid="${esc(c.projectId)}" ${busy?'disabled':''} title="${esc((c.why||[]).join(', '))}">${esc(c.customer)}${c.title?' — '+esc(c.title):''}</button>`).join(' ');
+    return `<div class="panel" style="font-size:13px; margin-bottom:10px;">${head}
+      ${cands ? `<div style="margin-top:8px;"><span class="sub">Voorstel:</span> ${cands}</div>` : '<div class="sub" style="margin-top:8px;">Geen passend project gevonden bij de projecten die op materiaal wachten.</div>'}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; align-items:center;">
+        <select data-dlvpick="${x.id}" style="max-width:420px;"><option value="">— project kiezen —</option>${projOpts(dlv.pick[x.id]||'')}</select>
+        <span class="sub">levering</span><input type="date" data-dlvdate="${x.id}" value="${esc(dlv.date[x.id]!=null ? dlv.date[x.id] : (x.deliveryDate||''))}">
+        <button class="pill-btn" data-dlvlink="${x.id}" ${busy?'disabled':''}>Koppelen</button>
+        <button class="pill-btn" data-dlvignore="${x.id}" ${busy?'disabled':''}>Negeren</button></div></div>`;
+  }).join('');
+  const open = d.items.filter(x=>x.state==='pending'||x.state==='unknown_supplier').length;
+  return `<div class="pagehead"><h1>Leveringsmails</h1>
+      <div class="desc">Leveringsmails van leveranciers uit ${esc(d.mailbox||'de mailbox')}. Is het project zeker, dan koppelt de cockpit de mail automatisch: leverdatum en leverancier bij het project, status en track &amp; trace op de kaart, PDF in het dossier (map Leveringen). Fasen verschuif je zelf na controle van de levering. Hieronder de mails die nog toegewezen moeten worden.</div></div>
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dlvall ${dlv.showAll?'checked':''}> ook gekoppelde en genegeerde (laatste 60 dagen)</label>
+      <span class="sub">${esc(dlv.msg)}</span></div>
+    ${rows || `<div class="panel"><div class="sub">${open ? '' : '✓ Niets toe te wijzen.'}</div></div>`}`;
+}
+function bindDeliveries(){
+  const q = (sel, fn, ev='click') => document.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  q('[data-dlvall]', el=>{ dlv.showAll = el.checked; dlv.data = null; loadDeliveries(); render(); }, 'change');
+  q('[data-dlvpick]', el=>{ dlv.pick[el.dataset.dlvpick] = el.value; }, 'change');
+  q('[data-dlvdate]', el=>{ dlv.date[el.dataset.dlvdate] = el.value; }, 'change');
+  q('[data-dlvsup]', el=>{ dlv.sup[el.dataset.dlvsup] = el.value; }, 'change');
+  q('[data-dlvcand]', el=>{ const id = el.dataset.dlvcand; const di = document.querySelector(`[data-dlvdate="${id}"]`); dlvCall(id, 'link', {projectId: el.dataset.pid, deliveryDate: di && di.value ? di.value : null}); });
+  q('[data-dlvlink]', el=>{ const id = el.dataset.dlvlink; const pid = dlv.pick[id]; if(!pid){ dlv.msg = '⚠ Kies eerst een project.'; render(); return; } const di = document.querySelector(`[data-dlvdate="${id}"]`); dlvCall(id, 'link', {projectId: pid, deliveryDate: di && di.value ? di.value : null}); });
+  q('[data-dlvignore]', el=>dlvCall(el.dataset.dlvignore, 'ignore'));
+  document.querySelectorAll('[data-dlvatt]').forEach(el=>el.addEventListener('click', async e=>{
+    e.preventDefault();
+    const w = window.open('', '_blank'); // in de klik openen, anders blokkeert de browser het venster
+    try{
+      const r = await fetch(`${state.apiBase}/api/leveringsmails/${el.dataset.dlvatt}/attachments/${encodeURIComponent(el.dataset.att)}`);
+      if(!r.ok){ const j = await r.json().catch(()=>({})); throw new Error(j.error || ('HTTP '+r.status)); }
+      const u = URL.createObjectURL(await r.blob());
+      if(w) w.location = u; else window.open(u, '_blank');
+    }catch(err){ if(w) w.close(); dlv.msg = '⚠ Bijlage: ' + err.message; render(); }
+  }));
+  q('[data-dlvunlink]', el=>{ if(confirm('Deze mail loskoppelen van het project? De leverdatum bij het project blijft staan.')) dlvCall(el.dataset.dlvunlink, 'unlink'); });
+  q('[data-dlvsupadd]', el=>{ const id = el.dataset.dlvsupadd; const nm = document.querySelector(`[data-dlvsupname="${id}"]`); const sid = dlv.sup[id]; if(!sid && !(nm && nm.value.trim())){ dlv.msg = '⚠ Kies een leverancier of geef een naam.'; render(); return; } dlvCall(id, 'supplier', {supplierId: sid || null, name: nm ? nm.value.trim() : null}).then(r=>{ if(r){ dlv.msg = `Domein ${r.domain} toegevoegd.`; try{ mat.data = null; }catch(e){} render(); } }); });
+}
+setInterval(()=>{ if(state.connected && document.visibilityState==='visible' && !dlv.busy) loadDeliveries(); }, 5*60*1000);
 /* ---------- Overzicht open punten (alle klanten) ---------- */
 const opOv = {data:null, loading:false, error:null, open:{}, detail:{}, q:'', add:{project:'', text:'', material:''}, busy:false, msg:null};
 const opProjLabel = p => `${p.customer} — ${p.type || p.title || 'project'}${p.priority ? ' (#'+String(p.priority).padStart(3,'0')+')' : ''}`;
@@ -6071,11 +6164,12 @@ const WAITING_LABELS = {aannemer:'Andere aannemer', klant:'OK klant (klaar om te
 const todayIso = () => new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels'}).format(new Date());
 function followupChip(p, code){
   if(!p.projectId) return '';
+  if(code==='02' && p.delivery && (p.delivery.status || p.delivery.date)) return dlvChip(p, code);
   if(code==='03'){
     const d = p.delivery && p.delivery.date;
     const late = d && d < todayIso();
     return `<button class="fu-chip ${d?'':'empty'} ${late?'late':''}" data-fu="delivery" data-fu-id="${esc(p.projectId)}" title="Door de leverancier bevestigde leverdatum${p.delivery&&p.delivery.note?': '+esc(p.delivery.note):''}">
-      📦 ${d ? `levering <b>${fmt(d)}</b>${late?' — verstreken':''}` : 'leverdatum invullen'}${p.delivery&&p.delivery.reminders?`<br><span class="sub">📨 ${p.delivery.reminders}× gerappelleerd${p.delivery.lastReminderAt?' · '+fmt(String(p.delivery.lastReminderAt).slice(0,10)):''}</span>`:''}${p.delivery&&p.delivery.note?`<br><span class="sub">${esc(p.delivery.note)}</span>`:''}</button>`;
+      📦 ${d ? `levering <b>${fmt(d)}</b>${late && !(p.delivery&&p.delivery.status==='geleverd')?' — verstreken':''}` : 'leverdatum invullen'}${dlvStatusLine(p)}${p.delivery&&p.delivery.reminders?`<br><span class="sub">📨 ${p.delivery.reminders}× gerappelleerd${p.delivery.lastReminderAt?' · '+fmt(String(p.delivery.lastReminderAt).slice(0,10)):''}</span>`:''}${p.delivery&&p.delivery.note?`<br><span class="sub">${esc(p.delivery.note)}</span>`:''}</button>`;
   }
   if(code==='05') return apChip(p);
   if(code==='06a') return inspChip(p);
@@ -7593,6 +7687,7 @@ function viewSuppliers(D, q){
         <div><div class="lbl">TELEFOON</div><input type="text" name="phone" value="${esc(f.phone||'')}"></div>
         <div><div class="lbl">E-MAIL</div><input type="text" name="email" value="${esc(f.email||'')}"></div>
         <div><div class="lbl">E-MAIL VOOR RAPPELS LEVERDATUM <span class="sub">(bv. orders@ of de verkoopbinnendienst)</span></div><input type="text" name="reminder_email" value="${esc(f.reminder_email||'')}" placeholder="leeg = geen automatische rappels"></div>
+        <div><div class="lbl">MAILDOMEIN(EN) <span class="sub">(leveringsmails herkennen, bv. facq.be, mee.com)</span></div><input type="text" name="mail_domains" value="${esc(f.mail_domains||'')}" placeholder="domein van het e-mailadres van de afzender"></div>
         <div style="grid-column:1/-1;"><div class="lbl">OPMERKING <span class="sub">(geen wachtwoorden)</span></div><input type="text" name="note" value="${esc(f.note||'')}"></div>
       </div>
       ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
@@ -10815,6 +10910,7 @@ function render(){
       case 'repairs': html = viewRepairs(); break;
       case 'reorders': html = viewReorders(); break;
       case 'openpoints': html = viewOpenPoints(); break;
+      case 'deliveries': html = viewDeliveries(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
@@ -10871,7 +10967,7 @@ function render(){
   bindTickets(main);
   bindTkSettings(main);
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
-  bindAgPriv(); bindOoo(); bindCl();
+  bindAgPriv(); bindOoo(); bindCl(); if(state.view==='deliveries') bindDeliveries();
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindMailFolders(main);
   bindMailArchive(main);

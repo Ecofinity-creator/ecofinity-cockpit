@@ -250,6 +250,11 @@ async function main() {
     // offerte-opvolging: mails van/aan klanten uit één mailbox meelezen (enkel als MAIL_WATCH_MAILBOX ingesteld is)
     const { MailboxWatcher } = require('./mail/mailboxWatcher');
     mailboxWatcher = new MailboxWatcher({ mailer: mailService.mailer, mailbox: config.mail.watchMailbox, pool, quoteService, client });
+    // leveringsmails van leveranciers uit dezelfde mailbox -> leverdatum bij het juiste project
+    const { DeliveryMailService } = require('./materials/deliveryMailService');
+    const deliveryMails = new DeliveryMailService({ pool, projectsRepo, documents, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url) });
+    mailboxWatcher.deliveries = deliveryMails;
+    app.use('/api/leveringsmails', require('./api/deliveryMailRoutes')({ deliveries: deliveryMails, allowedOrigins: config.allowedOrigins }));
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });
     // Facturatie uitstellen per project + herinnering als het uitstel verlopen is

@@ -59,6 +59,7 @@ function reorderLine(r) {
 /** Moet dit project nu een rappel krijgen? (pure functie, getest) */
 function isDue(p, cfg, today) {
   if (!cfg.enabled || p.closed || !p.delivery_date || !p.delivery_supplier_id) return false;
+  if (p.delivery_status === 'geleverd') return false; // volgens de leveringsmail van de leverancier al geleverd
   if (!WAITING_PHASES.includes(p.current_phase_code) || p.cockpit_phase_code) return false;
   const count = Number(p.delivery_reminder_count) || 0;
   if (count >= cfg.maxReminders) return false;
@@ -121,7 +122,7 @@ class SupplierReminderService {
 
   async _rows(where = '', params = []) {
     return (await this.pool.query(
-      `SELECT p.project_id, p.project_title, p.current_phase_code, p.cockpit_phase_code, p.closed, p.delivery_date, p.delivery_supplier_id,
+      `SELECT p.project_id, p.project_title, p.current_phase_code, p.cockpit_phase_code, p.closed, p.delivery_date, p.delivery_supplier_id, p.delivery_status,
               p.delivery_order_ref, p.delivery_reminder_count, p.delivery_last_reminder_at, d.customer
        FROM projects p JOIN deals d ON d.deal_id = p.deal_id
        WHERE p.delivery_date IS NOT NULL AND p.delivery_supplier_id IS NOT NULL AND NOT p.closed ${where}

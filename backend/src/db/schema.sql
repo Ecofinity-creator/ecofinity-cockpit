@@ -1123,3 +1123,37 @@ CREATE TABLE IF NOT EXISTS material_fiche_prints (
   printed_by  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_material_fiche_prints_project ON material_fiche_prints(project_id);
+
+-- Leveringsmails van leveranciers (uit de meegelezen mailbox): automatisch of manueel aan een project gekoppeld.
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS mail_domains TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_status TEXT;          -- verzonden | klaar | geleverd (volgens leverancier)
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_tracking_url TEXT;
+CREATE TABLE IF NOT EXISTS delivery_mails (
+  id              SERIAL PRIMARY KEY,
+  message_key     TEXT NOT NULL UNIQUE,
+  graph_id        TEXT,
+  web_link        TEXT,
+  received_at     TIMESTAMPTZ,
+  from_address    TEXT,
+  from_name       TEXT,
+  subject         TEXT,
+  supplier_id     INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  status          TEXT,
+  delivery_date   DATE,
+  date_source     TEXT,
+  tracking_url    TEXT,
+  shipment_no     TEXT,
+  order_no        TEXT,
+  refs            JSONB NOT NULL DEFAULT '[]',
+  attachments     JSONB NOT NULL DEFAULT '[]',
+  candidates      JSONB NOT NULL DEFAULT '[]',
+  state           TEXT NOT NULL DEFAULT 'pending',   -- linked | pending | ignored | unknown_supplier
+  project_id      TEXT,
+  linked_by       TEXT,
+  linked_at       TIMESTAMPTZ,
+  doc_url         TEXT,
+  error           TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_delivery_mails_state ON delivery_mails(state);
+CREATE INDEX IF NOT EXISTS idx_delivery_mails_project ON delivery_mails(project_id);
