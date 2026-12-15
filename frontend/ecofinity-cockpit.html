@@ -8504,8 +8504,66 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'],
 ];
+/** Instellingen → Afwezigheidsmelding: Outlook-melding bij verlof uit Teamleader. */
+const ooo = {data:null, loading:false, error:null, msg:'', busy:false, draft:null, preview:null};
+async function oooCall(path, method, body){
+  const r = await fetch(state.apiBase + '/api/agenda/afwezig' + path, method ? {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})} : undefined);
+  const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j;
+}
+async function loadOoo(){
+  ooo.loading = true;
+  try{ ooo.data = await oooCall(''); ooo.error = null; }catch(err){ ooo.error = err.message; }
+  ooo.loading = false; if(state.view==='settings') render();
+}
+function oooPanel(){
+  if(!state.connected) return '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
+  if(auth.user && auth.user.role==='user') return '<div class="panel"><div class="sub">Enkel voor supervisors en beheerders.</div></div>';
+  if(!ooo.data){ if(!ooo.loading && !ooo.error) setTimeout(loadOoo,0);
+    return `<div class="panel"><div class="sub">${ooo.error ? '⚠ '+esc(ooo.error) : 'Laden…'}</div></div>`; }
+  const c = ooo.data, s = c.settings, st = c.status;
+  const fmtD = d => d ? d.split('-').reverse().join('/') : '';
+  const rows = st && st.users ? st.users.map(u=>`<tr><td>${esc(u.name)}</td><td class="mono" style="font-size:12px;">${esc(u.email||'—')}</td>
+    <td>${u.period ? `${fmtD(u.period.from)} t/m ${fmtD(u.period.to)}` : '—'}</td><td>${esc(u.result||'')}</td></tr>`).join('') : '';
+  return `<div class="section-title">AFWEZIGHEIDSMELDING IN OUTLOOK</div>
+    <div class="panel" style="font-size:13px; margin-bottom:14px;">
+      <div class="sub" style="margin-bottom:10px;">Bij goedgekeurd verlof in Teamleader zet de cockpit voor iedereen met een Teamleader-account de automatische antwoorden in Outlook klaar, voor collega's én externen, van de eerste verlofdag tot de eerste werkdag erna (6 u). Weekends en feestdagen tussen verlofdagen worden één periode. Korte afwezigheid krijgt geen melding. Een melding die iemand zelf in Outlook instelde, wordt nooit overschreven. Wordt verlof geannuleerd, dan zet de cockpit haar melding weer uit. Wordt elk uur nagekeken.</div>
+      ${!c.configured ? '<div class="warnbox">De koppeling met Microsoft 365 is nog niet ingesteld.</div>' : ''}
+      ${st && st.error ? `<div class="warnbox">⚠ ${esc(st.error)}${/MailboxSettings/.test(st.error)?'<br>Voeg in Entra bij de cockpit-app het <b>applicatierecht MailboxSettings.ReadWrite</b> toe en klik op <b>Beheerderstoestemming verlenen</b>.':''}</div>` : ''}
+      <label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" id="oooEnabled" ${s.enabled?'checked':''}> afwezigheidsmeldingen instellen</label>
+      <div class="lbl" style="margin-top:12px;">TEKST</div>
+      <textarea id="oooText" style="min-height:110px;">${esc(ooo.draft!=null ? ooo.draft : s.text)}</textarea>
+      <div class="sub">Velden: ${(c.fields||[]).map(f=>`<span class="mono">{${f}}</span>`).join(' ')} — {tot} = laatste verlofdag, {terug} = eerste werkdag erna (bv. <i>maandag 04/01/2027</i>). De standaardhandtekening uit Klantmails komt eronder, met de naam van de persoon zelf. Vermeld geen reden van het verlof.</div>
+      <div class="lbl" style="margin-top:10px;">KORTE AFWEZIGHEID OVERSLAAN (MINDER DAN … UUR OP ÉÉN DAG)</div>
+      <input type="number" id="oooMin" min="0" max="24" step="1" value="${esc(String(s.minHours))}" style="max-width:90px;">
+      <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
+        <button class="pill-btn" data-ooosave ${ooo.busy?'disabled':''}>Opslaan</button>
+        <button class="pill-btn" data-ooopreview ${ooo.busy?'disabled':''}>Voorbeeld</button>
+        <button class="pill-btn" data-ooorun ${ooo.busy?'disabled':''}>Nu nakijken</button>
+        ${ooo.draft!=null || s.text!==c.defaultText ? `<button class="pill-btn" data-ooodefault ${ooo.busy?'disabled':''}>Standaardtekst</button>` : ''}
+        <span class="sub">${esc(ooo.msg)}</span>
+      </div>
+      ${ooo.preview ? `<div style="margin-top:12px; border:1px solid var(--line); padding:12px; background:#fff;">${ooo.preview}</div>` : ''}
+    </div>
+    <div class="panel" style="font-size:13px;">
+      <h3>Laatste controle${st && st.at ? ' · '+esc(new Date(st.at).toLocaleString('nl-BE')) : ''}</h3>
+      ${rows ? `<table class="ledger"><thead><tr><th>Medewerker</th><th>E-mail</th><th>Verlof</th><th>Resultaat</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="sub">${st && st.disabled ? 'Uitgeschakeld.' : 'Nog niet nagekeken.'}</div>`}
+    </div>`;
+}
+function bindOoo(){
+  const g = id => document.getElementById(id);
+  const ta = g('oooText'); if(ta) ta.addEventListener('input', ()=>{ ooo.draft = ta.value; });
+  const act = (sel, fn) => document.querySelectorAll(sel).forEach(b=>b.addEventListener('click', async ()=>{
+    ooo.busy = true; ooo.msg = ''; render();
+    try{ await fn(); }catch(err){ ooo.msg = '⚠ ' + err.message; }
+    ooo.busy = false; render();
+  }));
+  act('[data-ooosave]', async ()=>{ const r = await oooCall('', 'POST', {enabled:g('oooEnabled').checked, text:g('oooText').value, minHours:Number(g('oooMin').value)}); ooo.data.settings = r.settings; ooo.draft = null; ooo.msg = 'Opgeslagen. Wordt bij de volgende ronde toegepast.'; });
+  act('[data-ooopreview]', async ()=>{ ooo.preview = (await oooCall('/preview', 'POST', {text:g('oooText').value})).html; });
+  act('[data-ooodefault]', async ()=>{ ooo.draft = ooo.data.defaultText; });
+  act('[data-ooorun]', async ()=>{ const r = await oooCall('/run', 'POST'); if(r.busy) ooo.msg = 'Er loopt al een controle.'; else { ooo.data.status = r; ooo.msg = 'Nagekeken.'; } });
+}
 /** Instellingen → Afgeschermde agenda's: personeel (rol Gebruiker) ziet daar enkel "Bezet". */
 const agPriv = {data:null, loading:false, error:null, msg:'', busy:false};
 async function loadAgPriv(){
@@ -8600,6 +8658,7 @@ function viewSettings(){
   if(tab==='leveranciers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${leverRappelPanel()}`;
   if(tab==='keuringen') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${inspSettingsPanel()}`;
   if(tab==='soorten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${workTypesPanel()}`;
+  if(tab==='afwezig') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${oooPanel()}`;
   if(tab==='agendaprive') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${agPrivPanel()}`;
   if(tab==='werf') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${lmraSettingsPanel() || '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>'}`;
   return viewSettingsGeneral(tabs);
@@ -10627,7 +10686,7 @@ function render(){
   bindTickets(main);
   bindTkSettings(main);
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
-  bindAgPriv();
+  bindAgPriv(); bindOoo();
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindMailFolders(main);
   bindMailArchive(main);
