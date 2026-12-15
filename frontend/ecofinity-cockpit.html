@@ -5583,6 +5583,11 @@ function kanbanModal(){
         <input type="checkbox" data-kkeuring ${a.keuring?'checked':''} ${a.busy?'disabled':''} style="margin-top:2px;">
         <span><b>Keuring noodzakelijk</b><br><span class="sub">Aangevinkt: het project gaat meteen door naar "Keuring in te plannen". Niet aangevinkt: volgende stap is "Administratie afgewerkt".</span></span>
       </label>` : ''}
+      ${a.to==='03b' ? `
+      <label style="display:flex; gap:8px; align-items:flex-start; margin:10px 0 4px; font-size:13px; cursor:pointer;">
+        <input type="checkbox" data-kfiche ${a.ficheOn!==false?'checked':''} ${a.busy?'disabled':''} style="margin-top:2px;">
+        <span><b>Materiaalfiche afdrukken</b><br><span class="sub">A5 om op het materiaal in het magazijn te hangen. Later opnieuw afdrukken kan via het project.</span></span>
+      </label>` : ''}
       ${isPlanStep(a) && a.ap ? apFields(a, true) : ''}
       ${isDelStep(a) ? delFields(a) : ''}
       ${opMoveWarning(a)}
@@ -5612,6 +5617,8 @@ async function confirmKanbanAdvance(){
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
+  // materiaalfiche: venster meteen openen (in de klik), anders blokkeert de browser het
+  const ficheWin = a.to==='03b' && a.ficheOn!==false ? ficheWindow() : null;
   a.busy = true; a.error = null; render();
   const mailInfo = r => !mailPayload ? '' : !state.connected ? ' ✉ (demo: geen mail verstuurd)'
     : !r ? '' : r.sent ? ` ✉ Mail verstuurd naar ${r.to.join(', ')}.` : ` ⚠ Mail niet verstuurd: ${r.error || 'onbekende reden'}.`;
@@ -5702,9 +5709,70 @@ async function confirmKanbanAdvance(){
     state.kAdvance = null;
     kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.keuringInfo || ''}${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}${a.apInfo || ''}${a.delInfo || ''}${a.mailInfo || ''}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
+    if(ficheWin) ficheFill(ficheWin, a.projectId);
   }catch(err){
+    if(ficheWin) try{ ficheWin.close(); }catch(e){}
     a.busy = false; a.error = err.message; render();
   }
+}
+
+/* ---------- materiaalfiche (A5 op het geleverde materiaal) ---------- */
+function ficheWindow(){
+  const w = window.open('', '_blank');
+  if(!w){ kanbanToast('⚠ Je browser blokkeerde het venster van de materiaalfiche. Sta pop-ups toe voor de cockpit en druk ze af via het project.'); return null; }
+  w.document.write('<p style="font-family:Arial">Materiaalfiche maken…</p>');
+  return w;
+}
+function ficheOpen(projectId){ const w = ficheWindow(); if(w) ficheFill(w, projectId); }
+async function ficheFill(w, projectId){
+  const p = PROJECTS.find(x=>x.projectId===projectId) || {};
+  let f = null, err = null;
+  if(state.connected){
+    try{
+      const r = await fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}?app=${encodeURIComponent(appUrl())}`);
+      const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); f = j;
+    }catch(e){ err = e.message; }
+  }
+  if(!f) f = {customer:p.customer, city:null, type:p.type, priority:p.priority, dealRef:null, installDate:p.installation ? p.installation.date : null, installStart:p.installation ? p.installation.start : null, qr:''};
+  const DAYS = ['zondag','maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag'];
+  const inst = f.installDate ? `${DAYS[new Date(f.installDate+'T12:00:00').getDay()]} ${fmt(f.installDate)}${f.installStart ? ' om '+esc(f.installStart) : ''}` : '';
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>Materiaalfiche – ${esc(f.customer||'')}</title>
+    <style>@page{size:A4 portrait;margin:0}html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;color:#222}
+    /* A5 liggend = halve A4: eerst bovenaan afdrukken, daarna hetzelfde blad opnieuw invoeren voor de onderste helft */
+    .sheet{width:210mm;height:148.5mm;box-sizing:border-box;padding:8mm}
+    body.onder .sheet{margin-top:148.5mm}
+    .wrap{border:3px solid #222;height:100%;box-sizing:border-box;padding:6mm 7mm;display:flex;gap:7mm}
+    .main{flex:1;display:flex;flex-direction:column;min-width:0}
+    .lbl{font-size:10pt;color:#6BA82E;font-weight:bold;letter-spacing:1.5px}
+    .cust{font-size:32pt;font-weight:bold;line-height:1.08;margin:3mm 0 1.5mm;word-break:break-word}
+    .city{font-size:20pt;font-weight:bold;color:#444}
+    .type{font-size:15pt;margin-top:4mm;padding-top:3mm;border-top:2px solid #F7941D}
+    .meta{display:flex;gap:10mm;margin-top:4mm;font-size:12pt}.meta b{font-size:17pt;display:block}
+    .inst{margin-top:auto;border:2px solid #6BA82E;padding:2.5mm 4mm;font-size:14pt;font-weight:bold}
+    .side{width:44mm;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center}
+    .qr svg{width:42mm;height:42mm}.foot{font-size:8pt;color:#666;margin-top:2mm}
+    .noprint{padding:10px 14px;font-size:13px}.noprint button{margin-right:6px}
+    @media print{.noprint{display:none}}</style></head><body>
+    <div class="noprint"><button onclick="document.body.classList.remove('onder');window.print()">Afdrukken op bovenste helft</button><button onclick="document.body.classList.add('onder');window.print()">Afdrukken op onderste helft</button>
+      <span style="color:#666;">A4-papier, halve pagina per fiche: druk eerst de bovenste helft af, steek hetzelfde blad opnieuw in de printer en kies dan de onderste helft. Kies in het afdrukvenster A4 en "werkelijke grootte" (100%).</span>${err ? ` <span style="color:#b5502b;">⚠ ${esc(err)} (fiche zonder QR-code)</span>` : ''}</div>
+    <div class="sheet"><div class="wrap">
+      <div class="main">
+        <div class="lbl">ECOFINITY · GELEVERD MATERIAAL</div>
+        <div class="cust">${esc(f.customer || 'Onbekende klant')}</div>
+        ${f.city ? `<div class="city">${esc(f.city)}</div>` : ''}
+        ${f.type ? `<div class="type">${esc(f.type)}</div>` : ''}
+        <div class="meta"><div>Bestelprioriteit<b>#${esc(String(f.priority==null?'—':f.priority).padStart(3,'0'))}</b></div>${f.dealRef ? `<div>Deal<b>${esc(f.dealRef)}</b></div>` : ''}</div>
+        ${inst ? `<div class="inst">Uitvoering: ${inst}</div>` : ''}
+      </div>
+      <div class="side"><div class="qr">${f.qr || ''}</div><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}<br>Scan met "Label scannen" in de Ecofinity-app</div></div>
+    </div></div></body></html>`);
+  w.document.close();
+  if(state.connected){
+    const log = () => { fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
+    try{ w.addEventListener('afterprint', log); }catch(e){}
+  }
+  setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 300);
 }
 
 /**
@@ -5881,6 +5949,7 @@ function bindKanban(main){
       await loadInvoicePreview(a);
     }catch(err){ a.schemeBusy = false; a.schemeError = err.message; render(); }
   }));
+  main.querySelectorAll('[data-kfiche]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(a) a.ficheOn = el.checked; }));
   main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; loadMailPreview(a); }));
   main.querySelectorAll('[data-kdel]').forEach(el=>el.addEventListener('change', ()=>{
     const a = state.kAdvance; if(!a || !a.del) return;
@@ -6689,6 +6758,7 @@ async function docsUploadFiles(files){
 }
 function bindDocs(main){
   if(state.view!=='documents' && state.view!=='detail') return;
+  main.querySelectorAll('[data-fiche]').forEach(b=>b.addEventListener('click', ()=>ficheOpen(b.getAttribute('data-fiche'))));
   main.querySelectorAll('[data-opendocs]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-opendocs'))));
   if(state.view!=='documents') return;
   const ps = main.querySelector('#docsProjSearch');
@@ -8899,7 +8969,7 @@ function viewDetail(){
       <div class="type">${p.type}</div>
       <div class="detail-grid">
         <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${dealTlUrl(p) ? `<a href="${esc(dealTlUrl(p))}" target="teamleader" class="tl-name" data-qtl title="Open deal in Teamleader">${esc(p.dealTitle || p.type || 'deal')} ↗</a>` : esc(p.dealTitle || p.type || 'deal')}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
-        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.localOnly ? `${esc(p.projectTitle || p.type || 'project')} <span class="sub">(cockpit-project)</span>` : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
+        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button><button class="pill-btn" data-fiche="${esc(p.projectId)}" style="float:right; margin-left:8px;" title="A5 om op het materiaal in het magazijn te hangen">🏷 Materiaalfiche</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.localOnly ? `${esc(p.projectTitle || p.type || 'project')} <span class="sub">(cockpit-project)</span>` : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>

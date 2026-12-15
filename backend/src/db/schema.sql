@@ -1114,3 +1114,12 @@ SELECT 'interventie', i.id, i.event_id,
   FROM interventions i
  WHERE i.workorder IS NOT NULL AND COALESCE(i.workorder->>'text', '') <> ''
 ON CONFLICT (legacy_key) DO NOTHING;
+
+-- Materiaalfiche (A5 op het geleverde materiaal in het magazijn): elke afdruk gelogd.
+CREATE TABLE IF NOT EXISTS material_fiche_prints (
+  id          SERIAL PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  printed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  printed_by  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_material_fiche_prints_project ON material_fiche_prints(project_id);
