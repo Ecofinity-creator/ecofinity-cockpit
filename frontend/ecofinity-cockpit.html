@@ -55,12 +55,14 @@ h1,h2,h3,h4{
   border-right:1px solid var(--line);
   position:sticky; top:0; height:100vh;
   overflow-y:auto; overscroll-behavior:contain; /* lang menu: eigen scrollbalk, niet het rechterdeel */
-  scrollbar-width:none; /* scrollbalk verbergen (scrollen met muiswiel/touchpad blijft werken) */
+  /* scrollbalk: ruimte altijd voorzien, enkel de kleur verandert bij hover. Vroeger verscheen de balk pas bij
+     hover; dan werd het menu smaller, sprongen lange items naar twee regels en schoof alles naar beneden. */
+  scrollbar-width:thin; scrollbar-color:transparent transparent; scrollbar-gutter:stable;
 }
-.rail::-webkit-scrollbar{ width:0; height:0; }
-.rail:hover{ scrollbar-width:thin; scrollbar-color:#d6dccf transparent; } /* dun en licht als je erover beweegt */
-.rail:hover::-webkit-scrollbar{ width:6px; }
-.rail:hover::-webkit-scrollbar-thumb{ background:#d6dccf; border-radius:6px; }
+.rail::-webkit-scrollbar{ width:6px; height:0; }
+.rail::-webkit-scrollbar-thumb{ background:transparent; border-radius:6px; }
+.rail:hover{ scrollbar-color:#d6dccf transparent; } /* dun en licht als je erover beweegt */
+.rail:hover::-webkit-scrollbar-thumb{ background:#d6dccf; }
 .rail .brand{padding:22px 22px 16px; margin-bottom:12px; position:relative;}
 .rail .brand::after{content:''; position:absolute; left:0; right:0; bottom:0; height:4px;
   background:linear-gradient(90deg, #9fd8d0 0%, var(--green-light) 55%, var(--steel) 100%);}
@@ -5818,6 +5820,45 @@ async function openProjectClose(projectId){
   c.loading = false;
   if(state.pClose===c) render();
 }
+/* ---------- materiaal op voorraad: "Materiaal bestellen" -> meteen "Uitvoering in te plannen" ---------- */
+function stockModal(){
+  const c = state.kStock; if(!c) return '';
+  const p = PROJECTS.find(x=>x.projectId===c.projectId); if(!p) return '';
+  return `<div class="modal-back" data-skcancel><div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+    <h3>Materiaal op voorraad?</h3>
+    <div style="font-size:13px; line-height:1.5;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle || p.type || '')}
+      <ul style="margin:8px 0 0 18px; padding:0;"><li>Er moet niets besteld worden: het project gaat meteen naar <b>"Uitvoering in te plannen"</b> en komt in de planningswachtrij op bestelpositie #${String(p.priority).padStart(3,'0')}.</li>
+        <li>In Teamleader worden "Materiaal bestellen" en "Materialen in afwachting van levering" op klaar gezet; de deal gaat naar "Materialen geleverd".</li></ul></div>
+    <label style="display:flex; gap:8px; align-items:flex-start; margin:12px 0 4px; font-size:13px; cursor:pointer;">
+      <input type="checkbox" data-skfiche ${c.ficheOn!==false?'checked':''} ${c.busy?'disabled':''} style="margin-top:2px;">
+      <span><b>Materiaalfiche afdrukken</b><br><span class="sub">Om het voorraadmateriaal voor deze klant apart te zetten.</span></span></label>
+    ${state.connected ? '' : '<div class="sub" style="margin-top:8px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
+    ${c.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(c.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-skcancel ${c.busy?'disabled':''}>Annuleren</button>
+      <button class="q-btn" data-skok ${c.busy?'disabled':''}>${c.busy?'Bezig…':'Op voorraad → in te plannen'}</button></div>
+  </div></div>`;
+}
+async function confirmStock(){
+  const c = state.kStock; if(!c || c.busy) return;
+  const ficheWin = c.ficheOn!==false ? ficheWindow() : null; // in de klik openen, anders blokkeert de browser
+  c.busy = true; c.error = null; render();
+  try{
+    if(state.connected){
+      const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(c.projectId) + '/from-stock', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({confirm:true, author: quoteAuthor()})});
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+    }
+    const p = PROJECTS.find(x=>x.projectId===c.projectId);
+    if(p){ p.history = p.history || {}; ['02','03'].forEach(k=>{ p.history[k] = {...(p.history[k]||{}), done:true}; }); p.currentPhaseCode = '04'; p.currentPhase = phaseByCode('04').label; p.phaseEnteredAt = new Date().toISOString().slice(0,10); }
+    state.kStock = null;
+    kanbanToast(`✓ ${p ? p.customer : 'Project'}: materiaal op voorraad → Uitvoering in te plannen`);
+    render();
+    if(ficheWin) ficheFill(ficheWin, c.projectId);
+    if(state.connected) setTimeout(refreshCockpitData, 1500);
+  }catch(err){
+    if(ficheWin) try{ ficheWin.close(); }catch(e){}
+    c.busy = false; c.error = err.message; render();
+  }
+}
 function closeModal(){
   const c = state.pClose; if(!c) return '';
   const p = PROJECTS.find(x=>x.projectId===c.projectId); if(!p) return '';
@@ -5870,6 +5911,11 @@ async function confirmProjectClose(){
   }catch(err){ c.busy = false; c.error = err.message; render(); }
 }
 function bindProjectClose(main){
+  main.querySelectorAll('[data-stock]').forEach(b=>b.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); state.kStock = {projectId:b.dataset.stock, ficheOn:true, busy:false, error:null}; render(); }));
+  main.querySelectorAll('[data-stock]').forEach(b=>b.addEventListener('mousedown', e=>e.stopPropagation()));
+  main.querySelectorAll('[data-skcancel]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b || (state.kStock && state.kStock.busy)) return; state.kStock = null; render(); }));
+  main.querySelectorAll('[data-skfiche]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kStock) state.kStock.ficheOn = el.checked; }));
+  main.querySelectorAll('[data-skok]').forEach(b=>b.addEventListener('click', confirmStock));
   main.querySelectorAll('[data-pclose]').forEach(b=>b.addEventListener('click', e=>{ e.stopPropagation(); openProjectClose(b.dataset.pclose); }));
   main.querySelectorAll('[data-pccancel]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b || (state.pClose && state.pClose.busy)) return; state.pClose = null; render(); }));
   main.querySelectorAll('[data-pplace]').forEach(s=>s.addEventListener('change', ()=>placeOnBoard(s.dataset.pplace, s.value)));
@@ -6432,7 +6478,7 @@ function viewKanban(){
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "Keuring in te plannen" en "Keuring ingepland" bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
     </div>
     ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGapButton(live)}${kanbanGrandTotal(live.filter(p=>kShown(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
-    ${kanbanModal()}${closeModal()}
+    ${kanbanModal()}${closeModal()}${stockModal()}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
     ${kanbanOffBoard(live)}
@@ -6459,6 +6505,7 @@ function viewKanban(){
                 ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
                 ${finGap(p) ? `<div class="kc-flagline" data-xcopen="${esc(p.id)}" title="Klik om de kostprijs in te geven">⚠ geen ${finGap(p)==='bedrag'?'bedrag':'kostprijs'}${finGap(p)==='kostprijs'?' <u>invullen</u>':''}</div>` : ''}
+                ${ph.code==='02' && p.projectId && !p.hold ? `<label class="kc-stock" data-stock="${esc(p.projectId)}" title="Niets te bestellen: meteen naar Uitvoering in te plannen" style="display:flex; gap:6px; align-items:center; margin-top:7px; font-size:12px; cursor:pointer; white-space:nowrap;"><input type="checkbox" tabindex="-1" style="pointer-events:none;"> Op voorraad</label>` : ''}
                 ${ph.code==='07' && p.projectId ? `<button class="pill-btn" data-pclose="${esc(p.projectId)}" style="width:100%; box-sizing:border-box; text-align:center; margin-top:7px;">✓ Afsluiten</button>` : ''}
               </div>`).join('')}
           </div>

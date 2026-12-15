@@ -380,6 +380,74 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
   }));
 
   router.options('/:projectId', writeCors);
+  /**
+   * Materiaal op voorraad: vanuit "Materiaal bestellen" meteen naar "Uitvoering in te plannen".
+   * Zet "Materiaal bestellen", "Materialen in afwachting van levering" (en een eventuele fase
+   * "Geleverd, wachten op OK" in het Teamleader-sjabloon) op klaar en de deal op "Materialen geleverd".
+   * Enkel na bevestiging en enkel als het project nog in "Materiaal bestellen" staat.
+   */
+  const STOCK_SKIP = ['02', '03', '03b'];
+  router.post('/:projectId/from-stock', writeCors, express.json(), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!isAllowed(req.get('origin'))) throw fail(403, 'Fasen wijzigen is enkel toegelaten vanuit de cockpit zelf.');
+      const { projectId } = req.params;
+      if (!idOk(projectId)) throw fail(400, 'Ongeldig project-ID.');
+      const body = req.body || {};
+      if (body.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+      const author = typeof body.author === 'string' ? body.author.trim().slice(0, 80) || null : null;
+      const row = await projectsRepo.getProjectRow(projectId);
+      if (!row) throw fail(404, 'Project niet gevonden.');
+      if (row.closed) throw fail(409, 'Dit project is al afgewerkt.');
+      if (row.current_phase_code !== '02') throw fail(409, `Het project staat niet (meer) in "Materiaal bestellen" (nu: "${(phaseByCode(row.current_phase_code) || {}).label || '?'}"). Er werd niets aangepast.`);
+      const closed = [];
+      if (row.cockpit_managed) {
+        for (const code of ['02', '03']) {
+          // eslint-disable-next-line no-await-in-loop
+          await projectsRepo.setLocalPhaseDone(projectId, code, author);
+          // eslint-disable-next-line no-await-in-loop
+          await pool.query('INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)', [projectId, 'cockpit:stock', code, author]);
+          closed.push(code);
+        }
+      } else {
+        const legacyId = await projectsRepo.getLegacyProjectId(projectId);
+        if (!legacyId) throw fail(409, 'Dit project werd (nog) niet teruggevonden in de projectmodule van Teamleader. Zet de fasen in Teamleader zelf op klaar.');
+        const aliases = await settingsRepo.getPhaseAliases();
+        const byCode = new Map();
+        for (const ph of await projectsApi.listLegacyPhases(legacyId)) {
+          const code = resolvePhaseCode(ph.title, aliases);
+          if (code && !byCode.has(code)) byCode.set(code, ph);
+        }
+        const current = PHASES.map((p) => ({ code: p.code, ph: byCode.get(p.code) })).find((x) => x.ph && !x.ph.closed);
+        if (!current || current.code !== '02') throw fail(409, 'De fase is intussen gewijzigd in Teamleader. De Kanban wordt ververst; er werd niets aangepast.');
+        for (const code of STOCK_SKIP) {
+          const ph = byCode.get(code);
+          if (!ph || ph.closed) continue;
+          // eslint-disable-next-line no-await-in-loop
+          await projectsApi.closeLegacyMilestone(ph.id);
+          // eslint-disable-next-line no-await-in-loop
+          await pool.query('INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)', [projectId, ph.id, code, author]);
+          closed.push(code);
+        }
+      }
+      console.log(`[fase] ${projectId}: materiaal op voorraad, fasen ${closed.join(', ')} op klaar (${author || 'onbekend'})`);
+      let deal = null;
+      try {
+        deal = await moveDealAlong({ client, dealsApi, dealId: row.deal_id, closedPhaseCode: '03' });
+      } catch (err) { deal = { moved: false, error: err.message }; console.error('[fase] deal verzetten mislukt:', err.message); }
+      try {
+        const legacy = await projectsRepo.getLegacyProjectId(projectId);
+        if (legacy) await syncEngine.syncByLegacyProjectId(legacy); else await syncEngine.syncOneDeal(row.deal_id);
+      } catch (err) { console.error('[fase] herberekenen mislukt:', err.message); }
+      const after = await projectsRepo.getProjectRow(projectId);
+      return res.json({ ok: true, closed, currentPhaseCode: after ? after.current_phase_code : '04', deal });
+    } catch (err) {
+      const status = err.status && err.status < 500 ? err.status : 502;
+      if (status >= 500) console.error('[fase] op voorraad mislukt:', err.message);
+      return res.status(status).json({ error: err.message });
+    }
+  });
+
   router.post('/:projectId', writeCors, express.json(), async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
