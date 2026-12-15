@@ -36,6 +36,7 @@ class GraphClient {
   async request(method, path, body, { headers = {}, raw = false } = {}) {
     if (!this.configured) throw graphError(503, 'De koppeling met Microsoft 365 is nog niet ingesteld.');
     const url = path.startsWith('https://') ? path : `https://graph.microsoft.com/v1.0${path}`;
+    const hadToken = !!this._token;
     const opts = { method, headers: { Authorization: `Bearer ${await this.token()}`, ...headers } };
     if (body !== undefined) {
       if (raw) opts.body = body;
@@ -49,6 +50,12 @@ class GraphClient {
       const wait = Math.min(Number(res.headers && res.headers.get && res.headers.get('retry-after')) || 2 ** attempt, 10);
       // eslint-disable-next-line no-await-in-loop
       await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+    // net toegekend recht: een token van vóór de toestemming kent het nog niet -> één keer vers token
+    if ((res.status === 401 || res.status === 403) && hadToken && !this._retried) {
+      this._token = null;
+      this._retried = true;
+      try { return await this.request(method, path, body, { headers, raw }); } finally { this._retried = false; }
     }
     if (res.status === 204) return null;
     const j = await res.json().catch(() => null);
