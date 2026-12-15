@@ -11,7 +11,9 @@ async function main() {
     res.on('finish', done); res.on('close', done);
     next();
   });
-  app.use(express.json());
+  // standaard max. 100 KB; de NAS-mappenlijst (enkele MB) leest zijn eigen route in
+  const jsonBody = express.json();
+  app.use((req, res, next) => (req.path === '/api/nas/import' ? next() : jsonBody(req, res, next)));
   // De cockpit-frontend is een standalone HTML-artifact dat vanaf eender welke origin
   // (file://, een preview-sandbox, of straks jullie eigen hosting) kan draaien. Omdat dit
   // enkel leesoperaties + de settings-endpoints blootstelt (geen gevoelige klant-/betaaldata

@@ -4781,6 +4781,7 @@ Get-ChildItem Y:\\ -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Objec
         <label>W: Projecten <input type="file" accept=".csv" data-nasfile="projecten"></label>
         <label>Y: Offertes <input type="file" accept=".csv" data-nasfile="offertes"></label>
       </div>
+      ${nasv.busy ? '<div class="sub" style="margin-top:8px;">Bezig…</div>' : ''}${nasv.msg ? `<div style="margin-top:8px; font-weight:600;">${esc(nasv.msg)}</div>` : ''}
     </div>
     <div class="panel" style="font-size:13px; margin-bottom:14px;">
       <h3>2. Koppeling nakijken</h3>
