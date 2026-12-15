@@ -8613,7 +8613,7 @@ function clPanel(){
         <span style="margin-left:auto; display:flex; gap:8px;"><button class="pill-btn" data-cledit="${esc(c.id)}">Wijzigen</button><button class="pill-btn" data-cldel="${esc(c.id)}" style="color:var(--brick);">Verwijderen</button></span>
       </div>
       <div style="margin-top:8px;">✓ Cockpitmails: melding automatisch van ${f(c.noticeFrom)} t/m ${f(c.to)}<br>✓ Afwezigheidsmelding: automatisch voor iedereen met een Teamleader-account tijdens de sluiting</div>
-      <div style="margin-top:10px;"><b>Outlook-mails van medewerkers</b> — Microsoft laat niet toe hun handtekening aan te passen. Voer deze opdracht één keer uit in PowerShell (als M365-beheerder); Exchange zet de melding dan zelf aan op ${f(c.noticeFrom)} en uit na ${f(c.to)}, bovenaan elke mail naar buiten.
+      <div style="margin-top:10px;"><b>Outlook-mails van medewerkers</b> — Microsoft laat niet toe hun handtekening aan te passen. Voer deze opdracht één keer uit in PowerShell (als M365-beheerder); Exchange zet de melding dan zelf aan op ${f(c.noticeFrom)} en uit na ${f(c.to)}, onderaan elke mail naar buiten.
         ${c.ruleDone ? '<span class="badge ok">uitgevoerd</span>' : '<span class="badge warn">nog uit te voeren</span>'}</div>
       <pre class="mono" style="white-space:pre-wrap; font-size:11px; background:var(--paper-raised); border:1px solid var(--line); padding:8px; margin-top:6px; max-height:220px; overflow:auto;">${esc(c.powershell)}</pre>
       <div style="display:flex; gap:10px; align-items:center;"><button class="pill-btn" data-clcopy="${esc(c.id)}">${cl.copied===c.id?'Gekopieerd ✓':'Kopiëren'}</button>

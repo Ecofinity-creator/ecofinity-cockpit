@@ -45,7 +45,7 @@ function noticeHtml(c) {
 /** Exchange-PowerShell voor de mailregel (pure functie, getest). */
 function powershell(c, { organization = 'ecofinity.eu', adminUpn = '' } = {}) {
   const name = `Ecofinity sluiting ${c.from}`;
-  const banner = noticeHtml(c).replace(/margin-top:18px;/, 'margin-bottom:14px;').replace(/'/g, "''");
+  const banner = noticeHtml(c).replace(/'/g, "''");
   const marker = (c.notice && !c.notice.includes(MARKER.slice(0, 20)) ? fill(c.notice, closureVals(c)).slice(0, 60) : MARKER).replace(/'/g, "''");
   const lines = [
     '# Eenmalig: module installeren (als die er nog niet is)',
@@ -53,12 +53,12 @@ function powershell(c, { organization = 'ecofinity.eu', adminUpn = '' } = {}) {
     '',
     `Connect-ExchangeOnline${adminUpn ? ` -UserPrincipalName ${adminUpn}` : ''}`,
     '',
-    `# Mailregel: melding bovenaan elke mail naar buiten, van ${fmt(addDays(c.from, -NOTICE_DAYS))} tot en met ${fmt(c.to)}`,
+    `# Mailregel: melding onderaan elke mail naar buiten, van ${fmt(addDays(c.from, -NOTICE_DAYS))} tot en met ${fmt(c.to)}`,
     `Get-TransportRule -Identity '${name}' -ErrorAction SilentlyContinue | Remove-TransportRule -Confirm:$false`,
     `New-TransportRule -Name '${name}' \``,
     '  -FromScope InOrganization -SentToScope NotInOrganization `',
     `  -ActivationDate ([datetime]'${addDays(c.from, -NOTICE_DAYS)}T00:00:00') -ExpiryDate ([datetime]'${addDays(c.to, 1)}T00:00:00') \``,
-    '  -ApplyHtmlDisclaimerLocation Prepend -ApplyHtmlDisclaimerFallbackAction Wrap `',
+    '  -ApplyHtmlDisclaimerLocation Append -ApplyHtmlDisclaimerFallbackAction Wrap `',
     `  -ApplyHtmlDisclaimerText '${banner}' \``,
     `  -ExceptIfSubjectOrBodyContainsWords '${marker}' \``,
     "  -ExceptIfHeaderContainsMessageHeader 'X-Ecofinity-Cockpit' -ExceptIfHeaderContainsWords '1'",

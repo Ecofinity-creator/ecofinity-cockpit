@@ -17,7 +17,7 @@ assert.strictEqual(noticeFor([kerst], new Date('2027-01-02T12:00:00Z')), null);
 // PowerShell: datums, prepend, uitzondering cockpitmails en herhaling in een draad
 const ps = powershell(kerst).script;
 assert.ok(ps.includes("[datetime]'2026-12-07T00:00:00'") && ps.includes("[datetime]'2027-01-02T00:00:00'"));
-assert.ok(ps.includes('-ApplyHtmlDisclaimerLocation Prepend') && ps.includes('-SentToScope NotInOrganization'));
+assert.ok(ps.includes('-ApplyHtmlDisclaimerLocation Append') && ps.includes('-SentToScope NotInOrganization'));
 assert.ok(ps.includes("X-Ecofinity-Cockpit") && ps.includes('Ecofinity is gesloten van'));
 assert.ok(ps.includes('21/12/2026') && ps.includes('01/01/2027') && ps.includes('maandag 04/01/2027'));
 
