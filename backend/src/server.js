@@ -290,6 +290,9 @@ async function main() {
       getOpenCustomers: async () => { const { deals, included } = await quoteService._getOpenDeals(false); return deals.map((d) => customerNameOf(d, included)); },
     });
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
+    // Materiaalfiche (A5 op het geleverde materiaal) bij "Geleverd, wachten op OK"
+    const { MaterialFicheService } = require('./projects/materialFicheService');
+    app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins }), allowedOrigins: config.allowedOrigins }));
     // Planning: weekrooster per medewerker (voorlopig met de Teamleader-agenda als bron)
     const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
     const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });

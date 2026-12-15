@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AuthProvider, useAuth } from './core/auth';
 import { Link, match, navigate, usePath } from './core/router';
-import { Button, Empty, ErrorBox, Field, Input, Page, Spinner } from './core/ui';
+import { Button, Card, Empty, ErrorBox, Field, Input, Page, Row, Spinner } from './core/ui';
 import { QrScanner } from './core/QrScanner';
 import { manualIdFromScan, manualPath } from './modules/handleidingen/api';
 import { processQueue, queued, removeQueued, retryQueued, startQueueWorker, subscribeQueue, type QueuedPhoto } from './core/photos';
 import { startOutboxWorker } from './core/outbox';
 import { api } from './core/api';
-import { fmtDateTime } from './core/format';
+import { fmtDate, fmtDateTime } from './core/format';
 import { visibleModules } from './modules';
 import type { AppModule } from './modules/types';
 import type { Repair } from './modules/herstellingen/api';
@@ -28,6 +28,7 @@ function Shell() {
   else if (path === '/scan') content = <Scan />;
   else if (path === '/wachtrij') content = <QueuePage />;
   else if (path === '/delen') content = <ShareApp />;
+  else if (match('/project/:id', path)) content = <ProjectPage id={(match('/project/:id', path) as Record<string, string>).id} />;
   else {
     for (const m of modules) for (const r of m.routes) {
       const p = match(r.path, path);
@@ -91,7 +92,7 @@ function Home({ modules }: { modules: AppModule[] }) {
           </button>
         ))}
         <button className="tile" onClick={() => navigate('/scan')}>
-          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel of een toestel</span>
+          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel, materiaalfiche of toestel</span>
         </button>
         <button className="tile" onClick={() => navigate('/delen')}>
           <span className="tile-icon">📲</span><span className="tile-label">App delen</span><span className="tile-desc">QR-code om de app op een andere gsm te zetten</span>
@@ -159,9 +160,11 @@ function Scan() {
   const lookup = async (raw: string) => {
     const manualId = manualIdFromScan(raw.trim());
     if (manualId) { navigate(manualPath(manualId), true); return; }
+    const pm = /#\/project\/([A-Za-z0-9-]{1,64})/.exec(raw.trim());
+    if (pm) { navigate(`/project/${pm[1]}`, true); return; }
     const text = raw.trim().toUpperCase();
     setState({ busy: true, text });
-    if (!/^HST-\d{4}-\d+$/.test(text)) { setState({ error: `"${raw}" is geen herstellabel (HST-…) of QR-code van een toestel.`, text }); return; }
+    if (!/^HST-\d{4}-\d+$/.test(text)) { setState({ error: `"${raw}" is geen herstellabel (HST-…), materiaalfiche of QR-code van een toestel.`, text }); return; }
     try {
       const list = await api<Repair[]>(`/api/herstel/repairs?status=all&q=${encodeURIComponent(text)}`);
       const hit = list.find((r) => r.ref.toUpperCase() === text);
@@ -208,6 +211,31 @@ function QueuePage() {
         </div>
       ))}
       {items && items.length ? <Button className="btn-block" onClick={() => void processQueue()}>Alles nu uploaden</Button> : null}
+    </Page>
+  );
+}
+
+interface Fiche { projectId: string; customer: string; city: string | null; type: string | null; priority: number | null; dealRef: string | null; phase: string | null; closed: boolean; installDate: string | null; installStart: string | null }
+
+/** Project van een gescande materiaalfiche: voor welke klant is dit materiaal, en wanneer gaat het weg? */
+function ProjectPage({ id }: { id: string }) {
+  const [f, setF] = useState<Fiche | null>(null); const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api<Fiche>(`/api/materiaalfiche/${encodeURIComponent(id)}`).then(setF).catch((e) => setError((e as Error).message)); }, [id]);
+  return (
+    <Page title="Materiaal" backTo="/scan">
+      {error ? <ErrorBox error={error} /> : !f ? <Spinner /> : (
+        <Card>
+          <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{f.customer}</div>
+          {f.city ? <div style={{ fontSize: 17, fontWeight: 600, color: '#555' }}>{f.city}</div> : null}
+          {f.type ? <div style={{ marginTop: 8 }}>{f.type}</div> : null}
+          <div style={{ marginTop: 10 }}>
+            <Row k="Fase">{f.closed ? 'Afgewerkt' : f.phase || '—'}</Row>
+            <Row k="Uitvoering">{f.installDate ? `${fmtDate(f.installDate)}${f.installStart ? ` om ${f.installStart}` : ''}` : 'nog niet gepland'}</Row>
+            <Row k="Bestelprioriteit">{f.priority == null ? '—' : `#${String(f.priority).padStart(3, '0')}`}</Row>
+            {f.dealRef ? <Row k="Deal">{f.dealRef}</Row> : null}
+          </div>
+        </Card>
+      )}
     </Page>
   );
 }
