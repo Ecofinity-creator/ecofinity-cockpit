@@ -11309,6 +11309,8 @@ function search2Focus(){
   let saved = null;
   let demoChosen = false;
   try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); demoChosen = localStorage.getItem(DEMO_CHOSEN_KEY) === '1'; }catch(e){ /* privénavigatie o.i.d. */ }
+  // verhuis dec 2026: het oude Render-adres stuurt enkel nog door; onthouden adres omzetten naar het nieuwe
+  if(saved && /ecofinity-cockpit-backend\.onrender\.com/i.test(saved)){ saved = DEFAULT_API_BASE; try{ localStorage.setItem(LOCAL_STORAGE_KEY, saved); }catch(e){} }
   // niets onthouden (nieuwe browser, gewiste cache …): meteen met de standaard-backend verbinden,
   // behalve lokaal of als iemand bewust "Verbinding verbreken" koos (demo)
   if(!saved && !demoChosen && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.protocol !== 'file:') saved = DEFAULT_API_BASE;

@@ -4,7 +4,12 @@ export const TOKEN_KEY = 'ecofinity_cockpit_token';
 export const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || 'https://cockpit-api.ecofinity.eu';
 
 export function apiBase(): string {
-  try { return (localStorage.getItem(API_BASE_KEY) || DEFAULT_API_BASE).replace(/\/+$/, ''); } catch { return DEFAULT_API_BASE; }
+  try {
+    const saved = localStorage.getItem(API_BASE_KEY);
+    // verhuis dec 2026: het oude Render-adres stuurt enkel nog door
+    if (saved && /ecofinity-cockpit-backend\.onrender\.com/i.test(saved)) { localStorage.setItem(API_BASE_KEY, DEFAULT_API_BASE); return DEFAULT_API_BASE; }
+    return (saved || DEFAULT_API_BASE).replace(/\/+$/, '');
+  } catch { return DEFAULT_API_BASE; }
 }
 export function getToken(): string | null {
   try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
