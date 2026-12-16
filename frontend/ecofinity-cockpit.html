@@ -3486,7 +3486,7 @@ function viewReorders(){
         <td>${manage && r.material_item_id ? `<input type="text" data-rartnr="${r.id}" value="${esc(r.supplier_ref||'')}" placeholder="invullen" maxlength="60" title="Artikelnummer bij ${esc(s.name||'de leverancier')} — wordt bewaard bij het materiaal" style="width:120px; font-family:'Open Sans'; font-size:13px; padding:4px 6px; border:1px solid ${r.supplier_ref?'var(--line-strong)':'#e9b8a3'};">` : `<span class="mono">${esc(r.supplier_ref||'—')}</span>`}</td>
         <td>${reoDate(r.requested_at)}<div class="sub">${esc(r.requested_by||'')}</div></td>
         ${manage ? `<td>${reoChangeSupplier(r)}</td>` : ''}
-        <td style="white-space:nowrap;">${photoBtn('bestelling', r.id)}${manage ? `<button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
+        <td style="white-space:nowrap;">${manage ? `<button class="pill-btn" data-rorderone="${r.id}" ${reo.busy['o'+r.id]?'disabled':''} title="Enkel dit materiaal als besteld markeren (met het bestelnr. en de verwachte datum hieronder, indien ingevuld)" style="margin-right:6px;">${reo.busy['o'+r.id]?'Bezig…':'✓ besteld'}</button>` : ''}${photoBtn('bestelling', r.id)}${manage ? `<button class="backlink" data-rcancelreq="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">annuleren</button>` : ''}</td></tr>`).join('')}
       </tbody></table>
       ${manage ? `<div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
         <button class="q-btn ghost" data-rcopy="${sid}" ${selIds.length ? '' : 'disabled'} title="Artikelnummers + aantallen om te plakken in 'Bestel snel' op de webshop" style="margin-right:auto;">📋 Bestellijst kopiëren</button>
@@ -3637,6 +3637,12 @@ function bindReorders(main){
     const ids = reo.items.filter(r=>r.status==='te_bestellen' && String(r.eff_supplier_id)===sid && reo.sel[r.id]!==false).map(r=>r.id);
     reo.busy[sid] = true; render();
     reoDo(()=>reoApi('/requests/ordered', {ids, orderRef: reo.refs[sid] || null, expectedDate: (reo.exp||{})[sid] || null}), x=>`✓ ${x.updated} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy[sid]; delete reo.refs[sid]; if(reo.exp) delete reo.exp[sid]; });
+  });
+  on('[data-rorderone]', b=>{
+    const id = b.dataset.rorderone, r = reo.items.find(x=>String(x.id)===id); if(!r) return;
+    const sid = String(r.eff_supplier_id||'');
+    reo.busy['o'+id] = true; render();
+    reoDo(()=>reoApi('/requests/ordered', {ids:[r.id], orderRef: reo.refs[sid] || null, expectedDate: (reo.exp||{})[sid] || null}), ()=>`✓ ${r.description} als besteld gemarkeerd.`).finally(()=>{ delete reo.busy['o'+id]; delete reo.sel[id]; });
   });
   on('[data-rexp]', b=>{ reo.exp = reo.exp || {}; reo.exp[b.dataset.rexp] = b.value; }, 'change');
   on('[data-rchsup]', b=>{
