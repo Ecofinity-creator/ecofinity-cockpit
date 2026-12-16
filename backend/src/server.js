@@ -598,7 +598,7 @@ async function main() {
       if (loanReminders) loanReminders.runDue().catch((err) => console.warn(`[${source}] herinneringen uitleningen mislukt:`, err.message));
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
-      if (inspections) inspections.retryPending().catch(() => {});
+      if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (closures) closures.refreshNotice().catch(() => {});

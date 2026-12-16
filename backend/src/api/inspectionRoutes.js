@@ -63,7 +63,7 @@ function buildInspectionRouter({ inspections, days = null, mailService = null, a
     }
     return { sent: results.filter((r) => r.ok).length, results };
   }));
-  router.post('/:projectId/status', wrap((req) => inspections.setStatus(idOk(req.params.projectId), req.body || {})));
+  router.post('/:projectId/status', wrap((req) => inspections.setStatus(idOk(req.params.projectId), req.body || {}, (req.user && req.user.name) || null)));
   router.post('/:projectId/retry', wrap((req) => inspections.pushToTeamleader(idOk(req.params.projectId))));
   return router;
 }

@@ -21,7 +21,10 @@ assert.strictEqual(validEan(ean('44144880000000123')), null, 'moet met 54 beginn
   const req = { project_id: 'p1', token: 'x'.repeat(32), proposed_day: '2099-01-10', chosen_day: null, status: 'sent', rrn_ok: false, ean_ok: false,
     rrn_pending: null, ean_pending: null, created_at: new Date(), project_title: 'PV', deal_id: 'd1', customer: 'Fam. Test', customer_tl_id: 'c1', customer_tl_type: 'contact' };
   const days = [{ day: '2099-01-10', capacity: 2, note: null, booked: 1 }, { day: '2099-01-17', capacity: 2, note: null, booked: 0 }];
+  const advanced = [];
   const pool = { async query(sql, p = []) {
+    if (/UPDATE projects p SET cockpit_phase_code = '06b'/.test(sql)) { assert.ok(/p.cockpit_phase_code = '06a'/.test(sql) && /q.status = 'confirmed'/.test(sql)); advanced.push(p[0]); return { rows: [{ project_id: p[0] }] }; }
+    if (/INSERT INTO phase_writes/.test(sql)) { assert.strictEqual(p[2], '06b'); return { rows: [] }; }
     if (/FROM inspection_days/.test(sql)) return { rows: days };
     if (/FROM settings/.test(sql)) return { rows: [] };
     if (/INSERT INTO settings/.test(sql)) return { rows: [] };
@@ -47,6 +50,7 @@ assert.strictEqual(validEan(ean('44144880000000123')), null, 'moet met 54 beginn
   const r = await svc.submit(req.token, { choice: 'other', otherDay: '2099-01-17', rrn: rrn('850730033'), ean: goodEan, note: 'graag voormiddag' });
   assert.strictEqual(r.status, 'confirmed');
   assert.strictEqual(r.day, '2099-01-17');
+  assert.deepStrictEqual(advanced, ['p1'], 'bevestigd -> automatisch naar Keuring ingepland');
   assert.deepStrictEqual(calls[0], ['contacts.update', { id: 'c1', custom_fields: [{ id: 'f-rrn', value: validRrn(rrn('850730033')) }, { id: 'f-ean', value: goodEan }] }]);
   assert.ok(req.rrn_ok && req.ean_ok && !req.rrn_pending, 'RRN niet meer in de cockpit bewaard');
   assert.ok(notes[0] && !notes[0].includes('85.07'), 'notitie zonder rijksregisternummer');
@@ -61,6 +65,7 @@ assert.strictEqual(validEan(ean('44144880000000123')), null, 'moet met 54 beginn
   client.call = async () => { throw new Error('scope ontbreekt'); };
   await svc.submit(req.token, { choice: 'none', rrn: rrn('850730033'), ean: goodEan });
   assert.strictEqual(req.status, 'review');
+  assert.strictEqual(advanced.length, 1, 'niet bevestigd -> blijft in Keuring in te plannen');
   assert.ok(req.rrn_pending && req.tl_error === 'scope ontbreekt');
   console.log('INSPECTIONS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

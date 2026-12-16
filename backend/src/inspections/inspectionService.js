@@ -185,6 +185,7 @@ class InspectionService {
       [q.project_id, status, day, note, rrn, ean, pref.kind, pref.time]);
     console.log(`[keuring] ${q.project_id} ${q.customer}: ${status === 'confirmed' ? `bevestigd ${day}` : 'geen van de dagen past → nakijken'}`);
     await this.pushToTeamleader(q.project_id).catch((e) => console.warn('[keuring] Teamleader:', e.message));
+    if (status === 'confirmed' && !q.standalone) await this.advanceConfirmed(q.project_id, 'klant (formulier)');
     if (this.notes && q.deal_id) {
       const txt = status === 'confirmed'
         ? `🔎 Keuring: klant bevestigde ${longDate(day)} via het formulier (uur volgt na de dagplanning).`
@@ -237,6 +238,26 @@ class InspectionService {
       await this.pool.query('UPDATE inspection_requests SET tl_error = $2 WHERE project_id = $1', [projectId, e.message.slice(0, 300)]);
       throw e;
     }
+  }
+
+  /**
+   * Bevestigde keuring → kaart van "Keuring in te plannen" (06a) automatisch naar "Keuring ingepland" (06b).
+   * Zonder projectId: alle bevestigde aanvragen die nog op 06a staan (achtergrondronde, vangt ook oude op).
+   */
+  async advanceConfirmed(projectId = null, author = 'keuring bevestigd') {
+    const r = await this.pool.query(
+      `UPDATE projects p SET cockpit_phase_code = '06b', cockpit_phase_since = now(), cockpit_phase_by = $2
+       FROM inspection_requests q
+       WHERE q.project_id = p.project_id AND q.status = 'confirmed' AND p.cockpit_phase_code = '06a' AND NOT p.closed
+         AND ($1::text IS NULL OR p.project_id = $1)
+       RETURNING p.project_id`, [projectId, author]).catch((e) => { console.warn('[keuring] doorschuiven:', e.message); return { rows: [] }; });
+    for (const x of r.rows) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.pool.query('INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)',
+        [x.project_id, 'cockpit:set', '06b', author]).catch(() => {});
+      console.log(`[keuring] ${x.project_id}: bevestigd → Keuring ingepland`);
+    }
+    return r.rows.map((x) => x.project_id);
   }
 
   /** Opnieuw proberen voor alle aanvragen waar Teamleader nog niet lukte (achtergrondronde). */
@@ -319,7 +340,7 @@ class InspectionService {
   }
 
   /** Cockpit: aanvraag terugzetten (bv. klant belde) of als bevestigd markeren. */
-  async setStatus(projectId, { status, day }) {
+  async setStatus(projectId, { status, day }, author = null) {
     if (!['confirmed', 'review', 'sent'].includes(status)) throw fail(400, 'Ongeldige status.');
     if (status === 'confirmed' && !DATE_RE.test(String(day || ''))) throw fail(400, 'Kies de keuringsdag.');
     // nog geen voorstel (bv. kaart rechtstreeks naar "Keuring ingepland" gesleept): aanvraag aanmaken
@@ -335,6 +356,7 @@ class InspectionService {
        WHERE project_id = $1 AND (status <> 'confirmed' OR $2 <> 'confirmed' OR COALESCE(chosen_day, proposed_day) IS DISTINCT FROM $3::date)`,
       [projectId, status, status === 'confirmed' ? day : null]);
     await this.pool.query('UPDATE inspection_requests SET status = $2, chosen_day = $3 WHERE project_id = $1', [projectId, status, status === 'confirmed' ? day : null]);
+    if (status === 'confirmed') await this.advanceConfirmed(projectId, author || 'cockpit');
     return view(await this.get(projectId));
   }
 }
