@@ -5,6 +5,20 @@ const buildCockpitRouter = require('./api/cockpitRoutes');
 
 async function main() {
   const app = express();
+
+  // Doorstuurmodus: de oude backend (Oregon) na de verhuis naar Frankfurt. Geen databank, geen
+  // achtergrondrondes; elke aanvraag (ook links in reeds verstuurde klantmails) gaat met 308 naar
+  // het nieuwe adres. Zolang het domein zelf nog naar deze dienst wijst: 503 i.p.v. een lus.
+  const redirectTo = String(process.env.REDIRECT_TO || '').replace(/\/+$/, '');
+  if (redirectTo) {
+    const targetHost = (() => { try { return new URL(redirectTo).host; } catch { return ''; } })();
+    app.use((req, res) => {
+      if (req.headers.host === targetHost) return res.status(503).type('text').send('Verhuis bezig — probeer binnen enkele minuten opnieuw.');
+      res.redirect(308, redirectTo + req.originalUrl);
+    });
+    app.listen(config.port, () => console.log(`▶ DOORSTUURMODUS → ${redirectTo} (geen databank, geen rondes)`));
+    return;
+  }
   // diagnose geheugen: lopende aanvragen bijhouden (pad zonder ID's)
   app.use((req, res, next) => {
     const done = require('./memlog').track(`${req.method} ${req.path.replace(/\/[A-Za-z0-9-]{16,}/g, '/:id').slice(0, 60)}`);
@@ -169,6 +183,9 @@ async function main() {
 
     const tokenStore = new TokenStore(settingsRepo);
     const client = new TeamleaderClient(tokenStore);
+    // na een adreswissel (PUBLIC_BASE_URL) de Teamleader-webhooks mee verhuizen
+    require('./teamleader/webhooksApi').syncWebhooksAfterMove(client, settingsRepo)
+      .catch((err) => console.error('Webhooks verhuizen mislukt:', err.message));
     tlClientForMaterials = client;
     // Uitvoeringsafspraken uit de Teamleader-agenda (elke sync-ronde). Na `client` (anders crasht de start).
     const installations = new (require('./sync/installationSync').InstallationSync)({ client, pool });
