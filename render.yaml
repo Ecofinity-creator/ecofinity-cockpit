@@ -19,3 +19,21 @@ services:
       # tot de limiet van 512 MB terwijl Node zelf maar ~30 MB gebruikt (fragmentatie).
       - key: MALLOC_ARENA_MAX
         value: "2"
+
+  # Nieuwe backend in Frankfurt, naast de databank (verhuis dec 2026). Draait op cockpit-api.ecofinity.eu.
+  # Omgevingsvariabelen: gekopieerd van de oude dienst met backend/tools/copy-render-env.ps1.
+  - type: web
+    runtime: node
+    name: ecofinity-cockpit-api
+    region: frankfurt
+    plan: starter
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: node --max-old-space-size=384 src/server.js
+    envVars:
+      - key: MOCK_MODE
+        value: "false"
+      - key: POLL_INTERVAL_MINUTES
+        value: "15"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
