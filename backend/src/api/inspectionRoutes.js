@@ -22,6 +22,11 @@ function buildInspectionRouter({ inspections, days = null, mailService = null, a
   router.post('/days', wrap((req) => { manager(req); return inspections.saveDay(req.body || {}); }));
   router.delete('/days/:day', wrap((req) => { manager(req); return inspections.deleteDay(req.params.day); }));
   router.get('/fields', wrap(() => inspections.fieldStatus()));
+  // losse keuringen: zonder project, wel altijd aan een klant gekoppeld
+  router.get('/los', wrap(() => inspections.listStandalone()));
+  router.post('/los', wrap((req) => inspections.createStandalone({ ...(req.body || {}), author: (req.user && req.user.name) || null })));
+  router.post('/los/:id', wrap((req) => inspections.updateStandalone(idOk(req.params.id), req.body || {})));
+  router.delete('/los/:id', wrap((req) => inspections.deleteStandalone(idOk(req.params.id))));
   // dagfiche per keuringsdag: voorkeuren, volgorde, uren, routevoorstel, mail met het uur
   const dayOk = (v) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) throw Object.assign(new Error('Ongeldige datum.'), { status: 400 }); return String(v); };
   const needDays = () => { if (!days) throw Object.assign(new Error('Dagplanning niet beschikbaar.'), { status: 503 }); return days; };

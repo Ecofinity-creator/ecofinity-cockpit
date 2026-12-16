@@ -101,9 +101,11 @@ class InspectionDayService {
 
   async _rows(day) {
     const r = await this.pool.query(
-      `SELECT q.*, p.project_title, p.current_phase_code, d.customer, d.deal_id, d.customer_tl_id, d.customer_tl_type
-       FROM inspection_requests q JOIN projects p ON p.project_id = q.project_id JOIN deals d ON d.deal_id = p.deal_id
-       WHERE COALESCE(q.chosen_day, q.proposed_day) = $1 AND q.status IN ('confirmed','sent','review')`, [day]);
+      `SELECT q.*, COALESCE(p.project_title, q.description, 'Losse keuring') AS project_title, p.current_phase_code,
+              COALESCE(d.customer, q.customer_name) AS customer, d.deal_id,
+              COALESCE(d.customer_tl_id, q.customer_tl_id) AS customer_tl_id, COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type
+       FROM inspection_requests q LEFT JOIN projects p ON p.project_id = q.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id
+       WHERE (p.project_id IS NOT NULL OR q.standalone) AND COALESCE(q.chosen_day, q.proposed_day) = $1 AND q.status IN ('confirmed','sent','review')`, [day]);
     return r.rows;
   }
 
@@ -135,7 +137,7 @@ class InspectionDayService {
   _stop(q) {
     const pref = q.pref_kind ? { kind: q.pref_kind, time: q.pref_time || null } : { kind: 'geen', time: null };
     return {
-      projectId: q.project_id, dealId: q.deal_id, customer: q.customer, projectTitle: q.project_title, status: q.status,
+      projectId: q.project_id, dealId: q.deal_id, customer: q.customer, projectTitle: q.project_title, status: q.status, standalone: !!q.standalone,
       address: q.address || null, addressManual: !!q.address_manual, located: q.lat != null && q.lng != null, geoError: q.geo_error || null,
       lat: q.lat, lng: q.lng,
       pref, prefLabel: prefLabel(pref), customerNote: q.customer_note || null, officeNote: q.office_note || null,
