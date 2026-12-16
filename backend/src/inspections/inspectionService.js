@@ -18,6 +18,11 @@ const TZ = 'Europe/Brussels';
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 const FMT_LONG = new Intl.DateTimeFormat('nl-BE', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** Klant/project voor een aanvraag: via project + deal, of rechtstreeks op de aanvraag (losse keuring zonder project). */
+const JOIN_SQL = `LEFT JOIN projects p ON p.project_id = q.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id`;
+const COLS_SQL = `COALESCE(p.project_title, q.description, 'Losse keuring') AS project_title, p.deal_id,
+  COALESCE(d.customer, q.customer_name) AS customer, COALESCE(d.customer_tl_id, q.customer_tl_id) AS customer_tl_id,
+  COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type`;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null); // DATE-kolom = lokale middernacht
 const longDate = (d) => FMT_LONG.format(new Date(`${iso(d)}T12:00:00Z`));
@@ -135,9 +140,7 @@ class InspectionService {
   async _byToken(token) {
     if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
     const r = await this.pool.query(
-      `SELECT q.*, p.project_title, p.deal_id, d.customer, d.customer_tl_id, d.customer_tl_type
-       FROM inspection_requests q JOIN projects p ON p.project_id = q.project_id JOIN deals d ON d.deal_id = p.deal_id
-       WHERE q.token = $1`, [token]);
+      `SELECT q.*, ${COLS_SQL} FROM inspection_requests q ${JOIN_SQL} WHERE q.token = $1`, [token]);
     const q = r.rows[0];
     if (!q) return null;
     if (q.created_at && Date.now() - new Date(q.created_at).getTime() > 120 * 864e5) return null; // link 4 maanden geldig
@@ -215,13 +218,12 @@ class InspectionService {
   /** RRN/EAN die nog niet in Teamleader staan, wegschrijven; daarna uit de cockpit-database wissen. */
   async pushToTeamleader(projectId) {
     const q = (await this.pool.query(
-      `SELECT q.*, d.customer_tl_id, d.customer_tl_type FROM inspection_requests q JOIN projects p ON p.project_id = q.project_id
-       JOIN deals d ON d.deal_id = p.deal_id WHERE q.project_id = $1`, [projectId])).rows[0];
+      `SELECT q.*, ${COLS_SQL} FROM inspection_requests q ${JOIN_SQL} WHERE q.project_id = $1`, [projectId])).rows[0];
     if (!q || (!q.rrn_pending && !q.ean_pending)) return { ok: true, nothing: true };
     try {
       if (!this.client) throw new Error('geen Teamleader-koppeling');
       const type = q.customer_tl_type === 'company' ? 'company' : 'contact';
-      if (!q.customer_tl_id) throw new Error('klant van de deal onbekend');
+      if (!q.customer_tl_id) throw new Error(q.standalone ? 'klant niet gekoppeld aan Teamleader' : 'klant van de deal onbekend');
       const ids = (await this._fieldIds())[type];
       const custom = [];
       if (q.rrn_pending) { if (!ids.rrn) throw new Error(`veld "Rijksregister nummer" niet gevonden bij ${type === 'company' ? 'bedrijven' : 'contacten'}`); custom.push({ id: ids.rrn, value: q.rrn_pending }); }
@@ -244,6 +246,76 @@ class InspectionService {
       // eslint-disable-next-line no-await-in-loop
       await this.pushToTeamleader(x.project_id).catch(() => {});
     }
+  }
+
+  /* ---------- losse keuring (zonder project, wel met klant) ---------- */
+  /**
+   * Losse keuring op een voorziene keuringsdag: meteen bevestigd, komt op de dagfiche zoals de andere.
+   * customer = { type: 'contact'|'company'|null, id, name, address }. RRN/EAN optioneel (gaan naar Teamleader).
+   */
+  async createStandalone({ day, customer, description, rrn, ean, pref, officeNote, author, force = false } = {}) {
+    if (!DATE_RE.test(String(day || ''))) throw fail(400, 'Kies een keuringsdag.');
+    if (day < todayIso()) throw fail(400, 'Die keuringsdag ligt in het verleden.');
+    const c = customer || {};
+    const name = String(c.name || '').trim().slice(0, 200);
+    if (!name) throw fail(400, 'Een losse keuring hoort altijd bij een klant. Kies de klant.');
+    const tlType = ['contact', 'company'].includes(c.type) && c.id && c.id !== 'demo' ? c.type : null;
+    const tlId = tlType ? String(c.id).slice(0, 64) : null;
+    const d = (await this.pool.query('SELECT day, capacity FROM inspection_days WHERE day = $1', [day])).rows[0];
+    if (!d) throw fail(400, 'Dit is geen voorziene keuringsdag. Voeg hem eerst toe in Instellingen → Keuringen.');
+    const used = (await this.pool.query(
+      "SELECT count(*)::int AS n FROM inspection_requests WHERE COALESCE(chosen_day, proposed_day) = $1 AND status IN ('sent','confirmed')", [day])).rows[0].n;
+    if (used >= d.capacity && !force) throw fail(409, `Deze keuringsdag is volzet (${used}/${d.capacity}). Verhoog het maximum of kies een andere dag.`);
+    const rrnV = rrn ? validRrn(rrn) : null; const eanV = ean ? validEan(ean) : null;
+    if (rrn && !rrnV) throw fail(400, 'Het rijksregisternummer klopt niet (11 cijfers).');
+    if (ean && !eanV) throw fail(400, 'De EAN-code klopt niet: 18 cijfers, begint met 54.');
+    if ((rrnV || eanV) && !tlId) throw fail(400, 'Rijksregisternummer/EAN kunnen enkel bewaard worden voor een klant uit Teamleader.');
+    const p = parsePref({ pref: pref && pref.kind, prefTime: pref && pref.time });
+    const id = `los-${crypto.randomBytes(8).toString('hex')}`;
+    const token = crypto.randomBytes(24).toString('base64url');
+    const address = c.address ? String(c.address).trim().slice(0, 300) : null;
+    await this.pool.query(
+      `INSERT INTO inspection_requests (project_id, token, proposed_day, chosen_day, status, standalone, customer_name, customer_tl_id, customer_tl_type,
+         description, created_by, rrn_pending, ean_pending, pref_kind, pref_time, office_note, address)
+       VALUES ($1,$2,$3,$3,'confirmed',TRUE,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [id, token, day, name, tlId, tlType, description ? String(description).trim().slice(0, 300) : null, author || null,
+        rrnV, eanV, p.kind, p.time, officeNote ? String(officeNote).trim().slice(0, 500) : null, address]);
+    console.log(`[keuring] losse keuring ${id} voor ${name} op ${day}`);
+    let tlError = null;
+    if (rrnV || eanV) await this.pushToTeamleader(id).catch((e) => { tlError = e.message; });
+    return { ok: true, id, day, tlError };
+  }
+
+  /** Lijst van losse keuringen (vanaf vandaag, of alles). */
+  async listStandalone({ from = todayIso() } = {}) {
+    const r = await this.pool.query(
+      `SELECT * FROM inspection_requests WHERE standalone AND COALESCE(chosen_day, proposed_day) >= $1
+       ORDER BY COALESCE(chosen_day, proposed_day), planned_order NULLS LAST, customer_name`, [from]);
+    return r.rows.map((x) => ({ id: x.project_id, customer: x.customer_name, customerTlId: x.customer_tl_id, customerTlType: x.customer_tl_type,
+      description: x.description || null, createdBy: x.created_by || null, ...view(x) }));
+  }
+
+  /** Losse keuring aanpassen: klantgegevens/omschrijving (dag wijzigen gaat via setStatus). */
+  async updateStandalone(id, { description, customer } = {}) {
+    const q = await this.get(id);
+    if (!q || !q.standalone) throw fail(404, 'Losse keuring niet gevonden.');
+    if (description !== undefined) await this.pool.query('UPDATE inspection_requests SET description = $2 WHERE project_id = $1', [id, description ? String(description).trim().slice(0, 300) : null]);
+    if (customer && String(customer.name || '').trim()) {
+      const tlType = ['contact', 'company'].includes(customer.type) && customer.id && customer.id !== 'demo' ? customer.type : null;
+      await this.pool.query(
+        `UPDATE inspection_requests SET customer_name = $2, customer_tl_id = $3, customer_tl_type = $4,
+           address = COALESCE($5, address), address_manual = FALSE, lat = NULL, lng = NULL, geo_error = NULL WHERE project_id = $1`,
+        [id, String(customer.name).trim().slice(0, 200), tlType ? String(customer.id) : null, tlType, customer.address ? String(customer.address).slice(0, 300) : null]);
+    }
+    return { ok: true };
+  }
+
+  /** Losse keuring schrappen (enkel losse; keuringen van een project volgen de Kanban). */
+  async deleteStandalone(id) {
+    const q = await this.get(id);
+    if (!q || !q.standalone) throw fail(404, 'Losse keuring niet gevonden.');
+    await this.pool.query('DELETE FROM inspection_requests WHERE project_id = $1 AND standalone', [id]);
+    return { ok: true };
   }
 
   /** Cockpit: aanvraag terugzetten (bv. klant belde) of als bevestigd markeren. */

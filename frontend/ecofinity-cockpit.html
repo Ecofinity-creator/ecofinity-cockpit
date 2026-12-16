@@ -5283,6 +5283,62 @@ function bindInsp(main){
 
 /* ---------- Dagfiche per keuringsdag: voorkeuren, volgorde, uren, routevoorstel, mail met het uur ---------- */
 const kd = {day:null, sheet:null, loading:false, error:null, busy:false, msg:null, proposal:null, defaults:null, defMsg:null};
+/* Losse keuring: zonder project, wel altijd aan een klant gekoppeld, op een voorziene keuringsdag. */
+const kdLos = {open:false, q:'', results:null, loading:false, error:null, customer:null, desc:'', rrn:'', ean:'', note:'', msg:null};
+function kdLosResults(){
+  if(kdLos.q.trim().length < 2) return '<div class="sub">Typ minstens 2 letters.</div>';
+  if(kdLos.loading) return '<div class="sub">Zoeken in Teamleader…</div>';
+  const rows = (kdLos.results||[]).map((r,i)=>`<button class="w-res" data-kdlospick="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
+  return `${kdLos.error ? `<div class="sub">⚠ ${esc(kdLos.error)}</div>` : ''}${rows || '<div class="sub">Geen klant gevonden in Teamleader.</div>'}
+    <button class="w-res" data-kdlosfree>➕ "${esc(kdLos.q.trim())}" gebruiken (klant niet in Teamleader)</button>`;
+}
+function bindKdLosResults(){
+  const box = document.getElementById('kdLosRes'); if(!box) return;
+  box.querySelectorAll('[data-kdlospick]').forEach(b=>b.addEventListener('click', ()=>{ kdLos.customer = kdLos.results[Number(b.dataset.kdlospick)]; render(); }));
+  box.querySelectorAll('[data-kdlosfree]').forEach(b=>b.addEventListener('click', ()=>{ kdLos.customer = {type:null, id:null, name:kdLos.q.trim(), address:null}; render(); }));
+}
+let kdLosTimer = null;
+function kdLosSearch(q){
+  kdLos.q = q; kdLos.error = null; clearTimeout(kdLosTimer);
+  const paint = ()=>{ const b = document.getElementById('kdLosRes'); if(b){ b.innerHTML = kdLosResults(); bindKdLosResults(); } };
+  if(q.trim().length < 2){ kdLos.results = null; paint(); return; }
+  kdLos.loading = true; paint();
+  kdLosTimer = setTimeout(async ()=>{
+    try{
+      const r = await fetch(state.apiBase + '/api/werk/customers?q=' + encodeURIComponent(q.trim()));
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+      if(kdLos.q !== q) return;
+      kdLos.results = d;
+    }catch(err){ kdLos.results = []; kdLos.error = err.message; }
+    kdLos.loading = false; paint();
+  }, 300);
+}
+function kdLosForm(s){
+  if(!kdLos.open) return '';
+  const c = kdLos.customer;
+  const inp = (id, val, ph='') => `<input type="text" id="${id}" value="${esc(val||'')}" placeholder="${esc(ph)}" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">`;
+  const lbl = t => `<div class="k" style="margin:10px 0 3px;">${t}</div>`;
+  const full = s.capacity!=null && s.stops.length + s.waiting.filter(w=>w.status==='sent').length >= s.capacity;
+  return `<div class="panel" style="margin-bottom:14px; border-color:var(--green); max-width:760px;">
+    <h3 style="margin:0 0 4px; font-size:15px;">Losse keuring op <span style="text-transform:capitalize;">${esc(s.label)}</span></h3>
+    <div class="sub">Zonder project, wel gekoppeld aan een klant. Komt meteen als bevestigd op deze dagfiche (uur, route en mail met het uur zoals de andere keuringen).</div>
+    ${full ? '<div class="warnbox" style="margin-top:8px;">Deze dag is volzet. Verhoog eerst het maximum in Instellingen → Keuringen.</div>' : ''}
+    ${lbl('KLANT')}
+    ${c ? `<div style="display:flex; gap:10px; align-items:flex-start;"><div><b>${esc(c.name)}</b>${c.type==='company'?' <span class="sub">bedrijf</span>':''}${!c.id?' <span class="sub">(niet in Teamleader)</span>':''}${c.address?`<div class="sub">📍 ${esc(c.address)}</div>`:''}</div>
+        <button class="backlink" data-kdlosclear style="margin:0; font-family:inherit; font-size:12px;">wijzig klant</button></div>`
+      : `<input type="text" id="kdLosQ" placeholder="Zoek klant in Teamleader (naam, bedrijf, e-mail)…" value="${esc(kdLos.q)}" autocomplete="off" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong);">
+        <div id="kdLosRes" style="margin-top:4px;">${kdLosResults()}</div>`}
+    ${lbl('WAT WORDT ER GEKEURD? (OPTIONEEL)')}${inp('kdLosDesc', kdLos.desc, 'bv. Keuring elektrische installatie woning')}
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div>${lbl('RIJKSREGISTERNUMMER (OPTIONEEL)')}${inp('kdLosRrn', kdLos.rrn, '11 cijfers')}</div>
+      <div>${lbl('EAN (OPTIONEEL)')}${inp('kdLosEan', kdLos.ean, '18 cijfers, begint met 54')}</div>
+    </div>
+    <div class="sub" style="margin-top:3px;">Rijksregisternummer en EAN gaan naar de klantfiche in Teamleader (enkel voor een klant uit Teamleader).</div>
+    ${lbl('INTERNE NOTITIE (OPTIONEEL)')}${inp('kdLosNote', kdLos.note, 'bv. belde zelf, liefst voormiddag')}
+    ${kdLos.msg ? `<div class="q-msg ${kdLos.msg.ok?'ok':'err'}" style="margin-top:8px;">${esc(kdLos.msg.text)}</div>` : ''}
+    <div class="row" style="margin-top:12px;"><button class="q-btn ghost" data-kdloscancel>Annuleren</button><button class="q-btn" data-kdlossave ${kd.busy||!c?'disabled':''}>✓ Keuring toevoegen</button></div>
+  </div>`;
+}
 const KD_PREFS = [['geen','geen voorkeur'],['vm','voormiddag'],['nm','namiddag'],['na','niet vóór'],['voor','ten laatste'],['om','rond (vast)']];
 const kdShort = t => t ? String(t).replace(/^0(\d)/,'$1') : '';
 const kdLong = d => new Date(d+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'long', day:'numeric', month:'long', year:'numeric'});
@@ -5316,8 +5372,10 @@ function viewInspDay(){
       <button class="pill-btn" data-kdmove="${i}:-1" ${i===0||kd.busy?'disabled':''} title="Eén plaats vroeger">↑</button><button class="pill-btn" data-kdmove="${i}:1" ${i===s.stops.length-1||kd.busy?'disabled':''} title="Eén plaats later">↓</button></td>
     <td style="white-space:nowrap;"><input type="time" data-kdtime="${esc(x.projectId)}" value="${esc(x.plannedTime||'')}" step="300" style="width:92px;">
       <label class="sub" style="display:block;" title="Vast uur: het routevoorstel past dit uur niet aan"><input type="checkbox" data-kdfixed="${esc(x.projectId)}" ${x.fixedTime?'checked':''}> vast</label></td>
-    <td style="white-space:normal; min-width:150px;"><b>${esc(x.customer)}</b><div class="sub">${esc(x.projectTitle||'')}</div>
-      <div class="sub">${x.rrnOk?'':'RRN ontbreekt · '}${x.eanOk?'':'EAN ontbreekt'}</div></td>
+    <td style="white-space:normal; min-width:150px;"><b>${esc(x.customer)}</b>${x.standalone?' <span class="ap-badge ap-wait" title="Keuring zonder project">los</span>':''}<div class="sub">${esc(x.projectTitle||'')}</div>
+      <div class="sub">${x.rrnOk?'':'RRN ontbreekt · '}${x.eanOk?'':'EAN ontbreekt'}</div>
+      ${x.standalone ? `<div style="margin-top:3px;"><select data-kdlosday="${esc(x.projectId)}" title="Naar een andere keuringsdag" style="font-size:12px;">${(insp.days||[]).map(d=>`<option value="${esc(d.day)}" ${d.day===kd.day?'selected':''} ${d.day!==kd.day&&!d.free?'disabled':''}>${esc(new Date(d.day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'short', day:'2-digit', month:'2-digit'}))}${d.day!==kd.day&&!d.free?' (volzet)':''}</option>`).join('')}</select>
+        <button class="backlink" data-kdlosdel="${esc(x.projectId)}" style="font-family:inherit; font-size:12px;">schrappen</button></div>` : ''}</td>
     <td style="min-width:200px;"><input type="text" data-kdaddr="${esc(x.projectId)}" value="${esc(x.address||'')}" placeholder="adres invullen" style="width:100%; box-sizing:border-box;">
       ${!x.located ? `<div class="sub" style="color:#b5502b;">⚠ ${esc(x.geoError || 'niet op de kaart gevonden')} — telt niet mee in het routevoorstel</div>` : x.addressManual ? '<div class="sub">aangepast in de cockpit</div>' : ''}</td>
     <td style="white-space:nowrap;"><select data-kdpref="${esc(x.projectId)}">${KD_PREFS.map(([k,l])=>`<option value="${k}" ${x.pref.kind===k?'selected':''}>${l}</option>`).join('')}</select>
@@ -5342,11 +5400,13 @@ function viewInspDay(){
       <button class="q-btn" data-kdpropose ${kd.busy||!s.stops.length?'disabled':''}>🧭 Routevoorstel maken</button>
       <button class="q-btn" data-kdmailall ${kd.busy||!s.toMail?'disabled':''} title="Met de tekst uit Instellingen → Klantmails (Uur van de keuring)">✉ Uur mailen naar ${s.toMail} klant${s.toMail===1?'':'en'}</button>
       ${s.mapsUrl ? `<a class="q-btn ghost" href="${esc(s.mapsUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">🗺 Route in Google Maps</a>` : ''}
+      <button class="q-btn ghost" data-kdlosnew ${kd.busy||kdLos.open?'disabled':''} title="Keuring zonder project, wel voor een klant">➕ Losse keuring</button>
       <button class="q-btn ghost" data-kdprint>🖨 Fiche afdrukken</button>
       <button class="q-btn ghost" data-kdreload ${kd.busy?'disabled':''}>↻</button>
     </div>
     ${kd.msg ? `<div class="q-msg ${kd.msg.ok?'ok':'err'}" style="margin-top:8px; white-space:pre-line;">${esc(kd.msg.text)}</div>` : ''}
   </div>
+  ${kdLosForm(s)}
   ${prop ? `<div class="panel" style="margin-bottom:14px; border-color:var(--green);">
     <h3 style="margin:0 0 6px;">Routevoorstel</h3>
     <div class="sub">${String(prop.km).replace('.',',')} km · ±${prop.driveMinutes} min rijden${prop.source==='schatting'?' (schatting in vogelvlucht — routeplanner niet bereikbaar)':''} · laatste keuring klaar om ${esc(prop.endTime)}${prop.hasStart?'':' · zonder vertrekpunt: de ronde start bij de eerste klant'}</div>
@@ -5387,6 +5447,33 @@ function bindInspDay(main){
   main.querySelectorAll('[data-kdday]').forEach(b=>b.addEventListener('click', ()=>openInspDay(b.dataset.kdday)));
   main.querySelectorAll('[data-kdreload]').forEach(b=>b.addEventListener('click', ()=>{ kd.msg = null; kdLoad(); }));
   main.querySelectorAll('[data-kdprint]').forEach(b=>b.addEventListener('click', kdPrint));
+  // losse keuring
+  main.querySelectorAll('[data-kdlosnew]').forEach(b=>b.addEventListener('click', ()=>{ Object.assign(kdLos, {open:true, q:'', results:null, customer:null, desc:'', rrn:'', ean:'', note:'', msg:null}); render(); setTimeout(()=>{ const i = document.getElementById('kdLosQ'); if(i) i.focus(); }, 0); }));
+  main.querySelectorAll('[data-kdloscancel]').forEach(b=>b.addEventListener('click', ()=>{ kdLos.open = false; render(); }));
+  const losKeep = ()=>{ ['desc','rrn','ean','note'].forEach(k=>{ const el = main.querySelector('#kdLos'+k[0].toUpperCase()+k.slice(1)); if(el) kdLos[k] = el.value; }); };
+  main.querySelectorAll('[data-kdlosclear]').forEach(b=>b.addEventListener('click', ()=>{ losKeep(); kdLos.customer = null; render(); setTimeout(()=>{ const i = document.getElementById('kdLosQ'); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); }));
+  const losQ = main.querySelector('#kdLosQ'); if(losQ) losQ.addEventListener('input', ()=>kdLosSearch(losQ.value));
+  bindKdLosResults();
+  main.querySelectorAll('[data-kdlossave]').forEach(b=>b.addEventListener('click', async ()=>{
+    losKeep(); kdLos.msg = null; kd.busy = true; render();
+    try{
+      const out = await kdPost('/los', {day: kd.day, customer: kdLos.customer, description: kdLos.desc, rrn: kdLos.rrn.trim() || null, ean: kdLos.ean.trim() || null, officeNote: kdLos.note});
+      kdLos.open = false;
+      kd.msg = {ok: !out.tlError, text: `Losse keuring voor ${kdLos.customer.name} toegevoegd.` + (out.tlError ? ` Rijksregisternummer/EAN nog niet in Teamleader: ${out.tlError}` : '')};
+      insp.days = null; await kdLoad();
+    }catch(err){ kdLos.msg = {ok:false, text:err.message}; }
+    kd.busy = false; render();
+  }));
+  main.querySelectorAll('[data-kdlosdel]').forEach(b=>b.addEventListener('click', ()=>{
+    const x = kd.sheet.stops.find(s=>s.projectId===b.dataset.kdlosdel); if(!x) return;
+    if(!confirm(`Losse keuring van ${x.customer} schrappen?${x.timeMailed ? '\n\nDe klant kreeg al een uur gemaild — laat hem even weten dat de keuring niet doorgaat.' : ''}`)) return;
+    kdDo(async ()=>{ const r = await fetch(state.apiBase + '/api/werk/keuringen/los/' + encodeURIComponent(x.projectId), {method:'DELETE'}); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); insp.days = null; return d; }, 'Losse keuring geschrapt.');
+  }));
+  main.querySelectorAll('[data-kdlosday]').forEach(el=>el.addEventListener('change', ()=>{
+    const x = kd.sheet.stops.find(s=>s.projectId===el.dataset.kdlosday); if(!x || el.value===kd.day) return;
+    kdDo(async ()=>{ const out = await kdPost('/'+encodeURIComponent(x.projectId)+'/status', {status:'confirmed', day: el.value}); insp.days = null; return out; },
+      `${x.customer} verplaatst naar ${kdLong(el.value)}. Het uur vervalt: plan en mail het opnieuw op die dag.`);
+  }));
   const val = sel => (main.querySelector(sel)||{}).value;
   main.querySelectorAll('[data-kdcfg]').forEach(b=>b.addEventListener('click', ()=>kdDo(()=>kdPost('/days/'+kd.day+'/config', {startTime:val('#kdStart'), slotMinutes:val('#kdSlot'), startAddress:val('#kdAddr'), returnHome: !!(main.querySelector('#kdRet')||{}).checked}),
     out=>out.startLocated===false ? 'Bewaard, maar het vertrekpunt werd niet op de kaart gevonden.' : 'Instellingen van deze dag bewaard.')));

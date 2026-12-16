@@ -62,7 +62,7 @@ function reorder(m, idx) { return sub(m, idx); }
   const pool = { async query(sql, p = []) {
     if (/FROM settings/.test(sql)) return { rows: [] };
     if (/FROM inspection_days WHERE day/.test(sql)) return { rows: [dayRow] };
-    if (/FROM inspection_requests q JOIN projects/.test(sql)) return { rows: reqs.map((x) => ({ ...x })) };
+    if (/FROM inspection_requests q LEFT JOIN projects/.test(sql)) return { rows: reqs.map((x) => ({ ...x })) };
     if (/SET address = \$2/.test(sql)) { reqs.find((x) => x.project_id === p[0]).address = p[1]; return { rows: [] }; }
     if (/SET lat = \$2/.test(sql)) { Object.assign(reqs.find((x) => x.project_id === p[0]), { lat: p[1], lng: p[2], geo_error: p[3] }); return { rows: [] }; }
     if (/SET planned_order = \$2, planned_time = \$3/.test(sql)) { Object.assign(reqs.find((x) => x.project_id === p[0]), { planned_order: p[1], planned_time: p[2] }); return { rows: [] }; }

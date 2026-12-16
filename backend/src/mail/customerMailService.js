@@ -101,11 +101,33 @@ class CustomerMailService {
     return { deal, emails: [...new Set(emails)], ...sal };
   }
 
-  async _vars(projectId, phaseCode, extra = {}) {
+  /** Klant + e-mailadressen rechtstreeks van een Teamleader-klant (losse keuring zonder deal). */
+  async _recipientCustomer(type, id, fallbackName) {
+    let customer = null; let emails = [];
+    if (id && this.client) {
+      customer = (await this.client.call(type === 'company' ? 'companies.info' : 'contacts.info', { id })).data || null;
+      emails = (extractContactInfo(customer) || { emails: [] }).emails;
+    }
+    const sal = T.salutationFor(customer);
+    if (!sal.klant) sal.klant = (customer && customer.name) || fallbackName || null;
+    return { deal: {}, emails: [...new Set(emails)], ...sal };
+  }
+
+  /** Projectrij, of voor een losse keuring ('los-…') een rij met de klant van de keuring. */
+  async _row(projectId) {
     const row = await this.projectsRepo.getProjectRow(projectId);
+    if (row) return row;
+    if (!/^los-/.test(String(projectId))) return null;
+    const q = (await this.pool.query('SELECT customer_name, customer_tl_id, customer_tl_type, description FROM inspection_requests WHERE project_id = $1 AND standalone', [projectId])).rows[0];
+    return q ? { project_id: projectId, deal_id: null, project_title: q.description || 'Keuring', standalone: true,
+      customer_name: q.customer_name, customer_tl_id: q.customer_tl_id, customer_tl_type: q.customer_tl_type } : null;
+  }
+
+  async _vars(projectId, phaseCode, extra = {}) {
+    const row = await this._row(projectId);
     if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
     const [rcpt, settings, inst] = await Promise.all([
-      this._recipient(row.deal_id),
+      row.standalone ? this._recipientCustomer(row.customer_tl_type, row.customer_tl_id, row.customer_name) : this._recipient(row.deal_id),
       this.getSettings(),
       this.pool.query('SELECT install_date, start_time, end_time FROM project_installations WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] })),
     ]);
@@ -174,7 +196,7 @@ class CustomerMailService {
     if (!s || !b) throw Object.assign(new Error('Onderwerp en tekst zijn verplicht.'), { status: 400 });
     const missing = [...T.missingFields(s), ...T.missingFields(b)];
     if (missing.length) throw Object.assign(new Error(`Vul eerst in: ${[...new Set(missing)].join(', ')}.`), { status: 400 });
-    const row = await this.projectsRepo.getProjectRow(projectId);
+    const row = await this._row(projectId);
     if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
     const bccs = CustomerMailService.bccList(await this.getSettings());
     const log = async (status, error) => this.pool.query(

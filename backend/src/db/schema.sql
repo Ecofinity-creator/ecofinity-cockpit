@@ -705,6 +705,13 @@ ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS planned_at TIMESTAMPTZ;
 ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS round_km NUMERIC;
 ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS round_drive_min INT;
 ALTER TABLE inspection_days ADD COLUMN IF NOT EXISTS route_source TEXT;
+-- Losse keuring: zonder project, wel altijd aan een klant gekoppeld (project_id = 'los-…').
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS standalone BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS customer_name TEXT;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS customer_tl_id TEXT;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS customer_tl_type TEXT;    -- contact | company
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS description TEXT;         -- wat wordt er gekeurd
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS created_by TEXT;
 
 -- Leveranciers: rappel bij verstreken leverdatum
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS reminder_email TEXT;
