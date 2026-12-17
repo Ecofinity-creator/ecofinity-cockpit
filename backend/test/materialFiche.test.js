@@ -75,6 +75,14 @@ assert.throws(() => appLink('https://ecofinity-creator.github.io/x/', 'p-1', ori
   assert.ok(!isMaterial(L('Premie Mijn VerbouwPremie')));
   assert.ok(!isMaterial(L('Plaatsing buitenunit', { purchase_price: { amount: 150 } })), 'werk blijft werk, ook met een aankoopprijs');
   assert.ok(!isMaterial(L('Aansluiten binnenunit'), true), 'strikt: zonder aankoopprijs geen materiaal');
+  assert.ok(!isMaterial(L('Werk plaatsen kabel', { purchase_price: { amount: 20 } })), '"Werk ..." is werk');
+  assert.ok(!isMaterial(L('KEURINGELEK: Keuring elektriciteit')));
+  assert.ok(isMaterial(L('Werkbank', { purchase_price: { amount: 20 } })), 'woord met werk erin blijft materiaal');
+  { const ws = workLines({ grouped_lines: [
+    { section: { title: 'Laadpunt' }, line_items: [L('Laadkabel 32A 22kW 7.5m', { purchase_price: { amount: 90 } })] },
+    { section: { title: 'WERK' }, line_items: [L('Plaatsen, aansluiten + configureren', { purchase_price: { amount: 10 } })] },
+    { section: { title: 'Opmerkingen' }, line_items: [L('OpmerkingAlg: Opmerking', { extended_description: 'Equalizer aan P1-poort' })] }] });
+    assert.deepStrictEqual(ws.groups.map((g) => g.section), ['Laadpunt', 'Opmerkingen'], 'sectie Werk weg, opmerkingen blijven'); }
   assert.ok(isMaterial(L('Aansluiten binnenunit'), false), 'oude offerte zonder aankoopprijzen: wel');
   const w = workLines({ grouped_lines: [{ section: { title: 'Plaatsing' }, line_items: [L('Werkuren', { unit: { name: 'u' } })] }, { section: { title: 'WP' }, line_items: [L('Ecodan', { purchase_price: { amount: 1 } }), L('Montage'), L('Leidingen leggen')] }] });
   assert.deepStrictEqual(w.groups.map((g) => [g.section, g.items.map((i) => i.description)]), [['WP', ['Ecodan']]], 'sectie zonder materiaal valt weg');

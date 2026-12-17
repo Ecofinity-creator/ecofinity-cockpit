@@ -61,6 +61,7 @@ function quoteMaterialLines(quotation) {
   for (const g of quotation.grouped_lines || []) {
     for (const l of g.line_items || []) {
       i += 1;
+      if (/^(werk|werken|werkuren|arbeid|plaatsing|montage)$/i.test(String((g.section && g.section.title) || '').trim())) continue;
       if (!isMaterial(l, strict)) continue;
       const description = String(l.description || '').replace(/\*\*|__|`/g, '').trim().slice(0, 300);
       if (!description) continue;

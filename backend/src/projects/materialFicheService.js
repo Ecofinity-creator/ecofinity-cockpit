@@ -14,7 +14,10 @@ const { pickAcceptedQuotation } = require('../billing/billingPlan');
 const plain = (t) => String(t || '').replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 /** Geen materiaal: werkuren, verplaatsing, documentatie, onderhoud, premies, kortingen, ... */
 const HOUR_UNIT = /^(u|uur|uren|h|hr|hrs|hour|hours|manuur|manuren|werkuur|werkuren)\.?$/i;
-const NOT_MATERIAL = /\b(werkuren?|arbeid(sloon)?|uurloon|manuren?|werkdagen?|plaatsing|plaatsingskost(en)?|montage|montagekost(en)?|installatiekost(en)?|installatie(werk(en)?)?\b(?!s?materiaal)|indienststelling|in\s+dienst\s+stelling|opstart|inregeling|verplaatsing(skost(en)?)?|transport(kost(en)?)?|km-?vergoeding|kilometers?|keuring|documentatie|onderhoud|administratie|dossierkost(en)?|premie|korting|subsidie|studie|ontwerp|advies|demontage|afvoer|stortkost(en)?)\b/i;
+const NOT_MATERIAL = /\b(werk|werken|werkuren?|arbeid(sloon)?|uurloon|manuren?|werkdagen?|plaatsing|plaatsingskost(en)?|montage|montagekost(en)?|installatiekost(en)?|installatie(werk(en)?)?\b(?!s?materiaal)|indienststelling|in\s+dienst\s+stelling|opstart|inregeling|verplaatsing(skost(en)?)?|transport(kost(en)?)?|km-?vergoeding|kilometers?|keuring|documentatie|onderhoud|administratie|dossierkost(en)?|premie|korting|subsidie|studie|ontwerp|advies|demontage|afvoer|stortkost(en)?)\b/i;
+/** Offertesecties die enkel werk bevatten ("Werk", "Arbeid", "Plaatsing", "Werkuren", ...). */
+const WORK_SECTION = /^(werk|werken|werkuren|arbeid|arbeidsloon|plaatsing|montage|installatie(werk(en)?)?|uitvoering|uren)$/i;
+const NOTE_SECTION = /^opmerking(en)?$/i;
 const purchaseOf = (l) => (l && l.purchase_price && l.purchase_price.amount != null ? Number(l.purchase_price.amount) : null);
 /**
  * Hoort deze offertelijn bij het materiaal?
@@ -38,7 +41,10 @@ function workLines(quotation) {
   const strict = all.some((l) => (purchaseOf(l) || 0) > 0);
   const groups = [];
   for (const g of quotation.grouped_lines || []) {
-    const items = (g.line_items || []).filter((l) => isMaterial(l, strict)).map((l) => ({
+    if (WORK_SECTION.test(String((g.section && g.section.title) || '').trim())) continue; // hele sectie "Werk", "Arbeid", ...
+    const notes = NOTE_SECTION.test(String((g.section && g.section.title) || '').trim());
+    // opmerkingen (bv. "equalizer aan de P1-poort") blijven: nuttig op de werf, geen werk of prijzen
+    const items = (g.line_items || []).filter((l) => notes || /^\s*opmerking/i.test(plain(l.description)) || isMaterial(l, strict)).map((l) => ({
       quantity: l.quantity == null ? null : Number(l.quantity),
       unit: l.unit && l.unit.name ? String(l.unit.name) : null,
       description: plain(l.description).slice(0, 300),
