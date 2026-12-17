@@ -2,7 +2,9 @@ services:
   - type: web
     runtime: node
     name: ecofinity-cockpit-backend
-    plan: starter
+    # Stuurt sinds de verhuis (dec 2026) enkel nog door naar cockpit-api.ecofinity.eu (REDIRECT_TO):
+    # gratis plan volstaat. Na inactiviteit valt hij in slaap; de eerste klik op een oude link duurt dan even.
+    plan: free
     rootDir: backend
     buildCommand: npm install
     startCommand: node --max-old-space-size=384 src/server.js
