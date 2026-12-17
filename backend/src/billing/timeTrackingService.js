@@ -189,10 +189,14 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
      WHERE ($1::text = 'all' OR ($1::text = 'open' AND NOT p.closed) OR ($1::text = 'closed' AND p.closed))
      ORDER BY d.deal_closed_at DESC`, [status, excludedUsers])).rows;
   const num = (x) => (x == null ? null : Number(x));
+  // voorraadvoordeel: stukken uit voorraad goedkoper gekocht dan de kostprijs in de offerte
+  const gains = this.stock ? await this.stock.gainsByDeal().catch(() => new Map()) : new Map();
   const projects = rows.map((r) => {
     const sale = num(r.total_excl);
     const extraCost = num(r.extra_cost) || 0; // in de cockpit ingegeven, bovenop de offerte
-    const material = addCost(num(r.purchase_price), extraCost);
+    const stockGain = gains.get(r.deal_id) || 0;
+    const material0 = addCost(num(r.purchase_price), extraCost);
+    const material = material0 != null && stockGain ? Math.round((material0 - stockGain) * 100) / 100 : material0;
     const hours = Math.round((Number(r.seconds) / 3600) * 100) / 100;
     const labor = Math.round(hours * laborCostPerHour * 100) / 100;
     const cost = material != null ? material + labor : null;
@@ -202,7 +206,7 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
       projectId: r.project_id, dealId: r.deal_id, customer: r.customer, title: r.project_title || r.deal_title,
       phaseCode: r.current_phase_code, closed: r.closed, localOnly: r.local_only,
       orderedOn: r.deal_closed_at, finishedOn: r.closed && r.last_done ? r.last_done : null, dealWebUrl: r.deal_web_url,
-      sale, material, extraCost, hours, estHours: r.est_seconds ? Math.round((Number(r.est_seconds) / 3600) * 10) / 10 : null,
+      sale, material, extraCost, stockGain, hours, estHours: r.est_seconds ? Math.round((Number(r.est_seconds) / 3600) * 10) / 10 : null,
       labor, cost, margin, marginPct: margin != null && sale ? margin / sale : null,
       quoteMargin, quoteMarginPct: quoteMargin != null && sale ? quoteMargin / sale : null,
       invoiced: r.invoiced_excl != null ? Number(r.invoiced_excl) + Number(r.drafts_excl || 0) : null,
