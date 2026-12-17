@@ -15,20 +15,30 @@ const plain = (t) => String(t || '').replace(/\*\*|__|`/g, '').replace(/^#+\s*/g
 /** Geen materiaal: werkuren, verplaatsing, documentatie, onderhoud, premies, kortingen, ... */
 const HOUR_UNIT = /^(u|uur|uren|h|hr|hrs|hour|hours|manuur|manuren|werkuur|werkuren)\.?$/i;
 const NOT_MATERIAL = /\b(werkuren?|arbeid(sloon)?|uurloon|manuren?|werkdagen?|plaatsing|plaatsingskost(en)?|montage|montagekost(en)?|installatiekost(en)?|installatie(werk(en)?)?\b(?!s?materiaal)|indienststelling|in\s+dienst\s+stelling|opstart|inregeling|verplaatsing(skost(en)?)?|transport(kost(en)?)?|km-?vergoeding|kilometers?|keuring|documentatie|onderhoud|administratie|dossierkost(en)?|premie|korting|subsidie|studie|ontwerp|advies|demontage|afvoer|stortkost(en)?)\b/i;
-/** Hoort deze offertelijn bij het materiaal? Lijnen met een aankoopprijs zijn materiaal (arbeid heeft er geen). */
-function isMaterial(l) {
+const purchaseOf = (l) => (l && l.purchase_price && l.purchase_price.amount != null ? Number(l.purchase_price.amount) : null);
+/**
+ * Hoort deze offertelijn bij het materiaal?
+ *  - nooit: uren als eenheid, of werk/kosten in de omschrijving (plaatsing, montage, verplaatsing, ...);
+ *  - strict (de offerte heeft aankoopprijzen): enkel lijnen MET een aankoopprijs — arbeid heeft er geen,
+ *    zo glipt er geen werk door dat anders omschreven is ("Aansluiten binnenunit", "Leidingen leggen");
+ *  - niet strict (oude offerte zonder aankoopprijzen): alles behalve wat hierboven uitgesloten is.
+ */
+function isMaterial(l, strict = false) {
   const unit = l.unit && l.unit.name ? String(l.unit.name).trim() : '';
   if (HOUR_UNIT.test(unit)) return false;
-  const purchase = l.purchase_price && l.purchase_price.amount != null ? Number(l.purchase_price.amount) : null;
+  if (NOT_MATERIAL.test(`${plain(l.description)}`)) return false;
+  const purchase = purchaseOf(l);
   if (purchase && purchase > 0) return true;
-  return !NOT_MATERIAL.test(`${plain(l.description)}`);
+  return !strict;
 }
-/** Wat moet er mee naar de werf: enkel materiaal van de aanvaarde offerte, ZONDER prijzen (pure functie, getest). */
+/** Wat moet er mee naar de werf: enkel materiaal van de aanvaarde offerte, ZONDER prijzen en zonder werk (pure functie, getest). */
 function workLines(quotation) {
   if (!quotation) return null;
+  const all = (quotation.grouped_lines || []).flatMap((g) => g.line_items || []);
+  const strict = all.some((l) => (purchaseOf(l) || 0) > 0);
   const groups = [];
   for (const g of quotation.grouped_lines || []) {
-    const items = (g.line_items || []).filter(isMaterial).map((l) => ({
+    const items = (g.line_items || []).filter((l) => isMaterial(l, strict)).map((l) => ({
       quantity: l.quantity == null ? null : Number(l.quantity),
       unit: l.unit && l.unit.name ? String(l.unit.name) : null,
       description: plain(l.description).slice(0, 300),

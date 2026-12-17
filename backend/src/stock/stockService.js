@@ -57,10 +57,11 @@ function quoteMaterialLines(quotation) {
   if (!quotation) return [];
   const out = [];
   let i = 0;
+  const strict = (quotation.grouped_lines || []).some((g) => (g.line_items || []).some((l) => l.purchase_price && Number(l.purchase_price.amount) > 0));
   for (const g of quotation.grouped_lines || []) {
     for (const l of g.line_items || []) {
       i += 1;
-      if (!isMaterial(l)) continue;
+      if (!isMaterial(l, strict)) continue;
       const description = String(l.description || '').replace(/\*\*|__|`/g, '').trim().slice(0, 300);
       if (!description) continue;
       const pp = l.purchase_price && l.purchase_price.amount != null ? Number(l.purchase_price.amount) : null;
