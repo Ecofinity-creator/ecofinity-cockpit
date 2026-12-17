@@ -172,7 +172,12 @@ class InspectionDayService {
   async sheet(day) {
     if (!DATE_RE.test(String(day || ''))) throw fail(400, 'Ongeldige datum.');
     const cfg = await this._config(day);
-    const rows = await this._rows(day);
+    let rows = await this._rows(day);
+    // "RRN/EAN ontbreekt" enkel als het ook niet in Teamleader staat
+    if (typeof this.checkKnown === 'function') {
+      const todo = rows.filter((q) => !(q.rrn_ok && q.ean_ok)).slice(0, 25);
+      if (todo.length) { await Promise.all(todo.map((q) => this.checkKnown(q.project_id))); rows = await this._rows(day); }
+    }
     await this._fillGeo(rows);
     const stops = rows.filter((q) => q.status === 'confirmed').map((q) => this._stop(q))
       .sort((a, b) => (a.plannedOrder ?? 999) - (b.plannedOrder ?? 999) || String(a.plannedTime || '99').localeCompare(String(b.plannedTime || '99')) || String(a.customer).localeCompare(String(b.customer)));
@@ -300,6 +305,7 @@ class InspectionDayService {
 
   /* ---------- mail met het uur ---------- */
   async mailExtra(projectId) {
+    if (typeof this.checkKnown === 'function') await this.checkKnown(projectId); // staat het intussen in Teamleader?
     const q = (await this.pool.query('SELECT status, proposed_day, chosen_day, planned_time, token, rrn_ok, ean_ok, rrn_pending, ean_pending FROM inspection_requests WHERE project_id = $1', [projectId])).rows[0];
     if (!q || q.status !== 'confirmed') throw fail(409, 'De keuringsdag is voor deze klant nog niet bevestigd.');
     if (!q.planned_time) throw fail(409, 'Er is nog geen uur gepland. Maak eerst de dagplanning op de keuringsfiche.');
