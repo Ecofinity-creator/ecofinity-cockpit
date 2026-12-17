@@ -1188,3 +1188,48 @@ CREATE TABLE IF NOT EXISTS nas_folders (
   sort_result       JSONB,
   UNIQUE (source, path)
 );
+
+-- Voorraad: grote stukken die op voorraad gekocht worden (goede prijs) en later aan bestellingen toegewezen.
+-- Een aankoop = één partij (aantal x aankoopprijs). Toewijzingen nemen stukken uit een partij (oudste eerst).
+-- Gereserveerd wordt "verbruikt" zodra het project in Uitvoering afgewerkt (of later / afgesloten) staat.
+ALTER TABLE material_items ADD COLUMN IF NOT EXISTS tl_product_id TEXT;      -- Teamleader-artikel (offertelijnen herkennen)
+ALTER TABLE material_items ADD COLUMN IF NOT EXISTS match_terms TEXT;        -- extra herkenningsteksten, één per lijn
+CREATE TABLE IF NOT EXISTS stock_purchases (
+  id               SERIAL PRIMARY KEY,
+  material_item_id INTEGER NOT NULL REFERENCES material_items(id) ON DELETE RESTRICT,
+  supplier_id      INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  quantity         NUMERIC(10,2) NOT NULL CHECK (quantity > 0),
+  unit_price       NUMERIC(12,2),
+  purchased_on     DATE NOT NULL DEFAULT current_date,
+  status           TEXT NOT NULL DEFAULT 'besteld',   -- besteld | binnen | geannuleerd
+  order_ref        TEXT,
+  note             TEXT,
+  received_at      TIMESTAMPTZ,
+  received_by      TEXT,
+  cancelled_at     TIMESTAMPTZ,
+  cancelled_by     TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_purchases_item ON stock_purchases(material_item_id);
+CREATE TABLE IF NOT EXISTS stock_allocations (
+  id               SERIAL PRIMARY KEY,
+  purchase_id      INTEGER NOT NULL REFERENCES stock_purchases(id) ON DELETE RESTRICT,
+  project_id       TEXT NOT NULL,
+  quantity         NUMERIC(10,2) NOT NULL CHECK (quantity > 0),
+  quote_unit_cost  NUMERIC(12,2),                     -- kostprijs per stuk in de offerte (voor het voorraadvoordeel)
+  note             TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_allocations_project ON stock_allocations(project_id);
+CREATE INDEX IF NOT EXISTS idx_stock_allocations_purchase ON stock_allocations(purchase_id);
+CREATE TABLE IF NOT EXISTS stock_adjustments (
+  id               SERIAL PRIMARY KEY,
+  purchase_id      INTEGER NOT NULL REFERENCES stock_purchases(id) ON DELETE CASCADE,
+  quantity         NUMERIC(10,2) NOT NULL,            -- negatief = weg (breuk, zoek), positief = teruggevonden
+  reason           TEXT NOT NULL,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustments_purchase ON stock_adjustments(purchase_id);

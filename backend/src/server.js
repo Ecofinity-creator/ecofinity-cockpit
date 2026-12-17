@@ -56,6 +56,7 @@ async function main() {
   let inspections = null;
   let loanReminders = null;
   let invoiceHolds = null;
+  let stockService = null;
   let supplierReminders = null;
   let repairService = null;
   let timeService = null;
@@ -142,6 +143,10 @@ async function main() {
     // Verbruiksmateriaal bijbestellen (app + cockpit), leverancier uit de materiaallijst.
     const { ReorderService } = require('./reorders/reorderService');
     app.use('/api/bestel', require('./api/reorderRoutes')({ reorders: new ReorderService({ pool }), allowedOrigins: config.allowedOrigins }));
+    // Voorraad: op voorraad gekochte stukken toewijzen aan bestellingen (vrije voorraad bijhouden).
+    const { StockService } = require('./stock/stockService');
+    stockService = new StockService({ pool, getClient: () => tlClientForMaterials });
+    app.use('/api/voorraad', require('./api/stockRoutes')({ stock: stockService, allowedOrigins: config.allowedOrigins }));
     // Foto's bij herstellingen en uitleningen (cockpit + app), in SharePoint onder "Werkplaats".
     const { PhotoService } = require('./photos/photoService');
     const photos = new PhotoService({ pool, graph, documents });
@@ -259,6 +264,7 @@ async function main() {
     const yukiService = new YukiService({ pool });
     const { TimeTrackingService } = require('./billing/timeTrackingService');
     timeService = new TimeTrackingService({ client, pool, projectsApi });
+    timeService.stock = stockService;
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');

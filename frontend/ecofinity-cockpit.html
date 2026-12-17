@@ -1214,6 +1214,7 @@ const NAV = [
     {key:'loans', label:'Uitleningen'},
     {key:'repairs', label:'Herstellingen'},
     {key:'reorders', label:'Te bestellen'},
+    {key:'stock', label:'Voorraad'},
   ]},
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
@@ -1237,7 +1238,7 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadOpOverview(); loadDeliveries(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadStock(); loadOpOverview(); loadDeliveries(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
   const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
@@ -3701,6 +3702,270 @@ function bindReorders(main){
       const r = await reoApi('/requests', m ? {materialItemId: m.id, quantity: f.qty||null, note: f.note||null} : {description: f.desc, quantity: f.qty||null, note: f.note||null});
       reo.form = null; reo.notice = {ok:true, text: r.duplicate ? `"${r.description}" stond al op de lijst (${REO_STATUS[r.status].toLowerCase()}).` : `✓ "${r.description}" staat op de lijst.`};
       await loadReorders();
+    }catch(err){ f.busy = false; f.error = err.message; render(); }
+  });
+}
+
+/* ---------- Voorraad: op voorraad gekochte stukken, toewijzen aan bestellingen ---------- */
+const stk = {data:null, loading:false, error:null, notice:null, form:null, open:{}, hist:{}, count:null, busy:{}, byProject:{}, val:null, proj:{}, pick:{}, qty:{}, pmsg:{}};
+const stkEur = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',minimumFractionDigits:2}).format(v);
+const stkN = v => v==null ? '—' : Number(v).toLocaleString('nl-BE',{maximumFractionDigits:2});
+const STK_DEMO = {items:[
+  {materialItemId:1, name:'Mitsubishi PUZ-WM85VAA', group:'Warmtepompen', inStock:6, onOrder:4, reserved:5, consumed:2, free:5, freeInStock:1, stockValue:12000, freeValue:10400,
+    lots:[{id:1, status:'binnen', purchased:'2026-11-20', quantity:8, adjusted:0, allocated:7, consumed:2, free:1, unit_price:2000, supplier_name:'Facq', order_ref:'FQ-88213', note:'actieprijs tot eind december'},
+          {id:2, status:'besteld', purchased:'2026-12-10', quantity:4, adjusted:0, allocated:0, consumed:0, free:4, unit_price:2100, supplier_name:'Facq'}],
+    projects:[{projectId:'demo1', customer:'Familie Janssens', priority:4, quantity:2, consumed:false, phaseCode:'03'}, {projectId:'demo2', customer:'Familie De Smet', priority:7, quantity:3, consumed:false, phaseCode:'02'}, {projectId:'demo3', customer:'Familie Claeys', priority:1, quantity:2, consumed:true, phaseCode:'06'}]},
+  {materialItemId:2, name:'SMA Sunny Tripower 8.0', group:'Omvormers', inStock:3, onOrder:0, reserved:0, consumed:0, free:3, freeInStock:3, stockValue:4350, freeValue:4350,
+    lots:[{id:3, status:'binnen', purchased:'2026-10-02', quantity:3, adjusted:0, allocated:0, consumed:0, free:3, unit_price:1450, supplier_name:'Cebeo'}], projects:[]},
+], cancelled:[]};
+async function stkApi(path, body){
+  const res = await fetch(state.apiBase + '/api/voorraad' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author:(typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})} : undefined);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+async function loadStock(){
+  if(stk.loading) return;
+  stk.loading = true;
+  try{
+    if(!state.connected){ stk.data = STK_DEMO; reo.suppliers = reo.suppliers || REO_DEMO.suppliers; }
+    else{
+      const [d, mat] = await Promise.all([stkApi(''), reo.materials ? null : fetch(state.apiBase + '/api/materials').then(r=>r.json()).catch(()=>null)]);
+      stk.data = d; if(mat){ reo.suppliers = mat.suppliers || []; reo.materials = mat.items || []; }
+    }
+    stk.byProject = {};
+    stk.data.items.forEach(it=>it.projects.forEach(p=>{ if(p.consumed) return; const b = stk.byProject[p.projectId] = stk.byProject[p.projectId] || []; b.push({name:it.name, quantity:p.quantity}); }));
+    stk.error = null;
+  }catch(err){ stk.error = err.message; }
+  stk.loading = false;
+  if(['stock','kanban','detail'].includes(state.view)) render();
+}
+const stkManage = () => canFin();
+/** Kanbankaart: wat er voor dit project uit voorraad komt. */
+function stkChip(p){
+  const b = p.projectId && stk.byProject[p.projectId]; if(!b || !b.length) return '';
+  const n = b.reduce((s,x)=>s+x.quantity,0);
+  return `<div class="kc-meta" title="${esc(b.map(x=>stkN(x.quantity)+'× '+x.name).join(', '))}"><span>📦 ${stkN(n)} uit voorraad</span></div>`;
+}
+function stkForm(){
+  const f = stk.form; if(!f) return '';
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:820px;">
+    <h3 style="margin:0 0 8px; font-size:15px;">Voorraadaankoop registreren</h3>
+    <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px;">
+      <div><div class="k" style="margin:4px 0 3px;">ARTIKEL (UIT DE MATERIAALLIJST, OF NIEUW)</div>
+        <input type="text" id="stkName" list="stkMatList" value="${esc(f.name||'')}" placeholder="bv. Mitsubishi PUZ-WM85VAA" style="${box}">
+        <datalist id="stkMatList">${(reo.materials||[]).map(m=>`<option value="${esc(m.name)}">${esc(m.grp)}</option>`).join('')}</datalist></div>
+      <div><div class="k" style="margin:4px 0 3px;">LEVERANCIER / GROOTHANDEL</div>
+        <select id="stkSup" style="${box}"><option value="">—</option>${['groothandel','leverancier','fabrikant'].map(k=>`<optgroup label="${k[0].toUpperCase()+k.slice(1)}s">${(reo.suppliers||[]).filter(s=>s.kind===k).map(s=>`<option value="${s.id}" ${String(f.sup||'')===String(s.id)?'selected':''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:12px;">
+      <div><div class="k" style="margin:10px 0 3px;">AANTAL</div><input type="number" min="1" step="1" id="stkQty" value="${esc(f.qty||'')}" style="${box}"></div>
+      <div><div class="k" style="margin:10px 0 3px;">PRIJS / STUK EXCL.</div><input type="text" id="stkPrice" value="${esc(f.price||'')}" placeholder="bv. 2.150,00" style="${box}"></div>
+      <div><div class="k" style="margin:10px 0 3px;">BESTELD OP</div><input type="date" id="stkDate" value="${esc(f.date||todayIso())}" style="${box}"></div>
+      <div><div class="k" style="margin:10px 0 3px;">BESTELNR. / REF.</div><input type="text" id="stkRef" value="${esc(f.ref||'')}" style="${box}"></div>
+    </div>
+    <div class="k" style="margin:10px 0 3px;">OPMERKING</div><input type="text" id="stkNote" value="${esc(f.note||'')}" placeholder="bv. actieprijs tot eind december" style="${box}">
+    <label style="display:flex; gap:6px; align-items:center; margin-top:10px; font-size:13px;"><input type="checkbox" id="stkRecv" ${f.recv?'checked':''}> Al binnen (ligt in het magazijn)</label>
+    ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+      <button class="q-btn ghost" data-stkcancel>Annuleren</button><button class="q-btn" data-stksave ${f.busy?'disabled':''}>${f.busy?'Bezig…':'Registreren'}</button>
+    </div></div>`;
+}
+function stkCountDialog(){
+  const c = stk.count; if(!c) return '';
+  const it = stk.data.items.find(x=>x.materialItemId===c.id); if(!it) return '';
+  const box = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  return `<div class="modal-back" data-stkcclose><div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:460px; width:100%;">
+    <h3>Telling — ${esc(it.name)}</h3>
+    <div class="sub" style="margin-bottom:8px;">Volgens de cockpit liggen er <b>${stkN(it.inStock)}</b> in het magazijn (vrij én gereserveerd). Geef in hoeveel er werkelijk liggen; het verschil wordt met de reden gelogd.</div>
+    <div class="k" style="margin:8px 0 3px;">GETELD</div><input type="number" min="0" step="1" id="stkCnt" value="${esc(c.counted!=null?c.counted:stkN(it.inStock).replace(',','.'))}" style="${box}">
+    <div class="k" style="margin:10px 0 3px;">REDEN</div><input type="text" id="stkCntReason" value="${esc(c.reason||'')}" placeholder="bv. telling, breuk, zoek, teruggevonden" style="${box}">
+    ${c.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(c.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-stkcclose>Annuleren</button><button class="q-btn" data-stkcsave ${c.busy?'disabled':''}>${c.busy?'Bezig…':'Opslaan'}</button></div>
+  </div></div>`;
+}
+function viewStock(){
+  const head = `<div class="pagehead"><h1>Voorraad</h1><div class="desc">Grote stukken die op voorraad gekocht worden (goede prijs) en later aan bestellingen toegewezen worden. <b>Vrij</b> = nog aan geen enkele klant toegewezen. Gereserveerd materiaal telt als verbruikt zodra het project in <i>Uitvoering afgewerkt</i> staat. Klein verbruiksmateriaal blijft bij <a href="#" data-gotoreo>Te bestellen</a>.</div></div>`;
+  if(!stk.data){ if(!stk.loading && !stk.error) setTimeout(loadStock,0); return head + `<div class="panel"><div class="sub">${stk.error ? '⚠ '+esc(stk.error) : 'Laden…'}</div></div>`; }
+  const manage = stkManage(), fin = canFin();
+  const items = stk.data.items;
+  const tot = items.reduce((a,it)=>({free:a.free+(it.freeValue||0), stock:a.stock+(it.stockValue||0)}), {free:0, stock:0});
+  return head + `
+    ${stk.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(stk.error)}</div>` : ''}
+    ${stk.notice ? `<div class="warnbox ${stk.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(stk.notice.text)} <button class="backlink" data-stknoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
+      ${manage && !stk.form ? '<button class="q-btn" data-stknew>+ Voorraadaankoop</button>' : ''}
+      ${fin && items.length ? `<span class="sub">Waarde vrije voorraad: <b>${stkEur(tot.free)}</b> · in het magazijn: <b>${stkEur(tot.stock)}</b> (aankoopprijs)</span>` : ''}
+      ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
+    </div>
+    ${stkForm()}
+    ${!items.length ? '<div class="panel"><div class="sub">Nog geen voorraad geregistreerd. Klik op "+ Voorraadaankoop" wanneer je iets op voorraad koopt.</div></div>' : `
+    <table class="ledger"><thead><tr><th>Artikel</th><th class="r">In magazijn</th><th class="r">Onderweg</th><th class="r">Gereserveerd</th><th class="r">Vrij</th>${fin?'<th class="r">Waarde vrij</th>':''}<th></th></tr></thead><tbody>
+    ${items.map(it=>{
+      const open = !!stk.open[it.materialItemId];
+      const res = it.projects.filter(p=>!p.consumed);
+      return `<tr style="cursor:pointer;" data-stkopen="${it.materialItemId}">
+        <td style="white-space:normal;"><span style="color:var(--ink-soft); margin-right:4px;">${open?'▾':'▸'}</span><b>${esc(it.name)}</b> <span class="sub">${esc(it.group||'')}</span></td>
+        <td class="r">${stkN(it.inStock)}</td><td class="r">${it.onOrder ? stkN(it.onOrder) : '—'}</td>
+        <td class="r">${it.reserved ? stkN(it.reserved) : '—'}</td>
+        <td class="r"><b style="color:${it.free>0?'var(--green-dark, #3d7a1f)':'var(--ink-soft)'};">${stkN(it.free)}</b>${it.free && it.freeInStock < it.free ? `<div class="sub">${stkN(it.freeInStock)} binnen</div>` : ''}</td>
+        ${fin ? `<td class="r">${stkEur(it.freeValue)}</td>` : ''}
+        <td style="white-space:nowrap; text-align:right;">${manage && it.inStock>0 ? `<button class="pill-btn" data-stkcount="${it.materialItemId}" onclick="event.stopPropagation()">Telling</button>` : ''}</td>
+      </tr>
+      ${open ? `<tr><td colspan="${fin?7:6}" style="background:var(--paper); white-space:normal; padding:10px 14px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:18px;">
+          <div><div class="k" style="margin-bottom:4px;">PARTIJEN</div>
+            <table class="ledger" style="font-size:12px;"><thead><tr><th>Besteld</th><th>Leverancier</th><th class="r">Aantal</th>${fin?'<th class="r">€/stuk</th>':''}<th class="r">Vrij</th><th>Status</th></tr></thead><tbody>
+            ${it.lots.map(l=>`<tr><td>${fmt(l.purchased)}${l.created_by?`<div class="sub">${esc(l.created_by)}</div>`:''}</td><td style="white-space:normal;">${esc(l.supplier_name||'—')}${l.order_ref?`<div class="sub">${esc(l.order_ref)}</div>`:''}${l.note?`<div class="sub">${esc(l.note)}</div>`:''}</td>
+              <td class="r">${stkN(l.quantity)}${l.adjusted ? `<div class="sub">${l.adjusted>0?'+':''}${stkN(l.adjusted)} correctie</div>` : ''}</td>${fin?`<td class="r">${stkEur(l.unit_price)}</td>`:''}<td class="r">${stkN(l.free)}</td>
+              <td>${l.status==='binnen' ? `binnen${l.received_at?`<div class="sub">${fmt(l.received_at)}</div>`:''}` : `<span style="color:var(--amber-dark);">besteld</span>${manage?`<div style="margin-top:3px;"><button class="pill-btn" data-stkrecv="${l.id}">✓ binnen</button>${!l.allocated?` <button class="backlink" data-stkcancellot="${l.id}" style="font-family:inherit; font-size:11px; margin:0;">annuleren</button>`:''}</div>`:''}`}</td></tr>`).join('')}
+            </tbody></table></div>
+          <div><div class="k" style="margin-bottom:4px;">TOEGEWEZEN AAN</div>
+            ${it.projects.length ? `<table class="ledger" style="font-size:12px;"><thead><tr><th>Klant</th><th class="r">Aantal</th><th>Status</th></tr></thead><tbody>
+            ${it.projects.map(p=>{ const pr = PROJECTS.find(x=>x.projectId===p.projectId);
+              return `<tr><td style="white-space:normal;">${pr ? `<a href="#" data-stkproj="${esc(pr.id)}">${esc(p.customer)}</a>` : esc(p.customer)}${p.priority?` <span class="sub">#${String(p.priority).padStart(3,'0')}</span>`:''}${p.title?`<div class="sub">${esc(p.title)}</div>`:''}</td>
+              <td class="r">${stkN(p.quantity)}</td><td>${p.consumed ? '<span class="sub">verbruikt</span>' : 'gereserveerd'}</td></tr>`; }).join('')}
+            </tbody></table>` : '<div class="sub">Nog aan niemand toegewezen. Toewijzen gebeurt op de projectpagina (blok "Uit voorraad").</div>'}
+            <div style="margin-top:8px;"><button class="backlink" data-stkhist="${it.materialItemId}" style="font-family:inherit; font-size:12px; margin:0;">${stk.hist[it.materialItemId] ? 'historiek verbergen' : 'historiek tonen'}</button></div>
+            ${stk.hist[it.materialItemId] ? (stk.hist[it.materialItemId].rows ? `<ul style="margin:6px 0 0; padding-left:18px; font-size:12px;">${stk.hist[it.materialItemId].rows.map(h=>`<li>${fmtDateTime(h.at)} · <b>${h.kind}</b> ${h.quantity>0&&h.kind==='correctie'?'+':''}${stkN(h.quantity)}${h.text?' · '+esc(h.text):''}${h.by?` <span class="sub">(${esc(h.by)})</span>`:''}</li>`).join('')}</ul>` : '<div class="sub">Laden…</div>') : ''}
+          </div>
+        </div></td></tr>` : ''}`;
+    }).join('')}
+    </tbody></table>`}
+    ${stkCountDialog()}`;
+}
+/** Projectpagina: wat er uit voorraad komt + voorstellen uit de offerte. */
+function stockBlock(p){
+  if(!p.projectId || !state.connected) return '';
+  if(stk.data && !stk.data.items.length) return ''; // nog geen voorraad: geen blok
+  const st = stk.proj[p.projectId];
+  if(!st){ stk.proj[p.projectId] = {loading:true}; stkLoadProject(p.projectId); }
+  const d = st && st.data;
+  const manage = stkManage(), fin = canFin();
+  const msg = stk.pmsg[p.projectId];
+  if(st && !st.loading && !st.error && d && !d.allocations.length && !d.items.length) return ''; // nog geen voorraad: blok verbergen
+  const sel = stk.pick[p.projectId] || {};
+  return `<div class="section-title">UIT VOORRAAD</div>
+    <div class="panel" style="margin-bottom:18px; font-size:13px;">
+      ${!d ? `<div class="sub">${st && st.error ? '⚠ '+esc(st.error) : 'Laden…'}</div>` : `
+      ${d.allocations.length ? `<table class="ledger" style="margin-bottom:10px;"><thead><tr><th>Artikel</th><th class="r">Aantal</th>${fin?'<th class="r">Aankoop/stuk</th><th class="r">Offerte/stuk</th>':''}<th>Partij</th><th></th></tr></thead><tbody>
+        ${d.allocations.map(a=>`<tr><td>${esc(a.material_name)}</td><td class="r">${stkN(a.quantity)}</td>${fin?`<td class="r">${stkEur(a.unit_price)}</td><td class="r">${a.quote_unit_cost!=null?stkEur(a.quote_unit_cost):'—'}</td>`:''}
+          <td>${fmt(a.purchased)} · ${a.lot_status==='binnen'?'binnen':'<span style="color:var(--amber-dark);">nog onderweg</span>'}</td>
+          <td style="text-align:right;">${manage && !d.consumed ? `<button class="backlink" data-stkfree="${a.id}" data-project="${esc(p.projectId)}" style="font-family:inherit; font-size:12px; margin:0;">ongedaan maken</button>` : ''}</td></tr>`).join('')}
+        </tbody></table>${d.consumed ? '<div class="sub">Project uitgevoerd: dit materiaal is verbruikt.</div>' : ''}` : '<div class="sub" style="margin-bottom:8px;">Nog niets uit voorraad toegewezen.</div>'}
+      ${!d.consumed && d.suggestions.length ? `<div class="k" style="margin:6px 0 4px;">MATERIAAL IN DE OFFERTE${d.quotation?` (${esc(d.quotation)})`:''}</div>
+        <table class="ledger"><thead><tr><th>Offertelijn</th><th class="r">Aantal</th><th>Voorraadartikel</th><th class="r">Vrij</th>${manage?'<th></th>':''}</tr></thead><tbody>
+        ${d.suggestions.map(s=>{
+          const chosen = sel[s.key]!=null ? Number(sel[s.key]) : s.materialItemId;
+          const it = d.items.find(x=>x.materialItemId===chosen);
+          const q = stk.qty[p.projectId+'|'+s.key] != null ? stk.qty[p.projectId+'|'+s.key] : (chosen===s.materialItemId ? s.suggest : Math.min(s.quantity||1, it?it.free:0));
+          return `<tr><td style="white-space:normal;">${esc(s.description)}</td><td class="r">${s.quantity!=null?stkN(s.quantity):'—'}${s.already?`<div class="sub">${stkN(s.already)} al uit voorraad</div>`:''}</td>
+            <td>${manage ? `<select data-stkpick="${esc(s.key)}" data-project="${esc(p.projectId)}" style="font-size:12px; padding:3px 4px; border:1px solid var(--line-strong); max-width:220px;"><option value="">— niet uit voorraad —</option>${d.items.map(x=>`<option value="${x.materialItemId}" ${chosen===x.materialItemId?'selected':''}>${esc(x.name)}</option>`).join('')}</select>` : esc(s.material_name||'—')}</td>
+            <td class="r">${it ? `${stkN(it.free)}${it.freeInStock<it.free?`<div class="sub">${stkN(it.freeInStock)} binnen</div>`:''}` : '—'}</td>
+            ${manage ? `<td style="white-space:nowrap; text-align:right;">${it && it.free>0 ? `<input type="number" min="1" step="1" max="${it.free}" data-stkqty="${esc(s.key)}" data-project="${esc(p.projectId)}" value="${q||''}" style="width:56px; font-size:12px; padding:3px 4px; border:1px solid var(--line-strong);"> <button class="q-btn" data-stkalloc="${esc(s.key)}" data-project="${esc(p.projectId)}" ${stk.busy[p.projectId]?'disabled':''} style="padding:5px 10px;">Uit voorraad</button>` : it ? '<span class="sub">niets vrij</span>' : ''}</td>` : ''}</tr>`;
+        }).join('')}
+        </tbody></table>` : !d.consumed && d.quoteError ? `<div class="sub">⚠ ${esc(d.quoteError)}</div>` : ''}
+      ${!d.consumed && manage && d.items.length ? `<div style="margin-top:10px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;"><span class="sub">Ander artikel:</span>
+        <select data-stkfreeitem="${esc(p.projectId)}" style="font-size:12px; padding:3px 4px; border:1px solid var(--line-strong);"><option value="">— kies —</option>${d.items.filter(x=>x.free>0).map(x=>`<option value="${x.materialItemId}" ${String((stk.pick[p.projectId]||{})._free||'')===String(x.materialItemId)?'selected':''}>${esc(x.name)} (${stkN(x.free)} vrij)</option>`).join('')}</select>
+        <input type="number" min="1" step="1" data-stkfreeqty="${esc(p.projectId)}" value="${esc((stk.pick[p.projectId]||{})._qty||'1')}" style="width:56px; font-size:12px; padding:3px 4px; border:1px solid var(--line-strong);">
+        <button class="pill-btn" data-stkallocfree="${esc(p.projectId)}" ${stk.busy[p.projectId]?'disabled':''}>Toewijzen</button></div>` : ''}
+      ${msg ? `<div class="q-msg ${msg.ok?'ok':'err'}" style="margin-top:8px;">${esc(msg.text)}</div>` : ''}`}
+    </div>`;
+}
+async function stkLoadProject(projectId){
+  try{ stk.proj[projectId] = {data: await stkApi('/project/' + encodeURIComponent(projectId))}; }
+  catch(err){ stk.proj[projectId] = {error: err.message}; }
+  if(state.view==='detail') render();
+}
+async function stkAllocate(projectId, body, okText){
+  stk.busy[projectId] = true; render();
+  try{
+    const r = await stkApi('/project/' + encodeURIComponent(projectId) + '/toewijzen', body);
+    stk.pmsg[projectId] = {ok:true, text: okText + (r.allocations.some(a=>a.fromOrder) ? ' (deels uit een partij die nog onderweg is)' : '')};
+    delete stk.pick[projectId];
+    Object.keys(stk.qty).filter(k=>k.startsWith(projectId+'|')).forEach(k=>delete stk.qty[k]);
+  }catch(err){ stk.pmsg[projectId] = {ok:false, text: err.message}; }
+  delete stk.busy[projectId];
+  await stkLoadProject(projectId); stk.data = null; loadStock();
+}
+function bindStock(main){
+  const on = (sel, fn, ev='click') => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  if(state.view==='detail'){
+    on('[data-stkpick]', b=>{ const m = stk.pick[b.dataset.project] = stk.pick[b.dataset.project] || {}; m[b.dataset.stkpick] = b.value ? Number(b.value) : 0; delete stk.qty[b.dataset.project+'|'+b.dataset.stkpick]; render(); }, 'change');
+    on('[data-stkqty]', b=>{ stk.qty[b.dataset.project+'|'+b.dataset.stkqty] = b.value; }, 'input');
+    on('[data-stkalloc]', b=>{
+      const pid = b.dataset.project, key = b.dataset.stkalloc, d = stk.proj[pid] && stk.proj[pid].data; if(!d) return;
+      const s = d.suggestions.find(x=>x.key===key); if(!s) return;
+      const chosen = (stk.pick[pid]||{})[key]!=null ? Number((stk.pick[pid]||{})[key]) : s.materialItemId;
+      const inp = main.querySelector(`[data-stkqty="${key}"][data-project="${pid}"]`); const qty = Number(inp && inp.value);
+      if(!chosen || !qty) return;
+      const it = d.items.find(x=>x.materialItemId===chosen);
+      const learn = chosen!==s.materialItemId ? (s.productId ? {productId:s.productId} : {description:s.description}) : (s.productId ? {productId:s.productId} : null);
+      stkAllocate(pid, {materialItemId: chosen, quantity: qty, quoteUnitCost: s.quote_unit_cost, learn}, `✓ ${stkN(qty)}× ${it ? it.name : ''} uit voorraad toegewezen.`);
+    });
+    on('[data-stkfreeitem]', b=>{ const m = stk.pick[b.dataset.stkfreeitem] = stk.pick[b.dataset.stkfreeitem] || {}; m._free = b.value; }, 'change');
+    on('[data-stkfreeqty]', b=>{ const m = stk.pick[b.dataset.stkfreeqty] = stk.pick[b.dataset.stkfreeqty] || {}; m._qty = b.value; }, 'input');
+    on('[data-stkallocfree]', b=>{
+      const pid = b.dataset.stkallocfree, m = stk.pick[pid] || {}, d = stk.proj[pid] && stk.proj[pid].data;
+      const id = Number(m._free), qty = Number(m._qty || 1); if(!id || !qty || !d) return;
+      const it = d.items.find(x=>x.materialItemId===id);
+      stkAllocate(pid, {materialItemId:id, quantity:qty}, `✓ ${stkN(qty)}× ${it ? it.name : ''} uit voorraad toegewezen.`);
+    });
+    on('[data-stkfree]', async b=>{
+      const pid = b.dataset.project;
+      if(!confirm('Deze toewijzing ongedaan maken? Het materiaal komt terug in de vrije voorraad.')) return;
+      try{ await stkApi('/project/' + encodeURIComponent(pid) + '/vrijgeven', {allocationId: Number(b.dataset.stkfree)}); stk.pmsg[pid] = {ok:true, text:'✓ Terug in de vrije voorraad.'}; }
+      catch(err){ stk.pmsg[pid] = {ok:false, text: err.message}; }
+      await stkLoadProject(pid); stk.data = null; loadStock();
+    });
+    return;
+  }
+  if(state.view!=='stock') return;
+  on('[data-gotoreo]', (b, e)=>{ e.preventDefault(); state.view = 'reorders'; render(); });
+  on('[data-stknoticeclose]', ()=>{ stk.notice = null; render(); });
+  on('[data-stknew]', ()=>{ stk.form = {recv:true}; render(); });
+  on('[data-stkcancel]', ()=>{ stk.form = null; render(); });
+  on('[data-stkopen]', b=>{ const id = b.dataset.stkopen; stk.open[id] = !stk.open[id]; render(); });
+  on('[data-stkproj]', (b, e)=>{ e.preventDefault(); e.stopPropagation(); openProject(b.dataset.stkproj); });
+  on('[data-stkhist]', async b=>{
+    const id = b.dataset.stkhist;
+    if(stk.hist[id]){ delete stk.hist[id]; render(); return; }
+    stk.hist[id] = {}; render();
+    try{ stk.hist[id] = {rows: state.connected ? await stkApi('/artikel/' + id + '/historiek') : []}; }catch(err){ stk.hist[id] = {rows:[], error:err.message}; }
+    render();
+  });
+  const act = async (fn, okText) => {
+    try{ if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.'); await fn(); stk.notice = {ok:true, text:okText}; stk.data = null; await loadStock(); }
+    catch(err){ stk.notice = {ok:false, text:err.message}; render(); }
+  };
+  on('[data-stkrecv]', b=>act(()=>stkApi('/aankopen/' + b.dataset.stkrecv, {action:'received'}), '✓ Partij binnen.'));
+  on('[data-stkcancellot]', b=>{ const reason = prompt('Waarom annuleren?'); if(reason===null) return; act(()=>stkApi('/aankopen/' + b.dataset.stkcancellot, {action:'cancel', reason}), '✓ Aankoop geannuleerd.'); });
+  on('[data-stkcount]', b=>{ stk.count = {id: Number(b.dataset.stkcount)}; render(); });
+  on('[data-stkcclose]', ()=>{ stk.count = null; render(); });
+  on('[data-stkcsave]', async ()=>{
+    const c = stk.count; c.counted = main.querySelector('#stkCnt').value; c.reason = main.querySelector('#stkCntReason').value.trim();
+    c.busy = true; render();
+    try{
+      if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+      const r = await stkApi('/artikel/' + c.id + '/telling', {counted: c.counted, reason: c.reason});
+      stk.count = null; stk.notice = {ok:true, text: r.diff ? `✓ Telling bewaard: ${r.diff>0?'+':''}${stkN(r.diff)}.` : '✓ Telling klopt, niets gewijzigd.'};
+      stk.data = null; await loadStock();
+    }catch(err){ c.busy = false; c.error = err.message; render(); }
+  });
+  on('[data-stksave]', async ()=>{
+    const f = stk.form, v = id => (main.querySelector('#'+id)||{}).value;
+    Object.assign(f, {name:(v('stkName')||'').trim(), sup:v('stkSup'), qty:v('stkQty'), price:v('stkPrice'), date:v('stkDate'), ref:v('stkRef'), note:v('stkNote'), recv: main.querySelector('#stkRecv').checked, error:null});
+    if(!f.name){ f.error = 'Welk artikel?'; render(); return; }
+    if(!(Number(f.qty) > 0)){ f.error = 'Hoeveel stuks?'; render(); return; }
+    f.busy = true; render();
+    try{
+      if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+      const m = (reo.materials||[]).find(x=>x.name.toLowerCase()===f.name.toLowerCase());
+      await stkApi('/aankopen', {...(m ? {materialItemId:m.id} : {materialName:f.name}), supplierId: f.sup ? Number(f.sup) : null, quantity: f.qty, unitPrice: f.price, purchasedOn: f.date, orderRef: f.ref, note: f.note, received: f.recv});
+      stk.form = null; stk.notice = {ok:true, text:`✓ ${f.qty}× ${f.name} geregistreerd${f.recv?' (binnen)':' (besteld)'}.`};
+      if(!m) reo.materials = null; // nieuw artikel: materiaallijst opnieuw ophalen
+      stk.data = null; await loadStock();
     }catch(err){ f.busy = false; f.error = err.message; render(); }
   });
 }
@@ -6796,6 +7061,7 @@ function viewKanban(){
                 <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
+                ${stkChip(p)}
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${p.invoiceHold ? `<div class="kc-flagline" title="${esc(p.invoiceHold.reason||'')}">${p.invoiceHold.expired ? '⏰ uitstel facturatie verlopen' : '🧾 factuur uitgesteld tot '+fmt(p.invoiceHold.until)}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation && !(p.appointment&&p.appointment.date)) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
@@ -8226,11 +8492,19 @@ async function loadFinSettings(){
   try{ const r = await fetch(state.apiBase + '/api/finance/settings'); const j = await r.json(); if(r.ok) yk.fs = j; }catch(e){}
   if(state.view==='finance') render();
 }
+/** Waarde van de module Voorraad die fysiek bij ons ligt: vrij + gereserveerd voor projecten die nog niet
+ *  bij "materiaal bij ons" (kostprijs offerte) meetellen, zodat niets dubbel telt. */
+function stkFinValue(stRows){
+  if(!state.connected) return 0;
+  if(!stk.val){ if(!stk.valLoading){ stk.valLoading = true; stkApi('/waarde').then(v=>{ stk.val = v; }).catch(()=>{ stk.val = {freeValue:0, reservedValue:{}}; }).finally(()=>{ stk.valLoading = false; if(state.view==='finance') render(); }); } return 0; }
+  const counted = new Set(stRows.map(r=>r.p.projectId));
+  return (stk.val.freeValue||0) + Object.entries(stk.val.reservedValue||{}).filter(([pid])=>!counted.has(pid)).reduce((a,[,v])=>a+v, 0);
+}
 /** Gecorrigeerde jaarcijfers: voorschotten (materiaal nog niet geleverd) uit de omzet, voorraad (standaard + materiaal bij ons) tegen de aankopen. */
 function yukiCorrected(y, b, c, standardStock){
   // Tussentijdse voorraadevaluatie van de accountant (609 + rekening 3 dit jaar) telt niet mee:
   // we vergelijken onze eigen voorraad nu met de voorraad bij de start van het jaar.
-  const stockNow = standardStock + c.stockProjects;
+  const stockNow = standardStock + c.stockProjects + (c.stockModule || 0);
   const stockOpening = (b && b.openingStock) || 0;
   const stockBooked = (b && b.stock) || 0;               // enkel ter info
   const interim = y.stockChange || 0;                    // 609 dit jaar (wordt teruggedraaid)
@@ -8333,6 +8607,7 @@ function yukiSection(year, corr){
             ${line('= Omzet gecorrigeerd', eur0(C.revenue), true)}
             ${line('Standaardvoorraad klein materiaal', `${yk.fsEdit!=null ? `<input type="text" data-ykstock value="${esc(yk.fsEdit)}" style="width:110px; text-align:right;"> <button class="pill-btn" data-ykstocksave>Opslaan</button>` : `${eur0(yk.fs.standardStock)} <button class="backlink" data-ykstockedit style="font-size:11px;">wijzigen</button>`}`)}
             ${line(`+ Materiaal bij ons, nog niet bij de klant <span class="sub">(${corr.stockN} projecten, kostprijs, cockpit)</span>`, '+ ' + eur0(corr.stockProjects))}
+            ${corr.stockModule ? line(`+ Voorraad (module Voorraad) <span class="sub">(vrij + gereserveerd voor projecten die hierboven nog niet meetellen, aankoopprijs)</span>`, '+ ' + eur0(corr.stockModule)) : ''}
             ${line('= Voorraad nu (geschat)', eur0(C.stockNow), true)}
             ${line('− Voorraad bij de start van het jaar <span class="sub">(rekeningen 3 op 31/12 vorig jaar)</span>', '− ' + eur0(C.stockOpening))}
             ${line('= Correctie op de aankopen', eur0(C.stockAdj), true)}
@@ -8445,7 +8720,7 @@ function viewMargins(){
         <td><b>${esc(p.customer||'')}</b><div class="sub">${esc(p.title||'')}${p.closed?' · afgewerkt':''}</div></td>
         <td>${fmt(p.orderedOn)}</td>
         <td style="text-align:right;">${p.sale==null?(p.noQuote?'<span class="sub">geen offerte</span>':'<span class="sub">nog te laden</span>'):eur0(p.sale)}</td>
-        <td style="text-align:right;">${eur0(p.material)}${p.extraCost?`<div class="sub">waarvan ${eur0(p.extraCost)} cockpit</div>`:''}</td>
+        <td style="text-align:right;">${eur0(p.material)}${p.extraCost?`<div class="sub">waarvan ${eur0(p.extraCost)} cockpit</div>`:''}${p.stockGain?`<div class="sub" title="Stukken uit voorraad goedkoper gekocht dan de kostprijs in de offerte">📦 ${p.stockGain>0?'−':'+'}${eur0(Math.abs(p.stockGain))} voorraadvoordeel</div>`:''}</td>
         <td style="text-align:right;">${hrs(p.hours)}${p.estHours?`<div class="sub" style="${p.hours>p.estHours*1.15?'color:#b5502b;':''}">begroot ${hrs(p.estHours)}</div>`:''}</td>
         <td style="text-align:right;">${eur0(p.labor)}</td>
         <td style="text-align:right;">${eur0(p.margin)}</td>
@@ -8567,7 +8842,7 @@ function viewFinance(){
       ${kpi(eur0(T.sell), 'Lopende orders (verkoop)', `kost ${eur0(T.cost)} · marge ${eur0(T.sell-T.cost)}${T.sell?` (${Math.round((T.sell-T.cost)/T.sell*100)}%)`:''}<br>nog te factureren ${eur0(T.open)}`)}
     </div>
 
-    ${yukiSection(d.year, {executedOpen: sumOf(ex,'open'), executedN: ex.filter(r=>r.open>0).length, drafts: ys ? ys.draftsExcl : 0, draftsN: ys ? ys.draftsCount : 0, advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
+    ${yukiSection(d.year, {executedOpen: sumOf(ex,'open'), executedN: ex.filter(r=>r.open>0).length, drafts: ys ? ys.draftsExcl : 0, draftsN: ys ? ys.draftsCount : 0, advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), stockModule: stkFinValue(st), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
     ${draftCheckSection(d)}
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
@@ -9341,6 +9616,7 @@ function viewDetail(){
       </div>` : ''}
     ${followupBlock(p)}
     ${opBlock(p)}
+    ${stockBlock(p)}
     ${lmraBlock(p)}
     ${financialBlock(p)}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}${closeModal()}
@@ -11113,6 +11389,7 @@ function render(){
       case 'loans': html = viewWork('loans'); break;
       case 'repairs': html = viewRepairs(); break;
       case 'reorders': html = viewReorders(); break;
+      case 'stock': html = viewStock(); break;
       case 'openpoints': html = viewOpenPoints(); break;
       case 'deliveries': html = viewDeliveries(); break;
       case 'nasmove': html = viewNas(); break;
@@ -11184,6 +11461,7 @@ function render(){
   bindWork(main);
   bindRepairs(main);
   bindReorders(main);
+  bindStock(main);
   bindWorkOrders(main);
   if(state.view==='repairs' || state.view==='loans' || state.view==='interventions' || state.view==='agenda') bindPhotos(main);
   bindMailSettings(main);
