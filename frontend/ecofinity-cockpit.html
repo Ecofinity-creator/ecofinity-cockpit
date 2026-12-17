@@ -5982,7 +5982,7 @@ function viewInspDay(){
       ${['na','voor','om'].includes(x.pref.kind) ? `<input type="time" data-kdpreft="${esc(x.projectId)}" value="${esc(x.pref.time||'')}" step="900" style="width:92px;">` : ''}
       ${x.customerNote ? `<div class="ap-reply-box" style="margin-top:4px; max-width:260px; white-space:normal;">💬 ${esc(x.customerNote)}</div>` : ''}</td>
     <td style="min-width:160px;"><input type="text" data-kdnote="${esc(x.projectId)}" value="${esc(x.officeNote||'')}" placeholder="bv. belde: liefst na 10u" style="width:100%; box-sizing:border-box;"></td>
-    <td style="white-space:nowrap;">${kdMailState(x)}<br><button class="backlink" data-kdmail="${esc(x.projectId)}" ${!x.plannedTime?'disabled':''} style="font-family:inherit; font-size:12px; margin-top:3px;">mail bekijken/versturen</button></td>
+    <td style="white-space:nowrap;">${kdMailState(x)}<br>${x.plannedTime ? `<button class="backlink" data-kdmail="${esc(x.projectId)}" style="font-family:inherit; font-size:12px; margin-top:3px;">mail bekijken/versturen</button>` : `<span class="sub" style="font-size:11px;" title="De mail vermeldt het uur van de keuring: vul eerst links een uur in (of maak een routevoorstel).">vul eerst een uur in</span>`}</td>
   </tr>`).join('');
   return head + tabs + `
   <div class="panel" style="margin-bottom:14px;">
