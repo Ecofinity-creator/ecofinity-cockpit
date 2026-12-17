@@ -105,6 +105,8 @@ class InspectionService {
    */
   async prepare(projectId) {
     let req = await this.get(projectId);
+    // losse keuring: staat al op een dag; de uitnodiging vraagt de klant die dag te bevestigen (+ RRN/EAN)
+    if (req && req.standalone) return { day: iso(req.chosen_day || req.proposed_day), url: this.link(req.token), confirmed: false };
     if (req && req.status === 'confirmed') return { day: iso(req.chosen_day || req.proposed_day), url: this.link(req.token), confirmed: true };
     const keep = req && req.proposed_day && iso(req.proposed_day) > todayIso();
     let day = keep ? iso(req.proposed_day) : null;
@@ -128,6 +130,9 @@ class InspectionService {
   /** Voorstelmail is verstuurd (of de kaart staat op 06a zonder mail: dan blijft het concept). */
   async markSent(projectId) {
     await this.pool.query("UPDATE inspection_requests SET status = 'sent', sent_at = now() WHERE project_id = $1 AND status IN ('draft','sent')", [projectId]);
+    // losse keuring (ingegeven als bevestigd): na de uitnodiging wachten we op de bevestiging van de klant
+    await this.pool.query(`UPDATE inspection_requests SET status = 'sent', sent_at = now(), proposed_day = COALESCE(chosen_day, proposed_day)
+      WHERE project_id = $1 AND standalone AND status = 'confirmed' AND responded_at IS NULL`, [projectId]);
   }
 
   /** Voor Kanban/projectpagina. */
