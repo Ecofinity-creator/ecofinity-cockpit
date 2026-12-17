@@ -41,6 +41,7 @@ const DEFAULTS = {
     ontvangst: {
       subject: '[{nummer}] {onderwerp}',
       body: '{aanspreking},\n\nBedankt voor je bericht. We hebben je vraag goed ontvangen onder ticketnummer **{nummer}**.\n\n'
+        + 'Onderwerp: **{onderwerp}**\n\n'
         + 'We bekijken ze zo snel mogelijk en houden je op de hoogte. Wil je nog iets toevoegen? Antwoord dan gewoon op deze mail (laat het ticketnummer in het onderwerp staan).',
     },
     rappelKlant: {
@@ -65,6 +66,8 @@ const DEFAULTS = {
     },
   },
 };
+/** De vroegere standaard-ontvangstmail (vermeldde het onderwerp niet). */
+const OLD_ACK_BODY = /^\{aanspreking\},\n\nBedankt voor je bericht\. We hebben je vraag goed ontvangen onder ticketnummer \*\*\{nummer\}\*\*\.\n\nWe bekijken ze zo snel mogelijk en houden je op de hoogte\. Wil je nog iets toevoegen\? Antwoord dan gewoon op deze mail \(laat het ticketnummer in het onderwerp staan\)\.\s*$/;
 const PLACEHOLDERS = {
   ontvangst: ['aanspreking', 'nummer', 'onderwerp'],
   rappelKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag', 'dagen'],
@@ -144,6 +147,8 @@ class TicketService {
     const templates = {};
     for (const k of Object.keys(DEFAULTS.templates)) {
       templates[k] = { ...DEFAULTS.templates[k], ...((v.templates || {})[k] || {}) };
+      // opgeslagen kopie van de vroegere standaardtekst (zonder onderwerp) -> nieuwe standaardtekst
+      if (k === 'ontvangst' && OLD_ACK_BODY.test(String(templates[k].body || ''))) templates[k].body = DEFAULTS.templates.ontvangst.body;
       templates[k].body = String(templates[k].body).replace(/\n+(Met vriendelijke groeten,?\n)?Het Ecofinity[ -][Tt]eam\s*$/, '');
     }
     return {
