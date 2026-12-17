@@ -10743,6 +10743,7 @@ function quoteContactBlock(d){
   const tel = n => String(n).replace(/[^\d+]/g,'');
   const row = (icon, html) => `<div style="display:flex; gap:8px; padding:2px 0; font-size:13px;"><span style="width:18px;">${icon}</span><span>${html}</span></div>`;
   return `<div class="q-sec"><h4>CONTACT</h4>
+    ${c.person ? row('👤', `${esc(c.person)} <span class="sub">contactpersoon</span>`) : ''}
     ${c.phones.map(p=>row('📞', `<a href="tel:${esc(tel(p.number))}">${esc(p.number)}</a> <span class="sub">${esc(p.label)}</span>`)).join('')}
     ${c.emails.map(e=>row('✉️', `<a href="mailto:${esc(e)}">${esc(e)}</a>`)).join('')}
     ${c.addresses.map(a=>row('📍', `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.text)}" target="_blank" rel="noopener">${esc(a.text)}</a>`)).join('')}

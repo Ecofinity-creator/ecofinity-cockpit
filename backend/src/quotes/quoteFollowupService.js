@@ -8,7 +8,7 @@
  * Lokaal bewaren we enkel een log van wat via de cockpit gebeurde (wie/wanneer/wat), zodat de
  * lijst "laatste feedback" kan tonen zonder per deal de notities op te halen.
  */
-const { buildListItem, resolveCustomerName, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo, addDaysIso, isRealFollowUp, daysBetween } = require('./quoteHelpers');
+const { mergeContact, buildListItem, resolveCustomerName, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo, addDaysIso, isRealFollowUp, daysBetween } = require('./quoteHelpers');
 
 const AUTO_FOLLOW_DAYS = 3; // opvolgdatum = offertedatum + 3 dagen
 const AUTO_MAX_PER_RUN = 10; // Teamleader-client is gethrottled; nieuwe deals zijn er per ronde maar enkele
@@ -267,24 +267,30 @@ class QuoteFollowupService {
   }
 
   async _contactFor(deal, included) {
-    let contact = extractContactInfo(findIncludedCustomer(deal, included));
     const ref = deal.lead && deal.lead.customer;
-    if (contact && contact.addresses.length) return { contact, contactError: null };
-    if (contact && ref) {
-      // telefoon/e-mail kwamen mee, het adres niet: volledige fiche ophalen voor het adres
+    let contact = extractContactInfo(findIncludedCustomer(deal, included));
+    let contactError = null;
+    // onvolledig (geen adres, of geen telefoon én geen e-mail): volledige fiche ophalen
+    if (ref && (!contact || !contact.addresses.length || (!contact.phones.length && !contact.emails.length))) {
       try {
         const full = extractContactInfo(await this.api.getCustomer(ref.type, ref.id));
-        if (full) contact = { ...contact, addresses: full.addresses };
-      } catch (err) { /* adres blijft leeg; telefoon/e-mail tonen we wel */ }
-      return { contact, contactError: null };
+        if (full) contact = mergeContact(contact, full);
+      } catch (err) {
+        if (!contact) contactError = 'Contactgegevens konden niet uit Teamleader gehaald worden (' + err.message + ')';
+      }
     }
-    if (!ref) return { contact: null, contactError: null };
-    try {
-      contact = extractContactInfo(await this.api.getCustomer(ref.type, ref.id));
-      return { contact, contactError: null };
-    } catch (err) {
-      return { contact: null, contactError: 'Contactgegevens konden niet uit Teamleader gehaald worden (' + err.message + ')' };
+    // bedrijf: telefoon/e-mail van de contactpersoon van de deal erbij (staan vaak enkel daar)
+    const cp = deal.lead && deal.lead.contact_person;
+    if (ref && ref.type === 'company' && cp && cp.id) {
+      try {
+        const p = await this.api.getCustomer('contact', cp.id);
+        const pc = extractContactInfo(p);
+        if (pc) contact = mergeContact(contact, { phones: pc.phones, emails: pc.emails, addresses: [] });
+        const name = p ? [p.first_name, p.last_name].filter(Boolean).join(' ') : '';
+        if (contact && name) contact.person = name;
+      } catch (err) { /* contactpersoon is een extraatje */ }
     }
+    return { contact: contact || null, contactError };
   }
 
   /**

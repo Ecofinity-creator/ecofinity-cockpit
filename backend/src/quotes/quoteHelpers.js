@@ -126,6 +126,17 @@ function extractContactInfo(customer) {
   return { phones, emails, addresses };
 }
 
+/** Contactgegevens samenvoegen zonder dubbels (pure functie, getest). */
+function mergeContact(a, b) {
+  if (!a) return b ? { phones: [...b.phones], emails: [...b.emails], addresses: [...b.addresses] } : null;
+  if (!b) return a;
+  const nr = (x) => String(x).replace(/[^\d]/g, '').replace(/^32/, '0');
+  const phones = [...a.phones]; for (const p of b.phones) if (!phones.some((q) => nr(q.number) === nr(p.number))) phones.push(p);
+  const emails = [...a.emails]; for (const e of b.emails) if (!emails.some((q) => q.toLowerCase() === e.toLowerCase())) emails.push(e);
+  const addresses = [...a.addresses]; for (const x of b.addresses) if (!addresses.some((q) => q.text === x.text)) addresses.push(x);
+  return { ...a, phones, emails, addresses };
+}
+
 /** 'YYYY-MM-DD' + n dagen (kalenderdagen, Belgische datum van het startmoment). */
 function addDaysIso(dateLike, n) {
   const base = FMT_BE_DATE.format(new Date(dateLike));
@@ -141,4 +152,4 @@ function isRealFollowUp(action, content) {
   return !/^📞 Gebeld — niet bereikt/.test(String(content || ''));
 }
 
-module.exports = { resolveCustomerName, addDaysIso, isRealFollowUp, findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };
+module.exports = { mergeContact, resolveCustomerName, addDaysIso, isRealFollowUp, findIncludedCustomer, extractContactInfo, buildListItem, followUpStatus, sanitizeText, isIsoDate, daysBetween };

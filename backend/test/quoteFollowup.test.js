@@ -67,4 +67,15 @@ const pool = { query: async (sql, p) => { if (/INSERT/.test(sql)) rows.push(p); 
   r = await s2.listOpenQuotes({}); assert.equal(r.items.length, 1, 'gewonnen deal verdwijnt na detail-check');
   r = await s2.listOpenQuotes({ refresh: true }); assert.equal(r.items.length, 2); assert.equal(n, 2, 'refresh haalt opnieuw op');
   console.log('STALE/WON TESTS OK');
+  // bedrijf zonder telefoon/e-mail: contactpersoon van de deal erbij
+  {
+    const sv = new Svc({ quotesApi: { getCustomer: async (type, id) => (type === 'company'
+      ? { name: 'BV Hedonis', telephones: [], emails: [], addresses: [{ type: 'primary', address: { line_1: 'Lepelstraat 20', postal_code: '9660', city: 'Brakel' } }] }
+      : { first_name: 'Pieter', last_name: 'Claes', telephones: [{ type: 'mobile', number: '0475 12 34 56' }], emails: [{ type: 'primary', email: 'pieter@hedonis.be' }] }) }, pool });
+    const deal = { lead: { customer: { type: 'company', id: 'co1' }, contact_person: { type: 'contact', id: 'cp1' } } };
+    const { contact } = await sv._contactFor(deal, { company: [{ id: 'co1', name: 'BV Hedonis', addresses: [{ type: 'primary', address: { line_1: 'Lepelstraat 20', postal_code: '9660', city: 'Brakel' } }] }] });
+    assert.equal(contact.person, 'Pieter Claes'); assert.equal(contact.phones[0].number, '0475 12 34 56'); assert.deepEqual(contact.emails, ['pieter@hedonis.be']);
+    assert.equal(contact.addresses.length, 1, 'adres niet dubbel');
+    console.log('CONTACTPERSOON OK');
+  }
 })().catch((e) => { console.error(e); process.exit(1); });
