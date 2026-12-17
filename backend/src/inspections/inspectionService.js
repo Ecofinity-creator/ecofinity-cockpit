@@ -184,7 +184,8 @@ class InspectionService {
       day = String(b.otherDay);
     } else status = 'review';
     const note = b.note ? String(b.note).trim().slice(0, 1000) : null;
-    const pref = parsePref(b);
+    // het formulier vraagt geen tijdsvoorkeur meer (keuringen 8u–14u30): wat kantoor ingaf blijft staan
+    const pref = b.pref != null && b.pref !== '' ? parsePref(b) : { kind: q.pref_kind || null, time: q.pref_time || null };
     await this.pool.query(
       `UPDATE inspection_requests SET status = $2, chosen_day = $3, customer_note = $4, responded_at = now(),
          rrn_pending = COALESCE($5, rrn_pending), ean_pending = COALESCE($6, ean_pending), pref_kind = $7, pref_time = $8 WHERE project_id = $1`,

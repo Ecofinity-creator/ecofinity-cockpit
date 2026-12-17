@@ -1,4 +1,10 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+
+/** Officieel logo, ingebed (werkt los van andere routes en zonder extra verzoek). */
+let LOGO = '';
+try { LOGO = `data:image/png;base64,${fs.readFileSync(path.join(__dirname, '..', 'mail', 'assets', 'ecofinity-logo.png')).toString('base64')}`; } catch (e) { /* zonder logo */ }
 
 /**
  * Publiek formulier voor de klant (geen login): /keuring/<token>
@@ -12,60 +18,43 @@ function page(title, body) {
 <style>
 body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#f3f5f0;color:#1f2a1c;}
 .wrap{max-width:560px;margin:0 auto;padding:24px 16px 48px;}
-.brand{font-weight:800;letter-spacing:.5px;color:#5E9E3A;font-size:20px;margin-bottom:2px}
-.brand span{color:#E8892B}
+.logo{text-align:center;margin:4px 0 0}.logo img{width:180px;height:auto;max-width:60%}
 .card{background:#fff;border:1px solid #e1e6dc;border-radius:14px;padding:20px;margin-top:16px}
 h1{font-size:20px;margin:0 0 6px} p{line-height:1.5}
 .date{font-size:18px;font-weight:700;color:#2f6417;background:#EAF5E2;border-radius:10px;padding:10px 12px;margin:10px 0}
 label.opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid #dfe5da;border-radius:10px;margin:8px 0;cursor:pointer}
 label.opt input{margin-top:3px}
 .f{margin-top:14px} .f b{display:block;margin-bottom:4px} .f small{color:#6b7566;display:block;margin-top:4px}
-input[type=text],textarea,select{width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1px solid #cfd8c8;border-radius:8px}
+input[type=text],textarea,select{font-family:inherit;width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1px solid #cfd8c8;border-radius:8px}
 button{margin-top:18px;width:100%;font-size:17px;font-weight:700;padding:14px;border:0;border-radius:10px;background:#5E9E3A;color:#fff}
 .err{background:#FCE4E1;color:#8e1b12;border-radius:10px;padding:10px 12px;margin-top:12px}
 .ok{background:#EAF5E2;color:#2f6417;border-radius:10px;padding:12px}
 .muted{color:#6b7566;font-size:13px}
-</style></head><body><div class="wrap"><div class="brand">ECOFI<span>N</span>ITY</div><div class="muted">Energy &amp; Building Solutions</div>${body}</div></body></html>`;
-}
-
-const TIMES = []; for (let h = 8; h <= 17; h += 1) { TIMES.push(`${String(h).padStart(2, '0')}:00`); if (h < 17) TIMES.push(`${String(h).padStart(2, '0')}:30`); }
-/** Uurkeuze bij "niet vóór" / "ten laatste om" (aparte velden: het formulier werkt zonder JavaScript). */
-function timeSelect(kind, v) {
-  const name = kind === 'na' ? 'prefTimeNa' : 'prefTimeVoor';
-  const cur = String(v[name] || '') || (kind === 'na' ? '10:00' : '12:00');
-  return `<select name="${name}" style="width:auto;display:inline-block;padding:4px 6px;font-size:15px">${TIMES.map((t) => `<option value="${t}" ${t === cur ? 'selected' : ''}>${t.replace(/^0/, '')}</option>`).join('')}</select>`;
+</style></head><body><div class="wrap"><div class="logo">${LOGO ? `<img src="${LOGO}" alt="Ecofinity – Energy &amp; Building Solutions" width="180" height="90">` : '<b>ECOFINITY</b>'}</div>${body}</div></body></html>`;
 }
 
 function form(d, token, err, v0 = {}) {
-  const v = !v0.pref && d.pref ? { ...v0, pref: d.pref.kind, [d.pref.kind === 'na' ? 'prefTimeNa' : 'prefTimeVoor']: d.pref.time } : v0;
+  const v = v0;
   const pick = v.choice || 'ok';
-  const pref = v.pref || (d.pref && d.pref.kind) || 'geen';
   return page('Keuring', `<div class="card">
   <h1>Keuring van uw installatie</h1>
   <p>Beste ${esc(d.customer)},<br>voor de keuring van uw installatie (${esc(d.project || '')}) stellen wij volgende dag voor:</p>
   <div class="date">📅 ${esc(d.proposedLabel || '—')}</div>
-  <p class="muted">Het juiste uur laten we u weten zodra de planning van die dag rond is.</p>
+  <p class="muted">De keurder komt langs tussen <b>8.00 en 14.30 uur</b>. Het juiste uur laten we u weten zodra de planning van die dag rond is.</p>
   ${err ? `<div class="err">${esc(err)}</div>` : ''}
   <form method="post" action="/keuring/${esc(token)}" autocomplete="off">
     <label class="opt"><input type="radio" name="choice" value="ok" ${pick === 'ok' ? 'checked' : ''}> <span><b>Deze dag past</b></span></label>
     ${d.otherDays.length ? `<label class="opt"><input type="radio" name="choice" value="other" ${pick === 'other' ? 'checked' : ''}> <span><b>Liever een andere keuringsdag</b><br>
       <select name="otherDay">${d.otherDays.map((o) => `<option value="${esc(o.day)}" ${v.otherDay === o.day ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></span></label>` : ''}
     <label class="opt"><input type="radio" name="choice" value="none" ${pick === 'none' ? 'checked' : ''}> <span><b>Geen van deze dagen past</b><br><span class="muted">Wij nemen contact met u op.</span></span></label>
-    <div class="f"><b>Voorkeur voor het tijdstip</b> <span class="muted">(optioneel)</span>
-      <small style="margin:0 0 6px;">De keurder doet die dag een ronde langs meerdere klanten. We houden zoveel mogelijk rekening met uw voorkeur.</small>
-      <label class="opt"><input type="radio" name="pref" value="geen" ${pref === 'geen' ? 'checked' : ''}> <span>Geen voorkeur, ik ben de hele dag thuis</span></label>
-      <label class="opt"><input type="radio" name="pref" value="vm" ${pref === 'vm' ? 'checked' : ''}> <span>Liefst in de voormiddag</span></label>
-      <label class="opt"><input type="radio" name="pref" value="nm" ${pref === 'nm' ? 'checked' : ''}> <span>Liefst in de namiddag</span></label>
-      <label class="opt"><input type="radio" name="pref" value="na" ${pref === 'na' ? 'checked' : ''}> <span>Niet vóór ${timeSelect('na', v)}</span></label>
-      <label class="opt"><input type="radio" name="pref" value="voor" ${pref === 'voor' ? 'checked' : ''}> <span>Ten laatste om ${timeSelect('voor', v)}</span></label>
-    </div>
     ${d.rrnOk ? '<p class="muted">✓ Uw rijksregisternummer hebben we al ontvangen.</p>' : `<div class="f"><b>Uw rijksregisternummer</b>
       <input type="text" name="rrn" inputmode="numeric" placeholder="00.00.00-000.00" value="${esc(v.rrn || '')}" required>
       <small>Op de achterkant van uw identiteitskaart. Nodig om uw installatie na de keuring aan te melden.</small></div>`}
     ${d.eanOk ? '<p class="muted">✓ Uw EAN-code hebben we al ontvangen.</p>' : `<div class="f"><b>EAN-code van uw elektriciteitsaansluiting</b>
       <input type="text" name="ean" inputmode="numeric" placeholder="54…  (18 cijfers)" value="${esc(v.ean || '')}" required>
       <small>Op uw energiefactuur (begint met 54). De keurder heeft ze nodig voor het keuringsverslag.</small></div>`}
-    <div class="f"><b>Opmerking</b> <span class="muted">(optioneel)</span><textarea name="note" rows="2">${esc(v.note || '')}</textarea></div>
+    <div class="f"><b>Opmerking voor de keurder</b> <span class="muted">(optioneel)</span><textarea name="note" rows="3" placeholder="bv. bel een half uur op voorhand naar 0470 12 34 56 – of: ik ben enkel thuis vanaf 10 uur">${esc(v.note || '')}</textarea>
+      <small>We houden er zoveel mogelijk rekening mee.</small></div>
     <button type="submit">Versturen</button>
     <p class="muted">Uw gegevens worden enkel gebruikt voor de keuring en de aanmelding van uw installatie, en worden veilig bewaard in uw klantdossier bij Ecofinity.</p>
   </form></div>`);
@@ -86,7 +75,8 @@ function completeForm(d, token, err, v = {}) {
     ${d.eanOk ? '<p class="muted">✓ Uw EAN-code hebben we al ontvangen.</p>' : `<div class="f"><b>EAN-code van uw elektriciteitsaansluiting</b>
       <input type="text" name="ean" inputmode="numeric" placeholder="54…  (18 cijfers)" value="${esc(v.ean || '')}" required>
       <small>Op uw energiefactuur (begint met 54). De keurder heeft ze nodig voor het keuringsverslag.</small></div>`}
-    <div class="f"><b>Opmerking</b> <span class="muted">(optioneel)</span><textarea name="note" rows="2">${esc(v.note || '')}</textarea></div>
+    <div class="f"><b>Opmerking voor de keurder</b> <span class="muted">(optioneel)</span><textarea name="note" rows="3" placeholder="bv. bel een half uur op voorhand naar 0470 12 34 56 – of: ik ben enkel thuis vanaf 10 uur">${esc(v.note || '')}</textarea>
+      <small>We houden er zoveel mogelijk rekening mee.</small></div>
     <button type="submit">Versturen</button>
     <p class="muted">Uw gegevens worden enkel gebruikt voor de keuring en de aanmelding van uw installatie, en worden veilig bewaard in uw klantdossier bij Ecofinity.</p>
   </form></div>`);
@@ -96,7 +86,7 @@ function buildInspectionPublicRouter({ inspections }) {
   const router = express.Router();
   router.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'" });
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'" });
     next();
   });
   const gone = (res) => res.status(404).send(page('Link ongeldig', '<div class="card"><h1>Deze link is niet (meer) geldig</h1><p>Neem contact op met Ecofinity: info@ecofinity.eu</p></div>'));
