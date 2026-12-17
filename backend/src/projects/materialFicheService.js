@@ -118,6 +118,7 @@ class MaterialFicheService {
       installDate: dstr(row.install_date), installStart: row.start_time ? String(row.start_time).slice(0, 5) : null,
       prints: { count: prints.rows[0].n || 0, last: prints.rows[0].last || null },
     };
+    out.stock = await this.stockFor(row.project_id); // wat er voor deze klant in het magazijn klaarligt (module Voorraad)
     if (lines) out.work = tl.lines; // wat moet er mee naar de werf (zonder prijzen)
     if (docs) out.docs = await this.werfDocs(row.project_id).catch((e) => ({ error: e.message, folders: [] }));
     if (appBase && this.qrcode) {
@@ -125,6 +126,17 @@ class MaterialFicheService {
       out.qr = await this.qrcode.toString(out.link, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 });
     }
     return out;
+  }
+
+  /** Toegewezen voorraad (nog niet verbruikt), per artikel; leeg als de module Voorraad niet gebruikt wordt. */
+  async stockFor(projectId) {
+    try {
+      const r = await this.pool.query(`
+        SELECT m.name, sum(sa.quantity) AS quantity, bool_and(sp.status = 'binnen') AS in_stock
+          FROM stock_allocations sa JOIN stock_purchases sp ON sp.id = sa.purchase_id JOIN material_items m ON m.id = sp.material_item_id
+         WHERE sa.project_id = $1 GROUP BY m.name ORDER BY m.name`, [projectId]);
+      return (r.rows || []).map((x) => ({ name: x.name, quantity: Number(x.quantity), inStock: !!x.in_stock }));
+    } catch (e) { return []; }
   }
 
   /** Werfmappen van het dossier: "02 Technisch & plannen" en "03 Foto's" (geen offertes of facturen). */

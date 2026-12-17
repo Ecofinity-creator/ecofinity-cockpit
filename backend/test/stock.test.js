@@ -125,6 +125,10 @@ const build = require('../src/api/stockRoutes');
     // voorraadvoordeel voor de marge
     const gains = await new StockService({ pool }).gainsByDeal();
     assert.equal(gains.get('sd1'), 800, '(2400 − 2000) x 2');
+    // materiaalfiche: wat er voor de klant in het magazijn klaarligt
+    const { MaterialFicheService } = require('../src/projects/materialFicheService');
+    assert.deepEqual(await new MaterialFicheService({ pool }).stockFor('sp1'), [{ name: 'PUZ-WM85VAA', quantity: 2, inStock: true }]);
+    assert.deepEqual(await new MaterialFicheService({ pool }).stockFor('sp2'), []);
     console.log('STOCK TESTS OK');
   } finally { srv.close(); await pool.end(); }
 })().catch((e) => { console.error(e); process.exit(1); });

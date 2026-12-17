@@ -218,6 +218,7 @@ function QueuePage() {
 interface WorkItem { quantity: number | null; unit: string | null; description: string; details: string | null }
 interface Fiche { projectId: string; customer: string; city: string | null; type: string | null; priority: number | null; dealRef: string | null; phase: string | null; closed: boolean; installDate: string | null; installStart: string | null;
   work?: { quotation: string | null; groups: { section: string | null; items: WorkItem[] }[] } | null;
+  stock?: { name: string; quantity: number; inStock: boolean }[];
   docs?: { error?: string; folders: { name: string; files: { id: string; name: string; size: number; mimeType: string | null }[] }[] } }
 
 /** Bestand uit de werfmappen openen (tijdelijke downloadlink van SharePoint). */
@@ -261,6 +262,18 @@ function ProjectPage({ id }: { id: string }) {
                   <span style={{ flex: 1, color: '#1d5fa8' }}>{file.name}</span>
                 </button>
               ))}
+            </div>
+          ))}
+        </Card>
+      ) : null}
+      {f && f.stock && f.stock.length ? (
+        <Card>
+          <div style={{ fontWeight: 700, marginBottom: 4, color: '#C46A0C' }}>📦 Ook uit voorraad (magazijn)</div>
+          <div style={{ fontSize: 13, color: '#666', marginBottom: 6 }}>Voor deze klant gereserveerd in het magazijn: mee klaarzetten.</div>
+          {f.stock.map((x, i) => (
+            <div key={i} style={{ display: 'flex', gap: 10, padding: '6px 0', borderTop: '1px solid #eee' }}>
+              <div style={{ minWidth: 48, fontWeight: 700, textAlign: 'right' }}>{String(x.quantity).replace('.', ',')}×</div>
+              <div style={{ flex: 1 }}>{x.name}{x.inStock ? null : <span style={{ color: '#C46A0C' }}> (nog onderweg)</span>}</div>
             </div>
           ))}
         </Card>
