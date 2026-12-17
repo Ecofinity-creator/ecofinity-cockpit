@@ -43,6 +43,10 @@ h1,h2,h3,h4{
   color:var(--ink);
 }
 .mono{font-family:'IBM Plex Mono', ui-monospace, monospace;}
+/* Uitgeklapte dropdowns (option/optgroup) erven het lettertype niet altijd: browser valt anders terug op Times */
+select, option, optgroup{font-family:'Open Sans', system-ui, sans-serif;}
+option{font-size:13px; font-style:normal; font-weight:400; color:var(--ink);}
+optgroup{font-size:11px; font-style:normal; font-weight:700; color:var(--ink-soft); letter-spacing:0.3px;}
 .app{display:flex; min-height:100vh;}
 
 /* ---------- rail ---------- */
