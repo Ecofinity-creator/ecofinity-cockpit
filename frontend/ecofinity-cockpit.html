@@ -1198,6 +1198,7 @@ const NAV = [
   {group:'projects', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="5" height="18" rx="1.5"/><rect x="10" y="3" width="5" height="12" rx="1.5"/><rect x="17" y="3" width="4" height="8" rx="1.5"/></svg>', label:'Projecten', items:[
     {key:'kanban', label:'Kanban'},
     {key:'queue', label:'Bestelwachtrij'},
+    {key:'loose', label:'Losse bestellingen'},
     {key:'planning', label:'Planningswachtrij'},
     {key:'inspday', label:'Keuringsdagen'},
     {key:'deliveries', label:'Leveringsmails'},
@@ -1238,12 +1239,12 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadStock(); loadOpOverview(); loadDeliveries(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
-  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
+  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
-  const visible = item => !(item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.group==='fin') || canFin();
+  const visible = item => !(item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.key==='loose' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
     if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
     const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
@@ -3704,6 +3705,250 @@ function bindReorders(main){
       await loadReorders();
     }catch(err){ f.busy = false; f.error = err.message; render(); }
   });
+}
+
+/* ---------- Losse bestellingen (zonder deal/offerte): niet vergeten te factureren ---------- */
+const lo = {data:null, loading:false, error:null, notice:null, all:false, dlg:null, counts:null};
+const LO_STATUS = {open:'Open', klaar:'Klaar om te factureren', gefactureerd:'Gefactureerd', geannuleerd:'Geannuleerd'};
+const LO_VATS = [0.06, 0.21, 0.12, 0];
+const loEur = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',minimumFractionDigits:2}).format(v);
+async function loApi(path, body){
+  const res = await fetch(state.apiBase + '/api/bestellingen' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author:(typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})} : undefined);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+async function loadLoose(){
+  if(lo.loading) return; lo.loading = true;
+  try{
+    if(!state.connected) lo.data = {settings:{hourlyRate:65, staleDays:7, defaultVat:0.21}, orders:[
+      {id:1, number:'LB-2026-001', customer_name:'Familie Duchau', title:'Extra stopcontact garage', status:'klaar', total:122.5, created_at:new Date(Date.now()-5*864e5).toISOString(), ready_at:new Date(Date.now()-9*864e5).toISOString(), stale:true, vat_rate:0.06, line_count:2, no_price:0},
+      {id:2, number:'LB-2026-002', customer_name:'Bakkerij Van Damme', title:'Filters ventilatie geleverd', status:'open', total:48, created_at:new Date().toISOString(), vat_rate:0.21, line_count:1, no_price:0}]};
+    else lo.data = await loApi('?' + (lo.all ? 'status=all' : ''));
+    lo.counts = {klaar: lo.data.orders.filter(o=>o.status==='klaar').length, stale: lo.data.orders.filter(o=>o.stale).length};
+    lo.error = null;
+  }catch(err){ lo.error = err.message; }
+  lo.loading = false;
+  if(state.view==='loose') render(); else renderNav();
+}
+function loBadge(){
+  if(!lo.counts || !lo.counts.klaar) return '';
+  return ` <span class="mono navcount" style="margin-left:auto;${lo.counts.stale?' background:#c0562e; color:#fff;':''}" title="${lo.counts.klaar} klaar om te factureren${lo.counts.stale?` · ${lo.counts.stale} al te lang`:''}">${lo.counts.klaar}</span>`;
+}
+function loStatusBadge(o){
+  const cls = o.status==='klaar' ? (o.stale?'late':'due') : o.status==='gefactureerd' ? 'ok' : o.status==='geannuleerd' ? 'hold' : 'warn';
+  return `<span class="badge ${cls}">${LO_STATUS[o.status]||o.status}</span>`;
+}
+function viewLoose(){
+  const head = `<div class="pagehead"><h1>Losse bestellingen</h1><div class="desc">Kleine klantbestellingen zonder deal of offerte in Teamleader (artikels, eventueel regiewerk). Zet ze op <b>klaar om te factureren</b> zodra alles geleverd of uitgevoerd is; "Conceptfactuur maken" zet de factuur als concept in Teamleader (de boekhouding kijkt na).</div></div>`;
+  if(!canFin()) return head + '<div class="panel"><div class="sub">Enkel voor kantoor (supervisor of beheerder).</div></div>';
+  if(!lo.data){ if(!lo.loading && !lo.error) setTimeout(loadLoose,0); return head + `<div class="panel"><div class="sub">${lo.error ? '⚠ '+esc(lo.error) : 'Laden…'}</div></div>`; }
+  const rows = lo.data.orders;
+  const ready = rows.filter(o=>o.status==='klaar');
+  return head + `
+    ${lo.notice ? `<div class="warnbox ${lo.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(lo.notice.text)} <button class="backlink" data-lonoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
+      <button class="q-btn" data-lonew>+ Losse bestelling</button>
+      ${ready.length ? `<span class="sub">${ready.length} klaar om te factureren: <b>${loEur(ready.reduce((a,o)=>a+Number(o.total||0),0))}</b> excl. btw</span>` : ''}
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-loall ${lo.all?'checked':''}> toon alles (ook ouder gefactureerd en geannuleerd)</label>
+      ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
+      <button class="backlink" data-losettings style="font-family:inherit; font-size:12px; margin:0 0 0 auto;">⚙ uurtarief &amp; herinnering</button>
+    </div>
+    ${lo.set ? `<div class="panel" style="margin-bottom:14px; font-size:13px; display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+      <label>Uurtarief regiewerk € <input type="text" inputmode="decimal" id="loSetRate" value="${esc(String(lo.data.settings.hourlyRate).replace('.',','))}" style="width:70px; padding:4px 6px; border:1px solid var(--line-strong);"> excl. btw</label>
+      <label>Waarschuwing als iets langer dan <input type="number" min="1" max="90" id="loSetDays" value="${lo.data.settings.staleDays}" style="width:56px; padding:4px 6px; border:1px solid var(--line-strong);"> dagen klaar staat zonder factuur</label>
+      <label>Btw als er geen eerdere factuur is <select id="loSetVat" style="padding:4px 6px; border:1px solid var(--line-strong);">${LO_VATS.map(v=>`<option value="${v}" ${lo.data.settings.defaultVat===v?'selected':''}>${Math.round(v*100)}%</option>`).join('')}</select></label>
+      <button class="q-btn" data-losetsave>Opslaan</button></div>` : ''}
+    ${!rows.length ? '<div class="panel"><div class="sub">Geen open losse bestellingen.</div></div>' : `
+    <table class="ledger"><thead><tr><th>Nr.</th><th>Klant</th><th>Omschrijving</th><th>Aangemaakt</th><th class="r">Totaal excl.</th><th>Status</th></tr></thead><tbody>
+    ${rows.map(o=>`<tr style="cursor:pointer;" data-loopen="${o.id}">
+      <td class="mono">${esc(o.number)}</td><td>${esc(o.customer_name)}${!o.customer_id && state.connected ? ' <span class="sub">(niet in Teamleader)</span>' : ''}</td>
+      <td style="white-space:normal;">${esc(o.title)}${o.no_price ? ` <span class="sub" style="color:#b5502b;">· ${o.no_price} zonder prijs</span>` : ''}</td>
+      <td>${fmt(o.created_at)}${o.created_by?`<div class="sub">${esc(o.created_by)}</div>`:''}</td>
+      <td class="r">${loEur(o.total)}</td>
+      <td>${loStatusBadge(o)}${o.status==='klaar' && o.ready_at ? `<div class="sub">${o.stale?'⏰ ':''}sinds ${fmt(o.ready_at)}</div>` : ''}${o.invoice_state==='fout' ? `<div class="sub" style="color:#b5502b;">⚠ factuur mislukt</div>` : ''}</td></tr>`).join('')}
+    </tbody></table>`}
+    ${loDialog()}`;
+}
+/* ---- dialoog ---- */
+function loNewDlg(){ return {mode:'new', customer:null, custQ:'', custRes:null, title:'', note:'', vatRate:null, vatSource:null, lines:[], prodQ:'', prodRes:null, hours:null, busy:false, error:null}; }
+async function loOpen(id){
+  lo.dlg = {mode:'edit', id, loading:true}; render();
+  try{
+    const o = state.connected ? await loApi('/' + id) : Object.assign({lines:[{kind:'artikel', description:'Stopcontact Niko wit', quantity:2, unitPrice:12.5},{kind:'regie', description:'Regiewerk', quantity:1.5, unitPrice:65}]}, lo.data.orders.find(x=>x.id===id));
+    lo.dlg = {mode:'edit', id, o, customer:{name:o.customer_name, type:o.customer_type, id:o.customer_id}, title:o.title, note:o.note||'', vatRate:o.vat_rate, vatSource:o.vat_source, lines:o.lines.map(l=>({...l})), prodQ:'', prodRes:null, hours:null, busy:false, error:null};
+  }catch(err){ lo.dlg = null; lo.notice = {ok:false, text:err.message}; }
+  render();
+}
+function loDialog(){
+  const d = lo.dlg; if(!d) return '';
+  if(d.loading) return `<div class="modal-back" data-loclose><div class="modal wide" onclick="event.stopPropagation()"><div class="sub">Laden…</div></div></div>`;
+  const ro = d.o && ['gefactureerd','geannuleerd'].includes(d.o.status);
+  const rate = (lo.data && lo.data.settings && lo.data.settings.hourlyRate) || 65;
+  const box = "font-family:'Open Sans'; font-size:13px; padding:5px 7px; border:1px solid var(--line-strong);";
+  const total = d.lines.reduce((a,l)=>a + (Number(l.quantity)||0) * (Number(l.unitPrice)||0), 0);
+  const vat = d.vatRate!=null ? d.vatRate : (lo.data.settings.defaultVat);
+  return `<div class="modal-back" data-loclose><div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="width:min(900px,96vw);">
+    <h3 style="margin-top:0;">${d.mode==='new' ? 'Nieuwe losse bestelling' : `${esc(d.o.number)} ${loStatusBadge(d.o)}`}</h3>
+    <div class="k" style="margin:8px 0 3px;">KLANT</div>
+    ${d.customer ? `<div style="display:flex; gap:10px; align-items:center; font-size:14px;"><b>${esc(d.customer.name)}</b>${d.customer.id?'':' <span class="sub">(niet in Teamleader: factuur manueel)</span>'}${d.mode==='new'?' <button class="backlink" data-locustclear style="font-family:inherit; font-size:12px; margin:0;">wijzigen</button>':''}</div>`
+      : `<input type="text" id="loCustQ" value="${esc(d.custQ)}" placeholder="Zoek klant in Teamleader…" autocomplete="off" style="${box} width:100%; box-sizing:border-box;"><div id="loCustRes">${loCustResults()}</div>`}
+    <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px;">
+      <div><div class="k" style="margin:10px 0 3px;">OMSCHRIJVING</div><input type="text" id="loTitle" value="${esc(d.title)}" ${ro?'disabled':''} placeholder="bv. Extra stopcontact garage" style="${box} width:100%; box-sizing:border-box;"></div>
+      <div><div class="k" style="margin:10px 0 3px;">BTW</div><select id="loVat" ${ro?'disabled':''} style="${box} width:100%;">${LO_VATS.map(v=>`<option value="${v}" ${Number(vat)===v?'selected':''}>${Math.round(v*100)}%</option>`).join('')}</select>
+        ${d.vatSource ? `<div class="sub" style="margin-top:3px;">${esc(d.vatSource)}</div>` : d.mode==='new' ? '<div class="sub" style="margin-top:3px;">wordt voorgesteld uit de laatste factuur van de klant</div>' : ''}</div>
+    </div>
+    <div class="k" style="margin:12px 0 4px;">LIJNEN</div>
+    <table class="ledger"><thead><tr><th style="width:80px;">Soort</th><th>Omschrijving</th><th class="r" style="width:80px;">Aantal</th><th class="r" style="width:110px;">Prijs/st. excl.</th><th class="r" style="width:100px;">Totaal</th>${ro?'':'<th style="width:24px;"></th>'}</tr></thead><tbody>
+      ${d.lines.length ? d.lines.map((l,i)=>`<tr>
+        <td>${l.kind==='regie'?'regie (u)':'artikel'}</td>
+        <td><input type="text" data-lol="${i}" data-f="description" value="${esc(l.description||'')}" ${ro?'disabled':''} style="${box} width:100%; box-sizing:border-box;"></td>
+        <td class="r"><input type="text" inputmode="decimal" data-lol="${i}" data-f="quantity" value="${esc(String(l.quantity??'').replace('.',','))}" ${ro?'disabled':''} style="${box} width:64px; text-align:right;"></td>
+        <td class="r"><input type="text" inputmode="decimal" data-lol="${i}" data-f="unitPrice" value="${l.unitPrice==null?'':esc(String(l.unitPrice).replace('.',','))}" ${ro?'disabled':''} placeholder="invullen" style="${box} width:90px; text-align:right;${l.unitPrice==null?' border-color:#C8412F;':''}"></td>
+        <td class="r">${loEur((Number(l.quantity)||0)*(Number(l.unitPrice)||0))}</td>
+        ${ro?'':`<td><button class="backlink" data-lodel="${i}" title="Lijn verwijderen" style="font-family:inherit; margin:0;">✕</button></td>`}</tr>`).join('')
+        : `<tr><td colspan="6" class="sub">Nog geen lijnen.</td></tr>`}
+      <tr class="tot"><td colspan="4">Totaal excl. btw <span class="sub">(${Math.round(vat*100)}% btw: ${loEur(total*vat)} · incl. ${loEur(total*(1+vat))})</span></td><td class="r"><b>${loEur(total)}</b></td>${ro?'':'<td></td>'}</tr>
+    </tbody></table>
+    ${ro ? '' : `<div style="display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap;">
+      <input type="text" id="loProdQ" value="${esc(d.prodQ)}" placeholder="Artikel zoeken in Teamleader…" autocomplete="off" style="${box} width:260px;">
+      <button class="pill-btn" data-loaddfree>+ Vrije lijn</button>
+      <button class="pill-btn" data-loaddregie>+ Regiewerk (${loEur(rate)}/u)</button>
+      ${d.mode==='edit' && d.customer && d.customer.id ? `<button class="pill-btn" data-lohours>Uren uit Teamleader…</button>` : ''}
+    </div><div id="loProdRes">${loProdResults()}</div>`}
+    ${d.hours ? `<div class="panel" style="margin-top:8px; font-size:12px;">${d.hours.error ? '⚠ '+esc(d.hours.error) : d.hours.loading ? 'Laden…' : !d.hours.entries.length ? 'Geen geregistreerde uren bij deze klant rond deze bestelling.' : `
+      <div class="k" style="margin-bottom:4px;">GEREGISTREERDE UREN BIJ DEZE KLANT (VANAF EEN WEEK VOOR DE BESTELLING)</div>
+      <table class="ledger" style="font-size:12px;"><tbody>${d.hours.entries.map(e=>`<tr><td>${fmt(e.day)}</td><td class="r">${String(e.hours).replace('.',',')} u</td><td style="white-space:normal;">${esc(e.description||'')}${e.onProject?' <span class="sub">(al bij een project)</span>':''}</td></tr>`).join('')}</tbody></table>
+      ${d.hours.total ? `<button class="pill-btn" data-lohoursadd="${d.hours.total}" style="margin-top:6px;">+ ${String(d.hours.total).replace('.',',')} u als regiewerk toevoegen</button> <span class="sub">(uren die niet bij een project horen)</span>` : ''}`}</div>` : ''}
+    <div class="k" style="margin:12px 0 3px;">INTERNE NOTITIE</div>
+    <textarea id="loNote" rows="2" ${ro?'disabled':''} style="${box} width:100%; box-sizing:border-box;">${esc(d.note)}</textarea>
+    ${d.o && d.o.invoice_error && d.o.invoice_state==='fout' ? `<div class="warnbox crit">Vorige poging conceptfactuur: ${esc(d.o.invoice_error)}</div>` : ''}
+    ${d.o && d.o.status==='geannuleerd' && d.o.cancelled_reason ? `<div class="sub" style="margin-top:6px;">Geannuleerd: ${esc(d.o.cancelled_reason)}</div>` : ''}
+    ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+    <div class="row" style="flex-wrap:wrap; gap:8px;">
+      ${d.mode==='edit' && ['open','klaar'].includes(d.o.status) ? '<button class="backlink" data-locancel style="font-family:inherit; font-size:12px; margin-right:auto;">bestelling annuleren</button>' : ''}
+      ${d.mode==='edit' && d.o.status==='geannuleerd' ? '<button class="backlink" data-loreopen style="font-family:inherit; font-size:12px; margin-right:auto;">terug openen</button>' : ''}
+      <button class="q-btn ghost" data-loclose>${ro?'Sluiten':'Annuleren'}</button>
+      ${ro ? '' : `<button class="q-btn ${d.mode==='edit'?'ghost':''}" data-losave ${d.busy?'disabled':''}>${d.busy?'Bezig…':d.mode==='new'?'Aanmaken':'Opslaan'}</button>`}
+      ${d.mode==='edit' && d.o.status==='open' ? `<button class="q-btn" data-loready ${d.busy?'disabled':''}>✓ Klaar om te factureren</button>` : ''}
+      ${d.mode==='edit' && d.o.status==='klaar' ? `<button class="q-btn ghost" data-loback ${d.busy?'disabled':''}>terug open</button>
+        ${d.customer && d.customer.id ? `<button class="q-btn" data-loinvoice ${d.busy?'disabled':''}>🧾 Conceptfactuur maken</button>` : `<button class="q-btn" data-lomanual ${d.busy?'disabled':''}>✓ Manueel gefactureerd</button>`}` : ''}
+    </div>
+  </div></div>`;
+}
+function loCustResults(){
+  const d = lo.dlg; if(!d || !d.custRes) return '';
+  return `${d.custRes.map((r,i)=>`<button class="w-res" data-locust="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||''].filter(Boolean).join(' · '))}</span></button>`).join('')}
+    ${d.custQ.trim().length>=2 ? `<button class="w-res" data-locustfree>➕ "${esc(d.custQ.trim())}" gebruiken (klant niet in Teamleader)</button>` : ''}`;
+}
+function loProdResults(){
+  const d = lo.dlg; if(!d || !d.prodRes) return '';
+  if(!d.prodRes.length) return '<div class="sub" style="margin-top:4px;">Geen artikels gevonden.</div>';
+  return `<div style="margin-top:4px;">${d.prodRes.map((p,i)=>`<button class="w-res" data-loprod="${i}">${esc(p.name)} <span class="sub">${esc([p.code||'', p.price!=null?loEur(p.price):'geen prijs'].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>`;
+}
+function loCapture(){
+  const d = lo.dlg; if(!d || d.loading) return;
+  const g = id => document.getElementById(id);
+  if(g('loTitle')) d.title = g('loTitle').value;
+  if(g('loNote')) d.note = g('loNote').value;
+  if(g('loVat')) d.vatRate = Number(g('loVat').value);
+  document.querySelectorAll('[data-lol]').forEach(inp=>{ const l = d.lines[+inp.dataset.lol]; if(!l) return; const f = inp.dataset.f;
+    if(f==='description') l.description = inp.value;
+    else { const v = inp.value.trim(); l[f] = v==='' ? (f==='quantity'?1:null) : Number(v.replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.')); } });
+}
+let loTimer = null;
+/** Klik op een zoekresultaat (klant of artikel); apart, zodat het opnieuw binden na het zoeken niets dubbel bindt. */
+function loBindResults(root){
+  const on = (sel, fn, ev='click') => root.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  on('[data-locust]', b=>{
+    const d = lo.dlg, r = d.custRes[+b.dataset.locust]; loCapture();
+    d.customer = {type:r.type, id:r.id, name:r.name}; d.custRes = null; d.vatSource = 'btw-voorstel ophalen…'; render();
+    if(state.connected) loApi(`/btw?type=${encodeURIComponent(r.type)}&id=${encodeURIComponent(r.id)}`).then(v=>{ if(lo.dlg!==d) return; d.vatRate = v.rate; d.vatSource = v.source; render(); }).catch(()=>{ d.vatSource = null; render(); });
+    else { d.vatRate = 0.06; d.vatSource = 'demo: laatste factuur 2026/0412'; render(); }
+  });
+  on('[data-locustfree]', ()=>{ const d = lo.dlg; loCapture(); d.customer = {name:d.custQ.trim(), type:null, id:null}; d.custRes = null; d.vatSource = 'standaard (klant niet in Teamleader)'; render(); });
+  on('[data-loprod]', b=>{ const d = lo.dlg, p = d.prodRes[+b.dataset.loprod]; loCapture(); d.lines.push({kind:'artikel', productId:p.id, description:p.name, quantity:1, unitPrice:p.price}); d.prodRes = null; d.prodQ = ''; render(); });
+}
+function bindLoose(main){
+  if(state.view!=='loose') return;
+  const on = (sel, fn, ev='click') => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  on('[data-lonoticeclose]', ()=>{ lo.notice = null; render(); });
+  on('[data-losettings]', ()=>{ lo.set = !lo.set; render(); });
+  on('[data-losetsave]', async ()=>{
+    try{
+      if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+      const v = id => document.getElementById(id).value;
+      const r = await loApi('/instellingen', {hourlyRate: v('loSetRate').replace(',','.'), staleDays: v('loSetDays'), defaultVat: Number(v('loSetVat'))});
+      lo.data.settings = r; lo.set = false; lo.notice = {ok:true, text:`✓ Bewaard: uurtarief ${loEur(r.hourlyRate)}, waarschuwing na ${r.staleDays} dagen.`};
+    }catch(err){ lo.notice = {ok:false, text:err.message}; }
+    render();
+  });
+  on('[data-loall]', b=>{ lo.all = b.checked; lo.data = null; render(); }, 'change');
+  on('[data-lonew]', ()=>{ lo.dlg = loNewDlg(); render(); setTimeout(()=>{ const i = document.getElementById('loCustQ'); if(i) i.focus(); }, 0); });
+  on('[data-loopen]', b=>loOpen(Number(b.dataset.loopen)));
+  on('[data-loclose]', ()=>{ if(lo.dlg && lo.dlg.busy) return; lo.dlg = null; render(); });
+  const cq = main.querySelector('#loCustQ');
+  if(cq) cq.addEventListener('input', ()=>{
+    const d = lo.dlg; d.custQ = cq.value; clearTimeout(loTimer);
+    if(cq.value.trim().length < 2){ d.custRes = null; document.getElementById('loCustRes').innerHTML = ''; return; }
+    loTimer = setTimeout(async ()=>{
+      try{
+        if(!state.connected) d.custRes = [{type:'contact', id:'00000000-demo', name:'Familie '+cq.value.trim(), address:'Voorbeeldstraat 1, 9660 Brakel'}];
+        else{ const r = await fetch(state.apiBase + '/api/werk/customers?q=' + encodeURIComponent(cq.value.trim())); d.custRes = r.ok ? await r.json() : []; }
+      }catch(e){ d.custRes = []; }
+      const box = document.getElementById('loCustRes'); if(box){ box.innerHTML = loCustResults(); loBindResults(box); }
+    }, 300);
+  });
+  loBindResults(main);
+  on('[data-locustclear]', ()=>{ loCapture(); lo.dlg.customer = null; render(); });
+  const pq = main.querySelector('#loProdQ');
+  if(pq) pq.addEventListener('input', ()=>{
+    const d = lo.dlg; d.prodQ = pq.value; clearTimeout(loTimer);
+    if(pq.value.trim().length < 2){ d.prodRes = null; document.getElementById('loProdRes').innerHTML = ''; return; }
+    loTimer = setTimeout(async ()=>{
+      try{ d.prodRes = state.connected ? await loApi('/producten?q=' + encodeURIComponent(pq.value.trim())) : [{id:'p1', name:pq.value.trim()+' (demo)', code:'D1', price:12.5}]; }catch(e){ d.prodRes = []; }
+      const box = document.getElementById('loProdRes'); if(box){ box.innerHTML = loProdResults(); loBindResults(box); }
+    }, 300);
+  });
+  on('[data-loaddfree]', ()=>{ loCapture(); lo.dlg.lines.push({kind:'artikel', description:'', quantity:1, unitPrice:null}); render(); });
+  on('[data-loaddregie]', ()=>{ loCapture(); lo.dlg.lines.push({kind:'regie', description:'Regiewerk', quantity:1, unitPrice:(lo.data.settings||{}).hourlyRate||65}); render(); });
+  on('[data-lodel]', b=>{ loCapture(); lo.dlg.lines.splice(+b.dataset.lodel, 1); render(); });
+  on('[data-lohours]', async ()=>{
+    const d = lo.dlg; loCapture(); d.hours = {loading:true}; render();
+    try{ d.hours = await loApi('/' + d.id + '/uren'); }catch(err){ d.hours = {error:err.message}; }
+    render();
+  });
+  on('[data-lohoursadd]', b=>{ const d = lo.dlg; loCapture(); d.lines.push({kind:'regie', description:'Regiewerk', quantity:Number(b.dataset.lohoursadd), unitPrice:(lo.data.settings||{}).hourlyRate||65}); d.hours = null; render(); });
+  const act = async (fn, okText, close=true) => {
+    const d = lo.dlg; d.busy = true; d.error = null; render();
+    try{
+      if(!state.connected) throw new Error('Demo-modus: wijzigingen worden niet bewaard.');
+      const r = await fn(); lo.notice = {ok:true, text: typeof okText==='function' ? okText(r) : okText};
+      if(close) lo.dlg = null; else { d.busy = false; }
+      lo.data = null; await loadLoose();
+      if(!close && r && r.id){ await loOpen(r.id); }
+    }catch(err){ d.busy = false; d.error = err.message; render(); }
+  };
+  const payload = () => { const d = lo.dlg; return {title:d.title, note:d.note, vatRate:d.vatRate!=null?d.vatRate:undefined, lines:d.lines.map(l=>({kind:l.kind, productId:l.productId||null, description:l.description, quantity:l.quantity, unitPrice:l.unitPrice}))}; };
+  on('[data-losave]', ()=>{
+    const d = lo.dlg; loCapture();
+    if(d.mode==='new'){
+      if(!d.customer){ d.error = 'Kies een klant.'; return render(); }
+      if(!d.title.trim()){ d.error = 'Geef een korte omschrijving.'; return render(); }
+      act(async ()=>{ const o = await loApi('', {customer:d.customer, title:d.title, note:d.note, lines:payload().lines}); if(d.vatRate!=null && d.vatRate!==o.vat_rate) await loApi('/' + o.id, {vatRate:d.vatRate}); return o; }, o=>`✓ ${o.number} aangemaakt.`);
+    } else act(()=>loApi('/' + d.id, payload()), o=>`✓ ${o.number} bewaard.`);
+  });
+  on('[data-loready]', ()=>{ const d = lo.dlg; loCapture(); act(async ()=>{ await loApi('/' + d.id, payload()); return loApi('/' + d.id, {action:'ready'}); }, o=>`✓ ${o.number} staat klaar om te factureren.`); });
+  on('[data-loback]', ()=>{ const d = lo.dlg; act(()=>loApi('/' + d.id, {action:'open'}), o=>`${o.number} staat terug open.`); });
+  on('[data-locancel]', ()=>{ const d = lo.dlg; const reason = prompt('Waarom annuleren?'); if(reason===null) return; act(()=>loApi('/' + d.id, {action:'cancel', reason}), o=>`${o.number} geannuleerd.`); });
+  on('[data-loreopen]', ()=>{ const d = lo.dlg; act(()=>loApi('/' + d.id, {action:'reopen'}), o=>`${o.number} staat terug open.`); });
+  on('[data-loinvoice]', ()=>{
+    const d = lo.dlg; loCapture();
+    const total = d.lines.reduce((a,l)=>a+(Number(l.quantity)||0)*(Number(l.unitPrice)||0),0);
+    if(!confirm(`Conceptfactuur maken in Teamleader voor ${d.customer.name}?\n\n${d.title}\nTotaal ${loEur(total)} excl. btw (${Math.round((d.vatRate??0)*100)}% btw)\n\nDe boekhouding kijkt het concept na voor het geboekt wordt.`)) return;
+    act(async ()=>{ await loApi('/' + d.id, payload()); return loApi('/' + d.id + '/factureren', {}); }, ()=>`✓ Conceptfactuur gemaakt in Teamleader voor ${d.customer.name}.`);
+  });
+  on('[data-lomanual]', ()=>{ const d = lo.dlg; if(!confirm('De klant staat niet in Teamleader. Heb je de factuur zelf gemaakt? De bestelling gaat dan naar "gefactureerd".')) return; act(()=>loApi('/' + d.id + '/gefactureerd', {}), o=>`✓ ${o.number} op gefactureerd gezet.`); });
 }
 
 /* ---------- Voorraad: op voorraad gekochte stukken, toewijzen aan bestellingen ---------- */
@@ -11447,6 +11692,7 @@ function render(){
       case 'repairs': html = viewRepairs(); break;
       case 'reorders': html = viewReorders(); break;
       case 'stock': html = viewStock(); break;
+      case 'loose': html = viewLoose(); break;
       case 'openpoints': html = viewOpenPoints(); break;
       case 'deliveries': html = viewDeliveries(); break;
       case 'nasmove': html = viewNas(); break;
@@ -11519,6 +11765,7 @@ function render(){
   bindRepairs(main);
   bindReorders(main);
   bindStock(main);
+  bindLoose(main);
   bindWorkOrders(main);
   if(state.view==='repairs' || state.view==='loans' || state.view==='interventions' || state.view==='agenda') bindPhotos(main);
   bindMailSettings(main);

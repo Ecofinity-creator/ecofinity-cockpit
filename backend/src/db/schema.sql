@@ -1233,3 +1233,41 @@ CREATE TABLE IF NOT EXISTS stock_adjustments (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_stock_adjustments_purchase ON stock_adjustments(purchase_id);
+
+-- Losse bestellingen: mini-projecten zonder deal/offerte (artikels + regiewerk) die gefactureerd moeten worden.
+CREATE TABLE IF NOT EXISTS loose_orders (
+  id              SERIAL PRIMARY KEY,
+  number          TEXT NOT NULL UNIQUE,              -- LB-2026-001
+  customer_type   TEXT,                              -- contact | company (Teamleader)
+  customer_id     TEXT,
+  customer_name   TEXT NOT NULL,
+  title           TEXT NOT NULL,
+  note            TEXT,
+  vat_rate        NUMERIC(5,4),                      -- 0.06 | 0.21 ...
+  vat_source      TEXT,                              -- waar het tarief vandaan komt (bv. factuur 2026/0123)
+  status          TEXT NOT NULL DEFAULT 'open',      -- open | klaar | gefactureerd | geannuleerd
+  ready_at        TIMESTAMPTZ,
+  ready_by        TEXT,
+  invoice_id      TEXT,
+  invoice_state   TEXT,                              -- bezig | gemaakt | fout
+  invoice_error   TEXT,
+  invoiced_at     TIMESTAMPTZ,
+  invoiced_by     TEXT,
+  cancelled_reason TEXT,
+  created_by      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by      TEXT,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_loose_orders_status ON loose_orders(status);
+CREATE TABLE IF NOT EXISTS loose_order_lines (
+  id              SERIAL PRIMARY KEY,
+  order_id        INTEGER NOT NULL REFERENCES loose_orders(id) ON DELETE CASCADE,
+  position        INTEGER NOT NULL DEFAULT 0,
+  kind            TEXT NOT NULL DEFAULT 'artikel',   -- artikel | regie
+  product_id      TEXT,                              -- Teamleader-artikel (optioneel)
+  description     TEXT NOT NULL,
+  quantity        NUMERIC(10,2) NOT NULL DEFAULT 1,
+  unit_price      NUMERIC(12,2)
+);
+CREATE INDEX IF NOT EXISTS idx_loose_order_lines_order ON loose_order_lines(order_id);
