@@ -159,6 +159,7 @@ class CustomerMailService {
         keuringsdatum: extra.keuringsdatum || null,
         keuringslink: extra.keuringslink || null,
         keuringsuur: extra.keuringsuur || null,
+        keuringsgegevens: extra.keuringsgegevens || null,
         uur,
         wachtenop,
         reviewlink: settings.reviewUrl || null,
@@ -173,7 +174,10 @@ class CustomerMailService {
     if (!tpl) return { phaseCode, applicable: false };
     const { emails, vars } = await this._vars(projectId, phaseCode, extra);
     const subject = T.render(tpl.subject, vars);
-    const body = T.stripSignature(T.render(tpl.body, vars));
+    let rendered = T.render(tpl.body, vars);
+    // ontbrekend rijksregisternummer/EAN: altijd opnieuw vragen, ook als een aangepaste tekst {keuringsgegevens} niet bevat
+    if (vars.keuringsgegevens && !/\{keuringsgegevens\}/i.test(tpl.body)) rendered = `${T.stripSignature(rendered).trimEnd()}\n\n${vars.keuringsgegevens}`;
+    const body = T.stripSignature(rendered).replace(/\n{3,}/g, '\n\n');
     // leverdatum- en voorstelmails mogen meermaals (bij elke wijziging): geen waarschuwing 'al verstuurd'
     const sent = ['lev', 'levw', '05v', 'kp', 'ku'].includes(phaseCode) ? null : (await this.pool.query(
       'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',

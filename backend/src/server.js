@@ -355,6 +355,7 @@ async function main() {
     app.use('/keuring', require('./api/inspectionPublicRoutes')({ inspections }));
     // dagfiche per keuringsdag (volgorde, uren, routevoorstel, mail met het uur)
     inspections.days = new (require('./inspections/inspectionDayService').InspectionDayService)({ pool, client, geo: new (require('./geo/housePhotoService').HousePhotoService)() });
+    inspections.days.linkFor = (token) => inspections.link(token);
     app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,

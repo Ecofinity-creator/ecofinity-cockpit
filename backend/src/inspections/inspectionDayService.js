@@ -300,10 +300,11 @@ class InspectionDayService {
 
   /* ---------- mail met het uur ---------- */
   async mailExtra(projectId) {
-    const q = (await this.pool.query('SELECT status, proposed_day, chosen_day, planned_time FROM inspection_requests WHERE project_id = $1', [projectId])).rows[0];
+    const q = (await this.pool.query('SELECT status, proposed_day, chosen_day, planned_time, token, rrn_ok, ean_ok, rrn_pending, ean_pending FROM inspection_requests WHERE project_id = $1', [projectId])).rows[0];
     if (!q || q.status !== 'confirmed') throw fail(409, 'De keuringsdag is voor deze klant nog niet bevestigd.');
     if (!q.planned_time) throw fail(409, 'Er is nog geen uur gepland. Maak eerst de dagplanning op de keuringsfiche.');
-    return { keuringsdatum: longDate(d10(q.chosen_day || q.proposed_day)), keuringsuur: short(q.planned_time) };
+    return { keuringsdatum: longDate(d10(q.chosen_day || q.proposed_day)), keuringsuur: short(q.planned_time),
+      keuringsgegevens: missingDataText(q, this.linkFor) };
   }
 
   async markTimeMailed(projectId) {
@@ -311,4 +312,17 @@ class InspectionDayService {
   }
 }
 
-module.exports = { InspectionDayService, toMin };
+/** Tekst voor de mail met het uur als het rijksregisternummer en/of de EAN nog ontbreekt (pure functie, getest). */
+function missingDataText(q, linkFor) {
+  const rrn = !q.rrn_ok && !q.rrn_pending; const ean = !q.ean_ok && !q.ean_pending;
+  if (!rrn && !ean) return null;
+  const items = [];
+  if (rrn) items.push('- uw rijksregisternummer (achterkant van uw identiteitskaart): nodig om uw installatie na de keuring aan te melden;');
+  if (ean) items.push('- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.');
+  const link = q.token && typeof linkFor === 'function' ? linkFor(q.token) : null;
+  return `Belangrijk: wij hebben nog niet alle gegevens voor de keuring ontvangen. We missen nog:\n${items.join('\n')}\n\n`
+    + (link ? `U kunt ze veilig doorgeven via deze persoonlijke link:\n${link}` : 'U kunt ze doorgeven door op deze mail te antwoorden.')
+    + '\nZonder deze gegevens kan de keuring niet volledig afgerond worden.';
+}
+
+module.exports = { InspectionDayService, toMin, missingDataText };

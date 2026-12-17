@@ -156,7 +156,7 @@ class InspectionService {
     return {
       customer: q.customer, project: q.project_title, proposed, proposedLabel: proposed ? longDate(proposed) : null,
       chosen: iso(q.chosen_day), chosenLabel: q.chosen_day ? longDate(q.chosen_day) : null,
-      status: q.status, rrnOk: !!q.rrn_ok, eanOk: !!q.ean_ok,
+      status: q.status, rrnOk: !!(q.rrn_ok || q.rrn_pending), eanOk: !!(q.ean_ok || q.ean_pending),
       pref: q.pref_kind ? { kind: q.pref_kind, time: q.pref_time || null } : null,
       otherDays: other.map((d) => ({ day: d.day, label: longDate(d.day) })),
     };
@@ -194,6 +194,28 @@ class InspectionService {
       await this.notes.addDealNote(q.deal_id, `${txt}${pl}${note ? `\nOpmerking klant: ${note}` : ''}\nRijksregisternummer en EAN ingevuld via het formulier (staan op de klantfiche).`).catch(() => {});
     }
     return { status, day, dayLabel: day ? longDate(day) : null };
+  }
+
+  /** Na de bevestiging: enkel het ontbrekende rijksregisternummer en/of EAN aanvullen (dag en status blijven). */
+  async complete(token, b) {
+    const q = await this._byToken(token);
+    if (!q) throw fail(404, 'Deze link is niet (meer) geldig. Neem contact op met Ecofinity.');
+    const needRrn = !q.rrn_ok && !q.rrn_pending; const needEan = !q.ean_ok && !q.ean_pending;
+    if (!needRrn && !needEan) return { ok: true, nothing: true };
+    const rrn = needRrn ? validRrn(b.rrn) : null; const ean = needEan ? validEan(b.ean) : null;
+    if (needRrn && !rrn) throw fail(400, 'Het rijksregisternummer klopt niet. Je vindt het op de achterkant van je identiteitskaart (11 cijfers).');
+    if (needEan && !ean) throw fail(400, 'De EAN-code klopt niet: 18 cijfers, begint met 54. Je vindt ze op je energiefactuur.');
+    const note = b.note ? String(b.note).trim().slice(0, 1000) : null;
+    await this.pool.query(`UPDATE inspection_requests SET rrn_pending = COALESCE($2, rrn_pending), ean_pending = COALESCE($3, ean_pending),
+        customer_note = CASE WHEN $4::text IS NULL THEN customer_note ELSE concat_ws(E'\n', customer_note, $4::text) END WHERE project_id = $1`,
+    [q.project_id, rrn, ean, note]);
+    console.log(`[keuring] ${q.project_id} ${q.customer}: gegevens aangevuld via het formulier`);
+    await this.pushToTeamleader(q.project_id).catch((e) => console.warn('[keuring] Teamleader:', e.message));
+    if (this.notes && q.deal_id) {
+      const what = [rrn ? 'rijksregisternummer' : null, ean ? 'EAN' : null].filter(Boolean).join(' en ');
+      await this.notes.addDealNote(q.deal_id, `🔎 Keuring: klant vulde ${what} aan via het formulier (staat op de klantfiche).${note ? `\nOpmerking klant: ${note}` : ''}`).catch(() => {});
+    }
+    return { ok: true };
   }
 
   /* ---------- Teamleader: eigen velden op de klantfiche ---------- */
