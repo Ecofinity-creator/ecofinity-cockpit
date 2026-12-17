@@ -25,6 +25,8 @@ const MAIL_PHASES = [
   { code: 'levw', label: 'Leverdatum gewijzigd (Kanban)' },
   // geen fase: bevestiging van een afspraak die in de Planning gemaakt of verzet werd
   { code: 'afs', label: 'Bevestiging afspraak (Planning)' },
+  // geen fase: een bestaande afspraak werd in de Planning verzet (vinkje bij het bewaren)
+  { code: 'afsw', label: 'Afspraak gewijzigd (Planning)' },
 ];
 
 /** Typesleutels: specifieke eerst, zodat "lucht-water" voorgaat op "warmtepomp (alle)". */
@@ -47,6 +49,7 @@ const PLACEHOLDERS = [
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'afspraak', help: 'titel van de afspraak in de Planning (mail "Bevestiging afspraak")' },
   { key: 'afspraakdatum', help: 'datum van de afspraak, bv. "dinsdag 16 december 2026" (mail "Bevestiging afspraak")' },
+  { key: 'vorigeafspraak', help: 'het vroegere tijdstip, bv. "Voorheen: dinsdag 16 december 2026 om 8:00." (mail "Afspraak gewijzigd"; leeg als niet gekend)' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
 ];
 
@@ -125,6 +128,11 @@ const DEFAULT_TEMPLATES = {
       + 'Zorg er a.u.b. voor dat onze technici op die dag toegang hebben tot de plaats van de werken. '
       + 'Komt er toch iets tussen? Laat het ons zo snel mogelijk weten.' + SIGNATURE,
   },
+  afsw: {
+    subject: 'Gewijzigd tijdstip van onze afspraak – {afspraakdatum}',
+    body: '{aanspreking},\n\nOnze afspraak werd gewijzigd. We komen nu op {afspraakdatum}{uur}: {afspraak}.\n\n{vorigeafspraak}\n\n'
+      + 'Past dit nieuwe tijdstip niet? Laat het ons dan zo snel mogelijk weten door op deze mail te antwoorden of te bellen naar 055 49 58 65.' + SIGNATURE,
+  },
   afs: {
     subject: 'Bevestiging afspraak – {afspraakdatum}',
     body: '{aanspreking},\n\nHierbij bevestigen we onze afspraak op {afspraakdatum}{uur}: {afspraak}.\n\n'
@@ -177,7 +185,7 @@ function resolveTemplate(templates, phaseCode, typeKeys = []) {
 }
 
 /** Velden die leeg mogen blijven (dan verdwijnen ze gewoon uit de tekst). */
-const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens'];
+const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak'];
 
 /** Vul {invulvelden} in. Onbekend of leeg -> "[... invullen]". */
 function render(text, vars) {

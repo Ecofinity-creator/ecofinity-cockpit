@@ -11100,6 +11100,7 @@ function agOpenEvent(id){
   if(e.private) return; // afgeschermde agenda: enkel bezet
   ag.cust = {q:'', results:null, loading:false, error:null};
   ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, done:!!e.done, workOrder:!!e.workOrder, busy:false, error:null };
+  ag.dlg.orig = {date:e.date, start:e.start, end:e.end, endDate:e.endDate||e.date};
   render();
   if(e.kind!=='verlof') agLoadNotice(e.id);
 }
@@ -11131,7 +11132,7 @@ function agNoticeBlock(d){
   const wa = n && n.waWanted ? (n.waStatus==='sent' ? `WhatsApp-herinnering verstuurd${n.waTo?' naar +'+esc(n.waTo):''}` : n.waStatus==='failed' ? `WhatsApp-herinnering mislukt: ${esc(n.waError||'')}` : n.waStatus==='skipped' ? `WhatsApp-herinnering niet verstuurd (${esc(n.waError||'')})` : 'WhatsApp-herinnering gepland de avond ervoor') : '';
   return `<div class="k" style="margin:10px 0 3px;">KLANT VERWITTIGEN</div>
     <div style="display:flex; flex-direction:column; gap:4px; font-size:13px; ${hasCust?'':'opacity:.55;'}">
-      <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyMail" ${d.notifyMail&&hasCust?'checked':''} ${hasCust?'':'disabled'}> ${d.mode==='edit'?'Opnieuw een bevestigingsmail sturen':'Bevestigingsmail naar de klant'} <span class="sub">(tekst: Instellingen → Klantmails → Bevestiging afspraak)</span></label>
+      <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyMail" ${d.notifyMail&&hasCust?'checked':''} ${hasCust?'':'disabled'}> ${d.mode==='edit' ? (agMoved(d) ? 'Klant mailen dat de afspraak gewijzigd is' : 'Klant mailen (afspraak gewijzigd / opnieuw bevestigen)') : 'Bevestigingsmail naar de klant'} <span class="sub">(tekst: Instellingen → Klantmails → ${d.mode==='edit'?'Afspraak gewijzigd':'Bevestiging afspraak'})</span></label>
       <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa&&hasCust?'checked':''} ${hasCust?'':'disabled'}> WhatsApp-herinnering de avond ervoor (rond 18:00)</label>
       ${!hasCust ? '<span class="sub">Kies een klant om hem te verwittigen.</span>' : ''}
       ${state.connected && cfg.mail===false && !cfg.loading ? '<span class="sub">⚠ Mailen is nog niet ingesteld (Microsoft 365).</span>' : ''}
@@ -11149,6 +11150,11 @@ function agOpenLeave(id, memberId){
   render();
 }
 /** Ingetypte waarden in ag.dlg bewaren vóór hertekenen. */
+/** Werd een bestaande afspraak verzet (datum of uur)? */
+function agMoved(d){
+  const o = d && d.orig; if(!o) return false;
+  return o.date!==d.date || (o.start||'')!==(d.start||'') || (o.end||'')!==(d.end||'') || (o.endDate||o.date)!==(d.endDate||d.date);
+}
 function agCapture(){
   const d = ag.dlg; if(!d) return;
   const v = id => { const el = document.getElementById(id); return el ? el.value : undefined; };
@@ -11264,6 +11270,7 @@ async function agSave(){
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
   if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: !!d.notifyMail, whatsapp: !!d.notifyWa };
+  if(body.notify && d.mode==='edit'){ body.notify.changed = true; if(d.orig) body.notify.previous = {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null}; }
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
   if(blocked){ d.error = `${agUserName(blocked)} heeft verlof of werkt niet in die periode. Er kan dan niets ingepland worden.`; return render(); }
@@ -11271,7 +11278,7 @@ async function agSave(){
   if(body.notify && body.notify.mail){
     const who = (d.customer && d.customer.name) || (agProjectFor(d.dealId)||{}).customer || 'de klant';
     const when = body.date.split('-').reverse().join('/') + ' om ' + body.start;
-    if(!confirm(`Bevestigingsmail sturen naar ${who} voor de afspraak op ${when}?\n\nOK = bewaren en mail versturen\nAnnuleren = terug (vink de mail uit om zonder mail te bewaren)`)) return;
+    if(!confirm(`${d.mode==='edit'?'Mail "Afspraak gewijzigd"':'Bevestigingsmail'} sturen naar ${who} voor de afspraak op ${when}?\n\nOK = bewaren en mail versturen\nAnnuleren = terug (vink de mail uit om zonder mail te bewaren)`)) return;
   }
   d.busy = true; d.error = null; render();
   let noticeOut = null;
@@ -11294,7 +11301,7 @@ async function agSave(){
     if(d.interventionId){ ag.msg += ' · gekoppeld aan de interventie'; work.interventions = null; iv.alertsAt = 0; }
     if(!state.connected && body.notify){ if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }
     if(noticeOut){
-      if(noticeOut.mail && noticeOut.mail.sent) ag.msg += ' · bevestiging gemaild naar ' + noticeOut.mail.to.join(', ');
+      if(noticeOut.mail && noticeOut.mail.sent) ag.msg += (d.mode==='edit' ? ' · wijziging gemaild naar ' : ' · bevestiging gemaild naar ') + noticeOut.mail.to.join(', ');
       if(noticeOut.whatsapp && noticeOut.whatsapp.planned) ag.msg += ' · WhatsApp-herinnering gepland';
       const errs = [noticeOut.error, noticeOut.mail && noticeOut.mail.error, noticeOut.whatsapp && noticeOut.whatsapp.error].filter(Boolean);
       if(errs.length) setTimeout(()=>alert('De afspraak is bewaard, maar de klant werd niet (volledig) verwittigd:\n\n' + errs.join('\n')), 50);
@@ -11386,6 +11393,13 @@ function bindAgenda(main){
   // dialoog
   q('[data-agclose]').forEach(b=>b.addEventListener('click', ()=>{ if(ag.dlg && ag.dlg.busy) return; ag.dlg = null; render(); }));
   q('[data-agsave]').forEach(b=>b.addEventListener('click', agSave));
+  q('#ag_notifyMail').forEach(b=>b.addEventListener('change', ()=>{ if(ag.dlg) ag.dlg.mailTouched = true; }));
+  ['#ag_date','#ag_start','#ag_end','#ag_endDate'].forEach(sel=>q(sel).forEach(inp=>inp.addEventListener('change', ()=>{
+    const d = ag.dlg; if(!d || d.mode!=='edit' || d.mailTouched) return;
+    agCapture();
+    const was = !!d.notifyMail; d.notifyMail = agMoved(d) && !!(d.customer || d.dealId);
+    if(was!==d.notifyMail) render();
+  })));
   q('[data-agcancelev]').forEach(b=>b.addEventListener('click', agCancelEvent));
   q('[data-agcustclear]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); ag.dlg.customer = null; ag.dlg.dealId = null; render(); }));
   q('#ag_dealId').forEach(sel=>sel.addEventListener('change', ()=>{ agCapture(); render(); }));

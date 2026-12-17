@@ -50,7 +50,12 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     try {
       const ev = validateEventInput(req.body, { requireType: false });
       if (ev.kind !== 'afspraak') return out;
-      out.notice = await notices.notify(String(out.id), ev, { mail: !!n.mail, whatsapp: !!n.whatsapp, author: author(req) });
+      const pv = n.previous && /^\d{4}-\d{2}-\d{2}$/.test(String(n.previous.date || '')) ? {
+        date: String(n.previous.date),
+        start: /^\d{1,2}:\d{2}$/.test(String(n.previous.start || '')) ? String(n.previous.start) : null,
+        end: /^\d{1,2}:\d{2}$/.test(String(n.previous.end || '')) ? String(n.previous.end) : null,
+      } : null;
+      out.notice = await notices.notify(String(out.id), ev, { mail: !!n.mail, whatsapp: !!n.whatsapp, author: author(req), changed: !!n.changed, previous: pv });
     } catch (err) {
       console.warn('[agenda] bevestiging:', err.message);
       out.notice = { error: err.message };
