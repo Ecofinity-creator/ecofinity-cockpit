@@ -308,6 +308,9 @@ async function main() {
     const workOrders = new (require('./workorders/workOrderService').WorkOrderService)({ pool, client, getAgenda: () => woHolder.agenda });
     app.use('/api/werk/werkbonnen', require('./api/workOrderRoutes')({ workOrders, allowedOrigins: config.allowedOrigins }));
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
+    // losse klantbestellingen (zonder deal/offerte), facturatie als concept in Teamleader
+    const { LooseOrderService } = require('./orders/looseOrderService');
+    app.use('/api/bestellingen', require('./api/looseOrderRoutes')({ orders: new LooseOrderService({ pool, client, billing }), allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
     tickets = new (require('./tickets/ticketService').TicketService)({ pool, client, mailService, mailConfig: config.mail, defaultMailbox: process.env.TICKET_MAILBOX || 'tickets@ecofinity.eu' });
