@@ -1,6 +1,6 @@
 const assert = require('assert');
 const T = require('../src/mail/mailTemplates');
-const { AppointmentNotices, mobileOf, brusselsNow } = require('../src/planning/appointmentNotices');
+const { AppointmentNotices, mobileOf, brusselsNow, previousText } = require('../src/planning/appointmentNotices');
 
 // gsm-nummer: mobiel type eerst, anders een Belgisch 04-nummer, vaste lijn nooit
 assert.strictEqual(mobileOf({ telephones: [{ type: 'phone', number: '09 123 45 67' }, { type: 'mobile', number: '0475 12 34 56' }] }), '32475123456');
@@ -21,7 +21,7 @@ function fakePool() {
     async query(sql, p = []) {
       if (/^SELECT value FROM settings/.test(sql)) return { rows: settings[p[0]] ? [{ value: settings[p[0]] }] : [] };
       if (/^INSERT INTO settings/.test(sql)) { settings[p[0]] = JSON.parse(p[1]); return { rows: [] }; }
-      if (/^SELECT date, start_time, wa_status FROM appointment_notices/.test(sql)) { const r = rows.get(p[0]); return { rows: r ? [r] : [] }; }
+      if (/^SELECT date, start_time, end_time, wa_status FROM appointment_notices/.test(sql)) { const r = rows.get(p[0]); return { rows: r ? [r] : [] }; }
       if (/^INSERT INTO appointment_notices/.test(sql)) {
         const old = rows.get(p[0]) || {};
         const moved = p[9];
@@ -31,7 +31,7 @@ function fakePool() {
       if (/^UPDATE appointment_notices SET who_names/.test(sql)) { Object.assign(rows.get(p[0]), { who_names: p[1] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET mail_to/.test(sql)) { Object.assign(rows.get(p[0]), { mail_to: p[1] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET mail_error/.test(sql)) return { rows: [] };
-      if (/^INSERT INTO customer_mails/.test(sql)) { mails.push({ to: p[2], subject: p[3], body: p[4], status: p[5] }); return { rows: [] }; }
+      if (/^INSERT INTO customer_mails/.test(sql)) { mails.push({ to: p[2], subject: p[3], body: p[4], status: p[5], code: p[8] }); return { rows: [] }; }
       if (/^SELECT \* FROM appointment_notices WHERE wa_wanted/.test(sql)) return { rows: [...rows.values()].filter((r) => r.wa_wanted && !r.wa_status && r.date === p[0]) };
       if (/^UPDATE appointment_notices SET wa_status = \$2/.test(sql)) { Object.assign(rows.get(p[0]), { wa_status: p[1], wa_error: p[2], wa_to: p[3] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET wa_status = 'skipped'/.test(sql)) { const r = rows.get(p[0]); if (r && !r.wa_status) r.wa_status = 'skipped'; return { rows: [] }; }
@@ -73,6 +73,18 @@ function fakePool() {
   assert.ok(sentMails[0].html.includes('woensdag 16 december 2026 van 8:00 tot 12:00'), sentMails[0].html);
   assert.ok(sentMails[0].html.startsWith('Beste Jan'), sentMails[0].html.slice(0, 40));
   assert.strictEqual(pool.mails[0].status, 'sent');
+
+  assert.strictEqual(pool.mails[0].code, 'afs');
+  // afspraak verzet: mail "Afspraak gewijzigd" met het vroegere tijdstip (uit wat de Planning doorgeeft)
+  const moved = await n.notify(evId, { ...ev, start: '09:30', end: '12:00' }, { mail: true, changed: true, previous: { date: '2026-12-16', start: '08:00', end: '12:00' } });
+  assert.ok(moved.mail.sent);
+  assert.strictEqual(pool.mails[1].code, 'afsw');
+  assert.ok(/gewijzigd/i.test(sentMails[1].subject + sentMails[1].html), sentMails[1].subject);
+  assert.ok(sentMails[1].html.includes('van 9:30 tot 12:00') && sentMails[1].html.includes('Voorheen: woensdag 16 december 2026 om 8:00.'), sentMails[1].html);
+  assert.strictEqual(previousText(null, ev), null);
+  assert.strictEqual(previousText({ date: '2026-12-16', start: '08:00', end: '12:00' }, ev), null, 'niets gewijzigd: geen "voorheen"');
+  await n.notify(evId, ev, { whatsapp: true }); // terug naar het oorspronkelijke uur voor de rest van de test
+  sentMails.length = 1;
 
   // herinnering: niet overdag, wel 's avonds de dag ervoor, en maar één keer
   assert.ok((await n.runReminders(new Date('2026-12-15T10:00:00Z'))).skipped);

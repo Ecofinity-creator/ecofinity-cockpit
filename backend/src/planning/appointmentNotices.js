@@ -35,6 +35,13 @@ function brusselsNow(now = new Date()) {
 }
 const addDay = (s, n) => { const d = new Date(`${s}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dayName = (s) => DAYS[new Date(`${s}T12:00:00Z`).getUTCDay()];
+/** "Voorheen: dinsdag 16 december 2026 om 8:00." — leeg als het vroegere tijdstip niet gekend is of gelijk is (pure functie, getest). */
+function previousText(before, ev) {
+  if (!before || !before.date) return null;
+  if (before.date === ev.date && String(before.start || '') === String(ev.start || '') && String(before.end || '') === String(ev.end || '')) return null;
+  const uur = before.start ? ` om ${hhmm(before.start)}` : '';
+  return `Voorheen: ${dayName(before.date)} ${T.fmtDate(before.date)}${uur}.`;
+}
 const uurText = (start, end) => (start ? (end ? ` van ${hhmm(start)} tot ${hhmm(end)}` : ` om ${hhmm(start)}`) : '');
 
 /** Gsm-nummer (E.164 zonder +) uit een Teamleader-klant: mobiel eerst, anders een Belgisch 04-nummer. */
@@ -173,13 +180,16 @@ class AppointmentNotices {
    * Na het bewaren van een afspraak. ev: {title, date, start, end, customer, dealId}.
    * mail: nu een bevestiging sturen; whatsapp: herinnering de avond ervoor (of niet meer).
    */
-  async notify(eventId, ev, { mail = false, whatsapp = false, author = null } = {}) {
+  async notify(eventId, ev, { mail = false, whatsapp = false, author = null, changed = false, previous = null } = {}) {
     if (!eventId || !ev || !ev.date) throw fail(400, 'Afspraak ontbreekt.');
     if (!ev.customer && !ev.dealId) {
       if (mail || whatsapp) throw fail(400, 'Kies eerst een klant: zonder klant kan er geen bevestiging vertrekken.');
       return { mail: null, whatsapp: null };
     }
-    const prev = (await this.pool.query('SELECT date, start_time, wa_status FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
+    const prev = (await this.pool.query('SELECT date, start_time, end_time, wa_status FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
+    // vroeger tijdstip voor de mail "Afspraak gewijzigd": wat de Planning doorgaf, anders wat we eerder bewaarden
+    const before = previous && previous.date ? { date: String(previous.date).slice(0, 10), start: previous.start || null, end: previous.end || null }
+      : prev ? { date: d10(prev.date), start: prev.start_time || null, end: prev.end_time || null } : null;
     const moved = prev && (d10(prev.date) !== ev.date || String(prev.start_time || '') !== String(ev.start || ''));
     await this.pool.query(
       `INSERT INTO appointment_notices (event_id, customer, deal_id, title, date, start_time, end_time, wa_wanted, author, updated_at)
@@ -195,34 +205,36 @@ class AppointmentNotices {
     let who = null;
     if (mail || whatsapp) who = await this._who(ev.customer, ev.dealId);
     if (whatsapp && !who.phone) out.whatsapp = { error: 'Geen gsm-nummer bij de klant in Teamleader.' };
-    if (mail) out.mail = await this._sendMail(eventId, ev, who, author);
+    if (mail) out.mail = await this._sendMail(eventId, ev, who, author, changed ? { before } : null);
     return out;
   }
 
-  async _sendMail(eventId, ev, who, author) {
+  async _sendMail(eventId, ev, who, author, change = null) {
     const ms = this.mailService;
     if (!ms || !ms.configured) return { error: 'Mailen is niet ingesteld (Microsoft 365).' };
     if (!who.emails.length) {
       await this.pool.query('UPDATE appointment_notices SET mail_error = $2 WHERE event_id = $1', [eventId, 'geen e-mailadres']);
       return { error: 'Geen e-mailadres bij de klant in Teamleader.' };
     }
-    const tpl = T.resolveTemplate(await ms.listTemplates(), 'afs', []);
-    if (!tpl || !tpl.enabled) return { error: 'De mail "Bevestiging afspraak" staat uit in Instellingen.' };
+    const code = change ? 'afsw' : 'afs';
+    const tpl = T.resolveTemplate(await ms.listTemplates(), code, []);
+    if (!tpl || !tpl.enabled) return { error: `De mail "${change ? 'Afspraak gewijzigd' : 'Bevestiging afspraak'}" staat uit in Instellingen.` };
     const multi = ev.endDate && ev.endDate !== ev.date;
     const vars = {
       aanspreking: who.aanspreking, afspraak: ev.title,
       afspraakdatum: multi ? `${dayName(ev.date)} ${T.fmtDate(ev.date)} tot en met ${dayName(ev.endDate)} ${T.fmtDate(ev.endDate)}` : `${dayName(ev.date)} ${T.fmtDate(ev.date)}`,
       uur: (multi ? ', telkens' : '') + uurText(ev.start, ev.end),
+      vorigeafspraak: previousText(change && change.before, ev),
     };
     const subject = T.render(tpl.subject, vars);
-    const body = T.stripSignature(T.render(tpl.body, vars));
+    const body = T.stripSignature(T.render(tpl.body, vars)).replace(/\n{3,}/g, '\n\n');
     const missing = [...new Set([...T.missingFields(subject), ...T.missingFields(body)])];
     if (missing.length) return { error: `De mailtekst gebruikt velden die hier niet bestaan: ${missing.join(', ')}.` };
     const bcc = ms.constructor.bccList(await ms.getSettings());
     const to = who.emails.slice(0, 2);
     const log = (status, error) => this.pool.query(
-      `INSERT INTO customer_mails (project_id, deal_id, phase_code, to_email, subject, body, status, error, author) VALUES ($1,$2,'afs',$3,$4,$5,$6,$7,$8)`,
-      [`agenda:${eventId}`, ev.dealId || null, to.join(', '), subject, body, status, error, author]).catch(() => {});
+      `INSERT INTO customer_mails (project_id, deal_id, phase_code, to_email, subject, body, status, error, author) VALUES ($1,$2,$9,$3,$4,$5,$6,$7,$8)`,
+      [`agenda:${eventId}`, ev.dealId || null, to.join(', '), subject, body, status, error, author, code]).catch(() => {});
     try {
       await ms.mailer.send({ to, bcc, subject, ...(await ms._compose(body)) });
     } catch (err) {
@@ -299,4 +311,4 @@ class AppointmentNotices {
   }
 }
 
-module.exports = { AppointmentNotices, mobileOf, brusselsNow };
+module.exports = { AppointmentNotices, mobileOf, brusselsNow, previousText };
