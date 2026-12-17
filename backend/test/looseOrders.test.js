@@ -81,6 +81,31 @@ const build = require('../src/api/looseOrderRoutes');
     r = await call(`/${id2}/gefactureerd`, {}); assert.equal(r.b.status, 'gefactureerd');
 
     r = await call('/producten?q=stop'); assert.equal(r.b[0].price, 12.5);
+
+    // vanuit een ticket: klant + onderwerp overgenomen, samen met de interventie gefactureerd
+    await pool.query(`DELETE FROM tickets WHERE number = 'T-2099-0001'`);
+    const tid = (await pool.query(`INSERT INTO tickets (number, subject, customer_type, customer_id, customer_name) VALUES ('T-2099-0001','Display defect','contact','cccccccc-0001','Patrick Duchau') RETURNING id`)).rows[0].id;
+    const ivId = (await pool.query(`INSERT INTO interventions (customer_type, customer_id, customer_name, description, kind, ticket_id, billing, workorder)
+      VALUES ('contact','cccccccc-0001','Patrick Duchau','Display vervangen','interventie',$1,'betalend',$2) RETURNING id`, [tid, JSON.stringify({ text: 'Display vervangen', hours: 1, travel: true, materials: [], at: '2026-12-17T09:00:00Z', by: 'Arne' })])).rows[0].id;
+    r = await call('/', { ticketId: tid, lines: [{ description: 'Qbus display', quantity: 1, unitPrice: 180 }] });
+    assert.equal(r.s, 200, JSON.stringify(r.b)); const lb = r.b;
+    assert.equal(lb.customer_name, 'Patrick Duchau'); assert.equal(lb.title, 'Display defect'); assert.equal(lb.ticket.number, 'T-2099-0001');
+    assert.equal(lb.withIntervention.id, ivId);
+    assert.ok((await pool.query(`SELECT 1 FROM ticket_messages WHERE ticket_id = $1 AND body LIKE 'Losse bestelling%'`, [tid])).rows.length, 'notitie in het ticket');
+    await call(`/${lb.id}`, { action: 'ready' });
+    r = await call(`/${lb.id}/factureren`, {}); assert.equal(r.s, 409, 'samen met de interventie'); assert.match(r.b.error, /INT-/);
+    const { InterventionService } = require('../src/interventions/interventionService');
+    const ivs = new InterventionService({ pool, client, billing, mailService: null });
+    const out = await ivs.createInvoice(ivId, 'Steven');
+    assert.ok(out.created); assert.deepEqual(out.looseOrders, [lb.number]);
+    const dr = drafts[drafts.length - 1].grouped_lines[0].line_items;
+    const q = dr.find((l) => l.description === 'Qbus display'); assert.ok(q, JSON.stringify(dr)); assert.equal(q.unit_price.amount, 180);
+    assert.equal(q.tax_rate_id, 't6', 'btw van de losse bestelling (laatste factuur 6%)');
+    r = await call(`/${lb.id}`); assert.equal(r.b.status, 'gefactureerd'); assert.equal(r.b.invoice_state, 'met interventie');
+    // zonder openstaande interventie: gewoon apart factureerbaar
+    r = await call('/', { ticketId: tid, lines: [{ description: 'Extra kabel', quantity: 1, unitPrice: 5 }] });
+    assert.equal(r.b.withIntervention, null); await call(`/${r.b.id}`, { action: 'ready' });
+    r = await call(`/${r.b.id}/factureren`, {}); assert.equal(r.s, 200, JSON.stringify(r.b));
     role = 'user'; r = await call('/'); assert.equal(r.s, 403, 'enkel kantoor');
     console.log('LOOSE ORDERS OK');
   } finally { srv.close(); await pool.end(); }

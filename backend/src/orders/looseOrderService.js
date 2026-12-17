@@ -126,7 +126,8 @@ class LooseOrderService {
 
   async list({ all = false } = {}) {
     const rows = (await this.pool.query(`
-      SELECT o.*, COALESCE((SELECT sum(l.quantity * COALESCE(l.unit_price, 0)) FROM loose_order_lines l WHERE l.order_id = o.id), 0) AS total,
+      SELECT o.*, (SELECT t.number FROM tickets t WHERE t.id = o.ticket_id) AS ticket_number,
+             COALESCE((SELECT sum(l.quantity * COALESCE(l.unit_price, 0)) FROM loose_order_lines l WHERE l.order_id = o.id), 0) AS total,
              (SELECT count(*)::int FROM loose_order_lines l WHERE l.order_id = o.id AND l.unit_price IS NULL) AS no_price,
              (SELECT count(*)::int FROM loose_order_lines l WHERE l.order_id = o.id) AS line_count
         FROM loose_orders o ${all ? '' : `WHERE o.status IN ('open','klaar') OR (o.status = 'gefactureerd' AND o.invoiced_at > now() - interval '14 days')`}
@@ -151,10 +152,32 @@ class LooseOrderService {
     if (!o) throw fail(404, 'Bestelling niet gevonden.');
     const lines = (await this.pool.query('SELECT * FROM loose_order_lines WHERE order_id = $1 ORDER BY position, id', [n])).rows
       .map((l) => ({ id: l.id, kind: l.kind, productId: l.product_id, description: l.description, quantity: Number(l.quantity), unitPrice: l.unit_price == null ? null : Number(l.unit_price) }));
-    return { ...o, vat_rate: o.vat_rate == null ? null : Number(o.vat_rate), lines, total: totalOf(lines) };
+    let ticket = null; let withIntervention = null;
+    if (o.ticket_id) {
+      ticket = (await this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [o.ticket_id]).catch(() => ({ rows: [] }))).rows[0] || null;
+      withIntervention = await this.pendingIntervention(o.ticket_id);
+    }
+    return { ...o, vat_rate: o.vat_rate == null ? null : Number(o.vat_rate), lines, total: totalOf(lines), ticket, withIntervention };
+  }
+
+  /** Interventie van hetzelfde ticket die nog gefactureerd moet worden (betalend of nog te bepalen). */
+  async pendingIntervention(ticketId) {
+    const r = await this.pool.query(`SELECT id, billing, status FROM interventions WHERE ticket_id = $1 AND kind = 'interventie' AND invoice_id IS NULL
+        AND billing IN ('betalend','te_bepalen') AND status NOT IN ('geannuleerd') ORDER BY id DESC LIMIT 1`, [ticketId]).catch(() => ({ rows: [] }));
+    const i = r.rows[0];
+    return i ? { id: i.id, number: `INT-${String(i.id).padStart(4, '0')}`, billing: i.billing, status: i.status } : null;
   }
 
   async create(b = {}, author) {
+    let ticket = null;
+    if (b.ticketId != null && b.ticketId !== '') {
+      const tid = Number(b.ticketId);
+      if (!Number.isInteger(tid) || tid <= 0) throw fail(400, 'Ongeldig ticket.');
+      ticket = (await this.pool.query('SELECT id, number, subject, customer_type, customer_id, customer_name FROM tickets WHERE id = $1', [tid])).rows[0];
+      if (!ticket) throw fail(404, 'Ticket niet gevonden.');
+      if (!b.customer || !b.customer.name) b = { ...b, customer: { type: ticket.customer_type, id: ticket.customer_id, name: ticket.customer_name } };
+      if (!b.title) b = { ...b, title: ticket.subject };
+    }
     const c = b.customer || {};
     const type = ['contact', 'company'].includes(c.type) ? c.type : null;
     const custId = type && /^[0-9a-f-]{8,64}$/i.test(String(c.id || '')) ? String(c.id) : null;
@@ -169,9 +192,14 @@ class LooseOrderService {
       const number = await this._nextNumber();
       try {
         // eslint-disable-next-line no-await-in-loop
-        const r = await this.pool.query(`INSERT INTO loose_orders (number, customer_type, customer_id, customer_name, title, note, vat_rate, vat_source, created_by, updated_by)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING id`, [number, custId ? type : null, custId, name, title, txt(b.note, 2000), vat.rate, vat.source, author || null]);
+        const r = await this.pool.query(`INSERT INTO loose_orders (number, customer_type, customer_id, customer_name, title, note, vat_rate, vat_source, created_by, updated_by, ticket_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10) RETURNING id`, [number, custId ? type : null, custId, name, title, txt(b.note, 2000), vat.rate, vat.source, author || null, ticket ? ticket.id : null]);
         const id = r.rows[0].id;
+        if (ticket) {
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query(`INSERT INTO ticket_messages (ticket_id, kind, party, body, author) VALUES ($1,'system','intern',$2,$3)`,
+            [ticket.id, `Losse bestelling ${number} aangemaakt${author ? ` door ${author}` : ''} (materiaal; wordt samen met de interventie gefactureerd).`, author || null]).catch(() => {});
+        }
         // eslint-disable-next-line no-await-in-loop
         await this._saveLines(id, lines);
         return this.get(id);
@@ -259,9 +287,10 @@ class LooseOrderService {
   }
 
   /** Conceptfactuur in Teamleader (één keer per bestelling). */
-  async invoice(id, author) {
+  async invoice(id, author, { separate = false } = {}) {
     const o = await this.get(id);
     if (o.status !== 'klaar') throw fail(409, 'Zet de bestelling eerst op "klaar om te factureren".');
+    if (o.withIntervention && !separate) throw fail(409, `Deze bestelling wordt samen met interventie ${o.withIntervention.number} van het ticket gefactureerd. Kies "toch apart factureren" als dat niet de bedoeling is.`);
     if (!o.customer_id) throw fail(400, 'De klant staat niet in Teamleader: maak de factuur manueel en zet de bestelling daarna op gefactureerd.');
     if (!o.lines.length) throw fail(400, 'Er zijn geen lijnen om te factureren.');
     if (o.lines.some((l) => l.unitPrice == null)) throw fail(400, 'Vul eerst bij elke lijn een prijs in.');

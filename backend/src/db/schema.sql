@@ -1271,3 +1271,6 @@ CREATE TABLE IF NOT EXISTS loose_order_lines (
   unit_price      NUMERIC(12,2)
 );
 CREATE INDEX IF NOT EXISTS idx_loose_order_lines_order ON loose_order_lines(order_id);
+-- losse bestelling vanuit een ticket: samen met de (betalende) interventie van dat ticket gefactureerd
+ALTER TABLE loose_orders ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
+CREATE INDEX IF NOT EXISTS idx_loose_orders_ticket ON loose_orders(ticket_id);

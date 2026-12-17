@@ -262,10 +262,12 @@ class TicketService {
   async detail(id, { markRead = true } = {}) {
     const t = await this._ticket(id);
     if (markRead && t.unread) await this.pool.query('UPDATE tickets SET unread = FALSE WHERE id = $1', [t.id]);
-    const [messages, parties, ivs] = await Promise.all([
+    const [messages, parties, ivs, looseOrders] = await Promise.all([
       this.pool.query('SELECT * FROM ticket_messages WHERE ticket_id = $1 ORDER BY created_at, id', [t.id]),
       this.pool.query('SELECT * FROM ticket_parties WHERE ticket_id = $1 ORDER BY id', [t.id]),
       this.pool.query(`SELECT id, description, status, urgency, planned_date, planned_start, assigned_names, billing, workorder IS NOT NULL AS has_workorder FROM interventions WHERE ticket_id = $1 ORDER BY id`, [t.id]).catch(() => ({ rows: [] })),
+      this.pool.query(`SELECT o.id, o.number, o.title, o.status, COALESCE((SELECT sum(l.quantity * COALESCE(l.unit_price, 0)) FROM loose_order_lines l WHERE l.order_id = o.id), 0) AS total
+        FROM loose_orders o WHERE o.ticket_id = $1 ORDER BY o.id`, [t.id]).catch(() => ({ rows: [] })),
     ]);
     const s = await this.getSettings();
     const deadlines = t.status === 'wacht_klant' && t.waiting_since ? {
@@ -278,7 +280,7 @@ class TicketService {
       this.pool.query('SELECT id, number, subject, created_at, merged_at, merged_by FROM tickets WHERE merged_into_id = $1 ORDER BY id', [t.id]).then((r) => r.rows).catch(() => []),
       t.merged_into_id ? this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [t.merged_into_id]).then((r) => r.rows[0] || null).catch(() => null) : null,
     ]);
-    return { ...t, salutation, duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, deadlines, mailbox: s.mailbox };
+    return { ...t, salutation, duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
   }
 
   async _log(ticketId, m) {
