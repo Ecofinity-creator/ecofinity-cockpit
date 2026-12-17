@@ -1,7 +1,16 @@
 const assert = require('assert');
 const { planRound, timesForOrder, prefWindow, prefLabel, estimateMatrix } = require('../src/inspections/roundPlanner');
 const { parsePref } = require('../src/inspections/inspectionService');
-const { InspectionDayService } = require('../src/inspections/inspectionDayService');
+const { InspectionDayService, missingDataText } = require('../src/inspections/inspectionDayService');
+const T = require('../src/mail/mailTemplates');
+
+// --- ontbrekend rijksregisternummer/EAN in de mail met het uur ---
+assert.strictEqual(missingDataText({ rrn_ok: true, ean_ok: true }, () => 'x'), null);
+assert.strictEqual(missingDataText({ rrn_ok: false, rrn_pending: '85073003328', ean_ok: true }, () => 'x'), null, 'ingevuld, nog niet in Teamleader: niet opnieuw vragen');
+{ const t = missingDataText({ rrn_ok: false, ean_ok: true, token: 'abc' }, (k) => `https://x/keuring/${k}`);
+  assert.ok(/rijksregisternummer/.test(t) && !/EAN-code/.test(t) && /https:\/\/x\/keuring\/abc/.test(t)); }
+{ const t = missingDataText({ rrn_ok: false, ean_ok: false, token: null }, null); assert.ok(/EAN-code/.test(t) && /antwoorden/.test(t)); }
+assert.ok(!/\[/.test(T.render('a {keuringsgegevens} b', {})), 'leeg = optioneel, geen [invullen]');
 
 // --- voorkeuren ---
 assert.deepStrictEqual(prefWindow({ kind: 'vm' }), { from: 0, until: 720 });

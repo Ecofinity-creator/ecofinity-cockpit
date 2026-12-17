@@ -71,6 +71,27 @@ function form(d, token, err, v0 = {}) {
   </form></div>`);
 }
 
+/** Keuringsdag staat al vast: enkel het ontbrekende rijksregisternummer en/of EAN vragen. */
+function completeForm(d, token, err, v = {}) {
+  return page('Keuring', `<div class="card">
+  <h1>Gegevens voor de keuring</h1>
+  <p>Beste ${esc(d.customer)},<br>de keuring van uw installatie (${esc(d.project || '')}) staat gepland op:</p>
+  <div class="date">📅 ${esc(d.chosenLabel || d.proposedLabel || '—')}</div>
+  <p>Wij hebben nog niet alle gegevens ontvangen. Vul a.u.b. hieronder aan wat nog ontbreekt.</p>
+  ${err ? `<div class="err">${esc(err)}</div>` : ''}
+  <form method="post" action="/keuring/${esc(token)}" autocomplete="off">
+    ${d.rrnOk ? '<p class="muted">✓ Uw rijksregisternummer hebben we al ontvangen.</p>' : `<div class="f"><b>Uw rijksregisternummer</b>
+      <input type="text" name="rrn" inputmode="numeric" placeholder="00.00.00-000.00" value="${esc(v.rrn || '')}" required>
+      <small>Op de achterkant van uw identiteitskaart. Nodig om uw installatie na de keuring aan te melden.</small></div>`}
+    ${d.eanOk ? '<p class="muted">✓ Uw EAN-code hebben we al ontvangen.</p>' : `<div class="f"><b>EAN-code van uw elektriciteitsaansluiting</b>
+      <input type="text" name="ean" inputmode="numeric" placeholder="54…  (18 cijfers)" value="${esc(v.ean || '')}" required>
+      <small>Op uw energiefactuur (begint met 54). De keurder heeft ze nodig voor het keuringsverslag.</small></div>`}
+    <div class="f"><b>Opmerking</b> <span class="muted">(optioneel)</span><textarea name="note" rows="2">${esc(v.note || '')}</textarea></div>
+    <button type="submit">Versturen</button>
+    <p class="muted">Uw gegevens worden enkel gebruikt voor de keuring en de aanmelding van uw installatie, en worden veilig bewaard in uw klantdossier bij Ecofinity.</p>
+  </form></div>`);
+}
+
 function buildInspectionPublicRouter({ inspections }) {
   const router = express.Router();
   router.use((req, res, next) => {
@@ -86,12 +107,21 @@ function buildInspectionPublicRouter({ inspections }) {
       if (d.status === 'confirmed' && d.rrnOk && d.eanOk) {
         return res.send(page('Keuring', `<div class="card"><h1>Bedankt!</h1><div class="ok">De keuring staat genoteerd op <b>${esc(d.chosenLabel || d.proposedLabel)}</b>. Het uur laten we u nog weten.</div></div>`));
       }
+      if (d.status === 'confirmed') return res.send(completeForm(d, req.params.token));
       return res.send(form(d, req.params.token));
     } catch (e) { console.error('[keuring] formulier:', e.message); return res.status(500).send(page('Fout', '<div class="card"><h1>Er liep iets mis</h1><p>Probeer het later opnieuw.</p></div>')); }
   });
   router.post('/:token', express.urlencoded({ extended: false, limit: '10kb' }), async (req, res) => {
     const d = await inspections.formData(req.params.token).catch(() => null);
     if (!d) return gone(res);
+    if (d.status === 'confirmed') {
+      try {
+        await inspections.complete(req.params.token, req.body || {});
+        return res.send(page('Bedankt', `<div class="card"><h1>Bedankt!</h1><div class="ok">We hebben uw gegevens goed ontvangen. De keuring blijft gepland op <b>${esc(d.chosenLabel || d.proposedLabel)}</b>.</div></div>`));
+      } catch (e) {
+        return res.status(e.status && e.status < 500 ? e.status : 500).send(completeForm(d, req.params.token, e.status && e.status < 500 ? e.message : 'Er liep iets mis, probeer opnieuw.', req.body || {}));
+      }
+    }
     try {
       const r = await inspections.submit(req.params.token, req.body || {});
       const msg = r.status === 'confirmed'
