@@ -79,6 +79,8 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
       const { day, url } = await getInspections().prepare(projectId);
       extra.keuringsdatum = require('../inspections/inspectionService').longDate(day);
       extra.keuringslink = url;
+      // enkel vragen wat nog niet in Teamleader staat
+      extra.keuringsvraag = require('../inspections/inspectionService').askText(await getInspections().missing(projectId));
     }
     if (phase === 'ku' && getInspections() && getInspections().days) Object.assign(extra, await getInspections().days.mailExtra(projectId));
     res.json(await mailService.preview(projectId, phase, typeKeys, extra));

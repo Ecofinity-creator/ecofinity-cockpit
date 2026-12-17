@@ -44,6 +44,7 @@ const PLACEHOLDERS = [
   { key: 'keuringsdatum', help: 'voorgestelde keuringsdag (eerstvolgende keuringsdag met vrije plaats)' },
   { key: 'keuringslink', help: 'persoonlijke link naar het formulier (datum bevestigen, rijksregisternummer, EAN)' },
   { key: 'keuringsuur', help: 'gepland uur van de keuring, bv. "9:30" (dagfiche keuringsdag)' },
+  { key: 'keuringsvraag', help: 'in "Voorstel keuringsdatum": vraag naar rijksregisternummer en/of EAN, enkel wat nog niet in Teamleader staat (leeg als alles gekend is)' },
   { key: 'keuringsgegevens', help: 'vraag om het ontbrekende rijksregisternummer en/of EAN met de persoonlijke link (leeg als alles binnen is; staat er niet in, dan wordt hij onderaan toegevoegd)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
@@ -109,9 +110,7 @@ const DEFAULT_TEMPLATES = {
     subject: 'Keuring van uw installatie – {projecttype}',
     body: '{aanspreking},\n\nDe werken voor uw project "{projecttype}" zijn afgerond. Nu volgt nog de keuring van uw installatie. '
       + 'Wij stellen voor om de keuring te laten uitvoeren op {keuringsdatum}. Het juiste uur laten we u weten zodra de planning van die dag rond is.\n\n'
-      + 'Wilt u via onderstaande link laten weten of die dag past (of een andere keuringsdag kiezen)? Daar vragen we ook:\n'
-      + '- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;\n'
-      + '- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.\n\n'
+      + 'Wilt u via onderstaande link laten weten of die dag past (of een andere keuringsdag kiezen)?{keuringsvraag}\n\n'
       + '{keuringslink}\n\nDe link is persoonlijk; uw gegevens komen rechtstreeks in uw klantdossier.' + SIGNATURE,
   },
   ku: {
@@ -185,7 +184,9 @@ function resolveTemplate(templates, phaseCode, typeKeys = []) {
 }
 
 /** Velden die leeg mogen blijven (dan verdwijnen ze gewoon uit de tekst). */
-const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak'];
+/** Vroegere vaste tekst in "Voorstel keuringsdatum" (opgeslagen kopieën): wordt vervangen door {keuringsvraag}. */
+const OLD_KP_ASK = ' Daar vragen we ook:\n- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;\n- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.';
+const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak', 'keuringsvraag'];
 
 /** Vul {invulvelden} in. Onbekend of leeg -> "[... invullen]". */
 function render(text, vars) {
@@ -232,4 +233,4 @@ function toHtml(text, signature = '') {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${bold.replace(/\n/g, '<br>')}</div>${signature || ''}`;
 }
 
-module.exports = { typeKeysFor, MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml, stripSignature };
+module.exports = { OLD_KP_ASK, typeKeysFor, MAIL_PHASES, TYPE_KEYS, PLACEHOLDERS, DEFAULT_TEMPLATES, resolveTemplate, render, missingFields, fmtDate, salutationFor, toHtml, stripSignature };

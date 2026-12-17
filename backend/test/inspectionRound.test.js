@@ -105,3 +105,16 @@ function reorder(m, idx) { return sub(m, idx); }
   assert.strictEqual(s2b.toMail, 1, 'nog één klant zonder mail met het uur');
   console.log('INSPECTION ROUND OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// uitnodiging: enkel vragen wat niet in Teamleader staat
+{
+  const { askText } = require('../src/inspections/inspectionService');
+  assert.strictEqual(askText({ rrn: false, ean: false }), '');
+  assert.ok(/rijksregisternummer/.test(askText({ rrn: true, ean: false })) && !/EAN/.test(askText({ rrn: true, ean: false })));
+  assert.ok(/EAN/.test(askText(null)) && /rijksregister/.test(askText(null)), 'onbekend: alles vragen');
+  const T2 = require('../src/mail/mailTemplates');
+  const oldBody = 'Wilt u via onderstaande link laten weten of die dag past (of een andere keuringsdag kiezen)?' + T2.OLD_KP_ASK + '\n\n{keuringslink}';
+  const fixed = oldBody.replace(T2.OLD_KP_ASK, '{keuringsvraag}');
+  assert.strictEqual(T2.render(fixed, { keuringsvraag: '', keuringslink: 'L' }), 'Wilt u via onderstaande link laten weten of die dag past (of een andere keuringsdag kiezen)?\n\nL');
+  console.log('KEURINGSVRAAG OK');
+}

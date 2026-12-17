@@ -160,6 +160,7 @@ class CustomerMailService {
         keuringslink: extra.keuringslink || null,
         keuringsuur: extra.keuringsuur || null,
         keuringsgegevens: extra.keuringsgegevens || null,
+        keuringsvraag: extra.keuringsvraag != null ? extra.keuringsvraag : null,
         uur,
         wachtenop,
         reviewlink: settings.reviewUrl || null,
@@ -174,7 +175,10 @@ class CustomerMailService {
     if (!tpl) return { phaseCode, applicable: false };
     const { emails, vars } = await this._vars(projectId, phaseCode, extra);
     const subject = T.render(tpl.subject, vars);
-    let rendered = T.render(tpl.body, vars);
+    let tplBody = tpl.body;
+    // opgeslagen kopie met de vroegere vaste vraag naar RRN/EAN: enkel vragen wat nog niet in Teamleader staat
+    if (phaseCode === 'kp' && extra.keuringsvraag != null && !/\{keuringsvraag\}/i.test(tplBody) && tplBody.includes(T.OLD_KP_ASK)) tplBody = tplBody.replace(T.OLD_KP_ASK, '{keuringsvraag}');
+    let rendered = T.render(tplBody, vars);
     // ontbrekend rijksregisternummer/EAN: altijd opnieuw vragen, ook als een aangepaste tekst {keuringsgegevens} niet bevat
     if (vars.keuringsgegevens && !/\{keuringsgegevens\}/i.test(tpl.body)) rendered = `${T.stripSignature(rendered).trimEnd()}\n\n${vars.keuringsgegevens}`;
     const body = T.stripSignature(rendered).replace(/\n{3,}/g, '\n\n');

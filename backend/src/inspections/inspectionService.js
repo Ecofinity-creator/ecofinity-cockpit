@@ -149,8 +149,9 @@ class InspectionService {
 
   /** Gegevens voor het formulier (geen gevoelige gegevens terug). */
   async formData(token) {
-    const q = await this._byToken(token);
+    let q = await this._byToken(token);
     if (!q) return null;
+    if (!(q.rrn_ok && q.ean_ok)) { await this.checkKnown(q.project_id); q = await this._byToken(token); }
     const proposed = iso(q.proposed_day);
     const other = await this.availableDays({ exclude: [proposed], limit: 3 });
     return {
@@ -236,6 +237,36 @@ class InspectionService {
 
   async fieldStatus() {
     try { const f = await this._fieldIds(); return { ok: !!(f.contact.rrn && f.contact.ean), fields: f }; } catch (e) { return { ok: false, error: e.message }; }
+  }
+
+  /**
+   * Staan rijksregisternummer/EAN al op de klantfiche in Teamleader? Dan als gekend markeren, zodat we er
+   * niet (meer) naar vragen. Fouten zijn stil: dan vragen we gewoon (zoals vroeger).
+   */
+  async checkKnown(projectId) {
+    try {
+      const q = (await this.pool.query(`SELECT q.*, ${COLS_SQL} FROM inspection_requests q ${JOIN_SQL} WHERE q.project_id = $1`, [projectId])).rows[0];
+      if (!q || (q.rrn_ok && q.ean_ok) || !this.client || !q.customer_tl_id) return q ? { rrn: !!q.rrn_ok, ean: !!q.ean_ok } : null;
+      const type = q.customer_tl_type === 'company' ? 'company' : 'contact';
+      const ids = (await this._fieldIds())[type];
+      const info = (await this.client.call(type === 'company' ? 'companies.info' : 'contacts.info', { id: q.customer_tl_id })).data || {};
+      const has = (fid) => !!fid && (info.custom_fields || []).some((f) => f && f.definition && f.definition.id === fid && f.value != null && String(f.value).trim() !== '');
+      const rrn = !!q.rrn_ok || has(ids.rrn); const ean = !!q.ean_ok || has(ids.ean);
+      if (rrn !== !!q.rrn_ok || ean !== !!q.ean_ok) {
+        await this.pool.query('UPDATE inspection_requests SET rrn_ok = rrn_ok OR $2, ean_ok = ean_ok OR $3 WHERE project_id = $1', [projectId, rrn, ean]);
+      }
+      return { rrn, ean };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** Wat moet de klant nog doorgeven (voor de uitnodigingsmail)? */
+  async missing(projectId) {
+    const k = await this.checkKnown(projectId);
+    const q = await this.get(projectId);
+    if (!q) return { rrn: true, ean: true };
+    return { rrn: !(q.rrn_ok || q.rrn_pending || (k && k.rrn)), ean: !(q.ean_ok || q.ean_pending || (k && k.ean)) };
   }
 
   /** RRN/EAN die nog niet in Teamleader staan, wegschrijven; daarna uit de cockpit-database wissen. */
@@ -401,4 +432,12 @@ function view(x) {
   };
 }
 
-module.exports = { InspectionService, validRrn, validEan, longDate, parsePref };
+/** Zin voor de uitnodigingsmail: wat moet de klant nog doorgeven (leeg als alles gekend is). */
+function askText(m) {
+  const items = [];
+  if (!m || m.rrn) items.push('- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;');
+  if (!m || m.ean) items.push('- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.');
+  return items.length ? ` Daar vragen we ook:\n${items.join('\n')}` : '';
+}
+
+module.exports = { askText, InspectionService, validRrn, validEan, longDate, parsePref };
