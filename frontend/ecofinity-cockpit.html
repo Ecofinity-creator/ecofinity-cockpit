@@ -5777,9 +5777,10 @@ function inspSettingsPanel(){
     </div>
     <div class="section-title">DAGFICHE — STANDAARDWAARDEN</div>
     <div class="panel" style="margin-bottom:18px; font-size:13px;">
-      <div class="sub">Gelden voor elke keuringsdag, tenzij je ze op de dagfiche (Projecten → Keuringsdagen) voor die dag aanpast. Het routevoorstel zoekt de volgorde met de minste rijtijd en houdt rekening met de voorkeur van de klant.</div>
+      <div class="sub">Gelden voor elke keuringsdag, tenzij je ze op de dagfiche (Projecten → Keuringsdagen) voor die dag aanpast. Het routevoorstel zoekt de volgorde met de minste rijtijd, plant tussen het eerste en het laatste uur (standaard 8.00 – 14.30) en houdt zoveel mogelijk rekening met de voorkeur van de klant.</div>
       ${kd.defaults ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px;">
         <label>Eerste keuring om <input type="time" id="kdDefStart" value="${esc(kd.defaults.startTime)}" step="900" style="width:92px;"></label>
+        <label>Laatste keuring ten laatste om <input type="time" id="kdDefLast" value="${esc(kd.defaults.lastTime||'14:30')}" step="900" style="width:92px;"></label>
         <label>Duur per keuring <input type="number" id="kdDefSlot" value="${kd.defaults.slotMinutes}" min="10" max="240" step="5" style="width:64px;"> min</label>
         <label>Uren afronden op <select id="kdDefRound">${[5,10,15,30].map(n=>`<option value="${n}" ${n===kd.defaults.roundMinutes?'selected':''}>${n} min</option>`).join('')}</select></label>
         <label style="flex:1; min-width:240px;">Vertrekpunt keurder <input type="text" id="kdDefAddr" value="${esc(kd.defaults.startAddress||'')}" placeholder="Riedeplein 15, 9660 Brakel" style="width:100%; box-sizing:border-box;"></label>
@@ -5868,7 +5869,7 @@ function bindInsp(main){
   }));
   main.querySelectorAll('[data-kddefsave]').forEach(b=>b.addEventListener('click', async ()=>{
     const v = sel=>(main.querySelector(sel)||{}).value;
-    try{ kd.defaults = await kdPost('/round-defaults', {startTime:v('#kdDefStart'), slotMinutes:v('#kdDefSlot'), roundMinutes:v('#kdDefRound'), startAddress:v('#kdDefAddr'), returnHome: !!(main.querySelector('#kdDefRet')||{}).checked}); kd.defMsg = {ok:true, text:'Standaardwaarden bewaard.'}; }
+    try{ kd.defaults = await kdPost('/round-defaults', {startTime:v('#kdDefStart'), lastTime:v('#kdDefLast'), slotMinutes:v('#kdDefSlot'), roundMinutes:v('#kdDefRound'), startAddress:v('#kdDefAddr'), returnHome: !!(main.querySelector('#kdDefRet')||{}).checked}); kd.defMsg = {ok:true, text:'Standaardwaarden bewaard.'}; }
     catch(err){ kd.defMsg = {ok:false, text:err.message}; }
     render();
   }));
@@ -6011,8 +6012,9 @@ function viewInspDay(){
   ${prop ? `<div class="panel" style="margin-bottom:14px; border-color:var(--green);">
     <h3 style="margin:0 0 6px;">Routevoorstel</h3>
     <div class="sub">${String(prop.km).replace('.',',')} km · ±${prop.driveMinutes} min rijden${prop.source==='schatting'?' (schatting in vogelvlucht — routeplanner niet bereikbaar)':''} · laatste keuring klaar om ${esc(prop.endTime)}${prop.hasStart?'':' · zonder vertrekpunt: de ronde start bij de eerste klant'}</div>
+    ${prop.afterLast ? `<div class="warnbox crit" style="margin-top:6px;">⚠ ${prop.afterLast} keuring${prop.afterLast===1?'':'en'} na ${esc(String(prop.lastTime||'14:30').replace(/^0/,''))}: dat past niet in deze dag. Verplaats een klant naar een andere keuringsdag of verkort de duur per keuring.</div>` : ''}
     ${prop.lateMinutes ? `<div class="warnbox" style="margin-top:6px;">Niet alle voorkeuren passen: samen ${prop.lateMinutes} min buiten de gewenste tijd (zie ⚠). Pas eventueel het startuur of de duur aan.</div>` : '<div class="sub" style="margin-top:4px; color:#2f6417;">✓ Alle voorkeuren gerespecteerd.</div>'}
-    <ol style="margin:8px 0 0; padding-left:22px; font-size:13px;">${prop.order.map(o=>`<li><b>${esc(o.time)}</b> — ${esc(o.customer)} <span class="sub">${esc(o.address||'')} · ${esc(o.prefLabel)}</span>${o.late?` <span style="color:#b5502b;">⚠ ${o.late} min te laat t.o.v. voorkeur</span>`:''}</li>`).join('')}</ol>
+    <ol style="margin:8px 0 0; padding-left:22px; font-size:13px;">${prop.order.map(o=>`<li><b>${esc(o.time)}</b> — ${esc(o.customer)} <span class="sub">${esc(o.address||'')} · ${esc(o.prefLabel)}</span>${o.late?` <span style="color:#b5502b;">⚠ ${o.late} min te laat t.o.v. voorkeur</span>`:''}${o.afterLast?` <span style="color:#b5502b; font-weight:700;">na ${esc(String(prop.lastTime||'14:30').replace(/^0/,''))}!</span>`:''}</li>`).join('')}</ol>
     ${prop.missing.length ? `<div class="warnbox" style="margin-top:6px;">Niet in het voorstel: ${prop.missing.map(m=>esc(m.customer)+' ('+esc(m.reason)+')').join(', ')}. Vul het adres aan.</div>` : ''}
     <div class="row" style="margin-top:10px;"><button class="q-btn ghost" data-kdpropno>Verwerpen</button><button class="q-btn" data-kdpropyes ${kd.busy?'disabled':''}>✓ Voorstel overnemen</button></div>
   </div>` : ''}

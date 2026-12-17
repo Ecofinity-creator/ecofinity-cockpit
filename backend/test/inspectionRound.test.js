@@ -118,3 +118,18 @@ function reorder(m, idx) { return sub(m, idx); }
   assert.strictEqual(T2.render(fixed, { keuringsvraag: '', keuringslink: 'L' }), 'Wilt u via onderstaande link laten weten of die dag past (of een andere keuringsdag kiezen)?\n\nL');
   console.log('KEURINGSVRAAG OK');
 }
+
+// laatste keuring ten laatste om 14.30
+{
+  const pts = [{ lat: 50.75, lng: 3.76 }, ...Array.from({ length: 9 }, (_, i) => ({ lat: 50.75 + i * 0.01, lng: 3.76 }))];
+  const st = Array.from({ length: 9 }, (_, i) => ({ id: `S${i}`, pref: { kind: 'geen' } }));
+  const r1 = planRound({ stops: st, matrix: estimateMatrix(pts), hasStart: true, startTime: '08:00', slotMinutes: 45, lastTime: '14:30' });
+  assert.ok(r1.afterLast >= 1, 'te veel keuringen: gemeld'); assert.ok(r1.order.some((o) => o.afterLast));
+  const r2 = planRound({ stops: st.slice(0, 5), matrix: estimateMatrix(pts.slice(0, 6)), hasStart: true, startTime: '08:00', slotMinutes: 45, lastTime: '14:30' });
+  assert.strictEqual(r2.afterLast, 0); assert.ok(r2.order.every((o) => toMinT(o.time) <= 14 * 60 + 30));
+  // klant met voorkeur "namiddag" mag niet na 14.30 geduwd worden als het anders kan
+  const r3 = planRound({ stops: [{ id: 'N', pref: { kind: 'nm' } }, ...st.slice(0, 4)], matrix: estimateMatrix(pts.slice(0, 6)), hasStart: true, startTime: '08:00', slotMinutes: 45, lastTime: '14:30' });
+  assert.strictEqual(r3.afterLast, 0);
+  console.log('LAATSTE UUR OK');
+}
+function toMinT(t) { const [h, m] = t.split(':').map(Number); return h * 60 + m; }
