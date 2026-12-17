@@ -32,6 +32,7 @@ function buildLooseOrderRouter({ orders, allowedOrigins }) {
   router.post('/', wrap((req) => orders.create(req.body || {}, who(req))));
   router.get('/:id', wrap((req) => orders.get(req.params.id)));
   router.get('/:id/uren', wrap((req) => orders.hours(req.params.id)));
+  router.get('/:id/fiche', wrap((req) => orders.fiche(req.params.id)));
   router.post('/:id', wrap((req) => orders.update(req.params.id, req.body || {}, who(req))));
   router.post('/:id/factureren', wrap((req) => orders.invoice(req.params.id, who(req))));
   router.post('/:id/gefactureerd', wrap((req) => orders.markInvoiced(req.params.id, who(req))));

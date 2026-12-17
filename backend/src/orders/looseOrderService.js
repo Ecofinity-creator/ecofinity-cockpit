@@ -245,6 +245,19 @@ class LooseOrderService {
     }));
   }
 
+  /** Gegevens voor het magazijnetiket: gemeente van de klant uit Teamleader. */
+  async fiche(id) {
+    const o = await this.get(id);
+    let city = null;
+    if (this.client && o.customer_id) {
+      try {
+        const { cityOf } = require('../projects/materialFicheService');
+        city = cityOf((await this.client.call(o.customer_type === 'company' ? 'companies.info' : 'contacts.info', { id: o.customer_id })).data);
+      } catch (e) { /* zonder gemeente */ }
+    }
+    return { number: o.number, city };
+  }
+
   /** Conceptfactuur in Teamleader (één keer per bestelling). */
   async invoice(id, author) {
     const o = await this.get(id);

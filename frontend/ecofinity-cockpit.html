@@ -3826,6 +3826,7 @@ function loDialog(){
     ${d.o && d.o.status==='geannuleerd' && d.o.cancelled_reason ? `<div class="sub" style="margin-top:6px;">Geannuleerd: ${esc(d.o.cancelled_reason)}</div>` : ''}
     ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
     <div class="row" style="flex-wrap:wrap; gap:8px;">
+      ${d.mode==='edit' ? '<button class="q-btn ghost" data-lofiche title="A5-fiche om op het materiaal in het magazijn te hangen">🏷 Magazijnetiket</button>' : ''}
       ${d.mode==='edit' && ['open','klaar'].includes(d.o.status) ? '<button class="backlink" data-locancel style="font-family:inherit; font-size:12px; margin-right:auto;">bestelling annuleren</button>' : ''}
       ${d.mode==='edit' && d.o.status==='geannuleerd' ? '<button class="backlink" data-loreopen style="font-family:inherit; font-size:12px; margin-right:auto;">terug openen</button>' : ''}
       <button class="q-btn ghost" data-loclose>${ro?'Sluiten':'Annuleren'}</button>
@@ -3855,6 +3856,15 @@ function loCapture(){
   document.querySelectorAll('[data-lol]').forEach(inp=>{ const l = d.lines[+inp.dataset.lol]; if(!l) return; const f = inp.dataset.f;
     if(f==='description') l.description = inp.value;
     else { const v = inp.value.trim(); l[f] = v==='' ? (f==='quantity'?1:null) : Number(v.replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.')); } });
+}
+/** Magazijnetiket (zelfde A5-fiche als bij projecten) voor een losse bestelling. */
+async function loFiche(d){
+  const w = ficheWindow(); if(!w) return;
+  let city = null;
+  if(state.connected && d.id){ try{ city = (await loApi('/' + d.id + '/fiche')).city; }catch(e){} }
+  const items = (d.lines||[]).filter(l=>l.kind!=='regie' && (l.description||'').trim()).map(l=>({quantity:l.quantity, description:l.description}));
+  ficheWrite(w, {customer: d.customer ? d.customer.name : '', city, type: d.title, order:{number: d.o ? d.o.number : '', items}, qr:''}, null);
+  setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 300);
 }
 let loTimer = null;
 /** Klik op een zoekresultaat (klant of artikel); apart, zodat het opnieuw binden na het zoeken niets dubbel bindt. */
@@ -3887,6 +3897,7 @@ function bindLoose(main){
   on('[data-lonew]', ()=>{ lo.dlg = loNewDlg(); render(); setTimeout(()=>{ const i = document.getElementById('loCustQ'); if(i) i.focus(); }, 0); });
   on('[data-loopen]', b=>loOpen(Number(b.dataset.loopen)));
   on('[data-loclose]', ()=>{ if(lo.dlg && lo.dlg.busy) return; lo.dlg = null; render(); });
+  on('[data-lofiche]', ()=>{ loCapture(); loFiche(lo.dlg); });
   const cq = main.querySelector('#loCustQ');
   if(cq) cq.addEventListener('input', ()=>{
     const d = lo.dlg; d.custQ = cq.value; clearTimeout(loTimer);
@@ -6584,6 +6595,15 @@ async function ficheFill(w, projectId){
     }catch(e){ err = e.message; }
   }
   if(!f) f = {customer:p.customer, city:null, type:p.type, priority:p.priority, dealRef:null, installDate:p.installation ? p.installation.date : null, installStart:p.installation ? p.installation.start : null, qr:''};
+  ficheWrite(w, f, err);
+  if(state.connected){
+    const log = () => { fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
+    try{ w.addEventListener('afterprint', log); }catch(e){}
+  }
+  setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 300);
+}
+/** A5-fiche in het venster schrijven. f.order (losse bestelling): nummer + artikels i.p.v. prioriteit/deal. */
+function ficheWrite(w, f, err){
   const DAYS = ['zondag','maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag'];
   const inst = f.installDate ? `${DAYS[new Date(f.installDate+'T12:00:00').getDay()]} ${fmt(f.installDate)}${f.installStart ? ' om '+esc(f.installStart) : ''}` : '';
   w.document.open();
@@ -6599,6 +6619,7 @@ async function ficheFill(w, projectId){
     .city{font-size:20pt;font-weight:bold;color:#444}
     .type{font-size:15pt;margin-top:4mm;padding-top:3mm;border-top:2px solid #F7941D}
     .meta{display:flex;gap:10mm;margin-top:4mm;font-size:12pt}.meta b{font-size:17pt;display:block}
+    .items{margin-top:3mm;font-size:12pt;line-height:1.35;max-height:30mm;overflow:hidden}
     .stock{margin-top:3mm;border:2px dashed #F7941D;padding:2mm 3mm;font-size:12pt;line-height:1.3}.stock b{color:#C46A0C;font-size:10pt;letter-spacing:.5px}
     .inst{margin-top:auto;border:2px solid #6BA82E;padding:2.5mm 4mm;font-size:14pt;font-weight:bold}
     .side{width:44mm;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center}
@@ -6614,17 +6635,13 @@ async function ficheFill(w, projectId){
         ${f.city ? `<div class="city">${esc(f.city)}</div>` : ''}
         ${f.type ? `<div class="type">${esc(f.type)}</div>` : ''}
         ${f.stock && f.stock.length ? `<div class="stock"><b>OOK UIT VOORRAAD (MAGAZIJN):</b> ${f.stock.map(x=>`${String(x.quantity).replace('.',',')}× ${esc(x.name)}${x.inStock?'':' <i>(nog onderweg)</i>'}`).join(' · ')}</div>` : ''}
-        <div class="meta"><div>Bestelprioriteit<b>#${esc(String(f.priority==null?'—':f.priority).padStart(3,'0'))}</b></div>${f.dealRef ? `<div>Deal<b>${esc(f.dealRef)}</b></div>` : ''}</div>
+        ${f.order && f.order.items && f.order.items.length ? `<div class="items">${f.order.items.map(x=>`<div><b>${esc(String(x.quantity).replace('.',','))}×</b> ${esc(x.description)}</div>`).join('')}</div>` : ''}
+        <div class="meta">${f.order ? `<div>Losse bestelling<b>${esc(f.order.number)}</b></div>` : `<div>Bestelprioriteit<b>#${esc(String(f.priority==null?'—':f.priority).padStart(3,'0'))}</b></div>${f.dealRef ? `<div>Deal<b>${esc(f.dealRef)}</b></div>` : ''}`}</div>
         ${inst ? `<div class="inst">Uitvoering: ${inst}</div>` : ''}
       </div>
-      <div class="side"><div class="qr">${f.qr || ''}</div><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}<br>Scan met "Label scannen" in de Ecofinity-app</div></div>
+      <div class="side"><div class="qr">${f.qr || ''}</div><div class="foot">Afgedrukt ${new Date().toLocaleDateString('nl-BE',{day:'2-digit',month:'2-digit',year:'numeric'})}${f.qr ? '<br>Scan met "Label scannen" in de Ecofinity-app' : ''}</div></div>
     </div></div></body></html>`);
   w.document.close();
-  if(state.connected){
-    const log = () => { fetch(`${state.apiBase}/api/materiaalfiche/${encodeURIComponent(projectId)}/printed`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({author: quoteAuthor()})}).catch(()=>{}); };
-    try{ w.addEventListener('afterprint', log); }catch(e){}
-  }
-  setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 300);
 }
 
 /**
