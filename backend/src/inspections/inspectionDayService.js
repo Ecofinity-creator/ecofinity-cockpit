@@ -11,7 +11,8 @@ const { extractContactInfo } = require('../quotes/quoteHelpers');
 const { longDate } = require('./inspectionService');
 
 const SETTINGS_KEY = 'inspection_round';
-const DEFAULTS = { startTime: '08:30', slotMinutes: 45, startAddress: 'Riedeplein 15, 9660 Brakel', returnHome: true, roundMinutes: 15 };
+// keuringen gaan door van 8.00 tot uiterlijk 14.30 (laatste keuring start ten laatste om lastTime)
+const DEFAULTS = { startTime: '08:00', lastTime: '14:30', slotMinutes: 45, startAddress: 'Riedeplein 15, 9660 Brakel', returnHome: true, roundMinutes: 15 };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -38,6 +39,7 @@ class InspectionDayService {
     const cur = await this.defaults();
     const next = { ...cur };
     if (b.startTime !== undefined) { if (!hhmm(b.startTime)) throw fail(400, 'Ongeldig startuur.'); next.startTime = hhmm(b.startTime); }
+    if (b.lastTime !== undefined) { if (!hhmm(b.lastTime)) throw fail(400, 'Ongeldig uur voor de laatste keuring.'); next.lastTime = hhmm(b.lastTime); }
     if (b.slotMinutes !== undefined) { const n = parseInt(b.slotMinutes, 10); if (!(n >= 10 && n <= 240)) throw fail(400, 'Duur per keuring tussen 10 en 240 minuten.'); next.slotMinutes = n; }
     if (b.roundMinutes !== undefined) { const n = parseInt(b.roundMinutes, 10); if (![5, 10, 15, 30].includes(n)) throw fail(400, 'Afronden op 5, 10, 15 of 30 minuten.'); next.roundMinutes = n; }
     if (b.startAddress !== undefined) next.startAddress = String(b.startAddress || '').trim().slice(0, 300);
@@ -162,7 +164,7 @@ class InspectionDayService {
     }
     return {
       day, label: longDate(day), capacity: d.capacity, note: d.note || null,
-      startTime: d.start_time || def.startTime, slotMinutes: d.slot_minutes || def.slotMinutes, roundMinutes: def.roundMinutes,
+      startTime: d.start_time || def.startTime, lastTime: def.lastTime || DEFAULTS.lastTime, slotMinutes: d.slot_minutes || def.slotMinutes, roundMinutes: def.roundMinutes,
       startAddress, startLat, startLng,
       returnHome: d.start_address != null ? d.return_home !== false : def.returnHome,
       plannedAt: d.planned_at || null, roundKm: d.round_km != null ? Number(d.round_km) : null, roundDriveMin: d.round_drive_min, routeSource: d.route_source || null,
@@ -254,7 +256,7 @@ class InspectionDayService {
     const points = [...(hasStart ? [{ lat: sheet.startLat, lng: sheet.startLng }] : []), ...usable.map((s) => ({ lat: s.lat, lng: s.lng }))];
     const matrix = await this.matrix(points);
     const stops = usable.map((s) => ({ id: s.projectId, pref: s.pref, fixedTime: s.fixedTime && s.plannedTime ? s.plannedTime : null }));
-    const opts = { stops, matrix, hasStart, returnHome: sheet.returnHome, startTime: sheet.startTime, slotMinutes: sheet.slotMinutes, roundMinutes: sheet.roundMinutes };
+    const opts = { stops, matrix, hasStart, returnHome: sheet.returnHome, startTime: sheet.startTime, lastTime: sheet.lastTime, slotMinutes: sheet.slotMinutes, roundMinutes: sheet.roundMinutes };
     return { sheet, usable, missing, opts };
   }
 
@@ -267,7 +269,7 @@ class InspectionDayService {
       ...plan,
       order: plan.order.map((o) => ({ ...o, customer: byId.get(o.id).customer, prefLabel: byId.get(o.id).prefLabel, address: byId.get(o.id).address })),
       missing: missing.map((s) => ({ projectId: s.projectId, customer: s.customer, reason: s.geoError || (s.address ? 'Adres niet gevonden op de kaart.' : 'Geen adres.') })),
-      hasStart: opts.hasStart, startTime: sheet.startTime,
+      hasStart: opts.hasStart, startTime: sheet.startTime, lastTime: sheet.lastTime,
     };
   }
 

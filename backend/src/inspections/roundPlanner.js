@@ -62,7 +62,7 @@ function estimateMatrix(points) {
 function schedule(order, ctx) {
   const { stops, matrix, startMin, slotMin, round, offset } = ctx;
   let t = startMin; let prev = ctx.hasStart ? 0 : null;
-  let drive = 0; let km = 0; let late = 0; let wait = 0;
+  let drive = 0; let km = 0; let late = 0; let wait = 0; let over = 0;
   const times = [];
   order.forEach((s, k) => {
     const mi = s + offset;
@@ -75,12 +75,13 @@ function schedule(order, ctx) {
     const w = stops[s].window;
     if (t < w.from) { wait += w.from - t; t = Math.ceil(w.from / round) * round; }
     if (t > w.until) late += t - w.until;
+    if (ctx.lastMin != null && t > ctx.lastMin) over += t - ctx.lastMin; // laatste keuring van de dag (bv. 14.30)
     times.push(t);
     t += slotMin;
     prev = mi;
   });
   if (ctx.hasStart && ctx.returnHome && prev != null && order.length) { drive += matrix.min[prev][0]; km += matrix.km[prev][0]; }
-  return { times, drive, km, late, wait, end: t, cost: drive + 0.3 * wait + 20 * late };
+  return { times, drive, km, late, wait, over, end: t, cost: drive + 0.3 * wait + 20 * late + 500 * over };
 }
 
 function permutations(n) {
@@ -126,7 +127,7 @@ function localSearch(start, ctx) {
  *   matrix: { min[][], km[][], source }  — met vertrekpunt op index 0 als hasStart
  *   hasStart, returnHome, startTime 'HH:MM', slotMinutes, roundMinutes
  */
-function planRound({ stops, matrix, hasStart = false, returnHome = true, startTime = '08:30', slotMinutes = 45, roundMinutes = 15 }) {
+function planRound({ stops, matrix, hasStart = false, returnHome = true, startTime = '08:30', slotMinutes = 45, roundMinutes = 15, lastTime = null }) {
   if (!stops.length) return { order: [], km: 0, driveMinutes: 0, lateMinutes: 0, source: matrix.source };
   const ctx = {
     stops: stops.map((s) => {
@@ -135,6 +136,7 @@ function planRound({ stops, matrix, hasStart = false, returnHome = true, startTi
     }),
     matrix, hasStart, returnHome, offset: hasStart ? 1 : 0,
     startMin: toMin(startTime) ?? 8 * 60 + 30, slotMin: Math.max(10, Number(slotMinutes) || 45), round: Math.max(1, Number(roundMinutes) || 15),
+    lastMin: toMin(lastTime),
   };
   const n = stops.length;
   let best = null;
@@ -159,7 +161,8 @@ function planRound({ stops, matrix, hasStart = false, returnHome = true, startTi
   }
   const sch = schedule(best.order, ctx);
   return {
-    order: best.order.map((s, k) => ({ id: stops[s].id, time: toHhmm(sch.times[k]), late: Math.max(0, sch.times[k] - ctx.stops[s].window.until) })),
+    order: best.order.map((s, k) => ({ id: stops[s].id, time: toHhmm(sch.times[k]), late: Math.max(0, sch.times[k] - ctx.stops[s].window.until), afterLast: ctx.lastMin != null && sch.times[k] > ctx.lastMin })),
+    afterLast: ctx.lastMin == null ? 0 : sch.times.filter((t) => t > ctx.lastMin).length,
     km: Math.round(sch.km * 10) / 10,
     driveMinutes: Math.round(sch.drive),
     lateMinutes: Math.round(sch.late),
@@ -170,15 +173,16 @@ function planRound({ stops, matrix, hasStart = false, returnHome = true, startTi
 }
 
 /** Uren herrekenen voor een volgorde die iemand zelf koos (zelfde regels als het voorstel). */
-function timesForOrder({ order, stops, matrix, hasStart = false, returnHome = true, startTime, slotMinutes, roundMinutes }) {
+function timesForOrder({ order, stops, matrix, hasStart = false, returnHome = true, startTime, slotMinutes, roundMinutes, lastTime = null }) {
   const idx = order.map((id) => stops.findIndex((s) => s.id === id)).filter((i) => i >= 0);
   const ctx = {
     stops: stops.map((s) => { const fx = toMin(s.fixedTime); return { ...s, window: fx != null ? { from: fx, until: fx } : prefWindow(s.pref) }; }),
     matrix, hasStart, returnHome, offset: hasStart ? 1 : 0,
     startMin: toMin(startTime) ?? 8 * 60 + 30, slotMin: Math.max(10, Number(slotMinutes) || 45), round: Math.max(1, Number(roundMinutes) || 15),
+    lastMin: toMin(lastTime),
   };
   const sch = schedule(idx, ctx);
-  return { order: idx.map((s, k) => ({ id: stops[s].id, time: toHhmm(sch.times[k]), late: Math.max(0, sch.times[k] - ctx.stops[s].window.until) })), km: Math.round(sch.km * 10) / 10, driveMinutes: Math.round(sch.drive), lateMinutes: Math.round(sch.late), endTime: toHhmm(sch.end), source: matrix.source };
+  return { afterLast: ctx.lastMin == null ? 0 : sch.times.filter((t) => t > ctx.lastMin).length, order: idx.map((s, k) => ({ id: stops[s].id, time: toHhmm(sch.times[k]), late: Math.max(0, sch.times[k] - ctx.stops[s].window.until), afterLast: ctx.lastMin != null && sch.times[k] > ctx.lastMin })), km: Math.round(sch.km * 10) / 10, driveMinutes: Math.round(sch.drive), lateMinutes: Math.round(sch.late), endTime: toHhmm(sch.end), source: matrix.source };
 }
 
 module.exports = { planRound, timesForOrder, prefWindow, prefLabel, estimateMatrix, haversineKm, PREF_KINDS, toMin, toHhmm };
