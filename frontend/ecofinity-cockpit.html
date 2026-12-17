@@ -1969,13 +1969,13 @@ function bindInterventions(main){
     if(!state.connected) throw new Error('Demo-modus: niet bewaard.');
     const r = await ivApi('/' + iv.detail.id + '/werkbon', {text:w.text, hours:w.hours, travel:w.travel, followUp:w.followUp, sendReport:w.sendReport, invoice:w.invoice, author:quoteAuthor()||null});
     iv.woForm = null; return r;
-  }, r=>`Werkbon bewaard${r.status==='afgewerkt'?', interventie afgewerkt':''}.${r.report ? (r.report.sent?' Verslag gemaild naar '+r.report.to.join(', ')+'.':r.report.error?' Verslag niet gemaild: '+r.report.error:''):''}${r.invoice ? (r.invoice.created?' Conceptfactuur gemaakt'+(r.invoice.zeroPrices?' (prijzen nakijken)':'')+'.':' Factuur: '+(r.invoice.error||r.invoice.reason)):''}`)));
+  }, r=>`Werkbon bewaard${r.status==='afgewerkt'?', interventie afgewerkt':''}.${r.report ? (r.report.sent?' Verslag gemaild naar '+r.report.to.join(', ')+'.':r.report.error?' Verslag niet gemaild: '+r.report.error:''):''}${r.invoice ? (r.invoice.created?' Conceptfactuur gemaakt'+(r.invoice.looseOrders&&r.invoice.looseOrders.length?' met losse bestelling '+r.invoice.looseOrders.join(', '):'')+(r.invoice.zeroPrices?' (prijzen nakijken)':'')+'.':' Factuur: '+(r.invoice.error||r.invoice.reason)):''}`)));
   main.querySelectorAll('[data-ivmail]').forEach(b=>b.addEventListener('click', ()=>{
     const which = b.dataset.ivmail; if(!confirm(which==='received'?'Ontvangstbevestiging (opnieuw) mailen?':'Verslag (opnieuw) mailen?')) return;
     ivDetailAction(async ()=>{ if(!state.connected) throw new Error('Demo-modus.'); const r = await ivApi('/' + iv.detail.id + (which==='received'?'/mail-received':'/mail-report'), {author:quoteAuthor()||null}); if(!r.sent) throw new Error(r.error || r.skipped || 'niet verstuurd'); return r; }, r=>'Gemaild naar '+r.to.join(', ')+'.');
   }));
   main.querySelectorAll('[data-ivinvoice]').forEach(b=>b.addEventListener('click', ()=>{ if(!confirm('Conceptfactuur maken in Teamleader?')) return;
-    ivDetailAction(async ()=>{ if(!state.connected) throw new Error('Demo-modus.'); const r = await ivApi('/' + iv.detail.id + '/invoice', {author:quoteAuthor()||null}); if(!r.created) throw new Error(r.reason||'niet gemaakt'); return r; }, r=>'Conceptfactuur gemaakt'+(r.zeroPrices?' — vul de prijzen aan in Teamleader.':'.')); }));
+    ivDetailAction(async ()=>{ if(!state.connected) throw new Error('Demo-modus.'); const r = await ivApi('/' + iv.detail.id + '/invoice', {author:quoteAuthor()||null}); if(!r.created) throw new Error(r.reason||'niet gemaakt'); return r; }, r=>'Conceptfactuur gemaakt'+(r.looseOrders&&r.looseOrders.length?' (met losse bestelling '+r.looseOrders.join(', ')+')':'')+(r.zeroPrices?' — vul de prijzen aan in Teamleader.':'.')); }));
   main.querySelectorAll('[data-ivstatus]').forEach(b=>b.addEventListener('click', ()=>{ const s = b.dataset.ivstatus; if(s==='geannuleerd' && !confirm('Interventie annuleren?')) return;
     ivDetailAction(()=> state.connected ? workWrite('interventions', iv.detail.id, {status:s, author:quoteAuthor()||null}) : null, s==='geannuleerd'?'Geannuleerd.':'Terug open.'); }));
   main.querySelectorAll('[data-ivlegacy]').forEach(b=>b.addEventListener('click', ()=>{ const i = (work.interventions||[]).find(x=>x.id===+b.dataset.ivlegacy) || iv.detail; iv.detail = null; openWorkForm('interventions', i); }));
@@ -2306,6 +2306,12 @@ function tkDetailModal(){
       ${(t.interventions||[]).map(i=>`<span class="op-chip">INT-${String(i.id).padStart(4,'0')} · ${esc(IV_STATUS_LABELS[i.status]||i.status)}${i.planned_date?' · 📅 '+fmt(isoDay(i.planned_date)):''}</span>`).join('') || '<span class="sub">geen</span>'}
       <button class="q-btn ghost" data-tkiv ${dis}>🔧 Interventie aanmaken & inplannen</button>
     </div>
+    ${canFin() ? `<div style="margin-top:8px; font-size:13px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <span class="k" style="margin:0;">LOSSE BESTELLINGEN</span>
+      ${(t.looseOrders||[]).map(o=>`<button class="op-chip" data-tklo="${o.id}" style="cursor:pointer; border:none;" title="${esc(o.title)}">${esc(o.number)} · ${esc(LO_STATUS[o.status]||o.status)} · ${loEur(o.total)}</button>`).join('') || '<span class="sub">geen</span>'}
+      <button class="q-btn ghost" data-tklonew ${dis}>📦 Losse bestelling (materiaal)</button>
+      ${(t.looseOrders||[]).some(o=>['open','klaar'].includes(o.status)) && (t.interventions||[]).some(i=>['betalend','te_bepalen'].includes(i.billing)) ? '<span class="sub">wordt samen met de interventie gefactureerd</span>' : ''}
+    </div>` : ''}
     ${tkMergeHtml(t, dis, st)}
     <div id="tkThread" style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:4px 10px; max-height:46vh; overflow:auto; background:#FAFAF8;">
       ${(t.messages||[]).map(tkMsgHtml).join('') || '<div class="sub" style="padding:10px;">Nog geen berichten.</div>'}
@@ -2386,6 +2392,15 @@ async function tkMakeIntervention(){
 
 function bindTickets(main){
   if(state.view!=='tickets') return;
+  main.querySelectorAll('[data-tklonew]').forEach(b=>b.addEventListener('click', ()=>{
+    const t = tk.detail; if(!t) return;
+    const d = loNewDlg();
+    d.ticket = {id:t.id, number:t.number}; d.title = t.subject || '';
+    d.customer = {type:t.customer_type||null, id:t.customer_id||null, name:t.customer_name||t.customer_email||''};
+    state.view = 'loose'; lo.dlg = d; lo.data = lo.data || null; render();
+    if(state.connected && d.customer.id) loApi(`/btw?type=${encodeURIComponent(d.customer.type)}&id=${encodeURIComponent(d.customer.id)}`).then(v=>{ if(lo.dlg!==d) return; d.vatRate = v.rate; d.vatSource = v.source; render(); }).catch(()=>{});
+  }));
+  main.querySelectorAll('[data-tklo]').forEach(b=>b.addEventListener('click', ()=>{ state.view = 'loose'; render(); loOpen(Number(b.dataset.tklo)); }));
   main.querySelectorAll('[data-tkfilter]').forEach(b=>b.addEventListener('click', ()=>{ tk.filter = b.dataset.tkfilter; tk.list = state.connected ? tk.list : null; tkLoad(); render(); }));
   const sr = main.querySelector('#tkSearch');
   if(sr){ let to; sr.addEventListener('input', ()=>{ clearTimeout(to); to = setTimeout(()=>{ tk.q = sr.value; if(state.connected) tkLoad(); else { tk.list = tkDemo().filter(t=>(t.number+t.subject+t.customer_name).toLowerCase().includes(tk.q.toLowerCase())); render(); } }, 350); }); }
@@ -3762,7 +3777,7 @@ function viewLoose(){
     ${!rows.length ? '<div class="panel"><div class="sub">Geen open losse bestellingen.</div></div>' : `
     <table class="ledger"><thead><tr><th>Nr.</th><th>Klant</th><th>Omschrijving</th><th>Aangemaakt</th><th class="r">Totaal excl.</th><th>Status</th></tr></thead><tbody>
     ${rows.map(o=>`<tr style="cursor:pointer;" data-loopen="${o.id}">
-      <td class="mono">${esc(o.number)}</td><td>${esc(o.customer_name)}${!o.customer_id && state.connected ? ' <span class="sub">(niet in Teamleader)</span>' : ''}</td>
+      <td class="mono">${esc(o.number)}${o.ticket_number ? `<div class="sub">🎫 ${esc(o.ticket_number)}</div>` : ''}</td><td>${esc(o.customer_name)}${!o.customer_id && state.connected ? ' <span class="sub">(niet in Teamleader)</span>' : ''}</td>
       <td style="white-space:normal;">${esc(o.title)}${o.no_price ? ` <span class="sub" style="color:#b5502b;">· ${o.no_price} zonder prijs</span>` : ''}</td>
       <td>${fmt(o.created_at)}${o.created_by?`<div class="sub">${esc(o.created_by)}</div>`:''}</td>
       <td class="r">${loEur(o.total)}</td>
@@ -3776,7 +3791,7 @@ async function loOpen(id){
   lo.dlg = {mode:'edit', id, loading:true}; render();
   try{
     const o = state.connected ? await loApi('/' + id) : Object.assign({lines:[{kind:'artikel', description:'Stopcontact Niko wit', quantity:2, unitPrice:12.5},{kind:'regie', description:'Regiewerk', quantity:1.5, unitPrice:65}]}, lo.data.orders.find(x=>x.id===id));
-    lo.dlg = {mode:'edit', id, o, customer:{name:o.customer_name, type:o.customer_type, id:o.customer_id}, title:o.title, note:o.note||'', vatRate:o.vat_rate, vatSource:o.vat_source, lines:o.lines.map(l=>({...l})), prodQ:'', prodRes:null, hours:null, busy:false, error:null};
+    lo.dlg = {mode:'edit', id, o, ticket:o.ticket||null, customer:{name:o.customer_name, type:o.customer_type, id:o.customer_id}, title:o.title, note:o.note||'', vatRate:o.vat_rate, vatSource:o.vat_source, lines:o.lines.map(l=>({...l})), prodQ:'', prodRes:null, hours:null, busy:false, error:null};
   }catch(err){ lo.dlg = null; lo.notice = {ok:false, text:err.message}; }
   render();
 }
@@ -3790,6 +3805,7 @@ function loDialog(){
   const vat = d.vatRate!=null ? d.vatRate : (lo.data.settings.defaultVat);
   return `<div class="modal-back" data-loclose><div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="width:min(900px,96vw);">
     <h3 style="margin-top:0;">${d.mode==='new' ? 'Nieuwe losse bestelling' : `${esc(d.o.number)} ${loStatusBadge(d.o)}`}</h3>
+    ${d.ticket ? `<div class="sub" style="margin:-6px 0 8px;">🎫 Hoort bij ticket <a href="#" data-loticket="${d.ticket.id}">${esc(d.ticket.number)}</a>${d.o && d.o.withIntervention ? ` · wordt samen met interventie <b>${esc(d.o.withIntervention.number)}</b> gefactureerd` : d.mode==='new' ? ' · wordt samen met de interventie van het ticket gefactureerd (als die betalend is)' : ''}</div>` : ''}
     <div class="k" style="margin:8px 0 3px;">KLANT</div>
     ${d.customer ? `<div style="display:flex; gap:10px; align-items:center; font-size:14px;"><b>${esc(d.customer.name)}</b>${d.customer.id?'':' <span class="sub">(niet in Teamleader: factuur manueel)</span>'}${d.mode==='new'?' <button class="backlink" data-locustclear style="font-family:inherit; font-size:12px; margin:0;">wijzigen</button>':''}</div>`
       : `<input type="text" id="loCustQ" value="${esc(d.custQ)}" placeholder="Zoek klant in Teamleader…" autocomplete="off" style="${box} width:100%; box-sizing:border-box;"><div id="loCustRes">${loCustResults()}</div>`}
@@ -3833,7 +3849,8 @@ function loDialog(){
       ${ro ? '' : `<button class="q-btn ${d.mode==='edit'?'ghost':''}" data-losave ${d.busy?'disabled':''}>${d.busy?'Bezig…':d.mode==='new'?'Aanmaken':'Opslaan'}</button>`}
       ${d.mode==='edit' && d.o.status==='open' ? `<button class="q-btn" data-loready ${d.busy?'disabled':''}>✓ Klaar om te factureren</button>` : ''}
       ${d.mode==='edit' && d.o.status==='klaar' ? `<button class="q-btn ghost" data-loback ${d.busy?'disabled':''}>terug open</button>
-        ${d.customer && d.customer.id ? `<button class="q-btn" data-loinvoice ${d.busy?'disabled':''}>🧾 Conceptfactuur maken</button>` : `<button class="q-btn" data-lomanual ${d.busy?'disabled':''}>✓ Manueel gefactureerd</button>`}` : ''}
+        ${d.o.withIntervention ? `<span class="sub" style="align-self:center;">Gaat mee op de factuur van ${esc(d.o.withIntervention.number)}.</span> <button class="backlink" data-loinvoice data-separate="1" style="font-family:inherit; font-size:12px;" ${d.busy?'disabled':''}>toch apart factureren</button>`
+          : d.customer && d.customer.id ? `<button class="q-btn" data-loinvoice ${d.busy?'disabled':''}>🧾 Conceptfactuur maken</button>` : `<button class="q-btn" data-lomanual ${d.busy?'disabled':''}>✓ Manueel gefactureerd</button>`}` : ''}
     </div>
   </div></div>`;
 }
@@ -3898,6 +3915,7 @@ function bindLoose(main){
   on('[data-loopen]', b=>loOpen(Number(b.dataset.loopen)));
   on('[data-loclose]', ()=>{ if(lo.dlg && lo.dlg.busy) return; lo.dlg = null; render(); });
   on('[data-lofiche]', ()=>{ loCapture(); loFiche(lo.dlg); });
+  on('[data-loticket]', (b, e)=>{ e.preventDefault(); const id = Number(b.dataset.loticket); lo.dlg = null; state.view = 'tickets'; render(); if(typeof tkOpen==='function') tkOpen(id); });
   // elke wijziging meteen bijhouden, zodat een automatische verversing niets terugzet
   const loLive = () => {
     loCapture(); const d = lo.dlg; if(!d || !d.lines) return;
@@ -3955,18 +3973,19 @@ function bindLoose(main){
     if(d.mode==='new'){
       if(!d.customer){ d.error = 'Kies een klant.'; return render(); }
       if(!d.title.trim()){ d.error = 'Geef een korte omschrijving.'; return render(); }
-      act(async ()=>{ const o = await loApi('', {customer:d.customer, title:d.title, note:d.note, lines:payload().lines}); if(d.vatRate!=null && d.vatRate!==o.vat_rate) await loApi('/' + o.id, {vatRate:d.vatRate}); return o; }, o=>`✓ ${o.number} aangemaakt.`);
+      act(async ()=>{ const o = await loApi('', {customer:d.customer, title:d.title, note:d.note, lines:payload().lines, ticketId: d.ticket ? d.ticket.id : null}); if(d.vatRate!=null && d.vatRate!==o.vat_rate) await loApi('/' + o.id, {vatRate:d.vatRate}); return o; }, o=>`✓ ${o.number} aangemaakt.`);
     } else act(()=>loApi('/' + d.id, payload()), o=>`✓ ${o.number} bewaard.`);
   });
   on('[data-loready]', ()=>{ const d = lo.dlg; loCapture(); act(async ()=>{ await loApi('/' + d.id, payload()); return loApi('/' + d.id, {action:'ready'}); }, o=>`✓ ${o.number} staat klaar om te factureren.`); });
   on('[data-loback]', ()=>{ const d = lo.dlg; act(()=>loApi('/' + d.id, {action:'open'}), o=>`${o.number} staat terug open.`); });
   on('[data-locancel]', ()=>{ const d = lo.dlg; const reason = prompt('Waarom annuleren?'); if(reason===null) return; act(()=>loApi('/' + d.id, {action:'cancel', reason}), o=>`${o.number} geannuleerd.`); });
   on('[data-loreopen]', ()=>{ const d = lo.dlg; act(()=>loApi('/' + d.id, {action:'reopen'}), o=>`${o.number} staat terug open.`); });
-  on('[data-loinvoice]', ()=>{
+  on('[data-loinvoice]', b=>{
     const d = lo.dlg; loCapture();
     const total = d.lines.reduce((a,l)=>a+(Number(l.quantity)||0)*(Number(l.unitPrice)||0),0);
     if(!confirm(`Conceptfactuur maken in Teamleader voor ${d.customer.name}?\n\n${d.title}\nTotaal ${loEur(total)} excl. btw (${Math.round((d.vatRate??0)*100)}% btw)\n\nDe boekhouding kijkt het concept na voor het geboekt wordt.`)) return;
-    act(async ()=>{ await loApi('/' + d.id, payload()); return loApi('/' + d.id + '/factureren', {}); }, ()=>`✓ Conceptfactuur gemaakt in Teamleader voor ${d.customer.name}.`);
+    const separate = b && b.dataset && b.dataset.separate==='1';
+    act(async ()=>{ await loApi('/' + d.id, payload()); return loApi('/' + d.id + '/factureren', {separate}); }, ()=>`✓ Conceptfactuur gemaakt in Teamleader voor ${d.customer.name}.`);
   });
   on('[data-lomanual]', ()=>{ const d = lo.dlg; if(!confirm('De klant staat niet in Teamleader. Heb je de factuur zelf gemaakt? De bestelling gaat dan naar "gefactureerd".')) return; act(()=>loApi('/' + d.id + '/gefactureerd', {}), o=>`✓ ${o.number} op gefactureerd gezet.`); });
 }

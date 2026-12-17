@@ -330,6 +330,9 @@ class InterventionService {
       const today = FMT_DAY.format(new Date());
       const dateLabel = FMT_DATE.format(new Date(iv.workorder.at || Date.now()));
       const lines = invoiceLines(iv, iv.workorder, s, dateLabel).map((l) => ({ ...l, taxRateId: tax.id }));
+      // losse bestellingen (materiaal) van hetzelfde ticket mee factureren
+      const loose = iv.ticket_id ? await this._looseOrderLines(iv.ticket_id, taxRates, tax) : { lines: [], ids: [], numbers: [] };
+      lines.push(...loose.lines);
       const body = plan.toDraftBody({
         customer: { type: iv.customer_type, id: iv.customer_id },
         departmentId: tax.department && tax.department.id,
@@ -339,12 +342,38 @@ class InterventionService {
       const r = await this.client.call('invoices.draft', body);
       const invoiceId = r.data && r.data.id;
       await this.pool.query(`UPDATE interventions SET invoice_id = $2, invoice_state = 'gemaakt', invoice_error = NULL, invoice_by = $3, invoice_at = now() WHERE id = $1`, [iv.id, invoiceId, author || null]);
+      if (loose.ids.length) {
+        await this.pool.query(`UPDATE loose_orders SET status = 'gefactureerd', invoice_id = $2, invoice_state = 'met interventie', invoice_error = NULL,
+            invoiced_at = now(), invoiced_by = $3, ready_at = COALESCE(ready_at, now()), updated_at = now() WHERE id = ANY($1::int[])`, [loose.ids, invoiceId, author || null]).catch((e) => console.warn('[interventie] losse bestellingen:', e.message));
+      }
       console.log(`[interventie] conceptfactuur #${iv.id} -> ${invoiceId}`);
-      return { created: true, invoiceId, zeroPrices: lines.some((l) => !l.amount) };
+      return { created: true, invoiceId, zeroPrices: lines.some((l) => !l.amount), looseOrders: loose.numbers };
     } catch (e) {
       await this.pool.query(`UPDATE interventions SET invoice_state = 'fout', invoice_error = $2 WHERE id = $1`, [iv.id, String(e.message).slice(0, 300)]);
       throw e;
     }
+  }
+
+  /** Lijnen van de losse bestellingen (open of klaar, nog niet gefactureerd) die aan dit ticket hangen. */
+  async _looseOrderLines(ticketId, taxRates, defaultTax) {
+    const orders = (await this.pool.query(`SELECT id, number, title, vat_rate FROM loose_orders WHERE ticket_id = $1 AND status IN ('open','klaar') AND invoice_id IS NULL ORDER BY id`, [ticketId]).catch(() => ({ rows: [] }))).rows;
+    const out = { lines: [], ids: [], numbers: [] };
+    for (const o of orders) {
+      // eslint-disable-next-line no-await-in-loop
+      const ls = (await this.pool.query('SELECT * FROM loose_order_lines WHERE order_id = $1 ORDER BY position, id', [o.id])).rows;
+      if (!ls.length) continue;
+      const rate = o.vat_rate == null ? null : Number(o.vat_rate);
+      const dep = defaultTax.department && defaultTax.department.id;
+      const tax = rate == null ? defaultTax : (taxRates.find((t) => Math.abs(Number(t.rate) - rate) < 0.0001 && (!dep || (t.department && t.department.id) === dep))
+        || taxRates.find((t) => Math.abs(Number(t.rate) - rate) < 0.0001) || defaultTax);
+      ls.forEach((l, i) => out.lines.push({
+        description: l.description, quantity: Number(l.quantity), amount: l.unit_price == null ? 0 : Number(l.unit_price), taxRateId: tax.id,
+        ...(l.product_id ? { productId: l.product_id } : {}),
+        ...(i === 0 ? { extendedDescription: `Losse bestelling ${o.number}: ${o.title}`.slice(0, 500) } : {}),
+      }));
+      out.ids.push(o.id); out.numbers.push(o.number);
+    }
+    return out;
   }
 
   // ---------- inplannen ----------
