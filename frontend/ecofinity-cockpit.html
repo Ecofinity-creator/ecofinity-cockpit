@@ -5975,7 +5975,8 @@ function viewInspDay(){
     <td style="white-space:normal; min-width:150px;"><b>${esc(x.customer)}</b>${x.standalone?' <span class="ap-badge ap-wait" title="Keuring zonder project">los</span>':''}<div class="sub">${esc(x.projectTitle||'')}</div>
       <div class="sub">${x.rrnOk?'':'RRN ontbreekt · '}${x.eanOk?'':'EAN ontbreekt'}</div>
       ${x.standalone ? `<div style="margin-top:3px;"><select data-kdlosday="${esc(x.projectId)}" title="Naar een andere keuringsdag" style="font-size:12px;">${(insp.days||[]).map(d=>`<option value="${esc(d.day)}" ${d.day===kd.day?'selected':''} ${d.day!==kd.day&&!d.free?'disabled':''}>${esc(new Date(d.day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'short', day:'2-digit', month:'2-digit'}))}${d.day!==kd.day&&!d.free?' (volzet)':''}</option>`).join('')}</select>
-        <button class="backlink" data-kdlosdel="${esc(x.projectId)}" style="font-family:inherit; font-size:12px;">schrappen</button></div>` : ''}</td>
+        <button class="backlink" data-kdlosdel="${esc(x.projectId)}" style="font-family:inherit; font-size:12px;">schrappen</button></div>
+        <div style="margin-top:3px;"><button class="backlink" data-kdlosinv="${esc(x.projectId)}" style="font-family:inherit; font-size:12px; margin:0;" title="Mail met de keuringsdatum en de link om te bevestigen en het rijksregisternummer/EAN door te geven. Tot de klant bevestigt, staat hij onderaan bij 'wacht op antwoord'.">✉ uitnodiging mailen</button></div>` : ''}</td>
     <td style="min-width:200px;"><input type="text" data-kdaddr="${esc(x.projectId)}" value="${esc(x.address||'')}" placeholder="adres invullen" style="width:100%; box-sizing:border-box;">
       ${!x.located ? `<div class="sub" style="color:#b5502b;">⚠ ${esc(x.geoError || 'niet op de kaart gevonden')} — telt niet mee in het routevoorstel</div>` : x.addressManual ? '<div class="sub">aangepast in de cockpit</div>' : ''}</td>
     <td style="white-space:nowrap;"><select data-kdpref="${esc(x.projectId)}">${KD_PREFS.map(([k,l])=>`<option value="${k}" ${x.pref.kind===k?'selected':''}>${l}</option>`).join('')}</select>
@@ -6021,7 +6022,7 @@ function viewInspDay(){
     <div class="sub" style="margin-top:6px;">Wijzigingen worden meteen bewaard. ↑/↓ verschuift een klant en herrekent de uren (vaste uren blijven staan).</div>
   </div>
   ${s.waiting.length ? `<div class="panel" style="margin-top:14px;"><h3 style="margin:0 0 6px; font-size:14px;">Voorgesteld voor deze dag, nog geen (positief) antwoord</h3>
-    <ul style="margin:0; padding-left:20px; font-size:13px;">${s.waiting.map(w=>`<li><b>${esc(w.customer)}</b> · ${esc(w.projectTitle||'')} — ${w.status==='review'?'past niet, contact opnemen':'wacht op antwoord'+(w.sentAt?' (verstuurd '+esc(fmt(w.sentAt))+')':'')}${w.note?` <span class="sub">"${esc(w.note)}"</span>`:''}</li>`).join('')}</ul></div>` : ''}
+    <ul style="margin:0; padding-left:20px; font-size:13px;">${s.waiting.map(w=>`<li><b>${esc(w.customer)}</b> · ${esc(w.projectTitle||'')} — ${w.status==='review'?'past niet, contact opnemen':'wacht op antwoord'+(w.sentAt?' (verstuurd '+esc(fmt(w.sentAt))+')':'')}${w.note?` <span class="sub">"${esc(w.note)}"</span>`:''}${w.standalone?` <span class="ap-badge ap-wait">los</span> <button class="backlink" data-kdlosinv="${esc(w.projectId)}" style="font-family:inherit; font-size:12px; margin:0;">opnieuw uitnodigen</button>`:''}</li>`).join('')}</ul></div>` : ''}
   ${mdl()}`;
   function mdl(){ return fuMailModal(); }
 }
@@ -6113,6 +6114,9 @@ function bindInspDay(main){
     if(!confirm(`Mail met het uur versturen naar:\n\n${list.map(s=>`${kdShort(s.plannedTime)}  ${s.customer}`).join('\n')}\n\nTekst: Instellingen → Klantmails → "Uur van de keuring".`)) return;
     kdDo(()=>kdPost('/days/'+kd.day+'/mail', {projectIds: list.map(s=>s.projectId)}),
       out=>`${out.sent} mail(s) verstuurd.${out.results.filter(r=>!r.ok).map(r=>`\n✗ ${r.customer}: ${r.error}`).join('')}`);
+  }));
+  main.querySelectorAll('[data-kdlosinv]').forEach(b=>b.addEventListener('click', ()=>{
+    state.fuMail = {projectId:b.dataset.kdlosinv, phase:'kp', loading:true}; loadDeliveryMail(state.fuMail); render();
   }));
   main.querySelectorAll('[data-kdmail]').forEach(b=>b.addEventListener('click', ()=>{
     state.fuMail = {projectId:b.dataset.kdmail, phase:'ku', loading:true}; loadDeliveryMail(state.fuMail); render();
@@ -7144,7 +7148,8 @@ async function sendDeliveryMail(){
       if(state.view==='inspday'){ kd.msg = {ok:true, text:'Mail met het uur verstuurd.'}; setTimeout(kdLoad, 300); }
       else kanbanToast('✓ Uur van de keuring gemaild.');
     }
-    if(m.phase==='kp'){
+    if(m.phase==='kp' && state.view==='inspday'){ kd.msg = {ok:true, text:'Uitnodiging verstuurd: de klant bevestigt de dag en geeft het rijksregisternummer/EAN door via de link.'}; setTimeout(kdLoad, 300); }
+    else if(m.phase==='kp'){
       const p = PROJECTS.find(x=>x.projectId===m.projectId);
       if(p) p.inspection = {...(p.inspection||{}), status:'sent'};
       kanbanToast(`✓ ${p ? p.customer+': ' : ''}voorstel keuringsdatum verstuurd.`);

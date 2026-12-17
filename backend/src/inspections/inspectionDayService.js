@@ -176,7 +176,7 @@ class InspectionDayService {
     await this._fillGeo(rows);
     const stops = rows.filter((q) => q.status === 'confirmed').map((q) => this._stop(q))
       .sort((a, b) => (a.plannedOrder ?? 999) - (b.plannedOrder ?? 999) || String(a.plannedTime || '99').localeCompare(String(b.plannedTime || '99')) || String(a.customer).localeCompare(String(b.customer)));
-    const waiting = rows.filter((q) => q.status !== 'confirmed').map((q) => ({ projectId: q.project_id, customer: q.customer, projectTitle: q.project_title, status: q.status, sentAt: q.sent_at || null, note: q.customer_note || null }));
+    const waiting = rows.filter((q) => q.status !== 'confirmed').map((q) => ({ projectId: q.project_id, customer: q.customer, projectTitle: q.project_title, status: q.status, sentAt: q.sent_at || null, note: q.customer_note || null, standalone: !!q.standalone }));
     const planned = stops.filter((s) => s.plannedTime);
     const route = [cfg.startAddress, ...planned.map((s) => s.address).filter(Boolean)].filter(Boolean);
     if (cfg.startAddress && cfg.returnHome && planned.length) route.push(cfg.startAddress);

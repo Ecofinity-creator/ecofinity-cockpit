@@ -52,6 +52,9 @@ const { InspectionService } = require('../src/inspections/inspectionService');
   // dag volzet
   await assert.rejects(() => svc.createStandalone({ day: '2099-03-05', customer: { name: 'Derde' } }), (e) => e.status === 409);
 
+  // uitnodiging (Voorstel keuringsdatum) voor een losse keuring: dag blijft, link naar het formulier
+  const prep = await svc.prepare(a.id);
+  assert.strictEqual(prep.day, '2099-03-05'); assert.strictEqual(prep.confirmed, false); assert.ok(/\/keuring\//.test(prep.url));
   const list = await svc.listStandalone({ from: '2099-01-01' });
   assert.strictEqual(list.length, 2);
   assert.strictEqual(list[0].chosenDay, '2099-03-05');
