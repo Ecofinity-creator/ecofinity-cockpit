@@ -1168,7 +1168,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || document.querySelector('.kcard.dragging');
+    const busy = state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
   finally{ REFRESH_BUSY = false; }
@@ -3805,10 +3805,10 @@ function loDialog(){
         <td><input type="text" data-lol="${i}" data-f="description" value="${esc(l.description||'')}" ${ro?'disabled':''} style="${box} width:100%; box-sizing:border-box;"></td>
         <td class="r"><input type="text" inputmode="decimal" data-lol="${i}" data-f="quantity" value="${esc(String(l.quantity??'').replace('.',','))}" ${ro?'disabled':''} style="${box} width:64px; text-align:right;"></td>
         <td class="r"><input type="text" inputmode="decimal" data-lol="${i}" data-f="unitPrice" value="${l.unitPrice==null?'':esc(String(l.unitPrice).replace('.',','))}" ${ro?'disabled':''} placeholder="invullen" style="${box} width:90px; text-align:right;${l.unitPrice==null?' border-color:#C8412F;':''}"></td>
-        <td class="r">${loEur((Number(l.quantity)||0)*(Number(l.unitPrice)||0))}</td>
+        <td class="r" data-lotot="${i}">${loEur((Number(l.quantity)||0)*(Number(l.unitPrice)||0))}</td>
         ${ro?'':`<td><button class="backlink" data-lodel="${i}" title="Lijn verwijderen" style="font-family:inherit; margin:0;">✕</button></td>`}</tr>`).join('')
         : `<tr><td colspan="6" class="sub">Nog geen lijnen.</td></tr>`}
-      <tr class="tot"><td colspan="4">Totaal excl. btw <span class="sub">(${Math.round(vat*100)}% btw: ${loEur(total*vat)} · incl. ${loEur(total*(1+vat))})</span></td><td class="r"><b>${loEur(total)}</b></td>${ro?'':'<td></td>'}</tr>
+      <tr class="tot"><td colspan="4">Totaal excl. btw <span class="sub" id="loSumVat">(${Math.round(vat*100)}% btw: ${loEur(total*vat)} · incl. ${loEur(total*(1+vat))})</span></td><td class="r"><b id="loSum">${loEur(total)}</b></td>${ro?'':'<td></td>'}</tr>
     </tbody></table>
     ${ro ? '' : `<div style="display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap;">
       <input type="text" id="loProdQ" value="${esc(d.prodQ)}" placeholder="Artikel zoeken in Teamleader…" autocomplete="off" style="${box} width:260px;">
@@ -3898,6 +3898,15 @@ function bindLoose(main){
   on('[data-loopen]', b=>loOpen(Number(b.dataset.loopen)));
   on('[data-loclose]', ()=>{ if(lo.dlg && lo.dlg.busy) return; lo.dlg = null; render(); });
   on('[data-lofiche]', ()=>{ loCapture(); loFiche(lo.dlg); });
+  // elke wijziging meteen bijhouden, zodat een automatische verversing niets terugzet
+  const loLive = () => {
+    loCapture(); const d = lo.dlg; if(!d || !d.lines) return;
+    d.lines.forEach((l,i)=>{ const c = main.querySelector(`[data-lotot="${i}"]`); if(c) c.textContent = loEur((Number(l.quantity)||0)*(Number(l.unitPrice)||0)); });
+    const t = d.lines.reduce((a,l)=>a+(Number(l.quantity)||0)*(Number(l.unitPrice)||0),0), v = d.vatRate!=null ? d.vatRate : lo.data.settings.defaultVat;
+    const sum = main.querySelector('#loSum'); if(sum) sum.textContent = loEur(t);
+    const sv = main.querySelector('#loSumVat'); if(sv) sv.textContent = `(${Math.round(v*100)}% btw: ${loEur(t*v)} · incl. ${loEur(t*(1+v))})`;
+  };
+  main.querySelectorAll('#loTitle, #loNote, #loVat, [data-lol]').forEach(el=>{ el.addEventListener('input', loLive); el.addEventListener('change', loLive); });
   const cq = main.querySelector('#loCustQ');
   if(cq) cq.addEventListener('input', ()=>{
     const d = lo.dlg; d.custQ = cq.value; clearTimeout(loTimer);
