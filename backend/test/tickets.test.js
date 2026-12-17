@@ -1,10 +1,16 @@
 const assert = require('assert');
-const { numberFromSubject, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render } = require('../src/tickets/ticketService');
+const { numberFromSubject, numberFromText, isInternalForward, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render } = require('../src/tickets/ticketService');
 
 // ticketnummer in het onderwerp
 assert.equal(numberFromSubject('RE: [T-2026-0042] Warmtepomp lekt'), 'T-2026-0042');
 assert.equal(numberFromSubject('Antw: t-2026-0007 vraag'), 'T-2026-0007');
 assert.equal(numberFromSubject('Offerte 2026/417'), null);
+assert.equal(numberFromText('Beste,\ndeze display is defect (ons ticket t-2026-0042). Kan dit hersteld worden?'), 'T-2026-0042');
+assert.equal(numberFromText('Geen nummer hier'), null);
+assert.equal(isInternalForward('steven@ecofinity.eu', 'Doorst: [T-2026-0042] Uw bericht', 'ecofinity.eu'), true);
+assert.equal(isInternalForward('steven@ecofinity.eu', 'FW: iets', 'ecofinity.eu'), true);
+assert.equal(isInternalForward('steven@ecofinity.eu', 'RE: iets', 'ecofinity.eu'), false, 'antwoord van een collega is geen doorsturen');
+assert.equal(isInternalForward('klant@gmail.com', 'FW: iets', 'ecofinity.eu'), false);
 assert.equal(cleanSubject('RE: Antw: [T-2026-0042] Warmtepomp lekt'), 'Warmtepomp lekt');
 assert.equal(cleanSubject('  '), '(geen onderwerp)');
 

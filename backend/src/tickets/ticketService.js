@@ -21,7 +21,7 @@ const Sig = require('../mail/mailSignature');
 const SETTINGS_KEY = 'ticket_settings';
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const NUMBER_RE = /\[?#?\s*(T-\d{4}-\d{3,6})\s*\]?/i;
-const REPLY_PREFIX = /^\s*((re|antw|aw|sv|réf|ref|fw|fwd|tr|wg)\s*:\s*)+/i;
+const REPLY_PREFIX = /^\s*((re|antw|aw|sv|réf|ref|fw|fwd|tr|wg|doorst)\s*:\s*)+/i;
 const FREEMAIL = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|icloud|me|telenet|skynet|proximus|scarlet|gmx|web|orange)\./i;
 const STATUSES = ['open', 'wacht_klant', 'wacht_partij', 'gesloten'];
 const FMT_HOUR = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
@@ -79,6 +79,17 @@ function numberFromSubject(subject) {
   return m ? m[1].toUpperCase() : null;
 }
 /** Onderwerp zonder RE:/Antw: en zonder ticketnummer (pure functie, getest). */
+/** Ticketnummer in de tekst (bv. bevestigingsmail van een webformulier bij een leverancier). */
+function numberFromText(text) {
+  const m = /\b(T-\d{4}-\d{3,6})\b/i.exec(String(text || '').slice(0, 20000));
+  return m ? m[1].toUpperCase() : null;
+}
+const FORWARD_PREFIX = /^\s*((re|antw|aw)\s*:\s*)*(fw|fwd|tr|wg|doorst)\s*:/i;
+/** Door een collega doorgestuurd (afzender op het eigen domein, onderwerp begint met FW:/Doorst:)? */
+function isInternalForward(fromEmail, subject, ownDomain) {
+  return !!ownDomain && String(fromEmail || '').toLowerCase().endsWith(`@${ownDomain}`) && FORWARD_PREFIX.test(String(subject || ''));
+}
+
 function cleanSubject(subject) {
   return String(subject || '').replace(NUMBER_RE, ' ').replace(REPLY_PREFIX, '').replace(/\s+/g, ' ').trim() || '(geen onderwerp)';
 }
@@ -354,11 +365,14 @@ class TicketService {
     if ((await this.pool.query('SELECT 1 FROM ticket_messages WHERE internet_message_id = $1', [m.internetMessageId || `graph:${m.id}`])).rows.length) return 'dubbel';
     const auto = isAutomatic(m);
     const { watcher } = await this._mailbox();
+    // doorgestuurd door een collega (bv. bevestiging van een webformulier van een leverancier): volledige tekst bewaren
+    const forward = isInternalForward(fromEmail, m.subject, norm(s.mailbox).split('@')[1]);
     let body = cleanText(m.bodyPreview);
     let attachments = null;
     try {
-      const j = await watcher._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(s.mailbox)}/messages/${encodeURIComponent(m.id)}?$select=uniqueBody,hasAttachments`);
-      if (j.uniqueBody && j.uniqueBody.content) body = cleanText(j.uniqueBody.content);
+      const j = await watcher._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(s.mailbox)}/messages/${encodeURIComponent(m.id)}?$select=uniqueBody,body,hasAttachments`);
+      const src = forward && j.body && j.body.content ? j.body : j.uniqueBody;
+      if (src && src.content) body = cleanText(src.content);
       if (j.hasAttachments) {
         const a = await watcher._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(s.mailbox)}/messages/${encodeURIComponent(m.id)}/attachments?$select=name,size,isInline`);
         attachments = (a.value || []).filter((x) => !x.isInline).map((x) => ({ name: x.name, size: x.size }));
@@ -369,13 +383,19 @@ class TicketService {
 
     // 1. bij een bestaand ticket?
     let t = null;
-    const nr = numberFromSubject(m.subject);
+    const nr = numberFromSubject(m.subject) || numberFromText(body);
     if (nr) t = (await this.pool.query('SELECT * FROM tickets WHERE number = $1', [nr])).rows[0] || null;
     if (!t && REPLY_PREFIX.test(String(m.subject || ''))) {
       t = (await this.pool.query(`SELECT * FROM tickets WHERE lower(customer_email) = $1 AND lower(subject) = lower($2) AND created_at > now() - interval '60 days' ORDER BY id DESC LIMIT 1`,
         [fromEmail, cleanSubject(m.subject)])).rows[0] || null;
     }
     t = await this._followMerge(t);
+    if (t && forward) {
+      // enkel bijvoegen ter info: geen statuswijziging, de collega is geen klant of leverancier
+      await this._log(t.id, { ...base, party: 'andere' });
+      await this.pool.query('UPDATE tickets SET unread = TRUE, updated_at = now() WHERE id = $1', [t.id]);
+      return 'doorgestuurd';
+    }
     if (t) {
       if (auto) { await this._log(t.id, { ...base, party: 'andere' }); return 'automatisch'; }
       const domain = fromEmail.split('@')[1];
@@ -757,4 +777,4 @@ class TicketService {
   }
 }
 
-module.exports = { TicketService, numberFromSubject, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render, DEFAULTS };
+module.exports = { TicketService, numberFromSubject, numberFromText, isInternalForward, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render, DEFAULTS };
