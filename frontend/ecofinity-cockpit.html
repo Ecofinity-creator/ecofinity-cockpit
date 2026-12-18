@@ -11470,6 +11470,7 @@ function agDialog(){
   const d = ag.dlg; if(!d) return '';
   const users = agMembers().all, types = (ag.data && ag.data.activityTypes) || [];
   const isLeave = d.kind==='verlof';
+  if(d.date && (!d.endDate || d.endDate < d.date)) d.endDate = d.date;
   const lastDay = d.endDate && d.endDate > d.date ? d.endDate : d.date;
   const leaveOf = u => { for(let x=d.date; x<=lastDay; x=agAdd(x,1)){ const l = agLeaveAt(u.id, x); if(l && !(isLeave && l.id===d.id)) return l; } return null; };
   const pr = agProjectFor(d.dealId);
@@ -11489,7 +11490,7 @@ function agDialog(){
     <div class="four">
       <div>${lbl('DATUM')}<input type="date" id="ag_date" value="${esc(d.date)}" style="width:100%;"></div>
       <div>${lbl('VAN')}<input type="time" id="ag_start" value="${esc(d.start)}" step="900" style="width:100%;"></div>
-      <div>${lbl('T/M DAG (meerdaags)')}<input type="date" id="ag_endDate" value="${esc(d.endDate)}" style="width:100%;"></div>
+      <div>${lbl('T/M DAG (meerdaags)')}<input type="date" id="ag_endDate" value="${esc(d.endDate)}" min="${esc(d.date||'')}" style="width:100%;"></div>
       <div>${lbl('TOT')}<input type="time" id="ag_end" value="${esc(d.end)}" step="900" style="width:100%;"></div>
     </div>
     ${lbl(isLeave ? 'WIE (enkel extra teamleden)' : 'MEDEWERKERS')}<div class="ag-users">${users.map(u=>{
@@ -11566,7 +11567,7 @@ function agBindCust(){
 async function agSave(){
   agCapture();
   const d = ag.dlg; if(!d || d.busy) return;
-  const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate||null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
+  const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate && d.endDate > d.date ? d.endDate : null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
   if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: !!d.notifyMail, whatsapp: !!d.notifyWa };
@@ -11680,7 +11681,13 @@ function bindAgenda(main){
   q('[data-agwd]').forEach(b=>b.addEventListener('click', ()=>{ const [id, di] = b.dataset.agwd.split('|'); agToggleWorkDay(id, +di); }));
   q('[data-agabs]').forEach(b=>b.addEventListener('click', ()=>{ ag.teamOpen = false; agOpenNew(null, b.dataset.agabs, null); ag.dlg.kind = 'verlof'; ag.dlg.title = 'Verlof'; ag.dlg.start = '00:00'; ag.dlg.end = '23:59'; render(); }));
   q('[data-agxdel]').forEach(b=>b.addEventListener('click', ()=>agRemoveMember(b.dataset.agxdel)));
-  ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ agCapture(); render(); }); });
+  ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{
+    const d = ag.dlg, oldDate = d && d.date, oldEnd = d && (d.endDate || d.date);
+    agCapture();
+    // T/M dag volgt de datum: eendaagse afspraak blijft eendaags, meerdaags schuift niet vóór de begindatum
+    if(id==='ag_date' && d && d.date && (!oldEnd || oldEnd===oldDate || oldEnd < d.date)) d.endDate = d.date;
+    render();
+  }); });
   q('[data-agcell]').forEach(el=>el.addEventListener('click', e=>{
     const [day, uid] = el.dataset.agcell.split('|');
     const y = e.clientY - el.getBoundingClientRect().top - 28;
