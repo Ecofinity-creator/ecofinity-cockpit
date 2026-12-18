@@ -1842,7 +1842,7 @@ async function ivPlan(i){
   d.description = [i.description, ivDevice(i) ? 'Toestel: ' + ivDevice(i) : '', i.customer_phone ? 'Tel: ' + i.customer_phone : '', i.customer_address ? 'Adres: ' + i.customer_address : '',
     'Facturatie: ' + IV_BILLING[i.billing||'te_bepalen'], `Interventie INT-${String(i.id).padStart(4,'0')}`].filter(Boolean).join('\n');
   d.interventionId = i.id;
-  d.notifyMail = !!d.customer; d.notifyWa = !!d.customer;
+  d.mailMode = d.customer ? 'confirm' : 'none'; d.notifyWa = !!d.customer;
   const t = ((ag.data && ag.data.activityTypes) || []).find(x=>/interven|onderhoud|herstel|service|depannage|dépannage/i.test(x.name)); if(t) d.activityTypeId = t.id;
   render();
 }
@@ -11946,12 +11946,13 @@ function agTimeCell(c, day, events, orphans, isT, we){
         const w = 100/sg.lanes, pr = agProjectFor(e.dealId);
         const multi = e.endDate!==e.date ? ` · dag ${Math.round((Date.parse(day)-Date.parse(e.date))/864e5)+1}` : '';
         const fin = agFin(e), main = agLabel(e), sub = main!==e.title ? e.title : '';
-        return `<div class="ag-ev ${e.proposal?'prop':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}"
+        const waitInv = e.invite && !e.invite.confirmed;
+        return `<div class="ag-ev ${e.proposal||waitInv?'prop':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}"
           style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); background-color:${e.private?'#9AA39A':c.color};">
           ${h < 40 ? `<div class="ti" style="white-space:nowrap;">${agMiss(e)}<span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${agVt(e)}${esc(main)}</div>` : `<div class="t">${agMiss(e)}${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${agVt(e)}${esc(main)}</div>`}
           ${h>54 && sub ? `<div class="cu">${esc(sub)}</div>` : ''}
-          ${h>70 && (e.proposal || pr) ? `<div class="tag">${e.proposal?'wacht op bevestiging':'project'}</div>` : ''}
+          ${h>70 && (e.proposal || waitInv || pr) ? `<div class="tag">${e.proposal||waitInv ? (waitInv && e.invite.reply ? 'antwoord klant — nakijken' : 'wacht op bevestiging') : 'project'}</div>` : ''}
         </div>`;
       }).join('');
       const off = c.id ? agLeaveSegs(c.id, day).map(({l,s,en})=>{
@@ -12019,7 +12020,7 @@ function agWeekBoard(days, cols, events, orphans){
       const echips = evs.map(e=>{
         const iv = agEventIv(e, day), fin = agFin(e);
         const multi = e.endDate!==e.date ? (day===e.date ? ' →' : ' ↳') : '';
-        return `<div class="wb-c ev ${fin?'done':''} ${e.proposal?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--c:${e.private?'#9AA39A':c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}">${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agVt(e)}${esc(agLabel(e))}${multi}</div>`;
+        return `<div class="wb-c ev ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--c:${e.private?'#9AA39A':c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}">${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agVt(e)}${esc(agLabel(e))}${multi}</div>`;
       }).join('');
       const free = ld.amFree && ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|17">vrij</div>`
         : (ld.amFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|12">vm vrij</div>` : '') + (ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|13|17">nm vrij</div>` : '');
@@ -12183,7 +12184,7 @@ function agGuessType(){
 function agOpenNew(day, userId, hour, endHour){
   const s = hour!=null ? hour : 8;
   ag.cust = {q:'', results:null, loading:false, error:null};
-  ag.dlg = { mode:'new', kind:'afspraak', title:'', date:day || todayIso(), endDate:'', start:agHHMM(s), end:agHHMM(endHour!=null ? endHour : Math.min(Math.max(AG_END_H,17), s+ (hour!=null?1:9))), userIds: userId ? [userId] : [], activityTypeId: agGuessType(), customer:null, dealId:null, description:'', notifyMail:true, notifyWa:true, busy:false, error:null };
+  ag.dlg = { mode:'new', kind:'afspraak', title:'', date:day || todayIso(), endDate:'', start:agHHMM(s), end:agHHMM(endHour!=null ? endHour : Math.min(Math.max(AG_END_H,17), s+ (hour!=null?1:9))), userIds: userId ? [userId] : [], activityTypeId: agGuessType(), customer:null, dealId:null, description:'', mailMode:'invite', notifyWa:true, busy:false, error:null };
   agLoadNoticeCfg();
   render();
 }
@@ -12191,7 +12192,7 @@ function agOpenEvent(id){
   const e = ((ag.data && ag.data.events) || []).find(x=>x.id===id); if(!e) return;
   if(e.private) return; // afgeschermde agenda: enkel bezet
   ag.cust = {q:'', results:null, loading:false, error:null};
-  ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, done:!!e.done, workOrder:!!e.workOrder, visitType:e.visitType||null, visitTypeSource:e.visitTypeSource||null, visitTypeReason:e.visitTypeReason||null, vtChoice: e.visitTypeSource==='manual' ? e.visitType : '', vtOrig: e.visitTypeSource==='manual' ? e.visitType : '', report:!!e.report, visitReportId:e.visitReportId||null, reportMissing:!!e.reportMissing, busy:false, error:null };
+  ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, invite:e.invite||null, done:!!e.done, workOrder:!!e.workOrder, visitType:e.visitType||null, visitTypeSource:e.visitTypeSource||null, visitTypeReason:e.visitTypeReason||null, vtChoice: e.visitTypeSource==='manual' ? e.visitType : '', vtOrig: e.visitTypeSource==='manual' ? e.visitType : '', report:!!e.report, visitReportId:e.visitReportId||null, reportMissing:!!e.reportMissing, busy:false, error:null };
   ag.dlg.orig = {date:e.date, start:e.start, end:e.end, endDate:e.endDate||e.date};
   render();
   if(e.kind!=='verlof') agLoadNotice(e.id);
@@ -12200,7 +12201,7 @@ function agOpenEvent(id){
 async function agLoadNotice(id){
   agLoadNoticeCfg();
   const d = ag.dlg; if(!d) return;
-  d.notifyMail = false; d.notifyWa = false; d.notice = null;
+  d.mailMode = 'none'; d.notifyWa = false; d.notice = null;
   if(!state.connected) return;
   try{
     const r = await fetch(`${state.apiBase}/api/agenda/events/${encodeURIComponent(id)}/notice`);
@@ -12221,17 +12222,50 @@ function agNoticeBlock(d){
   if(d.kind==='verlof' || d.proposal) return '';
   const cfg = ag.noticeCfg || {}; const n = d.notice;
   const hasCust = !!(d.customer || d.dealId);
+  const mm = hasCust ? (d.mailMode || 'none') : 'none';
   const wa = n && n.waWanted ? (n.waStatus==='sent' ? `WhatsApp-herinnering verstuurd${n.waTo?' naar +'+esc(n.waTo):''}` : n.waStatus==='failed' ? `WhatsApp-herinnering mislukt: ${esc(n.waError||'')}` : n.waStatus==='skipped' ? `WhatsApp-herinnering niet verstuurd (${esc(n.waError||'')})` : 'WhatsApp-herinnering gepland de avond ervoor') : '';
   return `<div class="k" style="margin:10px 0 3px;">KLANT VERWITTIGEN</div>
     <div style="display:flex; flex-direction:column; gap:4px; font-size:13px; ${hasCust?'':'opacity:.55;'}">
-      <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyMail" ${d.notifyMail&&hasCust?'checked':''} ${hasCust?'':'disabled'}> ${d.mode==='edit' ? (agMoved(d) ? 'Klant mailen dat de afspraak gewijzigd is' : 'Klant mailen (afspraak gewijzigd / opnieuw bevestigen)') : 'Bevestigingsmail naar de klant'} <span class="sub">(tekst: Instellingen → Klantmails → ${d.mode==='edit'?'Afspraak gewijzigd':'Bevestiging afspraak'})</span></label>
-      <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa&&hasCust?'checked':''} ${hasCust?'':'disabled'}> WhatsApp-herinnering de avond ervoor (rond 18:00)</label>
+      ${agInviteStatus(d)}
+      <label style="display:flex; gap:6px; align-items:center;">Mail: <select id="ag_mailMode" ${hasCust?'':'disabled'} style="flex:1;">
+        <option value="invite" ${mm==='invite'?'selected':''}>Uitnodiging — "past dit?", klant bevestigt eerst</option>
+        <option value="confirm" ${mm==='confirm'?'selected':''}>${d.mode==='edit' ? 'Afspraak gewijzigd — staat vast' : 'Bevestiging — afspraak staat vast'}</option>
+        <option value="none" ${mm==='none'?'selected':''}>Geen mail</option></select></label>
+      <span class="sub">${mm==='invite' ? 'Tekst: Instellingen → Klantmails → Uitnodiging afspraak. Antwoordt de klant met een duidelijk akkoord, dan volgt de bevestigingsmail automatisch; belt hij, klik dan "Klant heeft bevestigd".' : mm==='confirm' ? `Tekst: Instellingen → Klantmails → ${d.mode==='edit'?'Afspraak gewijzigd':'Bevestiging afspraak'}.` : ''}</span>
+      <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa&&hasCust?'checked':''} ${hasCust?'':'disabled'}> WhatsApp-herinnering de avond ervoor (rond 18:00)${mm==='invite'||agInvitePending(d) ? ' <span class="sub">— enkel als de klant bevestigd heeft</span>' : ''}</label>
       ${!hasCust ? '<span class="sub">Kies een klant om hem te verwittigen.</span>' : ''}
       ${state.connected && cfg.mail===false && !cfg.loading ? '<span class="sub">⚠ Mailen is nog niet ingesteld (Microsoft 365).</span>' : ''}
       ${state.connected && cfg.whatsapp===false && !cfg.loading ? '<span class="sub">⚠ WhatsApp is nog niet gekoppeld: de herinnering wordt bewaard en vertrekt pas zodra de koppeling actief is (Instellingen → Klantmails).</span>' : ''}
-      ${n && n.mailAt ? `<span class="sub">✓ Bevestiging gemaild op ${esc(fmtDateTime(n.mailAt))} naar ${esc(n.mailTo||'')}</span>` : ''}
+      ${n && n.mailAt ? `<span class="sub">✓ Laatste mail verstuurd op ${esc(fmtDateTime(n.mailAt))} naar ${esc(n.mailTo||'')}</span>` : ''}
       ${wa ? `<span class="sub">${n.waStatus==='failed'?'⚠':'✓'} ${wa}</span>` : ''}
     </div>`;
+}
+/** Openstaande uitnodiging (voorstel) voor deze afspraak? */
+function agInvitePending(d){ const inv = (d.notice && d.notice.invite) || d.invite; return !!(inv && !inv.confirmed); }
+function agInviteStatus(d){
+  const inv = (d.notice && d.notice.invite) || d.invite; if(!inv || d.mode!=='edit') return '';
+  if(inv.confirmed) return `<div class="sub" style="color:var(--leaf-d,#3d7a1f);">✅ Klant heeft bevestigd${inv.confirmedAt?' op '+esc(fmtDateTime(inv.confirmedAt)):''}${inv.confirmedBy?' ('+esc(inv.confirmedBy)+')':''} <button class="backlink" data-agconfirm="undo" style="margin:0 0 0 6px; font-size:12px;">bevestiging intrekken</button></div>`;
+  const rp = inv.reply;
+  return `<div class="warnbox" style="margin:0 0 4px;">⏳ Uitnodiging verstuurd op ${esc(fmtDateTime(inv.at))} — wacht op bevestiging van de klant.
+    ${rp ? `<div style="margin-top:6px;"><b>Antwoord klant</b> (${esc(fmtDateTime(rp.at))}${rp.from?', '+esc(rp.from):''}) — nakijken:<div style="white-space:pre-wrap; margin-top:3px; font-size:12px; max-height:120px; overflow:auto;">${esc(rp.text||'')}</div></div>` : ''}
+    <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;"><button class="q-btn" data-agconfirm="mail" ${d.busy?'disabled':''}>Klant heeft bevestigd → bevestigingsmail</button>
+    <button class="q-btn ghost" data-agconfirm="nomail" ${d.busy?'disabled':''}>Bevestigd, zonder mail</button></div></div>`;
+}
+async function agConfirmInvite(how){
+  const d = ag.dlg; if(!d || d.busy) return;
+  const body = how==='undo' ? {confirmed:false} : {confirmed:true, mail: how==='mail', author: quoteAuthor()};
+  d.busy = true; d.error = null; render();
+  try{
+    if(state.connected){
+      const r = await fetch(`${state.apiBase}/api/agenda/events/${encodeURIComponent(d.id)}/confirm`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      if(j.mail && j.mail.error) setTimeout(()=>alert('Bevestigd, maar de bevestigingsmail vertrok niet:\n\n' + j.mail.error), 50);
+      ag.msg = how==='undo' ? 'Bevestiging ingetrokken' : 'Afspraak bevestigd' + (j.mail && j.mail.sent ? ' · bevestiging gemaild naar ' + j.mail.to.join(', ') : '');
+    }
+    ag.dlg = null;
+    if(state.connected) agLoad(true); else render();
+  }catch(err){ d.busy = false; d.error = 'Bevestigen mislukt: ' + err.message; render(); }
 }
 function agOpenLeave(id, memberId){
   const l = agLeaves().find(x=>x.id===id && x.memberId===memberId); if(!l) return;
@@ -12254,7 +12288,7 @@ function agCapture(){
   ['title','date','endDate','start','end','activityTypeId','description'].forEach(k=>{ const x = v('ag_'+k); if(x!==undefined) d[k] = x; });
   const dl = v('ag_dealId'); if(dl!==undefined) d.dealId = dl || null;
   const vt = v('ag_vt'); if(vt!==undefined) d.vtChoice = vt;
-  const nm = document.getElementById('ag_notifyMail'); if(nm && !nm.disabled) d.notifyMail = nm.checked;
+  const nm = document.getElementById('ag_mailMode'); if(nm && !nm.disabled) d.mailMode = nm.value;
   const nw = document.getElementById('ag_notifyWa'); if(nw && !nw.disabled) d.notifyWa = nw.checked;
   const boxes = document.querySelectorAll('[data-aguser]'); if(boxes.length) d.userIds = [...boxes].filter(b=>b.checked).map(b=>b.dataset.aguser);
 }
@@ -12291,12 +12325,12 @@ function agDialog(){
       const l = isLeave ? null : leaveOf(u); const off = (isLeave && !u.extra) || !!l;
       return `<label class="${off?'off':''}" title="${l?esc(l.label)+' — niet inplanbaar':''}"><input type="checkbox" data-aguser="${esc(u.id)}" ${d.userIds.includes(u.id)&&!off?'checked':''} ${off?'disabled':''}>${esc(u.name)}${u.extra?' <span class="ag-xtag">extra</span>':''}${l?` <span class="sub">(${l.source==='rooster'?'werkt niet':'verlof'})</span>`:''}</label>`;
     }).join('') || '<span class="sub">Geen medewerkers geladen.</span>'}</div>
-    ${isLeave ? '' : lbl('SOORT AFSPRAAK')+`<select id="ag_activityTypeId" style="width:100%;">${d.mode==='edit'?'<option value="">— ongewijzigd —</option>':''}${types.map(t=>`<option value="${esc(t.id)}" ${d.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
-      <div class="sub" style="margin-top:3px;">Enkel nodig als er een Teamleader-gebruiker bij is; met alleen extra teamleden blijft de afspraak in de cockpit.</div>`}
-    ${isLeave ? '' : lbl('VERSLAG')+`<select id="ag_vt" style="width:100%;">
+    ${isLeave ? '' : lbl('BEZOEK / WERK / TAAK — bepaalt het verslag')+`<select id="ag_vt" style="width:100%;">
         <option value="" ${!d.vtChoice?'selected':''}>Automatisch${d.visitType && d.visitTypeSource!=='manual' ? `: ${AG_VT[d.visitType].icon} ${AG_VT[d.visitType].label} (${esc(d.visitTypeReason||'')})` : d.mode==='new' ? ' (volgt uit klant, deal en soort afspraak)' : ''}</option>
         ${Object.entries(AG_VT).map(([k,t])=>`<option value="${k}" ${d.vtChoice===k?'selected':''}>${t.icon} ${t.label} — ${t.needs}</option>`).join('')}
       </select>`}
+    ${isLeave ? '' : lbl('SOORT AFSPRAAK IN TEAMLEADER')+`<select id="ag_activityTypeId" style="width:100%;">${d.mode==='edit'?'<option value="">— ongewijzigd —</option>':''}${types.map(t=>`<option value="${esc(t.id)}" ${d.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
+      <div class="sub" style="margin-top:3px;">Lijst uit Teamleader (Instellingen → Agenda daar). Enkel nodig als er een Teamleader-gebruiker bij is; met alleen extra teamleden blijft de afspraak in de cockpit.</div>`}
     ${agNoticeBlock(d)}
     ${lbl('BESCHRIJVING')}<textarea id="ag_description" rows="4" style="width:100%; resize:vertical;">${esc(d.description)}</textarea>
     ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
@@ -12369,16 +12403,17 @@ async function agSave(){
   const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate && d.endDate > d.date ? d.endDate : null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
-  if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: !!d.notifyMail, whatsapp: !!d.notifyWa };
+  if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: d.mailMode==='confirm', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
   if(body.notify && d.mode==='edit'){ body.notify.changed = true; if(d.orig) body.notify.previous = {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null}; }
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
   if(blocked){ d.error = `${agUserName(blocked)} heeft verlof of werkt niet in die periode. Er kan dan niets ingepland worden.`; return render(); }
   if(!body.userIds.length){ d.error = 'Kies minstens één medewerker.'; return render(); }
-  if(body.notify && body.notify.mail){
+  if(body.notify && (body.notify.mail || body.notify.invite)){
     const who = (d.customer && d.customer.name) || (agProjectFor(d.dealId)||{}).customer || 'de klant';
     const when = body.date.split('-').reverse().join('/') + ' om ' + body.start;
-    if(!confirm(`${d.mode==='edit'?'Mail "Afspraak gewijzigd"':'Bevestigingsmail'} sturen naar ${who} voor de afspraak op ${when}?\n\nOK = bewaren en mail versturen\nAnnuleren = terug (vink de mail uit om zonder mail te bewaren)`)) return;
+    const what = body.notify.invite ? 'Uitnodiging ("past dit?")' : d.mode==='edit' ? 'Mail "Afspraak gewijzigd"' : 'Bevestigingsmail';
+    if(!confirm(`${what} sturen naar ${who} voor de afspraak op ${when}?\n\nOK = bewaren en mail versturen\nAnnuleren = terug (kies "Geen mail" om zonder mail te bewaren)`)) return;
   }
   d.busy = true; d.error = null; render();
   let noticeOut = null;
@@ -12404,10 +12439,10 @@ async function agSave(){
     const inTl = body.kind==='afspraak' && body.userIds.some(u=>!u.startsWith('x'));
     ag.dlg = null; ag.msg = (d.mode==='new' ? 'Toegevoegd' : 'Bijgewerkt') + (inTl ? ' in Teamleader' : ' in de cockpit');
     if(d.interventionId){ ag.msg += ' · gekoppeld aan de interventie'; work.interventions = null; iv.alertsAt = 0; }
-    if(!state.connected && body.notify){ if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }
+    if(!state.connected && body.notify){ if(body.notify.invite) ag.msg += ' · uitnodiging (demo: niet verstuurd)'; if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }
     if(noticeOut){
-      if(noticeOut.mail && noticeOut.mail.sent) ag.msg += (d.mode==='edit' ? ' · wijziging gemaild naar ' : ' · bevestiging gemaild naar ') + noticeOut.mail.to.join(', ');
-      if(noticeOut.whatsapp && noticeOut.whatsapp.planned) ag.msg += ' · WhatsApp-herinnering gepland';
+      if(noticeOut.mail && noticeOut.mail.sent) ag.msg += (noticeOut.invite ? ' · uitnodiging gemaild naar ' : d.mode==='edit' ? ' · wijziging gemaild naar ' : ' · bevestiging gemaild naar ') + noticeOut.mail.to.join(', ') + (noticeOut.invite ? ' (wacht op bevestiging)' : '');
+      if(noticeOut.whatsapp && noticeOut.whatsapp.planned) ag.msg += noticeOut.invite ? ' · WhatsApp-herinnering volgt na bevestiging' : ' · WhatsApp-herinnering gepland';
       const errs = [noticeOut.error, noticeOut.mail && noticeOut.mail.error, noticeOut.whatsapp && noticeOut.whatsapp.error].filter(Boolean);
       if(errs.length) setTimeout(()=>alert('De afspraak is bewaard, maar de klant werd niet (volledig) verwittigd:\n\n' + errs.join('\n')), 50);
     }
@@ -12504,12 +12539,13 @@ function bindAgenda(main){
   // dialoog
   q('[data-agclose]').forEach(b=>b.addEventListener('click', ()=>{ if(ag.dlg && ag.dlg.busy) return; ag.dlg = null; render(); }));
   q('[data-agsave]').forEach(b=>b.addEventListener('click', agSave));
-  q('#ag_notifyMail').forEach(b=>b.addEventListener('change', ()=>{ if(ag.dlg) ag.dlg.mailTouched = true; }));
+  q('#ag_mailMode').forEach(b=>b.addEventListener('change', ()=>{ if(ag.dlg){ ag.dlg.mailTouched = true; agCapture(); render(); } }));
+  q('[data-agconfirm]').forEach(b=>b.addEventListener('click', ()=>agConfirmInvite(b.dataset.agconfirm)));
   ['#ag_date','#ag_start','#ag_end','#ag_endDate'].forEach(sel=>q(sel).forEach(inp=>inp.addEventListener('change', ()=>{
     const d = ag.dlg; if(!d || d.mode!=='edit' || d.mailTouched) return;
     agCapture();
-    const was = !!d.notifyMail; d.notifyMail = agMoved(d) && !!(d.customer || d.dealId);
-    if(was!==d.notifyMail) render();
+    const was = d.mailMode; d.mailMode = agMoved(d) && (d.customer || d.dealId) ? (agInvitePending(d) ? 'invite' : 'confirm') : 'none';
+    if(was!==d.mailMode) render();
   })));
   q('[data-agcancelev]').forEach(b=>b.addEventListener('click', agCancelEvent));
   q('[data-agcustclear]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); ag.dlg.customer = null; ag.dlg.dealId = null; render(); }));

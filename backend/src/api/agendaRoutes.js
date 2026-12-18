@@ -55,7 +55,7 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
         start: /^\d{1,2}:\d{2}$/.test(String(n.previous.start || '')) ? String(n.previous.start) : null,
         end: /^\d{1,2}:\d{2}$/.test(String(n.previous.end || '')) ? String(n.previous.end) : null,
       } : null;
-      out.notice = await notices.notify(String(out.id), ev, { mail: !!n.mail, whatsapp: !!n.whatsapp, author: author(req), changed: !!n.changed, previous: pv });
+      out.notice = await notices.notify(String(out.id), ev, { mail: !!n.mail, invite: !!n.invite, whatsapp: !!n.whatsapp, author: author(req), changed: !!n.changed, previous: pv });
     } catch (err) {
       console.warn('[agenda] bevestiging:', err.message);
       out.notice = { error: err.message };
@@ -77,6 +77,15 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
   router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await agenda.create(req.body || {}, author(req)))))));
   router.put('/events/:id', wrap(async (req) => { await guard(req); return saved(req, await linkIv(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req))))); }));
   router.get('/events/:id/notice', wrap(async (req) => { await guard(req); return { notice: notices ? await notices.get(String(req.params.id)) : null }; }));
+  // uitnodiging: klant gaat akkoord (telefonisch of per mail nagekeken) -> bevestigd + bevestigingsmail
+  router.post('/events/:id/confirm', wrap(async (req) => {
+    await guard(req);
+    if (!notices) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
+    const b = req.body || {};
+    const out = await notices.confirm(String(req.params.id), { confirmed: b.confirmed !== false, mail: b.mail !== false, author: author(req) });
+    agenda.invalidate && agenda.invalidate();
+    return out;
+  }));
   router.get('/notices/config', wrap(async () => (notices ? notices.config() : { mail: false, whatsapp: false })));
   router.post('/notices/whatsapp', wrap(async (req) => {
     if (req.user && req.user.role === 'user') throw Object.assign(new Error('Geen toegang.'), { status: 403 });
