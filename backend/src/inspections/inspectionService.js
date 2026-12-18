@@ -414,9 +414,34 @@ class InspectionService {
       `UPDATE inspection_requests SET planned_time = NULL, planned_order = NULL, fixed_time = FALSE
        WHERE project_id = $1 AND (status <> 'confirmed' OR $2 <> 'confirmed' OR COALESCE(chosen_day, proposed_day) IS DISTINCT FROM $3::date)`,
       [projectId, status, status === 'confirmed' ? day : null]);
-    await this.pool.query('UPDATE inspection_requests SET status = $2, chosen_day = $3 WHERE project_id = $1', [projectId, status, status === 'confirmed' ? day : null]);
+    const before = await this.get(projectId);
+    // niet (meer) bevestigd: de aanvraag blijft bij de dag die op tafel lag, zodat ze op die dagfiche bij "nog geen (positief) antwoord" blijft staan
+    await this.pool.query(
+      `UPDATE inspection_requests SET status = $2, chosen_day = $3,
+         proposed_day = CASE WHEN $2 = 'confirmed' THEN proposed_day ELSE COALESCE(chosen_day, proposed_day) END
+       WHERE project_id = $1`, [projectId, status, status === 'confirmed' ? day : null]);
     if (status === 'confirmed') await this.advanceConfirmed(projectId, author || 'cockpit');
+    else await this.revertUnconfirmed(projectId, author || 'cockpit');
+    if (before && before.status !== status && this.notes) {
+      const dl = (await this.pool.query('SELECT deal_id FROM projects WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] }))).rows[0];
+      const txt = status === 'confirmed' ? `🔎 Keuring: klant bevestigde ${longDate(day)} telefonisch (ingegeven in de cockpit${author ? ' door ' + author : ''}).`
+        : status === 'review' ? `🔎 Keuring: de voorgestelde dag past niet voor de klant (telefonisch, ingegeven in de cockpit${author ? ' door ' + author : ''}).` : null;
+      if (dl && dl.deal_id && txt) await this.notes.addDealNote(dl.deal_id, txt).catch(() => {});
+    }
     return view(await this.get(projectId));
+  }
+
+  /** Bevestiging ingetrokken (klant belde dat het niet past): kaart terug van "Keuring ingepland" naar "Keuring in te plannen". */
+  async revertUnconfirmed(projectId, author = 'cockpit') {
+    const r = await this.pool.query(
+      `UPDATE projects SET cockpit_phase_code = '06a', cockpit_phase_since = now(), cockpit_phase_by = $2
+       WHERE project_id = $1 AND cockpit_phase_code = '06b' AND NOT closed RETURNING project_id`, [projectId, author])
+      .catch((e) => { console.warn('[keuring] terugzetten:', e.message); return { rows: [] }; });
+    if (r.rows.length) {
+      await this.pool.query('INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)',
+        [projectId, 'cockpit:set', '06a', author]).catch(() => {});
+      console.log(`[keuring] ${projectId}: niet meer bevestigd → Keuring in te plannen`);
+    }
   }
 }
 
