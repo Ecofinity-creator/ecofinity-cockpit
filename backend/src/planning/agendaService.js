@@ -574,6 +574,13 @@ class AgendaService {
       const wo = this._wo.get(it.id);
       return { ...it, userIds: [...it.userIds, ...add], workOrder: !!(wo && wo.has) || cwo.has(it.id) };
     });
+    // uitnodigingen (voorstel "past dit?"): wacht op bevestiging / bevestigd / antwoord nakijken
+    if (this.notices) {
+      try {
+        const inv = await this.notices.invites([...items.map((x) => x.id), ...local.map((x) => x.id)]);
+        for (const it of [...items, ...local]) { const v = inv.get(it.id); if (v) it.invite = v; }
+      } catch (e) { console.warn('[agenda] uitnodigingen:', e.message); }
+    }
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
     const out = {
       from, to, events: [...items, ...local], leave: leaves, leaveError: hit.leaveError,

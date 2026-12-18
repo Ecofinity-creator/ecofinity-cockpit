@@ -933,6 +933,15 @@ CREATE TABLE IF NOT EXISTS appointment_notices (
 CREATE INDEX IF NOT EXISTS idx_appointment_notices_wa ON appointment_notices(date) WHERE wa_wanted AND wa_status IS NULL;
 -- voornaam van wie langskomt (voor {technieker} in de WhatsApp-herinnering)
 ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS who_names TEXT;
+-- uitnodiging (voorstel "past dit?") vanuit de Planning: wacht op bevestiging van de klant
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS invite_at TIMESTAMPTZ;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS confirmed_by TEXT;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_at TIMESTAMPTZ;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_from TEXT;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_text TEXT;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_status TEXT;
 
 -- Deal in Teamleader terug op open/verloren gezet (bv. nieuwe offerte nodig): uit alle actieve
 -- lijsten, project blijft bewaard (gearchiveerd). Wordt gewist zodra de deal opnieuw gewonnen is.

@@ -24,6 +24,8 @@ const MAIL_PHASES = [
   { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
   { code: 'levw', label: 'Leverdatum gewijzigd (Kanban)' },
   // geen fase: bevestiging van een afspraak die in de Planning gemaakt of verzet werd
+  // geen fase: uitnodiging / voorstel van een afspraak uit de Planning (klant bevestigt per mail of telefoon)
+  { code: 'afv', label: 'Uitnodiging afspraak – past dit? (Planning)' },
   { code: 'afs', label: 'Bevestiging afspraak (Planning)' },
   // geen fase: een bestaande afspraak werd in de Planning verzet (vinkje bij het bewaren)
   { code: 'afsw', label: 'Afspraak gewijzigd (Planning)' },
@@ -131,6 +133,12 @@ const DEFAULT_TEMPLATES = {
     subject: 'Gewijzigd tijdstip van onze afspraak – {afspraakdatum}',
     body: '{aanspreking},\n\nOnze afspraak werd gewijzigd. We komen nu op {afspraakdatum}{uur}: {afspraak}.\n\n{vorigeafspraak}\n\n'
       + 'Past dit nieuwe tijdstip niet? Laat het ons dan zo snel mogelijk weten door op deze mail te antwoorden of te bellen naar 055 49 58 65.' + SIGNATURE,
+  },
+  afv: {
+    subject: 'Voorstel afspraak – {afspraakdatum}',
+    body: '{aanspreking},\n\nWij stellen voor om langs te komen op {afspraakdatum}{uur}: {afspraak}.\n\n'
+      + 'Past dit voor u? Laat het ons even weten door op deze mail te antwoorden. '
+      + 'Past het niet, geef dan gerust enkele momenten door die wel passen, dan zoeken we samen een oplossing.' + SIGNATURE,
   },
   afs: {
     subject: 'Bevestiging afspraak – {afspraakdatum}',

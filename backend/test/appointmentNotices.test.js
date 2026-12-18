@@ -28,11 +28,16 @@ function fakePool() {
         rows.set(p[0], { ...old, event_id: p[0], customer: p[1] ? JSON.parse(p[1]) : null, deal_id: p[2], title: p[3], date: p[4], start_time: p[5], end_time: p[6], wa_wanted: p[7], wa_status: moved ? null : (old.wa_status || null) });
         return { rows: [] };
       }
-      if (/^UPDATE appointment_notices SET who_names/.test(sql)) { Object.assign(rows.get(p[0]), { who_names: p[1] }); return { rows: [] }; }
+      if (/^UPDATE appointment_notices SET who_names/.test(sql)) { Object.assign(rows.get(p[0]), { who_names: p[1], end_date: p[2] }); return { rows: [] }; }
+      if (/^UPDATE appointment_notices SET invite_at = now\(\)/.test(sql)) { Object.assign(rows.get(p[0]), { invite_at: new Date(), confirmed_at: null, confirmed_by: null }); return { rows: [] }; }
+      if (/^UPDATE appointment_notices SET confirmed_at = COALESCE/.test(sql)) { const r = rows.get(p[0]); if (r.invite_at && !r.confirmed_at) Object.assign(r, { confirmed_at: new Date(), confirmed_by: p[1] }); return { rows: [] }; }
+      if (/^UPDATE appointment_notices SET confirmed_at = now\(\)/.test(sql)) { Object.assign(rows.get(p[0]), { confirmed_at: new Date(), confirmed_by: p[1] }); return { rows: [] }; }
+      if (/^UPDATE appointment_notices SET confirmed_at = NULL/.test(sql)) { Object.assign(rows.get(p[0]), { confirmed_at: null, confirmed_by: null }); return { rows: [] }; }
+      if (/^SELECT \* FROM appointment_notices WHERE event_id/.test(sql)) { const r = rows.get(p[0]); return { rows: r ? [r] : [] }; }
       if (/^UPDATE appointment_notices SET mail_to/.test(sql)) { Object.assign(rows.get(p[0]), { mail_to: p[1] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET mail_error/.test(sql)) return { rows: [] };
       if (/^INSERT INTO customer_mails/.test(sql)) { mails.push({ to: p[2], subject: p[3], body: p[4], status: p[5], code: p[8] }); return { rows: [] }; }
-      if (/^SELECT \* FROM appointment_notices WHERE wa_wanted/.test(sql)) return { rows: [...rows.values()].filter((r) => r.wa_wanted && !r.wa_status && r.date === p[0]) };
+      if (/^SELECT \* FROM appointment_notices WHERE wa_wanted/.test(sql)) return { rows: [...rows.values()].filter((r) => r.wa_wanted && !r.wa_status && r.date === p[0] && (!r.invite_at || r.confirmed_at)) };
       if (/^UPDATE appointment_notices SET wa_status = \$2/.test(sql)) { Object.assign(rows.get(p[0]), { wa_status: p[1], wa_error: p[2], wa_to: p[3] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET wa_status = 'skipped'/.test(sql)) { const r = rows.get(p[0]); if (r && !r.wa_status) r.wa_status = 'skipped'; return { rows: [] }; }
       throw new Error(`onverwachte query: ${sql}`);
@@ -108,6 +113,25 @@ function fakePool() {
   await n.notify('l7', { ...ev, date: '2026-12-20', endDate: '2026-12-20' }, { whatsapp: true });
   await n.cancel('l7');
   assert.strictEqual(pool.rows.get('l7').wa_status, 'skipped');
+
+  // uitnodiging ("past dit?"): mail afv, wacht op bevestiging, geen WhatsApp tot de klant bevestigt
+  const invId = 'L99';
+  const invEv = { ...ev, date: '2026-12-22', endDate: '2026-12-22' };
+  const before = sentMails.length;
+  const io = await n.notify(invId, invEv, { invite: true, whatsapp: true, author: 'Steven' });
+  assert.ok(io.mail.sent && io.invite && io.invite.pending, JSON.stringify(io));
+  assert.strictEqual(pool.mails[pool.mails.length - 1].code, 'afv');
+  assert.ok(/past dit/i.test(sentMails[before].html), sentMails[before].html);
+  assert.ok(pool.rows.get(invId).invite_at && !pool.rows.get(invId).confirmed_at);
+  assert.strictEqual((await n.runReminders(new Date('2026-12-21T17:05:00Z'))).due, 0, 'onbevestigd: geen herinnering');
+  // klant belt: bevestigd + bevestigingsmail (afs)
+  const co = await n.confirm(invId, { mail: true, author: 'Isabel' });
+  assert.ok(co.confirmed && co.mail.sent, JSON.stringify(co));
+  assert.strictEqual(pool.mails[pool.mails.length - 1].code, 'afs');
+  assert.strictEqual(pool.rows.get(invId).confirmed_by, 'Isabel');
+  assert.strictEqual((await n.runReminders(new Date('2026-12-21T17:05:00Z'))).sent, 1, 'bevestigd: herinnering vertrekt');
+  await assert.rejects(() => n.confirm('geen', {}), /geen uitnodiging/);
+  assert.ok(T.DEFAULT_TEMPLATES.afv && T.MAIL_PHASES.some((x) => x.code === 'afv'));
 
   // WhatsApp niet gekoppeld: de planner doet niets
   const off = new AppointmentNotices({ pool, client, mailService, whatsapp: { configured: false } });

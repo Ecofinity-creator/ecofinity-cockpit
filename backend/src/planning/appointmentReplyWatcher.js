@@ -58,9 +58,9 @@ class AppointmentReplyWatcher extends MailboxWatcher {
     if (from && this.funnel) {
       try { const n = await this.funnel.stopForReply(from); if (n) stats.funnelStopped = (stats.funnelStopped || 0) + n; } catch (e) { stats.errors.push(`offertemails: ${e.message}`); }
     }
-    if (!from || !(/uitvoeringsdatum/i.test(subject) || REPLY_SUBJECT.test(subject))) return;
-    const pending = await this._pendingFor(from);
-    if (!pending.length) return;
+    if (!from || !(/uitvoeringsdatum|afspraak/i.test(subject) || REPLY_SUBJECT.test(subject))) return;
+    const pending = /uitvoeringsdatum/i.test(subject) || !/afspraak/i.test(subject) ? await this._pendingFor(from) : [];
+    if (!pending.length) { await this._handleInvite(m, from, subject, key, stats); return; }
     // meerdere openstaande voorstellen voor dezelfde klant: enkel het meest recente, en altijd laten nakijken
     const ap = pending[0];
     const text = await this._messageText(m);
@@ -99,6 +99,36 @@ class AppointmentReplyWatcher extends MailboxWatcher {
       [ap.project_id, when, from, text.slice(0, 2000), status === 'review' ? `review: ${verdict.reason}` : status]);
     await this.pool.query('INSERT INTO mail_followup_seen (message_key, deal_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [key, [ap.deal_id]]);
     console.log(`[afspraak] antwoord van ${from} voor project ${ap.project_id}: ${status === 'review' ? `nakijken (${verdict.reason})` : status}`);
+  }
+
+  /** Antwoord op een uitnodiging uit de Planning (klantmail afv). */
+  async _handleInvite(m, from, subject, key, stats) {
+    if (!this.notices) return;
+    const pending = await this.notices.pendingInvitesFor(from);
+    if (!pending.length) return;
+    const inv = pending[0];
+    const text = await this._messageText(m);
+    const when = m.receivedDateTime || new Date().toISOString();
+    const verdict = pending.length > 1 ? { decision: 'review', reason: 'meerdere uitnodigingen open voor deze klant' } : classifyReply(text);
+    stats.replies += 1;
+    if (inv.deal_id && this.notes) {
+      try {
+        const stamp = FMT_STAMP.format(new Date(when));
+        await this.notes.addDealNote(inv.deal_id, `✉ Antwoord klant op voorstel afspraak (${from}) – ${stamp}\nOnderwerp: ${subject || '(geen onderwerp)'}\n\n${text}`.slice(0, 5000));
+      } catch (e) { stats.errors.push(`notitie deal ${inv.deal_id}: ${e.message}`); }
+    }
+    let status = `review: ${verdict.reason}`;
+    if (verdict.decision === 'confirm') {
+      try {
+        const out = await this.notices.confirm(inv.event_id, { confirmed: true, mail: true, author: 'klant via mail' });
+        status = out.mail && out.mail.sent ? 'auto-confirmed+mail' : 'auto-confirmed, bevestigingsmail niet verstuurd';
+        stats.confirmed += 1;
+        if (out.mail && out.mail.sent) stats.mailed += 1;
+      } catch (e) { status = 'auto-confirmed, bevestigingsmail mislukt'; stats.errors.push(`uitnodiging ${inv.event_id}: ${e.message}`); }
+    } else stats.review += 1;
+    await this.notices.setReply(inv.event_id, { at: when, from, text, status });
+    await this.pool.query('INSERT INTO mail_followup_seen (message_key, deal_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [key, inv.deal_id ? [inv.deal_id] : []]);
+    console.log(`[afspraak] antwoord van ${from} op uitnodiging ${inv.event_id}: ${status}`);
   }
 
   async run() {

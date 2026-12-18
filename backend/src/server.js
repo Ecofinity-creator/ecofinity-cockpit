@@ -345,6 +345,7 @@ async function main() {
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
       pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda,
     });
+    agenda.notices = appointmentNotices;
     // afwezigheidsmelding in Outlook bij verlof uit Teamleader (Graph: MailboxSettings.ReadWrite)
     // sluitingsperiodes: melding in de cockpitmails (2 weken vooraf) + sluitingstekst als afwezigheidsmelding
     closures = new (require('./planning/closureService').ClosureService)({ pool, onChange: () => { if (outOfOffice) { outOfOffice._lastRun = 0; } } });
@@ -381,6 +382,7 @@ async function main() {
       deliveryMails.extraMailboxes.push(config.mail.replyMailbox.toLowerCase());
     }
     replyWatcher.funnel = quoteFunnel;
+    replyWatcher.notices = appointmentNotices; // antwoorden op uitnodigingen uit de Planning
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
       try {
