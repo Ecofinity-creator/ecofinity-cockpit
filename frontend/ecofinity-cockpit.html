@@ -12361,6 +12361,15 @@ function agNoticeBlock(d){
   const hasCust = !!(d.customer || d.dealId);
   const mm = hasCust ? (d.mailMode || 'none') : 'none';
   const wa = n && n.waWanted ? (n.waStatus==='sent' ? `WhatsApp-herinnering verstuurd${n.waTo?' naar +'+esc(n.waTo):''}` : n.waStatus==='failed' ? `WhatsApp-herinnering mislukt: ${esc(n.waError||'')}` : n.waStatus==='skipped' ? `WhatsApp-herinnering niet verstuurd (${esc(n.waError||'')})` : 'WhatsApp-herinnering gepland de avond ervoor') : '';
+  // afspraak hoort bij een uitvoeringsvoorstel van een project: geen losse uitnodiging, wel een nieuw voorstel bij verzetten
+  const pinv = d.mode==='edit' && d.invite && d.invite.projectId ? d.invite : null;
+  if(pinv) return `<div class="k" style="margin:10px 0 3px;">KLANT VERWITTIGEN</div>
+    <div style="display:flex; flex-direction:column; gap:4px; font-size:13px;">
+      ${agInviteStatus(d)}
+      <label style="display:flex; gap:6px; align-items:flex-start; cursor:pointer;"><input type="checkbox" id="ag_projMail" ${d.projMail!==false?'checked':''} style="margin-top:2px;"> <span><b>Verzet je datum of uur, dan krijgt de klant bij Opslaan een nieuw voorstel</b> ("past dit?", tekst: Instellingen → Klantmails → Voorstel uitvoeringsdatum). Zijn antwoord wordt gelezen zoals bij elk voorstel: een duidelijk akkoord bevestigt de afspraak automatisch.</span></label>
+      <span class="sub">Telefonisch afgesproken? Vink dit uit en registreer het via "Bevestigen of andere datum (project)" → "Klant belde".</span>
+      <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa?'checked':''}> WhatsApp-herinnering de avond ervoor (rond 18:00) <span class="sub">— enkel als de klant bevestigd heeft</span></label>
+    </div>`;
   return `<div class="k" style="margin:10px 0 3px;">KLANT VERWITTIGEN</div>
     <div style="display:flex; flex-direction:column; gap:4px; font-size:13px; ${hasCust?'':'opacity:.55;'}">
       ${agInviteStatus(d)}
@@ -12446,6 +12455,7 @@ function agCapture(){
   const vt = v('ag_vt'); if(vt!==undefined) d.vtChoice = vt;
   const nm = document.getElementById('ag_mailMode'); if(nm && !nm.disabled) d.mailMode = nm.value;
   const nw = document.getElementById('ag_notifyWa'); if(nw && !nw.disabled) d.notifyWa = nw.checked;
+  const pm = document.getElementById('ag_projMail'); if(pm) d.projMail = pm.checked;
   const boxes = document.querySelectorAll('[data-aguser]'); if(boxes.length) d.userIds = [...boxes].filter(b=>b.checked).map(b=>b.dataset.aguser);
 }
 
@@ -12559,7 +12569,14 @@ async function agSave(){
   const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate && d.endDate > d.date ? d.endDate : null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
-  if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: d.mailMode==='confirm' || d.mailMode==='changed', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
+  const projInv = d.mode==='edit' && d.invite && d.invite.projectId ? d.invite : null;
+  if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = projInv ? { mail:false, invite:false, whatsapp: !!d.notifyWa } : { mail: d.mailMode==='confirm' || d.mailMode==='changed', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
+  // verzet bij een projectvoorstel -> nieuw voorstel naar de klant (zelfde weg als op de Kanban)
+  const reprop = projInv && agMoved(d) && d.projMail!==false ? projInv.projectId : null;
+  if(reprop){
+    const who = (d.customer && d.customer.name) || (agProjectFor(d.dealId)||{}).customer || 'de klant';
+    if(!confirm(`Nieuw voorstel ("past dit?") sturen naar ${who} voor ${body.date.split('-').reverse().join('/')} van ${body.start} tot ${body.end}?\n\nOK = bewaren en voorstel mailen\nAnnuleren = terug (vink het voorstel uit om zonder mail te bewaren)`)) return;
+  }
   if(body.notify && d.mode==='edit' && d.mailMode==='changed'){ body.notify.changed = true; if(d.orig) body.notify.previous = {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null}; }
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
@@ -12585,6 +12602,28 @@ async function agSave(){
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
       noticeOut = j.notice || null;
+      if(reprop){
+        // voorstelmail opbouwen uit de klantmailtekst en versturen via het project (afspraak + status "wacht op bevestiging")
+        const pr = PROJECTS.find(x=>x.projectId===reprop);
+        const ap = {date:body.date, endDate:body.endDate||'', start:body.start, end:body.end};
+        let mail = null, mailErr = null;
+        try{
+          const rp = await fetch(apMailUrl(reprop, '05v', ap, pr)); const pv = await rp.json().catch(()=>({}));
+          if(!rp.ok) throw new Error(pv.error || ('HTTP '+rp.status));
+          if(!pv.applicable || pv.enabled===false) throw new Error('de voorstelmail staat uit (Instellingen → Klantmails)');
+          if(!(pv.to||[]).length) throw new Error('geen e-mailadres van de klant in Teamleader');
+          if((pv.missing||[]).length) throw new Error('vul eerst aan in de mailtekst: ' + pv.missing.join(', '));
+          mail = {send:true, to:pv.to, subject:pv.subject, body:pv.body};
+        }catch(e){ mailErr = e.message; }
+        const rr = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(reprop) + '/appointment', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({action:'propose', confirm:true, author:quoteAuthor()||null, appointment:{date:body.date, endDate:body.endDate, start:body.start, end:body.end, userIds:body.userIds, activityTypeId:body.activityTypeId, createEvent:true}, mail: mail || undefined})});
+        const jj = await rr.json().catch(()=>({}));
+        if(!rr.ok) throw new Error('afspraak verzet, maar nieuw voorstel mislukt: ' + (jj.error || ('HTTP '+rr.status)));
+        const sentTo = jj.mail && jj.mail.sent ? jj.mail.to : null;
+        d.repropMsg = sentTo ? ` · nieuw voorstel gemaild naar ${sentTo.join(', ')} (wacht op bevestiging)` : '';
+        const err = mailErr || (jj.mail && jj.mail.error);
+        if(err) setTimeout(()=>alert('De afspraak is verzet en staat op "wacht op bevestiging", maar het voorstel werd niet gemaild:\n\n' + err + '\n\nStuur het via de Kanban-kaart (✉) of verwittig de klant zelf.'), 50);
+      }
       // soort afspraak (verslag) bewaren als die gewijzigd werd
       if(body.kind==='afspraak' && (d.vtChoice||'') !== (d.vtOrig||'') && j.id){
         try{ await vrPost('/soort/' + encodeURIComponent(j.id), {type: d.vtChoice || null}); vro.missing = null; }
@@ -12593,7 +12632,7 @@ async function agSave(){
     }
     if(d.mode==='new' && body.activityTypeId){ ag.typeId = body.activityTypeId; agSavePrefs(); }
     const inTl = body.kind==='afspraak' && body.userIds.some(u=>!u.startsWith('x'));
-    ag.dlg = null; ag.msg = (d.mode==='new' ? 'Toegevoegd' : 'Bijgewerkt') + (inTl ? ' in Teamleader' : ' in de cockpit');
+    ag.dlg = null; ag.msg = (d.mode==='new' ? 'Toegevoegd' : 'Bijgewerkt') + (inTl ? ' in Teamleader' : ' in de cockpit') + (d.repropMsg || '');
     if(d.interventionId){ ag.msg += ' · gekoppeld aan de interventie'; work.interventions = null; iv.alertsAt = 0; }
     if(!state.connected && body.notify){ if(body.notify.invite) ag.msg += ' · uitnodiging (demo: niet verstuurd)'; if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }
     if(noticeOut){

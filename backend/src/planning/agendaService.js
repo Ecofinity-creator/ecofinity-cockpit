@@ -693,8 +693,14 @@ class AgendaService {
     } else {
       await this.source.update(id, ev);
       await this._setExtras(id, ev.extraIds);
-      await this._syncProjectDates(id, ev); // verzette uitvoeringsafspraak: Kanban/planning volgt mee
     }
+    if (newId !== id) {
+      // uitvoeringsafspraak van een project verhuisde (cockpit <-> Teamleader): koppeling volgt mee
+      await this._q('UPDATE project_appointments SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
+      await this._q('UPDATE project_installations SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
+    }
+    // verzette uitvoeringsafspraak (ook enkel-cockpit, bv. met een extra teamlid): Kanban/project volgt mee
+    if (ev.kind === 'afspraak') await this._syncProjectDates(newId, ev);
     if (newId !== id) {
       // afspraak kreeg een nieuw id (cockpit <-> Teamleader): soort en verslag verhuizen mee
       await this._q('UPDATE agenda_event_types SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});

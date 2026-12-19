@@ -53,7 +53,7 @@ function companyDomain(v) {
 function cleanText(text) {
   let t = String(text || '').replace(/\r/g, '');
   // eerdere mails in de draad afknippen (Outlook/Gmail-markeringen)
-  const cut = t.search(/\n(-{2,}\s*Oorspronkelijk bericht|-{2,}\s*Original Message|Van: .+\n(Verzonden|Datum|Gesprek|Sent)|From: .+\n(Sent|Date)|Op .{5,80} schreef .{1,120}:|On .{5,80} wrote:)/i);
+  const cut = t.search(/\n(-{2,}\s*Oorspronkelijk bericht|-{2,}\s*Original Message|Van: .+\n(Verzonden|Datum|Gesprek|Sent)|From: .+\n(Sent|Date)|Op .{5,80} schreef .{1,120}:|[^\n]{1,120} schreef op [^\n]{5,60}:|On .{5,80} wrote:|[^\n]{1,120} wrote on [^\n]{5,60}:|Le .{5,80} a écrit ?:|Am .{5,80} schrieb .{1,120}:)/i);
   if (cut > 0) t = t.slice(0, cut);
   t = t.replace(/\n{3,}/g, '\n\n').trim();
   return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}…` : t;

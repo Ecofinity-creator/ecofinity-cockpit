@@ -7,6 +7,10 @@ assert.ok(isAutomatic({ subject: 'Re: offerte', from: { emailAddress: { address:
 assert.ok(!isAutomatic({ subject: 'Re: offerte warmtepomp', from: { emailAddress: { address: 'jan@telenet.be' } } }));
 assert.deepStrictEqual(counterparties({ toRecipients: [{ emailAddress: { address: 'Jan@Telenet.be' } }, { emailAddress: { address: 'x@track.teamleader.eu' } }], ccRecipients: [{ emailAddress: { address: 'isabel@ecofinity.eu' } }] }, 'out', ['ecofinity.eu']), ['jan@telenet.be']);
 assert.strictEqual(cleanText('Prima, akkoord.\n\nOp 3 dec. 2026 om 10:00 schreef Steven <steven@ecofinity.eu>:\n> oude tekst'), 'Prima, akkoord.');
+// andere mailprogramma's: "X schreef op <datum>:" (vraag in de geciteerde mail mag niet meetellen)
+assert.strictEqual(cleanText('woensdag 23 december om 15u lukt zeker\n\nTot dan\n\nInfobox Ecofinity schreef op 18-12-2026 15:13:\n\nPast dit niet?'), 'woensdag 23 december om 15u lukt zeker\n\nTot dan');
+assert.strictEqual(require('../src/planning/replyClassifier').classifyReply('woensdag 23 december om 15u lukt zeker\n\nTot dan').decision, 'confirm');
+assert.strictEqual(require('../src/planning/replyClassifier').classifyReply('dat lukt niet, liever 7 januari').decision, 'review');
 const idx = indexOpenDeals(
   [{ id: 'd1', lead: { customer: { id: 'c1' } } }, { id: 'd2', lead: { customer: { id: 'c1' } } }, { id: 'd3', lead: { customer: { id: 'c2' }, contact_person: { id: 'p9' } } }],
   [{ id: 'c1', emails: [{ email: 'Jan@telenet.be' }] }]);

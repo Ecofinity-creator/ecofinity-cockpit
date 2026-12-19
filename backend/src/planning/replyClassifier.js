@@ -14,6 +14,7 @@ const POSITIVE = [
   /\bok\b/, /\boke\b/, /\bokay\b/, /\bakkoord\b/, /\bprima\b/, /\bperfect\b/, /\bin\s+orde\b/, /\bpast\b/, /\bpassen\b/, /\bgoed\b/,
   /\bja\b/, /\btop\b/, /\bsuper\b/, /\bbevestig/, /\bgeen\s+probleem\b/, /\bkomt\s+goed\s+uit\b/, /\bnoteren\b/, /\bgenoteerd\b/,
   /\bdat\s+is\s+goed\b/, /\bafgesproken\b/, /\bdeal\b/, /\bfijn\b/, /\bwelkom\b/,
+  /\blukt\b/, /\bzeker\b/, /\btot\s+dan\b/, /\bschikt\b/, /\bkomt\s+(?:me|ons)\s+goed\b/,
 ];
 
 function normalize(text) {
