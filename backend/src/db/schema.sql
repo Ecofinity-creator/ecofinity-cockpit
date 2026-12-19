@@ -791,6 +791,8 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS work_type_id INTEGER REFERENC
 
 -- Meerdaagse uitvoering: laatste dag (inclusief); NULL = één dag
 ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS end_date DATE;
+-- samen voorgesteld met andere projecten van dezelfde klant (één mail): bevestiging geldt voor de hele groep
+ALTER TABLE project_appointments ADD COLUMN IF NOT EXISTS group_id TEXT;
 ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS end_date DATE;
 
 -- Planning (agenda): extra teamleden zonder Teamleader-licentie (stagiairs, onderaannemers…)

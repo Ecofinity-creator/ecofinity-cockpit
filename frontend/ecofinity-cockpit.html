@@ -1392,6 +1392,8 @@ function workBadge(key){
   return '';
 }
 
+/** Zoekresultaat met tikfout-correctie ("Bedoelde je …?"). */
+const custSugg = r => r && r.suggested ? '<span class="sub" style="color:#b5502b;">Bedoelde je</span> ' : '';
 function custView(c){
   if(!c) return '';
   return `<div style="font-size:13px; line-height:1.5;"><b>${esc(c.customer_name||c.name||'')}</b>${(c.customer_type||c.type) ? '' : ' <span class="sub">(niet in Teamleader)</span>'}
@@ -1410,7 +1412,7 @@ function custResults(){
   const cs = work.cust;
   if(cs.q.trim().length < 2) return '<div class="sub">Typ minstens 2 letters.</div>';
   if(cs.loading) return '<div class="sub">Zoeken in Teamleader…</div>';
-  const rows = (cs.results||[]).map((r,i)=>`<button class="w-res" data-wcust="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
+  const rows = (cs.results||[]).map((r,i)=>`<button class="w-res" data-wcust="${i}">${custSugg(r)}${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
   return `${cs.error ? `<div class="sub">⚠ ${esc(cs.error)}</div>` : ''}${rows}
     <button class="w-res" data-wcust-free>➕ "${esc(cs.q.trim())}" gebruiken (klant niet in Teamleader)</button>`;
 }
@@ -2137,7 +2139,7 @@ function tkCustResults(){
   const cs = tk.cust;
   if(cs.q.trim().length < 2) return '<div class="sub">Typ minstens 2 letters van de naam, het bedrijf of het e-mailadres.</div>';
   if(cs.loading) return '<div class="sub">Zoeken in Teamleader…</div>';
-  const rows = (cs.results||[]).map((r,i)=>`<button class="w-res" data-tkcustpick="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.email||'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
+  const rows = (cs.results||[]).map((r,i)=>`<button class="w-res" data-tkcustpick="${i}">${custSugg(r)}${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.email||'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
   return `${cs.error ? `<div class="sub">⚠ ${esc(cs.error)}</div>` : ''}${rows || '<div class="sub">Niets gevonden in Teamleader.</div>'}
     <button class="w-res" data-tkcustfree>➕ "${esc(cs.q.trim())}" gebruiken (klant niet in Teamleader)</button>`;
 }
@@ -4619,7 +4621,7 @@ function loDialog(){
 }
 function loCustResults(){
   const d = lo.dlg; if(!d || !d.custRes) return '';
-  return `${d.custRes.map((r,i)=>`<button class="w-res" data-locust="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||''].filter(Boolean).join(' · '))}</span></button>`).join('')}
+  return `${d.custRes.map((r,i)=>`<button class="w-res" data-locust="${i}">${custSugg(r)}${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||''].filter(Boolean).join(' · '))}</span></button>`).join('')}
     ${d.custQ.trim().length>=2 ? `<button class="w-res" data-locustfree>➕ "${esc(d.custQ.trim())}" gebruiken (klant niet in Teamleader)</button>` : ''}`;
 }
 function loProdResults(){
@@ -5593,7 +5595,25 @@ function apFields(o, withAgenda){
         <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;" ${u.extra?'title="Geen Teamleader-account: komt in de cockpit-planning"':''}><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>
         ${(op.users||[]).some(u=>u.extra) ? '<div class="sub" style="margin-top:4px;">Teamleden met <i>(cockpit)</i> hebben geen Teamleader-account: zij komen enkel in de Planning van de cockpit. Kies je enkel zulke mensen, dan staat de afspraak niet in Teamleader.</div>' : ''}
       </div>` : '') : ''}` : ''}
+    ${o===state.kAdvance ? planAlsoBlock(o) : ''}
     <div class="sub" style="margin-top:6px;">Het project staat daarna op <b>"wacht op bevestiging klant"</b> (⏳ op de Kanban). Bevestigt de klant, klik dan op de kaart op ⏳ en vink "bevestigd" aan.</div>
+  </div>`;
+}
+/** Andere projecten van dezelfde klant die ook op "Uitvoering in te plannen" staan (samen voorstellen). */
+function planSiblings(p){
+  if(!p) return [];
+  return PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId && !x.closed && x.customer===p.customer
+    && x.currentPhaseCode==='04' && !x.cockpitPhase && !x.hold);
+}
+function planAlsoBlock(o){
+  const p = PROJECTS.find(x=>x.projectId===o.projectId), sib = planSiblings(p);
+  if(!sib.length) return '';
+  if(!o.alsoIds) o.alsoIds = sib.map(x=>x.projectId);
+  const dis = o.busy ? 'disabled' : '';
+  return `<div style="margin-top:10px; padding:8px 10px; background:var(--paper); border-radius:8px;">
+    <b>Ook voor de andere project${sib.length>1?'en':''} van ${esc(p.customer)}</b>
+    ${sib.map(x=>`<label style="display:flex; gap:8px; align-items:center; margin-top:4px; cursor:pointer;"><input type="checkbox" data-apalso="${esc(x.projectId)}" ${o.alsoIds.includes(x.projectId)?'checked':''} ${dis}> <span>${esc(x.projectTitle||x.type||x.projectId)} <span class="sub">#${esc(String(x.priority||''))}</span></span></label>`).join('')}
+    <div class="sub" style="margin-top:4px;">Zelfde datum, uur en mensen. Ook die kaarten gaan naar "Uitvoering ingepland" (elk met een eigen agenda-afspraak en eventuele factuur). De klant krijgt <b>één mail</b> met alle werken, en bevestigt hij, dan geldt dat voor allemaal.</div>
   </div>`;
 }
 function apMissingUsers(o){ return !!(o && o.ap && o.ap.createEvent && !(o.ap.userIds||[]).length); }
@@ -5772,6 +5792,11 @@ function bindAppointment(main){
   }));
   main.querySelectorAll('[data-apcb]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return; o.ap[el.getAttribute('data-apcb')] = el.checked; if(el.checked) loadApOptions(o); render();
+  }));
+  main.querySelectorAll('[data-apalso]').forEach(el=>el.addEventListener('change', ()=>{
+    const o = state.kAdvance; if(!o || !o.alsoIds) return; const id = el.getAttribute('data-apalso');
+    o.alsoIds = el.checked ? [...new Set([...o.alsoIds, id])] : o.alsoIds.filter(x=>x!==id);
+    loadMailPreview(o); render();
   }));
   main.querySelectorAll('[data-apuser]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return; const id = el.getAttribute('data-apuser');
@@ -6652,7 +6677,7 @@ const kdLos = {open:false, q:'', results:null, loading:false, error:null, custom
 function kdLosResults(){
   if(kdLos.q.trim().length < 2) return '<div class="sub">Typ minstens 2 letters.</div>';
   if(kdLos.loading) return '<div class="sub">Zoeken in Teamleader…</div>';
-  const rows = (kdLos.results||[]).map((r,i)=>`<button class="w-res" data-kdlospick="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
+  const rows = (kdLos.results||[]).map((r,i)=>`<button class="w-res" data-kdlospick="${i}">${custSugg(r)}${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||'', r.phone||''].filter(Boolean).join(' · '))}</span></button>`).join('');
   return `${kdLos.error ? `<div class="sub">⚠ ${esc(kdLos.error)}</div>` : ''}${rows || '<div class="sub">Geen klant gevonden in Teamleader.</div>'}
     <button class="w-res" data-kdlosfree>➕ "${esc(kdLos.q.trim())}" gebruiken (klant niet in Teamleader)</button>`;
 }
@@ -7195,7 +7220,7 @@ async function loadMailPreview(a){
   a.mailLoading = true; render();
   try{
     if(isPlanStep(a)){
-      a.mail = !state.connected ? demoApMail('05v', a.ap, p) : await (async()=>{ const r = await fetch(apMailUrl(a.projectId, '05v', a.ap, p)); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; })();
+      a.mail = !state.connected ? demoApMail('05v', a.ap, p) : await (async()=>{ const r = await fetch(apMailUrl(a.projectId, '05v', a.ap, p) + (a.alsoIds && a.alsoIds.length ? '&also=' + encodeURIComponent(a.alsoIds.join(',')) : '')); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; })();
     }else if(!state.connected){
       const demo = {'kp':'Keuring van uw installatie','lev':'Voorziene leverdatum van uw materiaal','03':'Uw materiaal is besteld','03b':'Uw materiaal is geleverd','05':'Uw uitvoering is ingepland','06':'Uw installatie is afgewerkt','07':'Uw dossier is volledig afgewerkt'};
       a.mail = demo[code] ? {applicable:true, enabled:true, configured:false, demo:true, to:['klant@voorbeeld.be'],
@@ -7303,6 +7328,9 @@ async function confirmKanbanAdvance(){
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
+  // samen voorstellen met andere projecten van dezelfde klant (die nog op "Uitvoering in te plannen" staan)
+  const alsoIds = isPlanStep(a) && appointmentPayload && a.alsoIds ? a.alsoIds.filter(id=>planSiblings(PROJECTS.find(x=>x.projectId===a.projectId)).some(x=>x.projectId===id)) : [];
+  if(alsoIds.length) appointmentPayload.groupId = a.projectId;
   // materiaalfiche: venster meteen openen (in de klik), anders blokkeert de browser het
   const ficheWin = a.to==='03b' && a.ficheOn!==false ? ficheWindow() : null;
   a.busy = true; a.error = null; render();
@@ -7363,6 +7391,30 @@ async function confirmKanbanAdvance(){
       p.appointment = {date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end, proposedAt:new Date().toISOString(), proposalCount:1, confirmedAt:null, userIds:appointmentPayload.userIds, users:names||null};
       p.installation = {...(p.installation||{}), date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end};
     }
+    // gezamenlijk voorstel: de andere projecten van de klant dezelfde datum, zonder extra mail
+    if(alsoIds.length){
+      const ok = [], bad = [];
+      for(const id of alsoIds){
+        const sp = PROJECTS.find(x=>x.projectId===id);
+        try{
+          if(state.connected){
+            const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(id), {
+              method:'POST', headers:{'Content-Type':'application/json'},
+              body: JSON.stringify({fromPhaseCode:'04', confirm:true, author, invoice: !!a.invoiceOn, appointment: {...appointmentPayload}}),
+            });
+            const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+            if(d.appointment && d.appointment.error) throw new Error('datum niet bewaard: '+d.appointment.error);
+          }
+          if(sp){
+            sp.currentPhaseCode = '05'; sp.phaseEnteredDate = new Date().toISOString().slice(0,10);
+            sp.appointment = {date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end, proposedAt:new Date().toISOString(), proposalCount:1, confirmedAt:null, userIds:appointmentPayload.userIds, groupId:a.projectId};
+            sp.installation = {...(sp.installation||{}), date:appointmentPayload.date, start:appointmentPayload.start, end:appointmentPayload.end};
+          }
+          ok.push(sp ? (sp.projectTitle||sp.type||id) : id);
+        }catch(err){ bad.push(`${sp ? (sp.projectTitle||sp.type||id) : id}: ${err.message}`); }
+      }
+      a.alsoInfo = (ok.length ? ` Ook ingepland: ${ok.join(', ')}.` : '') + (bad.length ? ` ⚠ Niet gelukt voor ${bad.join('; ')} — sleep die kaart zelf.` : '');
+    }
     // "Materiaal bestellen" klaar + verwachte leverdatum ingevuld -> bewaren als 📦-leverdatum (enkel cockpit)
     if(isDelStep(a) && a.del && (a.del.date || a.del.supplierId || a.del.ref)){
       const db = {deliveryDate:a.del.date||null, deliverySupplierId:a.del.supplierId||null, deliveryRef:(a.del.ref||'').trim()||null};
@@ -7393,7 +7445,7 @@ async function confirmKanbanAdvance(){
     if(p && a.mode==='advance' && p.cockpitPhase && !(a.keuring && a.from==='05')){ p.cockpitPhase = null; if(p.history) ['06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; }); }
     if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
     state.kAdvance = null;
-    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.keuringInfo || ''}${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}${a.apInfo || ''}${a.delInfo || ''}${a.mailInfo || ''}`);
+    kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.keuringInfo || ''}${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}${a.apInfo || ''}${a.alsoInfo || ''}${a.delInfo || ''}${a.mailInfo || ''}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
     if(ficheWin) ficheFill(ficheWin, a.projectId);
   }catch(err){
@@ -12401,7 +12453,7 @@ function agCustResults(){
   const cs = ag.cust;
   if(cs.q.trim().length < 2) return '<div class="sub">Optioneel — typ minstens 2 letters.</div>';
   if(cs.loading) return '<div class="sub">Zoeken in Teamleader…</div>';
-  return (cs.error ? `<div class="sub">⚠ ${esc(cs.error)}</div>` : '') + ((cs.results||[]).map((r,i)=>`<button class="w-res" data-agcust="${i}">${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||''].filter(Boolean).join(' · '))}</span></button>`).join('') || '<div class="sub">Niets gevonden.</div>');
+  return (cs.error ? `<div class="sub">⚠ ${esc(cs.error)}</div>` : '') + ((cs.results||[]).map((r,i)=>`<button class="w-res" data-agcust="${i}">${custSugg(r)}${esc(r.name)} <span class="sub">${esc([r.type==='company'?'bedrijf':'', r.address||''].filter(Boolean).join(' · '))}</span></button>`).join('') || '<div class="sub">Niets gevonden.</div>');
 }
 let agCustTimer = null;
 function agSearchCust(q){
