@@ -3719,6 +3719,7 @@ function wbDialog(){
     } else body = head(d.existingId ? 'Werkbon aanpassen' : 'Werkbon maken', `${esc(e.customer||'(geen klant)')} · ${fmt(e.date)}${e.start?' '+esc(e.start)+(e.end?'–'+esc(e.end):''):''}${e.title?' · '+esc(e.title):''}`)
       + `${e.projectTitle?`<div style="font-size:13px; margin-top:6px;">Project: <b>${esc(e.projectTitle)}</b></div>`:''}
       ${e.technicians?`<div class="sub">Ingepland: ${esc(e.technicians)}</div>`:''}
+      ${evPhotoStrip(d)}
       <div class="k" style="margin:12px 0 3px;">WAT WERD ER GEDAAN?</div><textarea id="wbText" rows="5" style="${st} resize:vertical;" placeholder="bv. Warmtepomp geplaatst, leidingen gevuld en ontlucht, toestel opgestart en uitleg gegeven">${esc(f.text)}</textarea>
       <div style="display:flex; gap:14px; align-items:flex-end; margin-top:8px;">
         <div><div class="k" style="margin:0 0 3px;">UREN (ARBEID)</div><input type="text" inputmode="decimal" id="wbHours" value="${esc(f.hours)}" placeholder="1,5" style="${st} width:90px;"></div>
@@ -3754,6 +3755,7 @@ async function wbOpenForEvent(eventId){
     const w = r.workOrder;
     wbo.dlg = {mode:'edit', eventId, event:r.event, existingId:w?w.id:null, hasSignature:!!(w&&w.hasSignature),
       form: w ? {text:w.text, hours:String(w.hours).replace('.',','), travel:w.travel, materials:w.materials.map(m=>({desc:m.desc, qty:String(m.qty).replace('.',',')})), followUp:w.followUp} : blank};
+    evPhotosLoad(wbo.dlg, w ? 'werkbon' : r.photoSetId ? 'afspraak' : null, w ? w.id : r.photoSetId);
   }catch(err){ wbo.dlg = {mode:'edit', eventId, event:{}, form:blank, error:err.message}; }
   render();
 }
@@ -3915,6 +3917,7 @@ function vrDialog(){
     const wrongType = e.visitType && e.visitType!=='bezoek';
     body = head(d.existingId ? 'Bezoeksverslag aanpassen' : 'Bezoeksverslag', `${esc(e.customer||'(geen klant)')} · ${fmt(e.date)}${e.start?' '+esc(e.start)+(e.end?'–'+esc(e.end):''):''}${e.title?' · '+esc(e.title):''}`)
       + `${e.technicians?`<div class="sub" style="margin-top:4px;">Ingepland: ${esc(e.technicians)}</div>`:''}
+      ${evPhotoStrip(d)}
       ${wrongType ? `<div class="warnbox" style="margin-top:10px;">Deze afspraak staat als <b>${esc(AG_VT[e.visitType].label)}</b>. Een bezoeksverslag kan enkel bij een bezoek. <button class="q-btn ghost" data-vrsettype="${esc(e.eventId)}|bezoek" style="margin-left:6px;">Soort op Bezoek zetten</button></div>` : `
       <div class="k" style="margin:12px 0 3px;">SOORT VERSLAG</div>
       <select id="vrTpl" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${(d.templates||[]).map(t=>`<option value="${esc(t.key)}" ${t.key===d.templateKey?'selected':''}>${esc(t.label)}</option>`).join('')}</select>
@@ -3940,6 +3943,7 @@ async function vrOpenForEvent(eventId){
     const rep = r.report;
     vro.dlg = {mode:'edit', eventId, event:r.event, templates:r.templates, existingId: rep ? rep.id : null,
       templateKey: rep ? rep.templateKey : r.suggestedTemplate, values: rep ? Object.fromEntries(rep.fields.map(x=>[x.id, x.value])) : {}};
+    evPhotosLoad(vro.dlg, rep ? 'bezoek' : r.photoSetId ? 'afspraak' : null, rep ? rep.id : r.photoSetId);
   }catch(err){ vro.dlg = {mode:'edit', eventId, event:{}, templates:[], values:{}, error:err.message}; }
   render();
 }
@@ -3987,6 +3991,11 @@ function bindVisitReports(main){
     bindPhotos(main);
   }
   q('[data-vrevent]').forEach(b=>b.addEventListener('click', e=>{ e.preventDefault(); const id = b.dataset.vrevent; ag.dlg = null; vrOpenForEvent(id); }));
+  // foto van de werf groot openen (verslag- en werkbonvenster, in elke weergave)
+  q('[data-evph]').forEach(a=>a.addEventListener('click', async e=>{
+    e.preventDefault(); const w = window.open('', '_blank');
+    try{ const u = await photoUrl(a.dataset.evph, 'large'); if(w) w.location.href = u; }catch(err){ if(w) w.close(); }
+  }));
   q('[data-agvr]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agvr; ag.dlg = null; vrOpenForEvent(id); }));
   q('[data-vropen]').forEach(a=>a.addEventListener('click', e=>{ e.preventDefault(); vrOpen(+a.dataset.vropen); }));
   q('[data-vrpdf]').forEach(b=>b.addEventListener('click', ()=>vrPdf(+b.dataset.vrpdf)));
@@ -4135,6 +4144,26 @@ async function openPhotos(kind, id, title){
     pho.dlg.list = d; render();
     d.forEach(p => photoUrl(p.id, 'medium').then(u=>{ pho.ready[p.id] = u; if(pho.dlg) render(); }).catch(()=>{}));
   }catch(err){ pho.dlg.error = err.message; pho.dlg.list = []; render(); }
+}
+/** Foto's van de werf in het verslag-/werkbonvenster (genomen in de app, ook vóór het verslag bestond). */
+async function evPhotosLoad(d, kind, id){
+  if(!d || !kind || !id || !state.connected){ if(d) d.evPhotos = {kind:null, list:[]}; return; }
+  d.evPhotos = {kind, id, list:null};
+  try{
+    const r = await fetch(state.apiBase + '/api/fotos/' + kind + '/' + id); const j = await r.json().catch(()=>([]));
+    if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+    d.evPhotos.list = j; render();
+    j.forEach(p => photoUrl(p.id, 'medium').then(u=>{ pho.ready[p.id] = u; render(); }).catch(()=>{}));
+  }catch(err){ d.evPhotos = {kind, id, list:[], error:err.message}; render(); }
+}
+function evPhotoStrip(d){
+  const ep = d && d.evPhotos; if(!ep || !ep.kind) return `<div class="sub" style="margin-top:8px;">📷 Nog geen foto's. Neem ze bij de klant in de app (afspraak openen → Foto nemen); ze verschijnen hier.</div>`;
+  if(ep.list===null) return '<div class="sub" style="margin-top:8px;">Foto\'s laden…</div>';
+  if(ep.error) return `<div class="sub" style="margin-top:8px; color:#b5502b;">Foto's niet geladen: ${esc(ep.error)}</div>`;
+  if(!ep.list.length) return `<div class="sub" style="margin-top:8px;">📷 Nog geen foto's. Neem ze bij de klant in de app; ze verschijnen hier.</div>`;
+  return `<div class="k" style="margin:12px 0 3px;">FOTO'S VAN DE WERF (${ep.list.length})</div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">${ep.list.map(p=>`<a href="#" data-evph="${p.id}" title="${esc((p.caption||'')+' '+(p.created_by||''))}"><img ${pho.ready[p.id] ? `src="${pho.ready[p.id]}"` : ''} alt="" style="width:84px; height:84px; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#eef0eb;"></a>`).join('')}</div>
+    ${ep.kind==='afspraak' ? '<div class="sub" style="margin-top:3px;">Bij het bewaren horen ze bij dit verslag.</div>' : ''}`;
 }
 function photoDialog(){
   const d = pho.dlg; if(!d) return '';
