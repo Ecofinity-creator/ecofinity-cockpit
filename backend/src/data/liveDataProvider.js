@@ -195,7 +195,7 @@ class LiveDataProvider {
 
     const install = installByProject.get(project.project_id);
 
-    // Cockpit-fase (enkel in de cockpit; Teamleader blijft op de basisfase): 03b, 06a, 06b.
+    // Cockpit-fase (enkel in de cockpit; Teamleader blijft op de basisfase): 03b, 05b, 06a, 06b.
     const cp = COCKPIT_PHASES[project.cockpit_phase_code];
     const cockpitOnly = !!cp && project.current_phase_code === cp.base && !project.closed;
     if (cockpitOnly) {
@@ -319,6 +319,7 @@ class LiveDataProvider {
     const order = [];
     for (const ph of PHASES) {
       order.push({ code: ph.code, label: ph.label });
+      if (ph.code === '05') order.push({ code: '05b', label: COCKPIT_PHASES['05b'].label });
       if (ph.code === '06') for (const c of ['06a', '06b']) order.push({ code: c, label: COCKPIT_PHASES[c].label });
     }
     return order.map(({ code, label }) => {

@@ -325,15 +325,23 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         const baseLabel = (phaseByCode(cp.base) || {}).label || cp.base;
         throw fail(409, `Dit kan enkel voor projecten die in Teamleader op "${baseLabel}" staan.`);
       }
+      // "In uitvoering": vervolgafspraak controleren vóór de fase gezet wordt
+      const followUp = body.action === 'set' && code === '05b' && body.followUp ? body.followUp : null;
+      if (followUp && !appointments) throw fail(503, 'Plannen is niet beschikbaar.');
+      if (followUp && !(Array.isArray(followUp.userIds) && followUp.userIds.length)) throw fail(400, 'Kies wie verder werkt op de werf (technieker of team).');
       await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? code : null, author);
       await pool.query(
         `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
         [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', code, author]);
       console.log(`[fase] ${projectId}: cockpitfase ${code} ${body.action === 'set' ? 'gezet' : 'gewist'} (${author || 'onbekend'})`);
       const mail = body.action === 'set' ? await sendCustomerMail(projectId, body.mail, author) : null;
+      let followUpRes = null;
+      if (followUp) {
+        try { followUpRes = await appointments.scheduleFollowUp(projectId, { ...followUp, author }); } catch (err) { followUpRes = { ok: false, error: err.message }; console.error('[planning] vervolgafspraak mislukt:', err.message); }
+      }
       // keuringsvoorstel verstuurd -> aanvraag actief (formulier) en kaart "wacht op klant"
       if (body.action === 'set' && code === '06a' && inspections && mail && mail.sent) await inspections.markSent(projectId).catch((e) => console.warn('[keuring]', e.message));
-      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? code : row.current_phase_code, mail });
+      res.json({ ok: true, currentPhaseCode: body.action === 'set' ? code : row.current_phase_code, mail, followUp: followUpRes });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);

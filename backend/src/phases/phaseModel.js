@@ -23,10 +23,12 @@ const PHASES = [
  * Fasen die ENKEL in de cockpit bestaan (Teamleader blijft op de basisfase staan).
  * Ze worden in projects.cockpit_phase_code bewaard en vervallen zodra Teamleader de basisfase verlaat.
  *  - 03b: Teamleader staat op 04 "Uitvoering in te plannen"
+ *  - 05b: Teamleader staat op 05 "Uitvoering ingepland" (werf loopt, vervolgafspraak in de Planning)
  *  - 06a/06b: Teamleader staat op 06 "Uitvoering afgewerkt" (keuring)
  */
 const COCKPIT_PHASES = {
   '03b': { base: '04', label: 'Geleverd, wachten op OK' },
+  '05b': { base: '05', label: 'In uitvoering' },
   '06a': { base: '06', label: 'Keuring in te plannen' },
   '06b': { base: '06', label: 'Keuring ingepland' },
 };

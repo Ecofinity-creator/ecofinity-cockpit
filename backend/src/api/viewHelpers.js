@@ -25,7 +25,7 @@ function deadlineStatus(p, thresholdDays, now = new Date()) {
 }
 
 function hasIssue(p) {
-  return !!(p.hold || p.dataIssue || p.unknownPhaseLabel || p.missingProject || (p.currentPhaseCode === '05' && !p.installation));
+  return !!(p.hold || p.dataIssue || p.unknownPhaseLabel || p.missingProject || (['05', '05b'].includes(p.currentPhaseCode) && !p.installation));
 }
 
 function phaseLabelOf(p) {
