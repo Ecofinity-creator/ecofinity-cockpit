@@ -597,6 +597,27 @@ class AgendaService {
         for (const it of [...items, ...local]) { const v = inv.get(it.id); if (v) it.invite = v; }
       } catch (e) { console.warn('[agenda] uitnodigingen:', e.message); }
     }
+    // voorstel uitvoeringsdatum vanuit de Kanban (project op "Uitvoering ingepland"): zelfde status als een uitnodiging,
+    // ook als de agenda-afspraak niet door de cockpit gemaakt werd (bestaande afspraak gekoppeld)
+    try {
+      const ids = [...items.map((x) => x.id), ...local.map((x) => x.id)];
+      const pa = ids.length ? (await this._q(
+        `SELECT a.project_id, COALESCE(a.event_id, i.event_id) AS ev, a.proposed_at, a.confirmed_at, a.confirmed_by, a.reply_at, a.reply_from, a.reply_text, a.reply_status
+           FROM project_appointments a
+           JOIN projects p ON p.project_id = a.project_id
+           LEFT JOIN project_installations i ON i.project_id = a.project_id
+          WHERE COALESCE(a.event_id, i.event_id) = ANY($1) AND a.proposed_at IS NOT NULL
+            AND p.current_phase_code = '05' AND NOT COALESCE(p.closed, false)`, [ids])).rows : [];
+      const byEv = new Map(pa.map((r) => [r.ev, r]));
+      for (const it of [...items, ...local]) {
+        const r = byEv.get(it.id);
+        if (!r || it.invite) continue;
+        it.invite = {
+          at: r.proposed_at, confirmed: !!r.confirmed_at, confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null, projectId: r.project_id,
+          reply: r.reply_at && /^review/.test(String(r.reply_status || '')) ? { at: r.reply_at, from: r.reply_from || null, text: r.reply_text || '', status: r.reply_status || null } : null,
+        };
+      }
+    } catch (e) { console.warn('[agenda] voorstellen projecten:', e.message); }
     // soort afspraak (bezoek/werk/taak) + verslag aanwezig/ontbrekend
     await annotateEvents((sql, p) => this._q(sql, p), [...items, ...local], { activityTypes });
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
