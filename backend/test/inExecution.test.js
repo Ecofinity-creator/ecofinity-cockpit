@@ -47,5 +47,6 @@ assert.deepStrictEqual(COCKPIT_PHASES['05b'], { base: '05', label: 'In uitvoerin
   await assert.rejects(svc.propose('p1', { date: '2027-01-04', start: '09:00', end: '12:00', userIds: ['u1'] }), /gesloten van 19\/12\/2026 tot en met 04\/01\/2027/);
   await assert.rejects(svc.scheduleFollowUp('p1', { date: '2027-01-02', endDate: '2027-01-06', userIds: ['u1'] }), /gesloten/);
   await svc._assertNotClosed({ date: '2027-01-05', endDate: null });
+  await svc._assertNotClosed({ date: '2026-12-23', endDate: null }, true); // bewust toch inplannen
   console.log('SLUITING OK');
 })().catch((e) => { console.error(e); process.exit(1); });

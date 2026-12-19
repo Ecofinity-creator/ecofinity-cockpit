@@ -5834,7 +5834,11 @@ async function saveApDlg(){
     state.apDlg = null;
     kanbanToast(`✓ ${p ? p.customer+': ' : ''}${d.mode==='team' ? 'team aangepast'+(p&&p.appointment&&p.appointment.users?' ('+p.appointment.users+')':'') : d.mode==='confirm' ? 'afspraak bevestigd' : d.mode==='phone' ? 'afspraak verzet naar '+fmt(d.ap.date)+' en bevestigd' : d.mode==='unconfirm' ? 'bevestiging ingetrokken' : 'nieuwe datum '+fmt(d.ap.date)+' voorgesteld'}.${mail}${ev}`);
     if(state.connected) setTimeout(refreshCockpitData, 1500);
-  }catch(err){ d.busy = false; d.error = err.message; render(); }
+  }catch(err){
+    d.busy = false;
+    if(d.ap && !d.ap.allowClosed && /gesloten van/.test(err.message) && confirm(err.message.replace(/ Kies een andere datum.*$/, '') + '\n\nWordt er die dag toch gewerkt? OK = toch inplannen')){ d.ap.allowClosed = true; return saveApDlg(); }
+    d.error = err.message; render();
+  }
 }
 function bindAppointment(main){
   main.querySelectorAll('[data-ap]').forEach(btn=>{
@@ -7400,9 +7404,9 @@ async function confirmKanbanAdvance(){
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isFollowStep(a) && a.ap && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
   if(isFollowStep(a) && a.ap && !(a.ap.userIds||[]).length){ a.error = 'Kies wie verder werkt op de werf.'; render(); return; }
-  const followPayload = isFollowStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds} : null;
+  const followPayload = isFollowStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, allowClosed:!!a.ap.allowClosed} : null;
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
-  const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
+  const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent, allowClosed:!!a.ap.allowClosed} : null;
   // samen voorstellen met andere projecten van dezelfde klant (die nog op "Uitvoering in te plannen" staan)
   const alsoIds = isPlanStep(a) && appointmentPayload && a.alsoIds ? a.alsoIds.filter(id=>planSiblings(PROJECTS.find(x=>x.projectId===a.projectId)).some(x=>x.projectId===id)) : [];
   if(alsoIds.length) appointmentPayload.groupId = a.projectId;
@@ -7530,7 +7534,10 @@ async function confirmKanbanAdvance(){
     if(ficheWin) ficheFill(ficheWin, a.projectId);
   }catch(err){
     if(ficheWin) try{ ficheWin.close(); }catch(e){}
-    a.busy = false; a.error = err.message; render();
+    a.busy = false;
+    // sluitingsperiode: bewust toch inplannen?
+    if(a.ap && !a.ap.allowClosed && /gesloten van/.test(err.message) && confirm(err.message.replace(/ Kies een andere datum.*$/, '') + '\n\nWordt er die dag toch gewerkt? OK = toch inplannen')){ a.ap.allowClosed = true; return confirmKanbanAdvance(); }
+    a.error = err.message; render();
   }
 }
 
@@ -12644,9 +12651,13 @@ async function agSave(){
           if((pv.missing||[]).length) throw new Error('vul eerst aan in de mailtekst: ' + pv.missing.join(', '));
           mail = {send:true, to:pv.to, subject:pv.subject, body:pv.body};
         }catch(e){ mailErr = e.message; }
-        const rr = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(reprop) + '/appointment', {method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({action:'propose', confirm:true, author:quoteAuthor()||null, appointment:{date:body.date, endDate:body.endDate, start:body.start, end:body.end, userIds:body.userIds, activityTypeId:body.activityTypeId, createEvent:true}, mail: mail || undefined})});
-        const jj = await rr.json().catch(()=>({}));
+        const doProp = async (allowClosed) => {
+          const rr = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(reprop) + '/appointment', {method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({action:'propose', confirm:true, author:quoteAuthor()||null, appointment:{date:body.date, endDate:body.endDate, start:body.start, end:body.end, userIds:body.userIds, activityTypeId:body.activityTypeId, createEvent:true, allowClosed}, mail: mail || undefined})});
+          return {rr, jj: await rr.json().catch(()=>({}))};
+        };
+        let {rr, jj} = await doProp(false);
+        if(!rr.ok && /gesloten van/.test(jj.error||'') && confirm(String(jj.error).replace(/ Kies een andere datum.*$/, '') + '\n\nWordt er die dag toch gewerkt? OK = toch voorstellen')) ({rr, jj} = await doProp(true));
         if(!rr.ok) throw new Error('afspraak verzet, maar nieuw voorstel mislukt: ' + (jj.error || ('HTTP '+rr.status)));
         const sentTo = jj.mail && jj.mail.sent ? jj.mail.to : null;
         d.repropMsg = sentTo ? ` · nieuw voorstel gemaild naar ${sentTo.join(', ')} (wacht op bevestiging)` : '';
