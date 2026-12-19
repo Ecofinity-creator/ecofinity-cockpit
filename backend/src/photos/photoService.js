@@ -10,7 +10,8 @@ const { graphError } = require('../m365/graphClient');
  */
 const ROOT = 'Werkplaats';
 const KINDS = {
-  herstelling: { folder: 'Herstellingen', table: 'repairs', label: (r) => `${r.ref || `HST-${r.id}`} ${r.brand || ''} ${r.model || ''}`, event: true },
+  herstelling: { folder: 'Herstellingen', table: 'repairs', label: (r) => `${r.ref || `HST-${r.id}`} ${r.brand || ''} ${r.model || ''}`, event: { table: 'repair_events', fk: 'repair_id' } },
+  retour: { folder: 'Retours', table: 'supplier_returns', label: (r) => `${r.ref || `RET-${r.id}`} ${r.supplier_name || ''} - ${r.item || ''}`, event: { table: 'supplier_return_events', fk: 'return_id' } },
   uitlening: { folder: 'Uitleningen', table: 'loans', label: (r) => `UIT-${String(r.id).padStart(4, '0')} ${r.customer_name || ''} - ${r.item || ''}` },
   bestelling: { folder: 'Bestellingen', table: 'reorder_requests', label: (r) => `BST-${String(r.id).padStart(4, '0')} ${r.description || ''}` },
   risico: { folder: 'Risicoanalyses', table: 'site_assessments', label: (r) => `LMRA-${String(r.id).padStart(4, '0')} ${r.customer || ''}` },
@@ -112,7 +113,7 @@ class PhotoService {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, name, size, caption, created_by, created_at`,
       [kind, row.id, item.id, item.name || name, buffer.length, item.webUrl || null, cap, author]);
     if (def.event) {
-      await this.pool.query('INSERT INTO repair_events (repair_id, event, detail, author) VALUES ($1,$2,$3,$4)', [row.id, 'foto toegevoegd', cap, author]);
+      await this.pool.query(`INSERT INTO ${def.event.table} (${def.event.fk}, event, detail, author) VALUES ($1,$2,$3,$4)`, [row.id, 'foto toegevoegd', cap, author]);
     }
     return ins.rows[0];
   }
@@ -145,8 +146,9 @@ class PhotoService {
     const { driveId } = await this.documents.drive();
     try { await this.graph.request('DELETE', `/drives/${driveId}/items/${p.drive_item_id}`); } catch (e) { if (e.status !== 404) throw e; }
     await this.pool.query('DELETE FROM photos WHERE id = $1', [p.id]);
-    if (p.kind === 'herstelling') {
-      await this.pool.query('INSERT INTO repair_events (repair_id, event, detail, author) VALUES ($1,$2,$3,$4)', [p.entity_id, 'foto verwijderd', p.caption, (user && user.name) || null]);
+    const pdef = KINDS[p.kind];
+    if (pdef && pdef.event) {
+      await this.pool.query(`INSERT INTO ${pdef.event.table} (${pdef.event.fk}, event, detail, author) VALUES ($1,$2,$3,$4)`, [p.entity_id, 'foto verwijderd', p.caption, (user && user.name) || null]);
     }
     return { ok: true };
   }

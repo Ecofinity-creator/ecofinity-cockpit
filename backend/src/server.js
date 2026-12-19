@@ -59,6 +59,7 @@ async function main() {
   let stockService = null;
   let supplierReminders = null;
   let repairService = null;
+  let returnService = null;
   let timeService = null;
   let callService = null;
   let appointmentNotices = null;
@@ -319,6 +320,10 @@ async function main() {
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });
     app.use('/api/herstel', require('./api/repairRoutes')({ repairs: repairService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
+    // retours naar leveranciers (etiket met barcode, ophaling, creditnota/vervangtoestel, rappels)
+    const { ReturnService } = require('./returns/returnService');
+    returnService = new ReturnService({ pool, mailService });
+    app.use('/api/retours', require('./api/returnRoutes')({ returns: returnService, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
     // klantmappen in de gedeelde mailbox mee laten verhuizen met de deal (Offertes -> Lopende projecten)
     const { FolderMover } = require('./mail/folderMover');
     const { customerNameOf } = require('./quotes/quoteViewMail');
@@ -617,6 +622,7 @@ async function main() {
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
+      if (returnService) returnService.runDue().catch((err) => console.warn(`[${source}] rappels retours mislukt:`, err.message));
       if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
       if (lmraService) lmraService.runReminders().catch((err) => console.warn(`[${source}] herinneringen risicoanalyse mislukt:`, err.message));
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));

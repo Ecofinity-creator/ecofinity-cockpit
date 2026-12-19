@@ -1214,6 +1214,7 @@ const NAV = [
     {key:'openpoints', label:'Open punten'},
     {key:'loans', label:'Uitleningen'},
     {key:'repairs', label:'Herstellingen'},
+    {key:'returns', label:'Retours'},
     {key:'reorders', label:'Te bestellen'},
     {key:'stock', label:'Voorraad'},
   ]},
@@ -1239,10 +1240,10 @@ function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.str
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReturns(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
-  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
+  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='returns' ? rtBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => !(item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.key==='loose' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
@@ -3057,6 +3058,482 @@ function bindRepairs(main){
   on('[data-rcdefault]', ()=>{ const d = rep.cfg && rep.cfg.defaults; if(!d || !d.requestSubject) return; rep.cfg.config = {...rep.cfg.config, requestSubject:d.requestSubject, requestBody:d.requestBody, reminderSubject:d.reminderSubject, reminderBody:d.reminderBody}; rep.settings.saved = false; render(); });
 }
 
+/* ============================================================
+   RETOURS NAAR LEVERANCIERS (aanmaken → etiket met barcode → ophaling/retourbon → creditnota of vervangtoestel)
+   ============================================================ */
+const rtn = { items:null, suppliers:null, cfg:null, error:null, showAll:false, q:'', form:null, detail:null, mailDlg:null, act:null, settings:null, notice:null, source:null };
+const RT_STATUS = {aangemaakt:'Aangemaakt', aangemeld:'Aangemeld', opgehaald:'Opgehaald', afgehandeld:'Afgehandeld', geannuleerd:'Geannuleerd'};
+const RT_REASONS = {defect:'Defect', verkeerd:'Verkeerd geleverd', teveel:'Te veel besteld', beschadigd:'Beschadigd geleverd', andere:'Andere'};
+const RT_DESIRED = {creditnota:'Creditnota', vervanging:'Vervangtoestel', onbekend:'Nog te bepalen'};
+const RT_OUTCOMES = {creditnota:'Creditnota', vervanging:'Vervangtoestel', geweigerd:'Geweigerd'};
+const RT_OPEN = ['aangemaakt','aangemeld','opgehaald'];
+const RT_DEMO = (()=>{
+  const add = n => new Date(Date.now()+n*864e5).toISOString();
+  const day = n => add(n).slice(0,10);
+  return {
+    suppliers:[{id:1, name:'Facq', kind:'groothandel', email:'info@voorbeeld-facq.be', reminder_email:'retour@voorbeeld-facq.be'}, {id:2, name:'Mitsubishi Electric', kind:'fabrikant', email:'service@voorbeeld-mitsubishi.be'}, {id:3, name:'Cebeo', kind:'groothandel', email:null}],
+    items:[
+      {id:4, ref:'RET-2026-0004', supplier_id:3, supplier_name:'Cebeo', supplier_email:null, item:'Kabel XVB 3G2,5', article_no:'1012345', quantity:50, reason_type:'teveel', reason:'Rol van 100 m besteld, 50 m over', desired_outcome:'creditnota', status:'aangemaakt', created_by:'Isabel', created_at:add(-1), events:[]},
+      {id:3, ref:'RET-2026-0003', supplier_id:1, supplier_name:'Facq', supplier_email:'retour@voorbeeld-facq.be', item:'Buffervat 200 l', article_no:'BV200', quantity:1, reason_type:'beschadigd', reason:'Deuk in de mantel bij levering', desired_outcome:'vervanging', order_ref:'LB 778812', customer:'Familie De Smet', status:'aangemeld', supplier_rma:'RMA-55120', pickup_planned_on:day(2), carrier:'eigen chauffeur Facq', created_by:'Steven', created_at:add(-6), announced_at:add(-5), events:[]},
+      {id:2, ref:'RET-2026-0002', supplier_id:2, supplier_name:'Mitsubishi Electric', supplier_email:'service@voorbeeld-mitsubishi.be', item:'Hydrobox EHST20D-VM2D', serial:'4ZU01234', quantity:1, reason_type:'defect', reason:'Printplaat defect, foutcode P1', desired_outcome:'vervanging', customer:'Familie Peeters', status:'opgehaald', supplier_rma:'ME-RMA-88213', return_note_no:'RB-9001', created_by:'Steven', created_at:add(-34), announced_at:add(-33), picked_up_at:add(-26), reminder_count:1, last_reminder_at:add(-4), events:[]},
+      {id:1, ref:'RET-2026-0001', supplier_id:1, supplier_name:'Facq', supplier_email:'retour@voorbeeld-facq.be', item:'Thermostaatkraan', quantity:4, reason_type:'verkeerd', desired_outcome:'creditnota', status:'afgehandeld', outcome:'creditnota', credit_note_no:'CN-2026-118', credit_amount:96.4, credit_date:day(-10), created_at:add(-40), picked_up_at:add(-30), events:[]},
+    ],
+  };
+})();
+const rtDays = d => d ? Math.floor((Date.now() - new Date(d).getTime())/864e5) : null;
+const rtCfgVal = (k, def) => (rtn.cfg && rtn.cfg.config && rtn.cfg.config[k]) || def;
+const rtLimit = () => rtCfgVal('reminderAfterDays', 21);
+const rtPickupWarn = () => rtCfgVal('pickupWarnDays', 7);
+const rtLate = r => r.status==='opgehaald' && rtDays(r.picked_up_at) >= rtLimit();
+const rtPickupLate = r => r.status==='aangemeld' && (r.pickup_planned_on ? r.pickup_planned_on.slice(0,10) < todayIso() : rtDays(r.announced_at) >= rtPickupWarn());
+const rtQty = q => { const n = Number(q); return Number.isFinite(n) ? String(n).replace('.', ',') : '1'; };
+const rtEur = v => v==null || v==='' ? '' : '€ ' + Number(v).toLocaleString('nl-BE', {minimumFractionDigits:2, maximumFractionDigits:2});
+async function rtApi(path, body){
+  const res = await fetch(state.apiBase + '/api/retours' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author: repWho()})} : undefined);
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+  return data;
+}
+async function loadReturns(){
+  rtn.source = state.connected ? 'live' : 'demo';
+  try{
+    if(!state.connected){
+      rtn.suppliers = RT_DEMO.suppliers;
+      const q = rtn.q.trim().toLowerCase();
+      rtn.items = RT_DEMO.items.filter(r=>(rtn.showAll || RT_OPEN.includes(r.status)) && (!q || [r.ref,r.supplier_rma,r.supplier_name,r.item,r.article_no,r.serial,r.order_ref,r.customer,r.return_note_no,r.credit_note_no].some(x=>x && String(x).toLowerCase().includes(q))));
+      rtn.cfg = rtn.cfg || {configured:false, config:{reminderEnabled:true, reminderAfterDays:21, repeatEveryDays:7, maxReminders:3, pickupWarnDays:7, requestSubject:'Retouraanvraag {ref} – {artikel}', requestBody:'Beste,\n\n(Demo) …', reminderSubject:'Rappel retour {ref} – {artikel}', reminderBody:'Beste,\n\n(Demo) …'}, placeholders:[{key:'ref',help:''},{key:'artikel',help:''}], defaults:{}};
+    }else{
+      const [items, suppliers, cfg] = await Promise.all([
+        rtApi('/returns?' + new URLSearchParams({...(rtn.showAll?{status:'all'}:{}), ...(rtn.q.trim()?{q:rtn.q.trim()}:{})})),
+        rtn.suppliers ? Promise.resolve(rtn.suppliers) : rtApi('/suppliers'),
+        rtn.cfg ? Promise.resolve(rtn.cfg) : rtApi('/config')]);
+      rtn.items = items; rtn.suppliers = suppliers; rtn.cfg = cfg; loadPhotoCounts('retour');
+    }
+    rtn.error = null;
+  }catch(err){ rtn.error = err.message; if(!rtn.items) rtn.items = []; }
+  render();
+}
+function rtBadge(){
+  if(!rtn.items) return '';
+  const todo = rtn.items.filter(r=>r.status==='aangemaakt').length;
+  const late = rtn.items.filter(r=>rtLate(r) || rtPickupLate(r)).length;
+  const n = todo + late;
+  return n ? ` <span class="mono" style="margin-left:auto; font-size:11px; background:${late?'#c0562e':'var(--amber)'}; color:#fff; padding:0 6px;" title="${todo} nog aan te melden · ${late} vertraagd">${n}</span>` : '';
+}
+function rtStatusCell(r){
+  if(r.status==='aangemaakt') return `<span class="badge" style="background:var(--amber); color:#fff;">Aangemaakt</span><div class="sub">aanmelden bij leverancier</div>`;
+  if(r.status==='aangemeld'){
+    const late = rtPickupLate(r);
+    return `<b>Aangemeld</b><div style="font-size:12px; ${late?'color:#c0562e; font-weight:600;':'color:var(--ink-soft);'}">${r.pickup_planned_on ? 'ophaling '+repDate(r.pickup_planned_on)+(r.carrier?' · '+esc(r.carrier):'') : 'wacht op ophaling · '+rtDays(r.announced_at)+' d.'}</div>`;
+  }
+  if(r.status==='opgehaald'){
+    const d = rtDays(r.picked_up_at), late = rtLate(r);
+    return `<b>Opgehaald</b><div style="font-size:12px; ${late?'color:#c0562e; font-weight:600;':'color:var(--ink-soft);'}">${repDate(r.picked_up_at)} · ${d} d. zonder ${r.desired_outcome==='vervanging'?'vervangtoestel':r.desired_outcome==='creditnota'?'creditnota':'afhandeling'}</div>${+r.reminder_count ? `<div class="sub">✉ ${r.reminder_count}× gerappelleerd</div>` : ''}${!r.supplier_email ? '<div class="sub" style="color:#c0562e;">⚠ geen e-mail leverancier → geen rappel</div>' : ''}`;
+  }
+  if(r.status==='afgehandeld'){
+    if(r.outcome==='creditnota') return `✓ Creditnota<div class="sub">${esc(r.credit_note_no||'')}${r.credit_amount!=null && canFin() ? ' · '+rtEur(r.credit_amount) : ''}${r.credit_date?' · '+repDate(r.credit_date):''}</div>`;
+    if(r.outcome==='vervanging') return `✓ Vervangtoestel<div class="sub">${repDate(r.replacement_delivered_on)}${r.replacement_serial?' · SN '+esc(r.replacement_serial):''}</div>`;
+    return `<span style="color:#c0562e;">✗ Geweigerd</span><div class="sub">${esc(r.outcome_note||'')}</div>`;
+  }
+  return `<span class="sub">Geannuleerd</span>`;
+}
+function viewReturns(){
+  const src = state.connected ? 'live' : 'demo';
+  if(rtn.items && rtn.source!==src){ rtn.items = null; rtn.suppliers = null; rtn.cfg = null; }
+  if(rtn.items===null){ setTimeout(loadReturns, 0); return `<div class="pagehead"><h1>Retours</h1><div class="desc">Laden…</div></div>`; }
+  const rows = rtn.items;
+  return `<div class="pagehead"><h1>Retours naar leveranciers</h1><div class="desc">Van aanmaken, etiket met barcode en ophaling (retourbon) tot creditnota of vervangtoestel. ${rtLimit()} dagen na de ophaling zonder afhandeling gaat er automatisch een rappel naar de leverancier.</div></div>
+    ${rtn.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(rtn.error)}</div>` : ''}
+    ${rtn.notice ? `<div class="warnbox ${rtn.notice.ok?'':'crit'}" style="margin-bottom:12px; max-width:760px;">${esc(rtn.notice.text)} <button class="backlink" data-rtnoticeclose style="margin:0 0 0 8px; font-family:inherit; font-size:12px;">sluiten</button></div>` : ''}
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
+      ${rtn.form ? '' : '<button class="q-btn" data-rtnew>+ Nieuwe retour</button>'}
+      <input type="search" id="rtSearch" value="${esc(rtn.q)}" placeholder="Zoek of scan: RET-…, retournr., artikel, serienr, retourbon, klant…" style="width:360px; font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
+      <label style="font-size:13px; color:var(--ink-soft); display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" data-rtall ${rtn.showAll?'checked':''}> toon ook afgesloten</label>
+      ${state.connected ? '' : '<span class="sub">Demo-modus: wijzigingen worden niet bewaard.</span>'}
+    </div>
+    ${repCanManage() ? rtSettingsPanel() : ''}
+    ${rtForm()}
+    <table class="ledger"><thead><tr><th>Ref</th><th>Leverancier</th><th>Artikel</th><th>Reden</th><th>Status</th><th></th></tr></thead><tbody>
+    ${rows.map(r=>{
+      const late = rtLate(r) || rtPickupLate(r);
+      return `<tr style="${late?'background:#FCEFE9;':''}">
+        <td><a href="#" data-rtopen="${r.id}" style="font-weight:700; white-space:nowrap;">${esc(r.ref||'')}</a><div class="sub">${repDate(r.created_at)}${r.created_by?' · '+esc(r.created_by):''}</div></td>
+        <td><b>${esc(r.supplier_name||'')}</b>${r.supplier_rma?`<div class="sub">retournr. ${esc(r.supplier_rma)}</div>`:''}${r.return_note_no?`<div class="sub">retourbon ${esc(r.return_note_no)}</div>`:''}</td>
+        <td style="min-width:170px; white-space:normal;"><b>${esc(rtQty(r.quantity))}×</b> ${esc(r.item)}${r.article_no?`<div class="sub">art. ${esc(r.article_no)}</div>`:''}${r.serial?`<div class="sub">SN ${esc(r.serial)}</div>`:''}${r.customer?`<div style="font-size:12px; margin-top:2px;">👤 ${esc(r.customer)}</div>`:''}</td>
+        <td style="max-width:260px; white-space:normal;">${esc(RT_REASONS[r.reason_type]||r.reason_type||'')}${r.reason?`<div class="sub">${esc(r.reason)}</div>`:''}<div class="sub">gewenst: ${esc(RT_DESIRED[r.desired_outcome]||'—')}</div></td>
+        <td>${rtStatusCell(r)}</td>
+        <td style="white-space:nowrap;">
+          ${r.status==='aangemaakt' ? `<button class="q-btn" data-rtmail="${r.id}" data-kind="request">✉ Aanmelden</button>` : ''}
+          ${['aangemaakt','aangemeld'].includes(r.status) ? `<button class="q-btn ghost" data-rtprint="${r.id}" title="Etiket met barcode voor op de doos">🖨 Etiket</button> <button class="q-btn" data-rtact="pickedUp" data-id="${r.id}">Opgehaald</button>` : ''}
+          ${r.status==='opgehaald' ? `<button class="q-btn" data-rtact="${r.desired_outcome==='vervanging'?'replaced':'credit'}" data-id="${r.id}">${r.desired_outcome==='vervanging'?'Vervangtoestel binnen':'Creditnota binnen'}</button>` : ''}
+          ${r.status==='opgehaald' && rtLate(r) ? `<button class="q-btn ghost" data-rtmail="${r.id}" data-kind="reminder">✉ Rappel</button>` : ''}
+          ${photoBtn('retour', r.id)}
+          <button class="backlink" data-rtopen="${r.id}" style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">details</button>
+        </td></tr>`;
+    }).join('') || `<tr><td colspan="6" class="sub" style="padding:16px;">Geen ${rtn.showAll?'':'openstaande '}retours${rtn.q.trim()?' voor deze zoekterm':''}.</td></tr>`}
+    </tbody></table>
+    ${rtDetailDialog()}${rtMailDialog()}${rtActDialog()}${photoDialog()}`;
+}
+function rtSupplierSelect(id, selected, disabled){
+  const list = rtn.suppliers || [];
+  return `<select id="${id}" ${disabled?'disabled':''} style="${repBox}"><option value="">— kies leverancier —</option>${list.map(x=>`<option value="${x.id}" ${+selected===x.id?'selected':''}>${esc(x.name)}${x.reminder_email||x.email?'':' (geen e-mail)'}</option>`).join('')}</select>
+    ${!list.length ? '<div class="sub">Nog geen leveranciers — voeg ze toe bij Documenten → Materiaal & leveranciers.</div>' : ''}`;
+}
+const rtSelect = (id, map, sel) => `<select id="${id}" style="${repBox}">${Object.entries(map).map(([k,v])=>`<option value="${k}" ${k===sel?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+function rtForm(){
+  const f = rtn.form; if(!f) return '';
+  const v = f.values;
+  const inp = (id, val, extra='') => `<input type="text" id="${id}" value="${esc(val||'')}" ${extra} style="${repBox}">`;
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:820px;">
+    <h3 style="margin:0 0 8px; font-size:15px;">Nieuwe retour</h3>
+    <div style="display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:12px;">
+      <div>${repLbl('LEVERANCIER *')}${rtSupplierSelect('rtSup', v.supplierId)}</div>
+      <div>${repLbl('OORSPRONKELIJKE LEVERING')}${inp('rtOrder', v.orderRef, 'maxlength="120" placeholder="leveringsbon / factuur / bestelnr."')}</div>
+      <div>${repLbl('KLANT / PROJECT (OPTIONEEL)')}${inp('rtCust', v.customer, 'maxlength="200"')}</div>
+    </div>
+    <div style="display:grid; grid-template-columns:2fr 1fr 0.6fr 1fr; gap:12px;">
+      <div>${repLbl('ARTIKEL *')}${inp('rtItem', v.item, 'maxlength="300" placeholder="bv. Hydrobox EHST20D-VM2D"')}</div>
+      <div>${repLbl('ARTIKELNR. LEVERANCIER')}${inp('rtArt', v.articleNo, 'maxlength="120"')}</div>
+      <div>${repLbl('AANTAL')}${inp('rtQty', v.quantity==null?'1':v.quantity, 'maxlength="10" inputmode="decimal"')}</div>
+      <div>${repLbl('SERIENUMMER')}${inp('rtSerial', v.serial, 'maxlength="120"')}</div>
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div>${repLbl('REDEN')}${rtSelect('rtReason', RT_REASONS, v.reasonType||'defect')}</div>
+      <div>${repLbl('GEWENSTE AFHANDELING')}${rtSelect('rtDesired', RT_DESIRED, v.desiredOutcome||'onbekend')}</div>
+    </div>
+    ${repLbl('TOELICHTING')}<textarea id="rtWhy" rows="2" style="${repBox}" placeholder="Wat is er mis? (foutcode, schade, wat werd verkeerd geleverd, …)">${esc(v.reason||'')}</textarea>
+    ${repLbl('INTERNE OPMERKING')}${inp('rtNote', v.note, 'maxlength="1000"')}
+    ${f.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(f.error)}</div>` : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+      <button class="q-btn ghost" data-rtcancel ${f.busy?'disabled':''}>Annuleren</button>
+      <button class="q-btn" data-rtsave ${f.busy?'disabled':''}>${f.busy?'Bezig…':'Opslaan'}</button>
+    </div>
+  </div>`;
+}
+async function rtSaveForm(){
+  const f = rtn.form; if(!f || f.busy) return;
+  const val = id => ((document.getElementById(id)||{}).value || '').trim();
+  f.values = {supplierId: val('rtSup') ? +val('rtSup') : null, orderRef:val('rtOrder'), customer:val('rtCust'), item:val('rtItem'), articleNo:val('rtArt'), quantity:val('rtQty')||'1', serial:val('rtSerial'), reasonType:val('rtReason'), desiredOutcome:val('rtDesired'), reason:val('rtWhy'), note:val('rtNote')};
+  if(!f.values.supplierId || !f.values.item){ f.error = 'Kies de leverancier en vul het artikel in.'; render(); return; }
+  if(f.values.reasonType==='andere' && !f.values.reason){ f.error = 'Geef een toelichting bij de reden.'; render(); return; }
+  f.busy = true; f.error = null; render();
+  try{
+    let created;
+    if(!state.connected){
+      const id = Math.max(0, ...RT_DEMO.items.map(x=>x.id)) + 1, s = RT_DEMO.suppliers.find(x=>x.id===f.values.supplierId) || {};
+      created = {id, ref:'RET-'+new Date().getFullYear()+'-'+String(id).padStart(4,'0'), supplier_id:s.id, supplier_name:s.name, supplier_email:s.reminder_email||s.email||null, item:f.values.item, article_no:f.values.articleNo||null, quantity:+String(f.values.quantity).replace(',','.')||1, serial:f.values.serial||null, reason_type:f.values.reasonType, reason:f.values.reason||null, desired_outcome:f.values.desiredOutcome, order_ref:f.values.orderRef||null, customer:f.values.customer||null, note:f.values.note||null, status:'aangemaakt', created_by:repWho(), created_at:new Date().toISOString(), events:[{event:'aangemaakt', author:repWho(), at:new Date().toISOString()}]};
+      RT_DEMO.items.unshift(created);
+    }else created = await rtApi('/returns', f.values);
+    rtn.form = null;
+    rtn.notice = {ok:true, text:`✓ Retour ${created.ref} aangemaakt. Meld ze aan bij ${created.supplier_name} en druk het etiket af.`};
+    await loadReturns();
+  }catch(err){ f.busy = false; f.error = err.message; render(); }
+}
+async function rtOpen(id){
+  rtn.detail = {id, loading:true}; render();
+  try{
+    const d = state.connected ? await rtApi('/returns/' + id) : {...RT_DEMO.items.find(x=>x.id===+id)};
+    rtn.detail = {id, data:d};
+  }catch(err){ rtn.detail = {id, error:err.message}; }
+  render();
+}
+function rtDetailDialog(){
+  const dd = rtn.detail; if(!dd) return '';
+  const r = dd.data;
+  const open = r && RT_OPEN.includes(r.status);
+  const inp = (id, val, extra='') => `<input type="text" id="${id}" value="${esc(val||'')}" ${extra} ${open?'':'disabled'} style="${repBox}">`;
+  const info = (k, v) => v ? `<div><span class="sub">${k}:</span> ${esc(v)}</div>` : '';
+  const body = dd.loading ? '<div class="sub">Laden…</div>' : !r ? '' : `
+    <div style="font-size:13px; line-height:1.6;">
+      <div><b>${esc(rtQty(r.quantity))}× ${esc(r.item)}</b>${r.article_no?` · art. ${esc(r.article_no)}`:''}${r.serial?` · SN ${esc(r.serial)}`:''}</div>
+      <div>${esc(RT_REASONS[r.reason_type]||'')}${r.reason?` — ${esc(r.reason)}`:''}</div>
+      <div>Status: <b>${esc(RT_STATUS[r.status]||r.status)}</b>${r.outcome?` · ${esc(RT_OUTCOMES[r.outcome]||r.outcome)}`:''}</div>
+      ${info('Gewenst', RT_DESIRED[r.desired_outcome])}${info('Oorspronkelijke levering', r.order_ref)}${info('Klant / project', r.customer)}${info('Opmerking', r.note)}
+      ${r.outcome==='creditnota' ? info('Creditnota', [r.credit_note_no, canFin() && r.credit_amount!=null ? rtEur(r.credit_amount) : null, r.credit_date ? repDate(r.credit_date) : null].filter(Boolean).join(' · ')) : ''}
+      ${r.outcome==='vervanging' ? info('Vervangtoestel', [repDate(r.replacement_delivered_on), r.replacement_serial ? 'SN '+r.replacement_serial : null, r.outcome_note].filter(Boolean).join(' · ')) : ''}
+      ${r.outcome==='geweigerd' ? info('Geweigerd', r.outcome_note) : ''}
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div>${repLbl('LEVERANCIER')}${rtSupplierSelect('rtdSup', r.supplier_id, r.status!=='aangemaakt')}</div>
+      <div>${repLbl('RETOURNUMMER LEVERANCIER (RMA)')}${inp('rtdRma', r.supplier_rma, 'maxlength="120" placeholder="komt ook als barcode op het etiket"')}</div>
+      <div>${repLbl('OPHALING GEPLAND OP')}<input type="date" id="rtdPick" value="${esc(r.pickup_planned_on?String(r.pickup_planned_on).slice(0,10):'')}" ${open?'':'disabled'} style="${repBox}"></div>
+      <div>${repLbl('VERVOERDER / WIE HAALT OP')}${inp('rtdCarrier', r.carrier, 'maxlength="120" placeholder="bv. DPD, chauffeur Facq, zelf afgeven"')}</div>
+      <div>${repLbl('RETOURBON')}${inp('rtdBon', r.return_note_no, 'maxlength="120"')}</div>
+      <div>${repLbl('OORSPRONKELIJKE LEVERING')}${inp('rtdOrder', r.order_ref, 'maxlength="120"')}</div>
+    </div>
+    ${repCanManage() && (r.supplier_email || r.supplier_phone) ? `<div class="sub" style="margin-top:4px;">${[r.supplier_contact, r.supplier_email, r.supplier_phone, r.supplier_customer_number ? 'klantnr. '+r.supplier_customer_number : null].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+    ${open ? `<div style="display:flex; justify-content:flex-end; margin-top:8px;"><button class="q-btn ghost" data-rtdsave ${dd.busy?'disabled':''}>Opslaan</button></div>` : ''}
+    <div style="margin-top:10px;"><button class="q-btn ghost" data-phopen="retour:${r.id}">📷 Foto's${photoCount('retour', r.id) ? ' ('+photoCount('retour', r.id)+')' : ''}</button> <span class="sub">bv. foto van de schade of de getekende retourbon</span></div>
+    <div class="k" style="margin:14px 0 4px;">HISTORIEK</div>
+    <div style="font-size:13px; line-height:1.6; max-height:220px; overflow:auto;">${(r.events||[]).map(e=>`<div><span class="mono" style="color:var(--ink-soft);">${new Date(e.at).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'})}</span> · <b>${esc(e.event)}</b>${e.detail?` — ${esc(e.detail)}`:''}${e.author?` <span class="sub">(${esc(e.author)})</span>`:''}</div>`).join('') || '<span class="sub">—</span>'}</div>`;
+  const btn = (act, label, ghost) => `<button class="q-btn ${ghost?'ghost':''}" data-rtact="${act}" data-id="${r.id}" ${dd.busy?'disabled':''}>${label}</button>`;
+  return `<div class="modal-back" data-rtdclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:720px; width:100%;">
+      <h3>${esc(r ? r.ref : 'Retour')}${r ? ` <span class="sub" style="font-weight:normal;">→ ${esc(r.supplier_name||'')}</span>` : ''}</h3>
+      ${body}
+      ${dd.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(dd.error)}</div>` : ''}
+      <div class="row" style="flex-wrap:wrap; gap:6px;">
+        ${open ? `<button class="q-btn ghost" data-rtdcancel ${dd.busy?'disabled':''} style="margin-right:auto;">Retour annuleren</button>` : ''}
+        ${r && !open ? `<button class="q-btn ghost" data-rtdreopen ${dd.busy?'disabled':''} style="margin-right:auto;">Heropenen</button>` : ''}
+        ${r && r.status==='aangemaakt' ? `<button class="q-btn ghost" data-rtdannounced ${dd.busy?'disabled':''} title="Aangemeld via webshop of telefoon">Aangemeld (zonder mail)</button><button class="q-btn" data-rtmail="${r.id}" data-kind="request">✉ Aanmelden</button>` : ''}
+        ${r && ['aangemaakt','aangemeld'].includes(r.status) ? `<button class="q-btn ghost" data-rtprint="${r.id}">🖨 Etiket</button>${btn('pickedUp','Opgehaald')}` : ''}
+        ${r && r.status==='opgehaald' ? `${btn('rejected','Geweigerd', true)}${btn('replaced','Vervangtoestel binnen')}${btn('credit','Creditnota binnen')}<button class="q-btn ghost" data-rtmail="${r.id}" data-kind="reminder">✉ Rappel</button>` : ''}
+        <button class="q-btn" data-rtdclose>Sluiten</button>
+      </div>
+    </div>
+  </div>`;
+}
+function rtDemoUpdate(id, body){
+  const r = RT_DEMO.items.find(x=>x.id===+id); if(!r) return;
+  const now = new Date().toISOString(), ev = (event, detail) => (r.events = r.events||[]).push({event, detail, author:repWho(), at:now});
+  const map = {supplierRma:'supplier_rma', carrier:'carrier', returnNoteNo:'return_note_no', orderRef:'order_ref'};
+  Object.entries(map).forEach(([k,c])=>{ if(k in body && (body[k]||null)!==(r[c]||null)){ r[c] = body[k]||null; ev(k==='supplierRma'?'retournummer leverancier':'gewijzigd', body[k]||'(gewist)'); } });
+  if('pickupDate' in body && (body.pickupDate||null)!==(r.pickup_planned_on?String(r.pickup_planned_on).slice(0,10):null)){ r.pickup_planned_on = body.pickupDate||null; ev('ophaling gepland', body.pickupDate||'(gewist)'); }
+  if('supplierId' in body && +body.supplierId!==r.supplier_id){ const s = RT_DEMO.suppliers.find(x=>x.id===+body.supplierId); if(s){ r.supplier_id = s.id; r.supplier_name = s.name; r.supplier_email = s.reminder_email||s.email||null; ev('leverancier', s.name); } }
+  const a = body.action, d = body.date ? body.date+'T12:00:00' : now;
+  if(a==='announced'){ r.status='aangemeld'; r.announced_at=now; ev('aangemeld bij leverancier'); }
+  if(a==='pickedUp'){ r.status='opgehaald'; r.picked_up_at=d; r.announced_at=r.announced_at||now; ev('opgehaald', body.returnNoteNo ? 'retourbon '+body.returnNoteNo : null); }
+  if(a==='credit'){ Object.assign(r, {status:'afgehandeld', outcome:'creditnota', credit_note_no:body.creditNoteNo, credit_amount: body.creditAmount ? +String(body.creditAmount).replace(/\./g,'').replace(',','.') : null, credit_date:(body.date||todayIso())}); ev('creditnota ontvangen', body.creditNoteNo); }
+  if(a==='replaced'){ Object.assign(r, {status:'afgehandeld', outcome:'vervanging', replacement_delivered_on:(body.date||todayIso()), replacement_serial:body.replacementSerial||null, outcome_note:body.replacementNote||null}); ev('vervangtoestel geleverd'); }
+  if(a==='rejected'){ Object.assign(r, {status:'afgehandeld', outcome:'geweigerd', outcome_note:body.reason}); ev('geweigerd door leverancier', body.reason); }
+  if(a==='cancel'){ r.status='geannuleerd'; ev('geannuleerd', body.reason); }
+  if(a==='reopen'){ r.status = r.picked_up_at ? 'opgehaald' : (r.announced_at ? 'aangemeld' : 'aangemaakt'); r.outcome = null; ev('heropend'); }
+}
+async function rtUpdate(id, body){
+  if(!state.connected){ rtDemoUpdate(id, body); return {...RT_DEMO.items.find(x=>x.id===+id)}; }
+  return rtApi('/returns/' + id, body);
+}
+function rtDetailFields(){
+  const body = {};
+  const val = id => { const el = document.getElementById(id); return el && !el.disabled ? el.value.trim() : undefined; };
+  const sup = val('rtdSup'); if(sup) body.supplierId = +sup;
+  [['rtdRma','supplierRma'],['rtdCarrier','carrier'],['rtdBon','returnNoteNo'],['rtdOrder','orderRef'],['rtdPick','pickupDate']].forEach(([id,k])=>{ const v = val(id); if(v!==undefined) body[k] = v || null; });
+  return body;
+}
+async function rtDetailSave(extra){
+  const dd = rtn.detail; if(!dd || !dd.data || dd.busy) return;
+  const body = {...(RT_OPEN.includes(dd.data.status) ? rtDetailFields() : {}), ...(extra||{})};
+  dd.busy = true; dd.error = null; render();
+  try{ dd.data = await rtUpdate(dd.id, body); dd.busy = false; await loadReturns(); }
+  catch(err){ dd.busy = false; dd.error = err.message; render(); }
+}
+/* ---------- stap-dialoog: opgehaald / creditnota / vervangtoestel / geweigerd ---------- */
+const RT_ACT_TITLE = {pickedUp:'Opgehaald (of afgegeven)', credit:'Creditnota ontvangen', replaced:'Vervangtoestel geleverd', rejected:'Retour geweigerd door de leverancier'};
+function rtFind(id){ return (rtn.items||[]).find(x=>x.id===+id) || (rtn.detail && rtn.detail.data && rtn.detail.data.id===+id ? rtn.detail.data : null); }
+function rtActDialog(){
+  const d = rtn.act; if(!d) return '';
+  const r = rtFind(d.id);
+  const date = (lbl) => `<div class="k" style="margin:8px 0 3px;">${lbl}</div><input type="date" id="rtaDate" value="${esc(d.date)}" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">`;
+  const txt = (id, lbl, val, ph='') => `<div class="k" style="margin:10px 0 3px;">${lbl}</div><input type="text" id="${id}" value="${esc(val||'')}" maxlength="120" placeholder="${ph}" style="${repBox}">`;
+  let fields = '';
+  if(d.kind==='pickedUp') fields = date('OPGEHAALD OP') + txt('rtaBon', 'NUMMER RETOURBON', r && r.return_note_no, 'staat op de bon van de chauffeur') + (r && !r.supplier_rma ? txt('rtaRma', 'RETOURNUMMER LEVERANCIER (INDIEN GEKEND)', '') : '') + '<div class="sub" style="margin-top:6px;">Tip: neem een foto van de getekende retourbon (📷 bij de retour).</div>';
+  if(d.kind==='credit') fields = txt('rtaNr', 'NUMMER CREDITNOTA *', '') + (canFin() ? txt('rtaAmt', 'BEDRAG EXCL. BTW', '', 'bv. 1.234,50') : '') + date('DATUM CREDITNOTA');
+  if(d.kind==='replaced') fields = date('VERVANGTOESTEL GELEVERD OP') + txt('rtaSn', 'SERIENUMMER VERVANGTOESTEL', '') + `<div class="k" style="margin:10px 0 3px;">OPMERKING</div><input type="text" id="rtaNote" maxlength="500" style="${repBox}">`;
+  if(d.kind==='rejected') fields = `<div class="k" style="margin:8px 0 3px;">WAAROM WEIGERT DE LEVERANCIER? *</div><textarea id="rtaWhy" rows="3" style="${repBox}" placeholder="bv. geen garantie, gebruikssporen, buiten termijn"></textarea>`;
+  return `<div class="modal-back" data-rtaclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <h3>${esc(RT_ACT_TITLE[d.kind]||'')}</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(r?r.ref:'')}</b> — ${esc(r?(rtQty(r.quantity)+'× '+r.item):'')} · ${esc(r?r.supplier_name:'')}</div>
+      ${fields}
+      ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-rtaclose ${d.busy?'disabled':''}>Annuleren</button>
+        <button class="q-btn" data-rtasave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Opslaan'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+async function rtSaveAct(){
+  const d = rtn.act; if(!d || d.busy) return;
+  const val = id => ((document.getElementById(id)||{}).value || '').trim();
+  const body = {action:d.kind};
+  if(d.kind!=='rejected'){ if(!val('rtaDate')){ d.error = 'Vul de datum in.'; render(); return; } body.date = val('rtaDate'); }
+  if(d.kind==='pickedUp'){ if(val('rtaBon')) body.returnNoteNo = val('rtaBon'); if(val('rtaRma')) body.supplierRma = val('rtaRma'); }
+  if(d.kind==='credit'){ body.creditNoteNo = val('rtaNr'); if(!body.creditNoteNo){ d.error = 'Vul het nummer van de creditnota in.'; render(); return; } if(val('rtaAmt')) body.creditAmount = val('rtaAmt'); }
+  if(d.kind==='replaced'){ if(val('rtaSn')) body.replacementSerial = val('rtaSn'); if(val('rtaNote')) body.replacementNote = val('rtaNote'); }
+  if(d.kind==='rejected'){ body.reason = val('rtaWhy'); if(!body.reason){ d.error = 'Geef de reden van de weigering.'; render(); return; } }
+  d.busy = true; d.error = null; render();
+  try{
+    const res = await rtUpdate(d.id, body);
+    if(rtn.detail && +rtn.detail.id===+d.id) rtn.detail.data = res;
+    rtn.act = null;
+    rtn.notice = {ok:true, text:`✓ ${res.ref}: ${d.kind==='pickedUp' ? 'opgehaald' : d.kind==='credit' ? 'creditnota geregistreerd, retour afgehandeld' : d.kind==='replaced' ? 'vervangtoestel geregistreerd, retour afgehandeld' : 'weigering geregistreerd'}.`};
+    await loadReturns();
+  }catch(err){ d.busy = false; d.error = err.message; render(); }
+}
+/* ---------- mail naar de leverancier ---------- */
+async function rtOpenMail(id, kind){
+  rtn.mailDlg = {id, kind, loading:true}; render();
+  try{
+    const r = rtFind(id);
+    const d = state.connected ? await rtApi('/returns/' + id + '/mail?kind=' + kind)
+      : {configured:false, to: r && r.supplier_email ? [r.supplier_email] : [], subject:(kind==='reminder'?'Rappel retour ':'Retouraanvraag ')+(r?r.ref:''), body:'Beste,\n\n(Demo) Hier komt de tekst uit de instellingen.', supplierName: r && r.supplier_name};
+    rtn.mailDlg = {id, kind, ...d, to:(d.to||[]).join(', ')};
+  }catch(err){ rtn.mailDlg = {id, kind, error:err.message}; }
+  render();
+}
+function rtMailDialog(){
+  const d = rtn.mailDlg; if(!d) return '';
+  const r = rtFind(d.id);
+  return `<div class="modal-back" data-rtmclose>
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()" style="max-width:640px; width:100%;">
+      <h3>${d.kind==='reminder' ? 'Rappel naar de leverancier' : 'Retour aanmelden bij de leverancier'}</h3>
+      <div style="font-size:13px; margin-bottom:8px;"><b>${esc(r?r.ref:'')}</b> — ${esc(r?r.item:'')} → ${esc(d.supplierName||(r&&r.supplier_name)||'')}</div>
+      ${d.loading ? '<div class="sub">Laden…</div>' : `
+        ${d.configured===false && state.connected ? '<div class="warnbox crit">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).</div>' : ''}
+        <div class="k" style="margin:8px 0 3px;">AAN</div><input type="text" id="rtmTo" value="${esc(d.to||'')}" style="${repBox}">
+        ${!d.to ? '<div class="sub" style="color:#c0562e;">Geen e-mailadres gekend voor deze leverancier — vul het hier in, of bewaar het (rappel-adres) bij Materiaal & leveranciers.</div>' : ''}
+        <div class="k" style="margin:10px 0 3px;">ONDERWERP</div><input type="text" id="rtmSubj" value="${esc(d.subject||'')}" style="${repBox}">
+        <div class="k" style="margin:10px 0 3px;">TEKST <span class="sub">(handtekening met logo komt er automatisch onder)</span></div>
+        <textarea id="rtmBody" rows="12" style="${repBox}">${esc(d.body||'')}</textarea>
+        ${d.kind==='request' ? '<div class="sub" style="margin-top:4px;">Na versturen staat de retour op "aangemeld". Vul het retournummer in zodra de leverancier het bezorgt — het komt dan mee als barcode op het etiket.</div>' : ''}`}
+      ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
+      <div class="row">
+        <button class="q-btn ghost" data-rtmclose ${d.busy?'disabled':''}>Annuleren</button>
+        ${d.loading ? '' : `<button class="q-btn" data-rtmsend ${d.busy?'disabled':''}>${d.busy?'Versturen…':'Versturen'}</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+async function rtSendMail(){
+  const d = rtn.mailDlg; if(!d || d.busy) return;
+  const val = id => (document.getElementById(id)||{}).value || '';
+  Object.assign(d, {to:val('rtmTo'), subject:val('rtmSubj'), body:val('rtmBody'), busy:true, error:null}); render();
+  try{
+    if(!state.connected) throw new Error('Demo-modus: er wordt geen mail verstuurd.');
+    const res = await rtApi('/returns/' + d.id + (d.kind==='reminder' ? '/remind' : '/request'), {to:d.to, subject:d.subject, body:d.body});
+    const r = rtFind(d.id);
+    rtn.notice = {ok:true, text:`✓ ${d.kind==='reminder'?'Rappel':'Retouraanvraag'} voor ${r?r.ref:''} verstuurd naar ${(res.to||[]).join(', ')}.`};
+    rtn.mailDlg = null;
+    if(rtn.detail && +rtn.detail.id===+d.id) rtn.detail = null;
+    await loadReturns();
+  }catch(err){ d.busy = false; d.error = err.message; render(); }
+}
+/** Etiket voor op de doos (A5 liggend → past ook op A6-etiketten): barcode van onze ref + retournr. leverancier. */
+async function rtPrint(id){
+  const r = rtFind(id); if(!r) return;
+  const w = window.open('', '_blank');
+  if(!w){ rtn.notice = {ok:false, text:'Je browser blokkeerde het venster. Sta pop-ups toe voor de cockpit.'}; render(); return; }
+  w.document.write('<p style="font-family:Arial">Etiket maken…</p>');
+  let codes = {};
+  try{ if(state.connected){ codes = await rtApi('/returns/' + id + '/codes'); rtApi('/returns/' + id + '/printed', {}).catch(()=>{}); } }catch(e){ codes = {}; }
+  const row = (k, v) => v ? `<tr><th>${k}</th><td>${esc(v)}</td></tr>` : '';
+  const noCode = `<div style="border:1px dashed #999; padding:6mm; text-align:center; color:#777; font-size:10pt;">(barcode enkel in de live-cockpit)</div>`;
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>${esc(r.ref)} – retour</title>
+    <style>@page{size:A5 landscape;margin:8mm}body{font-family:Arial,Helvetica,sans-serif;color:#222;margin:0}
+    .wrap{border:2px solid #222;padding:5mm 6mm;max-width:190mm}
+    .top{display:flex;justify-content:space-between;align-items:flex-start;gap:6mm}
+    .lbl{font-size:10pt;color:#6BA82E;font-weight:bold;letter-spacing:1px}.ref{font-size:26pt;font-weight:bold}
+    .to{font-size:16pt;font-weight:bold;margin-top:1mm}.qr svg{width:22mm;height:22mm}
+    .codes{display:flex;gap:8mm;align-items:flex-end;margin-top:3mm}.codes .c{flex:1}.codes svg{width:100%;height:24mm}
+    .codes .t{font-size:8pt;color:#555;margin-bottom:1mm}
+    table{border-collapse:collapse;width:100%;margin-top:3mm;font-size:10.5pt}th{text-align:left;width:40mm;vertical-align:top;padding:1mm 0;color:#555;font-weight:normal}td{padding:1mm 0;font-weight:bold}
+    .foot{margin-top:3mm;font-size:8pt;color:#555;border-top:1px solid #999;padding-top:2mm}
+    @media print{.noprint{display:none}}</style></head><body>
+    <div class="noprint" style="margin:10px 0 14px;"><button onclick="window.print()">Afdrukken</button> <span style="font-size:12px;color:#666;">A5 liggend — op de doos kleven of aan het toestel hangen.</span></div>
+    <div class="wrap">
+      <div class="top"><div><div class="lbl">ECOFINITY · RETOUR</div><div class="ref">${esc(r.ref)}</div><div class="to">→ ${esc(r.supplier_name||'')}</div></div><div class="qr">${codes.qr||''}</div></div>
+      <div class="codes">
+        <div class="c"><div class="t">Onze referentie</div>${codes.ref || noCode}</div>
+        ${r.supplier_rma ? `<div class="c"><div class="t">Retournummer ${esc(r.supplier_name||'leverancier')}</div>${codes.rma || `<div style="font-size:18pt;font-weight:bold;">${esc(r.supplier_rma)}</div>`}</div>` : ''}
+      </div>
+      <table>${row('Artikel', rtQty(r.quantity)+'× '+r.item)}${row('Artikelnummer', r.article_no)}${row('Serienummer', r.serial)}${row('Reden', (RT_REASONS[r.reason_type]||'') + (r.reason ? ' – ' + r.reason : ''))}${row('Oorspronkelijke levering', r.order_ref)}${row('Retournummer', r.supplier_rma)}</table>
+      <div class="foot">Afzender: Ecofinity BV · Riedeplein 15, 9660 Brakel · info@ecofinity.eu · 055 49 58 65 — Gelieve <b>${esc(r.ref)}</b>${r.supplier_rma?` en <b>${esc(r.supplier_rma)}</b>`:''} te vermelden op de creditnota of bij het vervangtoestel.</div>
+    </div></body></html>`);
+  w.document.close();
+}
+/* ---------- beheer: rappel + mailteksten ---------- */
+function rtSettingsPanel(){
+  const s = rtn.settings;
+  const head = `<button class="backlink" data-rtsettings style="margin:0 0 10px; font-family:inherit; font-size:13px;">⚙ Rappels & mailteksten ${s && s.open ? '▴' : '▾'}</button>`;
+  if(!s || !s.open) return `<div>${head}</div>`;
+  const c = (rtn.cfg && rtn.cfg.config) || {};
+  const box = "font-family:'Open Sans'; font-size:13px; padding:5px 7px; border:1px solid var(--line-strong);";
+  const num = (id, v, min, max) => `<input type="number" id="${id}" value="${esc(v)}" min="${min}" max="${max}" style="${box} width:70px;">`;
+  return `<div>${head}<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:980px;">
+    <div class="sub" style="margin-bottom:10px;">Leveranciers en hun e-mailadres beheer je bij Documenten → Materiaal & leveranciers. Mails gaan naar het rappel-adres van de leverancier, anders naar het gewone e-mailadres.</div>
+    ${rtn.cfg && rtn.cfg.configured===false && state.connected ? '<div class="warnbox crit" style="margin-bottom:10px;">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).</div>' : ''}
+    <div class="k" style="margin:0 0 6px;">RAPPEL NAAR DE LEVERANCIER</div>
+    <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="rtcEnabled" ${c.reminderEnabled?'checked':''}> <b>Automatisch rappelleren</b> als er na de ophaling geen creditnota of vervangtoestel komt</label>
+    <div style="font-size:13px; margin-top:8px; line-height:2.2;">Eerste rappel ${num('rtcAfter', c.reminderAfterDays, 1, 180)} dagen na de ophaling, daarna om de ${num('rtcRepeat', c.repeatEveryDays, 1, 90)} dagen, maximaal ${num('rtcMax', c.maxReminders, 0, 10)} keer.<br>
+      Markeer een aangemelde retour als vertraagd als ze na ${num('rtcPick', c.pickupWarnDays, 1, 90)} dagen nog niet opgehaald is (of de geplande ophaaldatum voorbij is).
+      <div class="sub" style="line-height:1.4;">Enkel op werkdagen tussen 9 en 18 uur, vanaf info@ecofinity.eu.</div></div>
+    <div class="k" style="margin:10px 0 3px;">ONDERWERP RETOURAANVRAAG</div><input type="text" id="rtcReqSubj" value="${esc(c.requestSubject||'')}" style="${box} width:100%; box-sizing:border-box;">
+    <div class="k" style="margin:10px 0 3px;">TEKST RETOURAANVRAAG</div><textarea id="rtcReqBody" rows="8" style="${box} width:100%; box-sizing:border-box;">${esc(c.requestBody||'')}</textarea>
+    <div class="k" style="margin:14px 0 3px;">ONDERWERP RAPPEL</div><input type="text" id="rtcRemSubj" value="${esc(c.reminderSubject||'')}" style="${box} width:100%; box-sizing:border-box;">
+    <div class="k" style="margin:10px 0 3px;">TEKST RAPPEL</div><textarea id="rtcRemBody" rows="8" style="${box} width:100%; box-sizing:border-box;">${esc(c.reminderBody||'')}</textarea>
+    <div class="sub" style="margin-top:4px;">Invulvelden: ${((rtn.cfg&&rtn.cfg.placeholders)||[]).map(p=>`<code>{${esc(p.key)}}</code> ${esc(p.help)}`).join(' · ')}</div>
+    ${s.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(s.error)}</div>` : ''}
+    ${s.saved ? '<div class="sub" style="margin-top:8px;">✓ Opgeslagen.</div>' : ''}
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+      <button class="q-btn ghost" data-rtcdefault ${s.busy?'disabled':''}>Standaardteksten</button>
+      <button class="q-btn" data-rtcsave ${s.busy?'disabled':''}>${s.busy?'Bezig…':'Opslaan'}</button>
+    </div>
+  </div></div>`;
+}
+async function rtSaveConfig(){
+  const s = rtn.settings; if(!s || s.busy) return;
+  const val = id => (document.getElementById(id)||{}).value;
+  const body = {reminderEnabled: !!(document.getElementById('rtcEnabled')||{}).checked, reminderAfterDays:+val('rtcAfter'), repeatEveryDays:+val('rtcRepeat'), maxReminders:+val('rtcMax'), pickupWarnDays:+val('rtcPick'),
+    requestSubject:val('rtcReqSubj'), requestBody:val('rtcReqBody'), reminderSubject:val('rtcRemSubj'), reminderBody:val('rtcRemBody')};
+  rtn.cfg.config = {...rtn.cfg.config, ...body}; s.busy = true; s.error = null; s.saved = false; render();
+  try{
+    if(!state.connected) throw new Error('Demo-modus: instellingen worden niet bewaard.');
+    rtn.cfg.config = (await rtApi('/config', body)).config; s.saved = true;
+  }catch(err){ s.error = err.message; }
+  s.busy = false; render();
+}
+let rtSearchTimer = null;
+function bindReturns(main){
+  if(state.view!=='returns') return;
+  const on = (sel, fn, ev='click') => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  on('[data-rtnew]', ()=>{ rtn.form = {values:{}}; render(); setTimeout(()=>{ const el = document.getElementById('rtSup'); if(el) el.focus(); }, 0); });
+  on('[data-rtcancel]', ()=>{ rtn.form = null; render(); });
+  on('[data-rtsave]', rtSaveForm);
+  on('[data-rtnoticeclose]', ()=>{ rtn.notice = null; render(); });
+  on('[data-rtall]', b=>{ rtn.showAll = b.checked; loadReturns(); }, 'change');
+  const s = main.querySelector('#rtSearch');
+  if(s){
+    s.addEventListener('input', ()=>{ rtn.q = s.value; clearTimeout(rtSearchTimer); rtSearchTimer = setTimeout(async ()=>{ await loadReturns(); const el = document.getElementById('rtSearch'); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 350); });
+    // barcodescanner = toetsenbord + Enter: exacte referentie of retournummer -> meteen openen
+    s.addEventListener('keydown', async e=>{
+      if(e.key!=='Enter') return; e.preventDefault();
+      const code = s.value.trim(); if(!code) return;
+      clearTimeout(rtSearchTimer);
+      if(!state.connected){ const r = RT_DEMO.items.find(x=>[x.ref, x.supplier_rma].some(v=>v && v.toUpperCase()===code.toUpperCase())); if(r){ rtn.q = ''; rtOpen(r.id); } return; }
+      try{ const r = await rtApi('/scan/' + encodeURIComponent(code)); rtn.q = ''; await loadReturns(); rtn.detail = {id:r.id, data:r}; render(); }
+      catch(err){ rtn.q = code; await loadReturns(); }
+    });
+  }
+  on('[data-rtopen]', (b, e)=>{ e.preventDefault(); rtOpen(b.dataset.rtopen); });
+  on('[data-rtdclose]', (b, e)=>{ if(e.target!==b) return; rtn.detail = null; render(); });
+  on('[data-rtdsave]', ()=>rtDetailSave(null));
+  on('[data-rtdannounced]', ()=>{ if(confirm('Retour als aangemeld markeren (bv. via de webshop of telefonisch), zonder mail vanuit de cockpit?')) rtDetailSave({action:'announced'}); });
+  on('[data-rtdcancel]', ()=>{ const reason = prompt('Waarom wordt deze retour geannuleerd? (bv. toch gebruikt, zelf hersteld)'); if(reason!==null) rtDetailSave({action:'cancel', reason}); });
+  on('[data-rtdreopen]', ()=>rtDetailSave({action:'reopen'}));
+  on('[data-rtact]', b=>{
+    // velden in de detaildialoog eerst bewaren (bv. retournummer net ingevuld)
+    const dd = rtn.detail;
+    const pending = dd && dd.data && +dd.data.id===+b.dataset.id && RT_OPEN.includes(dd.data.status) ? rtDetailFields() : null;
+    const go = ()=>{ rtn.act = {id:+b.dataset.id, kind:b.dataset.rtact, date:todayIso()}; render(); };
+    if(pending && Object.keys(pending).length){ rtUpdate(dd.id, pending).then(d=>{ dd.data = d; go(); }).catch(err=>{ dd.error = err.message; render(); }); } else go();
+  });
+  on('[data-rtaclose]', (b, e)=>{ if(e.target!==b) return; rtn.act = null; render(); });
+  on('[data-rtasave]', rtSaveAct);
+  on('[data-rtprint]', b=>rtPrint(b.dataset.rtprint));
+  on('[data-rtmail]', b=>rtOpenMail(b.dataset.rtmail, b.dataset.kind));
+  on('[data-rtmclose]', (b, e)=>{ if(e.target!==b) return; rtn.mailDlg = null; render(); });
+  on('[data-rtmsend]', rtSendMail);
+  on('[data-rtsettings]', async ()=>{
+    if(rtn.settings && rtn.settings.open){ rtn.settings.open = false; render(); return; }
+    rtn.settings = {open:true}; render();
+    if(state.connected){ try{ rtn.cfg = await rtApi('/config'); }catch(err){ rtn.settings.error = err.message; } render(); }
+  });
+  on('[data-rtcsave]', rtSaveConfig);
+  on('[data-rtcdefault]', ()=>{ const d = rtn.cfg && rtn.cfg.defaults; if(!d || !d.requestSubject) return; rtn.cfg.config = {...rtn.cfg.config, requestSubject:d.requestSubject, requestBody:d.requestBody, reminderSubject:d.reminderSubject, reminderBody:d.reminderBody}; rtn.settings.saved = false; render(); });
+}
+
 /* ---------- QR-code om de Ecofinity-app te installeren ---------- */
 /** Adres van de app: map "app/" naast de cockpit (GitHub Pages: …/ecofinity-cockpit/app/). */
 function appUrl(){
@@ -3384,6 +3861,7 @@ function bindPhotos(main){
   main.querySelectorAll('[data-phopen]').forEach(b=>b.addEventListener('click', e=>{
     e.preventDefault(); const [kind, id] = b.dataset.phopen.split(':');
     if(kind==='werkbon'){ const w = (wbo.items||[]).find(x=>String(x.id)===id); openPhotos(kind, id, w ? w.ref + ' ' + (w.customer||'') : ''); return; }
+    if(kind==='retour'){ const r = rtFind(id); openPhotos(kind, id, r ? r.ref + ' ' + (r.supplier_name||'') + ' – ' + r.item : ''); return; }
     const row = kind==='herstelling' ? (rep.items||[]).find(x=>String(x.id)===id) : kind==='bestelling' ? (reo.items||[]).find(x=>String(x.id)===id) : (work.loans||[]).find(x=>String(x.id)===id);
     rep.detail = null;
     openPhotos(kind, id, row ? (kind==='herstelling' ? row.ref + ' ' + row.brand : kind==='bestelling' ? row.description : row.customer_name + ' – ' + row.item) : '');
@@ -11771,6 +12249,7 @@ function render(){
       case 'chores': html = viewWork('chores'); break;
       case 'loans': html = viewWork('loans'); break;
       case 'repairs': html = viewRepairs(); break;
+      case 'returns': html = viewReturns(); break;
       case 'reorders': html = viewReorders(); break;
       case 'stock': html = viewStock(); break;
       case 'loose': html = viewLoose(); break;
@@ -11844,11 +12323,12 @@ function render(){
   bindCostInputs(main);
   bindWork(main);
   bindRepairs(main);
+  bindReturns(main);
   bindReorders(main);
   bindStock(main);
   bindLoose(main);
   bindWorkOrders(main);
-  if(state.view==='repairs' || state.view==='loans' || state.view==='interventions' || state.view==='agenda') bindPhotos(main);
+  if(state.view==='repairs' || state.view==='returns' || state.view==='loans' || state.view==='interventions' || state.view==='agenda') bindPhotos(main);
   bindMailSettings(main);
   bindFinance(main);
   bindMargins(main);

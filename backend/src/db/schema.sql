@@ -1274,3 +1274,53 @@ CREATE INDEX IF NOT EXISTS idx_loose_order_lines_order ON loose_order_lines(orde
 -- losse bestelling vanuit een ticket: samen met de (betalende) interventie van dat ticket gefactureerd
 ALTER TABLE loose_orders ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
 CREATE INDEX IF NOT EXISTS idx_loose_orders_ticket ON loose_orders(ticket_id);
+
+-- Retours naar leveranciers: aanmaken, etiket met barcode, ophaling/retourbon, creditnota of vervangtoestel.
+CREATE TABLE IF NOT EXISTS supplier_returns (
+  id                       SERIAL PRIMARY KEY,
+  ref                      TEXT UNIQUE,                        -- RET-2026-0001 (eigen referentie, barcode op het etiket)
+  supplier_id              INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  supplier_name            TEXT NOT NULL,
+  item                     TEXT NOT NULL,
+  article_no               TEXT,
+  quantity                 NUMERIC(10,2) NOT NULL DEFAULT 1,
+  serial                   TEXT,
+  reason_type              TEXT NOT NULL DEFAULT 'defect',     -- defect | verkeerd | teveel | beschadigd | andere
+  reason                   TEXT,
+  desired_outcome          TEXT NOT NULL DEFAULT 'onbekend',   -- creditnota | vervanging | onbekend
+  order_ref                TEXT,                               -- bestel-/leverings-/factuurnr. oorspronkelijke levering
+  customer                 TEXT,                               -- klant of project (optioneel)
+  note                     TEXT,
+  status                   TEXT NOT NULL DEFAULT 'aangemaakt', -- aangemaakt | aangemeld | opgehaald | afgehandeld | geannuleerd
+  supplier_rma             TEXT,                               -- retournummer van de leverancier
+  pickup_planned_on        DATE,
+  carrier                  TEXT,
+  return_note_no           TEXT,                               -- nummer van de retourbon
+  outcome                  TEXT,                               -- creditnota | vervanging | geweigerd
+  credit_note_no           TEXT,
+  credit_amount            NUMERIC(12,2),
+  credit_date              DATE,
+  replacement_delivered_on DATE,
+  replacement_serial       TEXT,
+  outcome_note             TEXT,
+  created_by               TEXT,
+  created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+  announced_at             TIMESTAMPTZ,
+  picked_up_at             TIMESTAMPTZ,
+  closed_at                TIMESTAMPTZ,
+  cancelled_at             TIMESTAMPTZ,
+  reminder_count           INTEGER NOT NULL DEFAULT 0,
+  last_reminder_at         TIMESTAMPTZ,
+  updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_returns_status ON supplier_returns(status);
+CREATE INDEX IF NOT EXISTS idx_supplier_returns_rma ON supplier_returns(upper(supplier_rma));
+CREATE TABLE IF NOT EXISTS supplier_return_events (
+  id        SERIAL PRIMARY KEY,
+  return_id INTEGER NOT NULL REFERENCES supplier_returns(id) ON DELETE CASCADE,
+  event     TEXT NOT NULL,
+  detail    TEXT,
+  author    TEXT,
+  at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_return_events_return ON supplier_return_events(return_id);
