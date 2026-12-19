@@ -45,6 +45,42 @@ function previousText(before, ev) {
   const uur = before.start ? ` om ${hhmm(before.start)}` : '';
   return `Voorheen: ${dayName(before.date)} ${T.fmtDate(before.date)}${uur}.`;
 }
+/**
+ * Waarvoor komen we? Voor de klant, dus niet gewoon zijn eigen naam (de titel is vaak de klantnaam).
+ * Volgorde: titel zonder klantnaam > titel van de deal/het project (zonder klantnaam) > "een bezoek ter plaatse".
+ * De beschrijving wordt bewust niet gebruikt: daar staan soms interne notities.
+ */
+function purposeOf(ev, who = {}) {
+  const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const names = [...new Set([...(who.names || []), ev && ev.customer && ev.customer.name].filter(Boolean).map((n) => String(n).trim()))];
+  const variants = [];
+  for (const n of names) {
+    variants.push(n);
+    const parts = n.split(/\s+/);
+    if (parts.length > 1) variants.push(parts.slice().reverse().join(' '), parts[parts.length - 1], parts[0]);
+  }
+  variants.push('familie', 'fam.', 'fam', 'dhr.', 'dhr', 'mevr.', 'mevr', 'mevrouw', 'meneer');
+  const clean = (s) => {
+    let t = ` ${String(s || '').trim()} `;
+    for (const v of variants.sort((a, b) => b.length - a.length)) {
+      const esc = fold(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(^|[\\s,;:/()\\-–—])${esc}(?=$|[\\s,;:/()\\-–—])`, 'gi');
+      // vergelijken zonder accenten, maar knippen in de originele tekst (zelfde lengte na NFD-fold op tekens zonder accent)
+      let m; const folded = fold(t); const cuts = [];
+      while ((m = re.exec(folded))) cuts.push([m.index + m[1].length, m.index + m[0].length]);
+      for (const [a, b] of cuts.reverse()) t = t.slice(0, a) + t.slice(b);
+    }
+    return t.replace(/\s+/g, ' ').replace(/^[\s,;:/\-–—]+|[\s,;:/\-–—]+$/g, '').replace(/\(\s*\)/g, '').trim();
+  };
+  const ok = (s) => s && /[a-z]{3,}/i.test(s);
+  const fromTitle = clean(ev && ev.title);
+  if (ok(fromTitle)) return lowerFirst(fromTitle);
+  const fromDeal = clean(who.dealTitle);
+  if (ok(fromDeal)) return lowerFirst(fromDeal);
+  return 'een bezoek ter plaatse';
+}
+const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+
 /** Uitnodigingsstatus (null = geen uitnodiging verstuurd). */
 function inviteOf(r) {
   if (!r || !r.invite_at) return null;
@@ -171,12 +207,14 @@ class AppointmentNotices {
         // eslint-disable-next-line no-await-in-loop
         try { people.push((await this.client.call(x.type === 'company' ? 'companies.info' : 'contacts.info', { id: x.id })).data); } catch (e) { /* niet bereikbaar */ }
       }
-      return { emails: r.emails, aanspreking: r.aanspreking, phone: mobileOf(...people) };
+      return { emails: r.emails, aanspreking: r.aanspreking, phone: mobileOf(...people), dealTitle: (r.deal && r.deal.title) || null,
+        names: people.map((x) => x && (x.name || [x.first_name, x.last_name].filter(Boolean).join(' '))).filter(Boolean) };
     }
     if (!customer || !customer.id) return { emails: [], aanspreking: 'Beste klant', phone: null };
     const c = (await this.client.call(customer.type === 'company' ? 'companies.info' : 'contacts.info', { id: customer.id })).data || {};
     const info = extractContactInfo(c) || { emails: [] };
-    return { emails: [...new Set(info.emails)], aanspreking: T.salutationFor(c).aanspreking, phone: mobileOf(c) };
+    return { emails: [...new Set(info.emails)], aanspreking: T.salutationFor(c).aanspreking, phone: mobileOf(c),
+      names: [c.name || [c.first_name, c.last_name].filter(Boolean).join(' ')].filter(Boolean) };
   }
 
   async get(eventId) {
@@ -294,7 +332,7 @@ class AppointmentNotices {
     if (!tpl || !tpl.enabled) return { error: `De mail "${label}" staat uit in Instellingen.` };
     const multi = ev.endDate && ev.endDate !== ev.date;
     const vars = {
-      aanspreking: who.aanspreking, afspraak: ev.title,
+      aanspreking: who.aanspreking, afspraak: purposeOf(ev, who),
       afspraakdatum: multi ? `${dayName(ev.date)} ${T.fmtDate(ev.date)} tot en met ${dayName(ev.endDate)} ${T.fmtDate(ev.endDate)}` : `${dayName(ev.date)} ${T.fmtDate(ev.date)}`,
       uur: (multi ? ', telkens' : '') + uurText(ev.start, ev.end),
       vorigeafspraak: previousText(change && change.before, ev),
@@ -362,7 +400,7 @@ class AppointmentNotices {
           // eslint-disable-next-line no-await-in-loop
           await this.whatsapp.sendTemplate({ to: who.phone, template: s.template, language: s.language,
             params: this._params(s, { aanspreking: who.aanspreking, datum: `${dayName(d10(n.date))} ${T.fmtDate(d10(n.date))}`, uur: uurText(n.start_time, n.end_time).trim() || 'op het afgesproken uur',
-              technieker: n.who_names || FALLBACK_TECH, afspraak: n.title ? String(n.title).trim() : 'de afspraak' }) });
+              technieker: n.who_names || FALLBACK_TECH, afspraak: purposeOf({ title: n.title, customer: n.customer }, who) }) });
           await mark('sent', null, who.phone); // eslint-disable-line no-await-in-loop
           sent += 1;
         } catch (err) {
@@ -385,4 +423,4 @@ class AppointmentNotices {
   }
 }
 
-module.exports = { AppointmentNotices, mobileOf, brusselsNow, previousText };
+module.exports = { purposeOf, AppointmentNotices, mobileOf, brusselsNow, previousText };

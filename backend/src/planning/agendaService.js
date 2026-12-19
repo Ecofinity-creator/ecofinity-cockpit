@@ -264,7 +264,21 @@ class TeamleaderAgendaSource {
     };
     if (ev.description != null) body.description = ev.description;
     if (ev.activityTypeId) body.activity_type_id = ev.activityTypeId;
-    await this.client.call('events.update', body);
+    try {
+      await this.client.call('events.update', body);
+    } catch (e) {
+      // Teamleader weigert soms de deelnemerslijst ("attendees must be valid"), bv. bij een afspraak van een
+      // taak of met een niet-actieve deelnemer. Zijn de gebruikers ongewijzigd, dan zonder deelnemers bijwerken.
+      if (!/attendees/i.test(String(e.message || ''))) throw e;
+      const r = await this.client.call('events.info', { id }).catch(() => null);
+      const cur = ((r && r.data && r.data.attendees) || []).filter((a) => a && a.type === 'user').map((a) => String(a.id)).sort();
+      const want = ev.userIds.map(String).sort();
+      if (!r || cur.join(',') !== want.join(',')) {
+        throw Object.assign(new Error('Teamleader aanvaardt deze medewerkers niet voor deze afspraak (mogelijk een niet-actieve gebruiker of een taak). Pas de medewerkers aan in Teamleader, of verzet enkel datum/uur.'), { status: 400 });
+      }
+      const { attendees, ...rest } = body; // eslint-disable-line no-unused-vars
+      await this.client.call('events.update', rest);
+    }
   }
 
   async cancel(id) { await this.client.call('events.cancel', { id }); }
