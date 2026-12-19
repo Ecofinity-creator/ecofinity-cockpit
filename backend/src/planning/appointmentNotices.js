@@ -3,6 +3,9 @@
  * WhatsApp-herinnering de avond voor de afspraak (vinkje, standaard aan).
  *
  *  - Mailtekst: Instellingen → Klantmails → "Bevestiging afspraak (Planning)".
+ *  - Uitnodiging ("past dit?", klantmail afv): de afspraak wacht op bevestiging. Bevestigt de klant per
+ *    mail (antwoord in info@, zie appointmentReplyWatcher) of telefonisch (knop in de Planning), dan
+ *    volgt de bevestigingsmail. De WhatsApp-herinnering vertrekt enkel voor een bevestigde afspraak.
  *  - WhatsApp: een door Meta goedgekeurd sjabloon (naam + taal in Instellingen), met
  *    {{1}} aanspreking, {{2}} datum, {{3}} uur. Vertrekt tussen 18:00 en 21:00 de dag ervoor;
  *    is de afspraak intussen verzet of geannuleerd, dan gaat er niets.
@@ -41,6 +44,12 @@ function previousText(before, ev) {
   if (before.date === ev.date && String(before.start || '') === String(ev.start || '') && String(before.end || '') === String(ev.end || '')) return null;
   const uur = before.start ? ` om ${hhmm(before.start)}` : '';
   return `Voorheen: ${dayName(before.date)} ${T.fmtDate(before.date)}${uur}.`;
+}
+/** Uitnodigingsstatus (null = geen uitnodiging verstuurd). */
+function inviteOf(r) {
+  if (!r || !r.invite_at) return null;
+  return { at: r.invite_at, confirmed: !!r.confirmed_at, confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null,
+    reply: r.reply_at ? { at: r.reply_at, from: r.reply_from || null, text: r.reply_text || '', status: r.reply_status || null } : null };
 }
 const uurText = (start, end) => (start ? (end ? ` van ${hhmm(start)} tot ${hhmm(end)}` : ` om ${hhmm(start)}`) : '');
 
@@ -173,17 +182,68 @@ class AppointmentNotices {
   async get(eventId) {
     const r = (await this.pool.query('SELECT * FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
     if (!r) return null;
-    return { mailTo: r.mail_to, mailAt: r.mail_at, mailError: r.mail_error, waWanted: r.wa_wanted, waTo: r.wa_to, waStatus: r.wa_status, waAt: r.wa_at, waError: r.wa_error, date: d10(r.date) };
+    return { mailTo: r.mail_to, mailAt: r.mail_at, mailError: r.mail_error, waWanted: r.wa_wanted, waTo: r.wa_to, waStatus: r.wa_status, waAt: r.wa_at, waError: r.wa_error, date: d10(r.date),
+      invite: inviteOf(r) };
+  }
+
+  /** Uitnodigingsstatus per afspraak (voor de weekweergave). */
+  async invites(eventIds) {
+    if (!eventIds || !eventIds.length) return new Map();
+    const r = await this.pool.query('SELECT event_id, invite_at, confirmed_at, confirmed_by, reply_at, reply_from, reply_text, reply_status FROM appointment_notices WHERE event_id = ANY($1) AND invite_at IS NOT NULL', [eventIds]);
+    return new Map(r.rows.map((x) => [x.event_id, inviteOf(x)]));
+  }
+
+  /** Openstaande uitnodigingen (nog niet bevestigd, nog niet voorbij) die naar dit adres gemaild werden. */
+  async pendingInvitesFor(address, today = brusselsNow().date) {
+    const r = await this.pool.query(
+      `SELECT n.*, m.to_email FROM appointment_notices n
+       JOIN customer_mails m ON m.project_id = 'agenda:' || n.event_id AND m.phase_code = 'afv' AND m.status = 'sent'
+       WHERE n.invite_at IS NOT NULL AND n.confirmed_at IS NULL AND n.date >= $1
+       ORDER BY n.invite_at DESC`, [today]);
+    const seen = new Set();
+    return r.rows.filter((x) => {
+      const hit = String(x.to_email || '').split(/[;,]/).map((a) => a.trim().toLowerCase()).includes(address);
+      if (!hit || seen.has(x.event_id)) return false;
+      seen.add(x.event_id);
+      return true;
+    });
+  }
+
+  /** Antwoord van de klant dat nagekeken moet worden. */
+  async setReply(eventId, { at, from, text, status }) {
+    await this.pool.query('UPDATE appointment_notices SET reply_at = $2, reply_from = $3, reply_text = $4, reply_status = $5 WHERE event_id = $1',
+      [eventId, at || new Date().toISOString(), from || null, String(text || '').slice(0, 2000), status || null]);
+  }
+
+  /**
+   * Klant gaat akkoord met de uitnodiging (per mail of telefonisch): bevestigd + bevestigingsmail (afs).
+   * confirmed=false trekt de bevestiging in (terug "wacht op bevestiging").
+   */
+  async confirm(eventId, { confirmed = true, mail = true, author = null } = {}) {
+    const r = (await this.pool.query('SELECT * FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
+    if (!r || !r.invite_at) throw fail(404, 'Voor deze afspraak werd geen uitnodiging verstuurd.');
+    if (!confirmed) {
+      await this.pool.query('UPDATE appointment_notices SET confirmed_at = NULL, confirmed_by = NULL WHERE event_id = $1', [eventId]);
+      return { ok: true, confirmed: false };
+    }
+    await this.pool.query('UPDATE appointment_notices SET confirmed_at = now(), confirmed_by = $2 WHERE event_id = $1', [eventId, author]);
+    const out = { ok: true, confirmed: true, mail: null };
+    if (mail) {
+      const date = d10(r.date);
+      const ev = { title: r.title, date, endDate: d10(r.end_date) || date, start: r.start_time, end: r.end_time, customer: r.customer, dealId: r.deal_id };
+      try { out.mail = await this._sendMail(eventId, ev, await this._who(ev.customer, ev.dealId), author, null); } catch (e) { out.mail = { error: e.message }; }
+    }
+    return out;
   }
 
   /**
    * Na het bewaren van een afspraak. ev: {title, date, start, end, customer, dealId}.
    * mail: nu een bevestiging sturen; whatsapp: herinnering de avond ervoor (of niet meer).
    */
-  async notify(eventId, ev, { mail = false, whatsapp = false, author = null, changed = false, previous = null } = {}) {
+  async notify(eventId, ev, { mail = false, invite = false, whatsapp = false, author = null, changed = false, previous = null } = {}) {
     if (!eventId || !ev || !ev.date) throw fail(400, 'Afspraak ontbreekt.');
     if (!ev.customer && !ev.dealId) {
-      if (mail || whatsapp) throw fail(400, 'Kies eerst een klant: zonder klant kan er geen bevestiging vertrekken.');
+      if (mail || invite || whatsapp) throw fail(400, 'Kies eerst een klant: zonder klant kan er geen bevestiging vertrekken.');
       return { mail: null, whatsapp: null };
     }
     const prev = (await this.pool.query('SELECT date, start_time, end_time, wa_status FROM appointment_notices WHERE event_id = $1', [eventId])).rows[0];
@@ -200,25 +260,38 @@ class AppointmentNotices {
          wa_error = CASE WHEN $10 THEN NULL ELSE appointment_notices.wa_error END`,
       [eventId, ev.customer ? JSON.stringify(ev.customer) : null, ev.dealId || null, ev.title || null, ev.date, ev.start || null, ev.end || null, !!whatsapp, author, !!moved]);
     const whoNames = await this._whoNames(ev);
-    await this.pool.query('UPDATE appointment_notices SET who_names = $2 WHERE event_id = $1', [eventId, whoNames]);
+    await this.pool.query('UPDATE appointment_notices SET who_names = $2, end_date = $3 WHERE event_id = $1', [eventId, whoNames, ev.endDate || ev.date]);
     const out = { mail: null, whatsapp: whatsapp ? { planned: `${addDay(ev.date, -1)} ${WA_FROM_HOUR}:00` } : null };
     let who = null;
-    if (mail || whatsapp) who = await this._who(ev.customer, ev.dealId);
+    if (mail || invite || whatsapp) who = await this._who(ev.customer, ev.dealId);
     if (whatsapp && !who.phone) out.whatsapp = { error: 'Geen gsm-nummer bij de klant in Teamleader.' };
-    if (mail) out.mail = await this._sendMail(eventId, ev, who, author, changed ? { before } : null);
+    if (invite) {
+      // uitnodiging: wacht (opnieuw) op bevestiging van de klant
+      out.mail = await this._sendMail(eventId, ev, who, author, null, 'afv');
+      if (out.mail && out.mail.sent) {
+        await this.pool.query('UPDATE appointment_notices SET invite_at = now(), confirmed_at = NULL, confirmed_by = NULL, reply_at = NULL, reply_from = NULL, reply_text = NULL, reply_status = NULL WHERE event_id = $1', [eventId]);
+        out.invite = { pending: true };
+        if (whatsapp && out.whatsapp && !out.whatsapp.error) out.whatsapp = { planned: 'na bevestiging door de klant' };
+      }
+    } else if (mail) {
+      out.mail = await this._sendMail(eventId, ev, who, author, changed ? { before } : null);
+      // een (nieuwe) bevestiging maakt een openstaande uitnodiging bevestigd
+      if (out.mail && out.mail.sent) await this.pool.query('UPDATE appointment_notices SET confirmed_at = COALESCE(confirmed_at, now()), confirmed_by = COALESCE(confirmed_by, $2) WHERE event_id = $1 AND invite_at IS NOT NULL', [eventId, author]);
+    }
     return out;
   }
 
-  async _sendMail(eventId, ev, who, author, change = null) {
+  async _sendMail(eventId, ev, who, author, change = null, forceCode = null) {
     const ms = this.mailService;
     if (!ms || !ms.configured) return { error: 'Mailen is niet ingesteld (Microsoft 365).' };
     if (!who.emails.length) {
       await this.pool.query('UPDATE appointment_notices SET mail_error = $2 WHERE event_id = $1', [eventId, 'geen e-mailadres']);
       return { error: 'Geen e-mailadres bij de klant in Teamleader.' };
     }
-    const code = change ? 'afsw' : 'afs';
+    const code = forceCode || (change ? 'afsw' : 'afs');
     const tpl = T.resolveTemplate(await ms.listTemplates(), code, []);
-    if (!tpl || !tpl.enabled) return { error: `De mail "${change ? 'Afspraak gewijzigd' : 'Bevestiging afspraak'}" staat uit in Instellingen.` };
+    const label = { afsw: 'Afspraak gewijzigd', afs: 'Bevestiging afspraak', afv: 'Uitnodiging afspraak' }[code];
+    if (!tpl || !tpl.enabled) return { error: `De mail "${label}" staat uit in Instellingen.` };
     const multi = ev.endDate && ev.endDate !== ev.date;
     const vars = {
       aanspreking: who.aanspreking, afspraak: ev.title,
@@ -275,7 +348,8 @@ class AppointmentNotices {
     this._running = true;
     let sent = 0;
     try {
-      const due = (await this.pool.query('SELECT * FROM appointment_notices WHERE wa_wanted AND wa_status IS NULL AND date = $1 LIMIT 50', [addDay(bn.date, 1)])).rows;
+      // uitnodiging nog niet bevestigd: geen herinnering "we komen zoals afgesproken"
+      const due = (await this.pool.query('SELECT * FROM appointment_notices WHERE wa_wanted AND wa_status IS NULL AND date = $1 AND (invite_at IS NULL OR confirmed_at IS NOT NULL) LIMIT 50', [addDay(bn.date, 1)])).rows;
       for (const n of due) {
         // eslint-disable-next-line no-await-in-loop
         const mark = (status, error, to = null) => this.pool.query('UPDATE appointment_notices SET wa_status = $2, wa_error = $3, wa_to = COALESCE($4, wa_to), wa_at = now() WHERE event_id = $1', [n.event_id, status, error, to]);
