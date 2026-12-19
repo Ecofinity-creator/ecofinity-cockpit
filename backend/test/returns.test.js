@@ -83,6 +83,8 @@ const build = require('../src/api/returnRoutes');
     // retournummer + ophaling plannen, barcodes
     g = await call(`/returns/${id}`, { supplierRma: 'RMA-55120', pickupDate: '2026-12-22', carrier: 'DPD' });
     assert.equal(g.b.supplier_rma, 'RMA-55120');
+    assert.equal(g.b.pickup_planned_on, '2026-12-22');
+    assert.equal((await call(`/returns/${id}`, { pickupDate: '2026-12-22' })).b.events.filter((e) => e.event === 'ophaling gepland').length, 1, 'zelfde datum = geen wijziging');
     const codes = await call(`/returns/${id}/codes`);
     assert.ok(codes.b.ref.startsWith('<svg') && codes.b.rma.startsWith('<svg') && codes.b.qr.includes('<svg'));
     assert.equal((await call('/scan/rma-55120')).b.id, id, 'zoeken op retournummer');
@@ -101,7 +103,7 @@ const build = require('../src/api/returnRoutes');
     assert.ok(sent[1].subject.includes('Rappel retour'));
     // vervangtoestel
     g = await call(`/returns/${id}`, { action: 'replaced', date: '2027-01-15', replacementSerial: 'SN-NEW-1' });
-    assert.equal(g.b.status, 'afgehandeld'); assert.equal(g.b.outcome, 'vervanging');
+    assert.equal(g.b.status, 'afgehandeld'); assert.equal(g.b.outcome, 'vervanging'); assert.equal(g.b.replacement_delivered_on, '2027-01-15');
     assert.equal((await call('/returns')).b.length, 0, 'afgehandeld uit de lijst');
     assert.equal((await call('/returns?status=all')).b.length, 1);
     assert.equal((await call(`/returns/${id}`, { action: 'cancel' })).s, 400, 'afgesloten');

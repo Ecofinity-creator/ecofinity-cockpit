@@ -11,6 +11,7 @@ import { fmtDate, fmtDateTime } from './core/format';
 import { visibleModules } from './modules';
 import type { AppModule } from './modules/types';
 import type { Repair } from './modules/herstellingen/api';
+import { scanReturn } from './modules/retours/api';
 
 export default function App() {
   return <AuthProvider><Shell /></AuthProvider>;
@@ -92,7 +93,7 @@ function Home({ modules }: { modules: AppModule[] }) {
           </button>
         ))}
         <button className="tile" onClick={() => navigate('/scan')}>
-          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR-code op een herstellabel, materiaalfiche of toestel</span>
+          <span className="tile-icon">⌗</span><span className="tile-label">Label scannen</span><span className="tile-desc">QR- of barcode op een herstel- of retouretiket, materiaalfiche of toestel</span>
         </button>
         <button className="tile" onClick={() => navigate('/delen')}>
           <span className="tile-icon">📲</span><span className="tile-label">App delen</span><span className="tile-desc">QR-code om de app op een andere gsm te zetten</span>
@@ -164,7 +165,11 @@ function Scan() {
     if (pm) { navigate(`/project/${pm[1]}`, true); return; }
     const text = raw.trim().toUpperCase();
     setState({ busy: true, text });
-    if (!/^HST-\d{4}-\d+$/.test(text)) { setState({ error: `"${raw}" is geen herstellabel (HST-…), materiaalfiche of QR-code van een toestel.`, text }); return; }
+    if (!/^HST-\d{4}-\d+$/.test(text)) {
+      // retouretiket: onze referentie (RET-…) of het retournummer van de leverancier (barcode)
+      try { const ret = await scanReturn(raw.trim()); navigate(`/retours/${ret.id}`, true); return; } catch { /* geen retour */ }
+      setState({ error: `"${raw}" is geen herstel- of retouretiket (HST-…/RET-…), materiaalfiche of QR-code van een toestel.`, text }); return;
+    }
     try {
       const list = await api<Repair[]>(`/api/herstel/repairs?status=all&q=${encodeURIComponent(text)}`);
       const hit = list.find((r) => r.ref.toUpperCase() === text);
@@ -177,7 +182,7 @@ function Scan() {
       {state.busy ? <Spinner text={`${state.text} opzoeken…`} /> : null}
       {state.error ? <><ErrorBox error={state.error} /><Button variant="ghost" className="btn-block" onClick={() => { setState({}); setKey(key + 1); }}>Opnieuw scannen</Button></> : null}
       <form className="form" onSubmit={(e) => { e.preventDefault(); if (manual.trim()) void lookup(manual); }}>
-        <Field label="Of typ de referentie"><Input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="HST-2026-0001" autoCapitalize="characters" /></Field>
+        <Field label="Of typ de referentie"><Input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="HST-2026-0001 of RET-2026-0001" autoCapitalize="characters" /></Field>
         <Button type="submit" variant="ghost" className="btn-block">Zoeken</Button>
       </form>
     </Page>

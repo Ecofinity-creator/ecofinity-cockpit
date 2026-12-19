@@ -4,7 +4,7 @@ import jsQR from 'jsqr';
 interface DetectorLike { detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]> }
 declare global { interface Window { BarcodeDetector?: new (o: { formats: string[] }) => DetectorLike } }
 
-/** Camera-scanner voor QR-codes. Gebruikt de ingebouwde BarcodeDetector als die er is (Android), anders jsQR (iPhone). */
+/** Camera-scanner voor QR-codes (en Code 128-barcodes waar de ingebouwde BarcodeDetector bestaat, Android). Anders jsQR (iPhone, enkel QR). */
 export function QrScanner({ onResult }: { onResult: (text: string) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -12,7 +12,7 @@ export function QrScanner({ onResult }: { onResult: (text: string) => void }) {
   useEffect(() => {
     let stream: MediaStream | null = null; let raf = 0; let stopped = false;
     const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const detector = window.BarcodeDetector ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+    const detector = window.BarcodeDetector ? new window.BarcodeDetector({ formats: ['qr_code', 'code_128'] }) : null;
     const tick = async () => {
       if (stopped || done.current) return;
       const v = video.current;
