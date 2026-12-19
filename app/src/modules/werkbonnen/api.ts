@@ -26,7 +26,7 @@ export interface EventInfo {
   visitReportId?: number | null; lmraId?: number | null; dealId?: string | null;
 }
 export const myAppointments = (all = false) => api<Appointment[]>(`/api/werk/werkbonnen/afspraken${all ? '?all=1' : ''}`);
-export const getForEvent = (eventId: string) => api<{ event: EventInfo; workOrder: WorkOrder | null }>(`/api/werk/werkbonnen/afspraak/${encodeURIComponent(eventId)}`);
+export const getForEvent = (eventId: string) => api<{ event: EventInfo; workOrder: WorkOrder | null; photoSetId?: number | null }>(`/api/werk/werkbonnen/afspraak/${encodeURIComponent(eventId)}`);
 export const saveForEvent = (eventId: string, body: Record<string, unknown>) => api<{ ok: boolean; id: number; ref: string; created: boolean }>(`/api/werk/werkbonnen/afspraak/${encodeURIComponent(eventId)}`, { body });
 export const recentWorkOrders = () => api<WorkOrder[]>('/api/werk/werkbonnen?limit=30');
 export const pdfPath = (id: number) => `/api/werk/werkbonnen/${id}/pdf`;
@@ -42,7 +42,7 @@ export interface VisitReport {
   updatedBy: string | null; updatedAt: string; noteAt: string | null; noteError: string | null; followUpAt: string | null;
 }
 export interface VisitEvent extends EventInfo { requirements: { report: string | null; lmra: boolean }; workOrder: boolean }
-export const getVisit = (eventId: string) => api<{ event: VisitEvent; report: VisitReport | null; templates: Template[]; suggestedTemplate: string | null }>(`/api/werk/verslagen/afspraak/${encodeURIComponent(eventId)}`);
+export const getVisit = (eventId: string) => api<{ event: VisitEvent; report: VisitReport | null; templates: Template[]; suggestedTemplate: string | null; photoSetId?: number | null }>(`/api/werk/verslagen/afspraak/${encodeURIComponent(eventId)}`);
 export const saveVisit = (eventId: string, body: { templateKey: string; values: Record<string, string> }) => api<{ ok: boolean; id: number; ref: string; created: boolean; teamleader: { ok?: boolean; error?: string; skipped?: string } | null }>(`/api/werk/verslagen/afspraak/${encodeURIComponent(eventId)}`, { body });
 export const setVisitType = (eventId: string, type: VisitType | null) => api<{ ok: boolean; visitType: VisitType }>(`/api/werk/verslagen/soort/${encodeURIComponent(eventId)}`, { body: { type } });
 export const visitPdfPath = (id: number) => `/api/werk/verslagen/${id}/pdf`;

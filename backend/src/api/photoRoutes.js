@@ -34,6 +34,8 @@ function buildPhotoRouter({ photos, allowedOrigins }) {
     res.send(img.buffer);
   }));
   router.post('/foto/:photoId/delete', wrap(async (req, res) => res.json(await photos.remove(req.params.photoId, req.user))));
+  // fotoset bij een afspraak (app: foto's nemen vóór het verslag/de werkbon bestaat)
+  router.post('/afspraak-set/:eventId', express.json(), wrap(async (req, res) => res.json(await photos.eventSet(req.params.eventId, req.body || {}, req.user))));
   router.get('/:kind/counts', wrap(async (req, res) => res.json(await photos.counts(req.params.kind))));
   router.get('/:kind/:id', wrap(async (req, res) => res.json(await photos.list(req.params.kind, req.params.id))));
   router.post('/:kind/:id', express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_BYTES + 1024 }), wrap(async (req, res) => {

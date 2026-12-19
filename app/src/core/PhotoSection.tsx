@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { authedImage } from './api';
+import { api, authedImage } from './api';
 import { useAuth } from './auth';
 import { deletePhoto, enqueuePhoto, listPhotos, onPhotoUploaded, resizePhoto, subscribeQueue, type Photo, type PhotoKind, type QueuedPhoto } from './photos';
 import { fmtDateTime } from './format';
@@ -36,6 +36,33 @@ export function PhotoPicker({ onPick, label = 'Foto nemen' }: { onPick: (blobs: 
       <input ref={gal} type="file" accept="image/*" multiple hidden onChange={(e) => void handle(e.target.files)} />
       {err ? <div className="field-hint err">{err}</div> : null}
     </div>
+  );
+}
+
+/**
+ * Foto's bij een afspraak, nog vóór het bezoeksverslag of de werkbon bestaat (bv. bij de klant nemen,
+ * het verslag later op de pc schrijven). Ze verhuizen mee zodra het verslag/de werkbon bewaard wordt.
+ */
+export function EventPhotos({ eventId, setId, label, info, title = "Foto's" }: { eventId: string; setId: number | null | undefined; label: string; info: { title?: string | null; customer?: string | null; date?: string | null }; title?: string }) {
+  const [id, setIdState] = useState<number | null>(setId || null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { setIdState(setId || null); }, [setId]);
+  if (id) return <PhotoSection kind="afspraak" entityId={id} label={label} title={title} />;
+  const pick = async (blobs: Blob[]) => {
+    setErr(null);
+    try {
+      const r = await api<{ id: number }>(`/api/fotos/afspraak-set/${encodeURIComponent(eventId)}`, { body: info });
+      setIdState(r.id);
+      blobs.forEach((b) => void enqueuePhoto('afspraak', r.id, label, b));
+    } catch (e) { setErr(navigator.onLine ? (e as Error).message : 'Geen verbinding: probeer de eerste foto opnieuw zodra je bereik hebt.'); }
+  };
+  return (
+    <section className="section">
+      <h3 className="section-title">{title}</h3>
+      <div className="muted small" style={{ marginBottom: 6 }}>Neem ze nu; het verslag of de werkbon kan later (ook op de pc). De foto's komen er automatisch bij.</div>
+      <PhotoPicker onPick={(b) => void pick(b)} />
+      {err ? <div className="field-hint err">{err}</div> : null}
+    </section>
   );
 }
 

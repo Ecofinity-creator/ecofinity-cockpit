@@ -19,6 +19,8 @@ const KINDS = {
   interventie: { folder: 'Interventies', table: 'interventions', label: (r) => `INT-${String(r.id).padStart(4, '0')} ${r.customer_name || ''}` },
   werkbon: { folder: 'Werkbonnen', table: 'work_orders', label: (r) => `WB-${String(r.id).padStart(4, '0')} ${r.customer_name || ''}` },
   bezoek: { folder: 'Bezoeksverslagen', table: 'visit_reports', label: (r) => `BV-${String(r.id).padStart(4, '0')} ${r.customer_name || ''}` },
+  // foto's bij een afspraak, nog zonder verslag of werkbon (verhuizen daarheen zodra dat bewaard wordt)
+  afspraak: { folder: 'Afspraken', table: 'event_photo_sets', label: (r) => `AFS-${String(r.id).padStart(4, '0')} ${r.customer_name || ''} ${r.event_date ? String(r.event_date instanceof Date ? r.event_date.toISOString() : r.event_date).slice(0, 10) : ''}` },
 };
 const MAX_BYTES = 4 * 1024 * 1024; // de app/cockpit verkleint vooraf; enkele upload naar Graph
 const TYPES = [
@@ -96,6 +98,11 @@ class PhotoService {
 
   async upload(kind, id, buffer, { caption, user } = {}) {
     if (!this.configured) throw fail(503, 'Foto\'s opslaan kan pas als de koppeling met SharePoint ingesteld is.');
+    // foto bij een afspraak waarvoor intussen al een verslag/werkbon bestaat (bv. later geüpload uit de wachtrij) -> daar meteen bij
+    if (kind === 'afspraak') {
+      const target = await this._eventTarget(id);
+      if (target) { kind = target.kind; id = target.id; }
+    }
     const { def, row } = await this._entity(kind, id);
     if (!Buffer.isBuffer(buffer) || !buffer.length) throw fail(400, 'Lege foto.');
     if (buffer.length > MAX_BYTES) throw fail(413, 'Foto te groot (max. 4 MB).');
@@ -117,6 +124,31 @@ class PhotoService {
       await this.pool.query(`INSERT INTO ${def.event.table} (${def.event.fk}, event, detail, author) VALUES ($1,$2,$3,$4)`, [row.id, 'foto toegevoegd', cap, author]);
     }
     return ins.rows[0];
+  }
+
+  /** Verslag of werkbon dat al bij de afspraak van deze fotoset hoort, of null. */
+  async _eventTarget(setId) {
+    const n = parseInt(setId, 10);
+    if (!(n > 0)) return null;
+    const set = (await this.pool.query('SELECT event_id FROM event_photo_sets WHERE id = $1', [n])).rows[0];
+    if (!set) return null;
+    const vr = (await this.pool.query('SELECT id FROM visit_reports WHERE event_id = $1', [set.event_id]).catch(() => ({ rows: [] }))).rows[0];
+    if (vr) return { kind: 'bezoek', id: Number(vr.id) };
+    const wo = (await this.pool.query("SELECT id FROM work_orders WHERE source = 'planning' AND event_id = $1", [set.event_id]).catch(() => ({ rows: [] }))).rows[0];
+    if (wo) return { kind: 'werkbon', id: Number(wo.id) };
+    return null;
+  }
+
+  /** Fotoset voor een afspraak (aanmaken als ze nog niet bestaat). */
+  async eventSet(eventId, info = {}, user = null) {
+    const ev = String(eventId || '');
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(ev)) throw fail(400, 'Ongeldige afspraak.');
+    const r = await this.pool.query(
+      `INSERT INTO event_photo_sets (event_id, title, customer_name, event_date, created_by) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (event_id) DO UPDATE SET title = COALESCE(EXCLUDED.title, event_photo_sets.title) RETURNING id`,
+      [ev, info.title ? String(info.title).slice(0, 200) : null, info.customer ? String(info.customer).slice(0, 200) : null,
+        /^\d{4}-\d{2}-\d{2}$/.test(String(info.date || '')) ? info.date : null, (user && user.name) || null]);
+    return { id: Number(r.rows[0].id) };
   }
 
   async _photo(photoId) {
@@ -155,4 +187,21 @@ class PhotoService {
   }
 }
 
-module.exports = { PhotoService, KINDS, MAX_BYTES };
+/**
+ * Foto's van een afspraak (genomen in de app vóór het verslag bestond) verhuizen naar het bewaarde
+ * bezoeksverslag of de werkbon. q = (sql, params) => pool.query.
+ */
+async function attachEventPhotos(q, eventId, kind, id) {
+  const set = (await q('SELECT id FROM event_photo_sets WHERE event_id = $1', [String(eventId)]).catch(() => ({ rows: [] }))).rows[0];
+  if (!set) return 0;
+  const r = await q("UPDATE photos SET kind = $1, entity_id = $2 WHERE kind = 'afspraak' AND entity_id = $3", [kind, id, set.id]).catch(() => ({ rowCount: 0 }));
+  return r.rowCount || 0;
+}
+
+/** Id van de fotoset van een afspraak (of null). */
+async function eventPhotoSetId(q, eventId) {
+  const r = (await q('SELECT id FROM event_photo_sets WHERE event_id = $1', [String(eventId)]).catch(() => ({ rows: [] }))).rows[0];
+  return r ? Number(r.id) : null;
+}
+
+module.exports = { attachEventPhotos, eventPhotoSetId, PhotoService, KINDS, MAX_BYTES };

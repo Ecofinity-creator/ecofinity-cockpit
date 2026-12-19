@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, ErrorBox, Field, Input, Notice, Page, Row, Spinner, TextArea } from '../../core/ui';
 import { navigate } from '../../core/router';
 import { fmtDate, fmtDateTime } from '../../core/format';
-import { PhotoSection } from '../../core/PhotoSection';
+import { EventPhotos, PhotoSection } from '../../core/PhotoSection';
 import { SignaturePad } from '../../core/SignaturePad';
 import { openPdf } from '../../core/pdf';
 import { getForEvent, pdfPath, saveForEvent, VISIT, type EventInfo, type WorkOrder } from './api';
@@ -12,6 +12,7 @@ type Mat = { desc: string; qty: string };
 export function WbEvent({ eventId }: { eventId: string }) {
   const [ev, setEv] = useState<EventInfo | null>(null);
   const [wo, setWo] = useState<WorkOrder | null>(null);
+  const [photoSetId, setPhotoSetId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
@@ -32,7 +33,7 @@ export function WbEvent({ eventId }: { eventId: string }) {
   };
   const load = () => {
     getForEvent(eventId).then((r) => {
-      setEv(r.event); setWo(r.workOrder); setError(null); fill(r.workOrder); setEditing(!r.workOrder);
+      setEv(r.event); setWo(r.workOrder); setPhotoSetId(r.photoSetId || null); setError(null); fill(r.workOrder); setEditing(!r.workOrder);
       if (r.event.interventionId) navigate(`/interventies/${r.event.interventionId}`, true);
     }).catch((e) => setError((e as Error).message));
   };
@@ -94,7 +95,8 @@ export function WbEvent({ eventId }: { eventId: string }) {
         </section>
       ) : null}
 
-      {wo ? <PhotoSection kind="werkbon" entityId={wo.id} label={`${wo.ref} ${wo.customer || ''}`} title="Foto's (voor / na)" /> : null}
+      {wo ? <PhotoSection kind="werkbon" entityId={wo.id} label={`${wo.ref} ${wo.customer || ''}`} title="Foto's (voor / na)" />
+        : <EventPhotos eventId={eventId} setId={photoSetId} label={`${ev.customer || ev.title || 'Afspraak'} ${ev.date}`} info={{ title: ev.title, customer: ev.customer, date: ev.date }} title="Foto's (voor / na)" />}
 
       {editing ? (
         <section className="section">

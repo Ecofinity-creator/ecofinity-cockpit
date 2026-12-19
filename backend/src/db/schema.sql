@@ -1391,3 +1391,15 @@ CREATE INDEX IF NOT EXISTS idx_site_assessments_event ON site_assessments(event_
 
 -- uitleningen: waar het uitgeleende vandaan komt (bv. bestelwagen Arne), zodat het terug op zijn plaats komt
 ALTER TABLE loans ADD COLUMN IF NOT EXISTS taken_from TEXT;
+
+-- foto's die in de app genomen worden bij een afspraak, vóór het bezoeksverslag of de werkbon bestaat;
+-- bij het bewaren van het verslag/de werkbon verhuizen ze daarheen (photos.kind/entity_id)
+CREATE TABLE IF NOT EXISTS event_photo_sets (
+  id            SERIAL PRIMARY KEY,
+  event_id      TEXT NOT NULL UNIQUE,
+  title         TEXT,
+  customer_name TEXT,
+  event_date    DATE,
+  created_by    TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

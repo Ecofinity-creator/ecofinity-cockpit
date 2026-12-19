@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, ErrorBox, Field, Input, Notice, Page, Row, Select, Spinner, TextArea } from '../../core/ui';
 import { navigate } from '../../core/router';
 import { fmtDate, fmtDateTime } from '../../core/format';
-import { PhotoSection } from '../../core/PhotoSection';
+import { EventPhotos, PhotoSection } from '../../core/PhotoSection';
 import { openPdf } from '../../core/pdf';
 import { getVisit, saveVisit, setVisitType, visitPdfPath, VISIT, type Template, type TemplateField, type VisitEvent, type VisitReport, type VisitType } from './api';
 
@@ -10,6 +10,7 @@ import { getVisit, saveVisit, setVisitType, visitPdfPath, VISIT, type Template, 
 export function VrEvent({ eventId }: { eventId: string }) {
   const [ev, setEv] = useState<VisitEvent | null>(null);
   const [rep, setRep] = useState<VisitReport | null>(null);
+  const [photoSetId, setPhotoSetId] = useState<number | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [tplKey, setTplKey] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
@@ -27,7 +28,7 @@ export function VrEvent({ eventId }: { eventId: string }) {
     getVisit(eventId).then((r) => {
       if (r.event.interventionId) { navigate(`/interventies/${r.event.interventionId}`, true); return; }
       if (r.event.visitType === 'werk') { navigate(`/werkbonnen/afspraak/${encodeURIComponent(eventId)}`, true); return; }
-      setEv(r.event); setRep(r.report); setTemplates(r.templates); fill(r.report, r.suggestedTemplate, r.templates);
+      setEv(r.event); setRep(r.report); setPhotoSetId(r.photoSetId || null); setTemplates(r.templates); fill(r.report, r.suggestedTemplate, r.templates);
       setEditing(!r.report); setError(null);
     }).catch((e) => setError((e as Error).message));
   };
@@ -108,6 +109,7 @@ export function VrEvent({ eventId }: { eventId: string }) {
       ) : null}
 
       {type === 'bezoek' && rep ? <PhotoSection kind="bezoek" entityId={rep.id} label={`${rep.ref} ${rep.customer || ''}`} title="Foto's" /> : null}
+      {type === 'bezoek' && !rep ? <EventPhotos eventId={eventId} setId={photoSetId} label={`${ev.customer || ev.title || 'Bezoek'} ${ev.date}`} info={{ title: ev.title, customer: ev.customer, date: ev.date }} title="Foto's" /> : null}
 
       {type === 'bezoek' && editing ? (
         <section className="section">

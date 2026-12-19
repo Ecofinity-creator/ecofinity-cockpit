@@ -249,6 +249,7 @@ class VisitReportService {
         requirements: requirements(item.visitType), workOrder: !!item.workOrder,
       },
       report: r.rows[0] ? toView(r.rows[0]) : null,
+      photoSetId: r.rows[0] ? null : await require('../photos/photoService').eventPhotoSetId((sql, p) => this._q(sql, p), item.id),
       templates: tpl.templates,
       suggestedTemplate: suggestTemplate(item, { dealWon: await this._dealWon(item.dealId), keys }),
     };
@@ -281,6 +282,8 @@ class VisitReportService {
         String(item.title || '').slice(0, 200), item.customer ? item.customer.name : null, item.customer ? item.customer.type : null,
         item.customer ? item.customer.id : null, item.dealId || null, proj ? proj.project_id : null, technicianNames(item.userIds, people), who]);
     const row = r.rows[0];
+    // foto's die in de app bij deze afspraak genomen werden, horen nu bij het verslag
+    await require('../photos/photoService').attachEventPhotos((sql, p) => this._q(sql, p), item.id, 'bezoek', Number(row.id));
     const sig = (list) => JSON.stringify((list || []).map((x) => [x.id, x.label, x.value]));
     const changed = !prev || sig(prev.fields) !== sig(fields); // jsonb wijzigt de volgorde van de sleutels
     const a = this.getAgenda();

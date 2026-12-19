@@ -247,6 +247,7 @@ class WorkOrderService {
         visitReportId: item.visitReportId || null, lmraId: lmra.get(String(item.id)) || null,
       },
       workOrder: r.rows[0] ? toView(r.rows[0]) : null,
+      photoSetId: r.rows[0] ? null : await require('../photos/photoService').eventPhotoSetId((sql, p) => this._q(sql, p), item.id),
     };
   }
 
@@ -289,6 +290,7 @@ class WorkOrderService {
         item.customer ? item.customer.type : null, item.customer ? item.customer.id : null, item.dealId || null,
         proj ? proj.project_id : null, String(item.title || '').slice(0, 200), wo.text, wo.hours, wo.travel, JSON.stringify(wo.materials),
         wo.followUp, technicianNames(item.userIds, people), sigName, sigPng, who]);
+    await require('../photos/photoService').attachEventPhotos((sql, p) => this._q(sql, p), item.id, 'werkbon', Number(r.rows[0].id));
     // werkbon bij een afspraak van soort bezoek of taak = er werd toch gewerkt -> soort Werk
     await this._annotate(item);
     if (item.visitType && item.visitType !== 'werk') {
