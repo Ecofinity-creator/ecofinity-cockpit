@@ -308,6 +308,31 @@ class LmraService {
     return s ? { mine: [], others: items } : { mine: items.filter((x) => x.mine), others: items.filter((x) => !x.mine) };
   }
 
+  /**
+   * Werf voor de analyse vanuit een afspraak in de Planning (soort Werk). Werkt ook zonder project
+   * (bv. interventie): dan hangt de analyse aan de afspraak en de klant. this.events = WorkOrderService.
+   */
+  async forEvent(eventId, user = null) {
+    if (!this.events) throw fail(503, 'De Planning is nog niet beschikbaar.');
+    const ag = this.events.getAgenda && this.events.getAgenda();
+    if (ag && ag.assertVisible) await ag.assertVisible(String(eventId || ''), user);
+    const item = await this.events._event(eventId);
+    const checklist = await this.getChecklist();
+    const people = await this.events._people();
+    const proj = item.dealId ? (await this.pool.query(
+      `SELECT p.project_id, p.project_title, d.title AS deal_title FROM projects p LEFT JOIN deals d ON d.deal_id = p.deal_id
+        WHERE p.deal_id = $1 ORDER BY COALESCE(p.closed, FALSE), p.project_id LIMIT 1`, [item.dealId]).catch(() => ({ rows: [] }))).rows[0] : null;
+    const types = T.typeKeysFor(proj ? proj.project_title : item.title, proj ? proj.deal_title : item.description);
+    const byId = new Map((people || []).map((u) => [String(u.id), u.name]));
+    return {
+      eventId: item.id, projectId: proj ? proj.project_id : null, dealId: item.dealId || null,
+      customer: (item.customer && item.customer.name) || item.title, title: proj ? (proj.project_title || proj.deal_title) : item.title,
+      installDate: item.date, start: item.start || null,
+      users: (item.userIds || []).map((id) => byId.get(String(id))).filter(Boolean).join(', ') || null,
+      typeKeys: types, blocks: suggestedBlocks(checklist, types), mine: true,
+    };
+  }
+
   /** Nieuwe analyse (idempotent op clientId: de app verstuurt opnieuw na slechte verbinding). */
   async create(b, user) {
     const clientId = text(b.clientId, 64);
@@ -316,9 +341,15 @@ class LmraService {
     if (existing) return { assessment: existing, duplicate: true };
 
     const projectId = text(b.projectId, 64);
-    const proj = (await this.pool.query(
+    const eventId = text(b.eventId, 64);
+    let proj = projectId ? (await this.pool.query(
       `SELECT p.project_id, p.project_title, p.deal_id, d.customer, d.title AS deal_title FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $1`,
-      [projectId])).rows[0];
+      [projectId])).rows[0] : null;
+    if (!proj && eventId && this.events) {
+      // afspraak zonder project (bv. interventie): klant en deal uit de afspraak
+      const w = await this.forEvent(eventId, user);
+      proj = { project_id: w.projectId, project_title: w.title, deal_id: w.dealId, customer: w.customer, deal_title: null };
+    }
     if (!proj) throw fail(404, 'Project niet gevonden.');
     const checklist = await this.getChecklist();
     const blocks = [...new Set((Array.isArray(b.blocks) ? b.blocks : []).map(String))].filter((k) => checklist.blocks.some((x) => x.key === k));
@@ -341,12 +372,12 @@ class LmraService {
 
     const ins = await this.pool.query(
       `INSERT INTO site_assessments (client_id, project_id, deal_id, customer, project_title, checklist_version, blocks, answers, result,
-         team, signatures, created_by, performed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         team, signatures, created_by, performed_at, event_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        ON CONFLICT (client_id) DO NOTHING RETURNING *`,
       [clientId, proj.project_id, proj.deal_id, proj.customer, proj.project_title || proj.deal_title, checklist.version || 1,
         JSON.stringify(blocks), JSON.stringify(rows), result, JSON.stringify(team), JSON.stringify(signatures),
-        (user && user.name) || text(b.author, 80), performedAt]);
+        (user && user.name) || text(b.author, 80), performedAt, eventId]);
     const a = ins.rows[0] || (await this.pool.query('SELECT * FROM site_assessments WHERE client_id = $1', [clientId])).rows[0];
     console.log(`[lmra] #${a.id} ${proj.customer}: ${RESULT_LABEL[result]} (${team.map((t) => t.name).join(', ')})`);
     // foto's, PDF en Teamleader-notitie op de achtergrond; de app moet niet wachten
@@ -370,7 +401,9 @@ class LmraService {
       try { await this.photos.upload('risico', a.id, p.buffer, { caption, user }); } catch (e) { errors.push(`foto: ${e.message}`); }
     }
     // 2. PDF in het projectdossier (submap Veiligheid)
-    if (!a.pdf_url && this.documents && this.documents.configured) {
+    if (!a.pdf_url && !a.project_id) {
+      // geen project (bv. interventie): geen projectdossier; de analyse blijft in de cockpit (+ notitie op de deal als die er is)
+    } else if (!a.pdf_url && this.documents && this.documents.configured) {
       try {
         let company = null;
         try { const r = await this.pool.query("SELECT value FROM settings WHERE key = 'customer_mail'"); company = r.rows[0] && r.rows[0].value && r.rows[0].value.signature; } catch (e) { /* standaardgegevens */ }

@@ -6,6 +6,7 @@ const cors = require('cors');
  *   GET  /checklist            actuele vragenlijst
  *   POST /checklist            vragenlijst bewaren (supervisor/beheerder)
  *   GET  /projects?q=          projecten om te kiezen (vandaag ingepland, of zoeken)
+ *   GET  /event/:eventId       werf vanuit een afspraak in de Planning (ook zonder project)
  *   POST /                     analyse indienen (met foto's en handtekeningen, max. ~12 MB)
  *   GET  /?projectId=          lijst
  *   GET  /:id                  één analyse
@@ -35,6 +36,7 @@ function buildLmraRouter({ lmra, allowedOrigins }) {
   router.get('/checklist', wrap(() => lmra.getChecklist()));
   router.post('/checklist', wrap((req) => { manager(req); return lmra.saveChecklist({ ...(req.body || {}), author: req.user && req.user.name }); }));
   router.get('/projects', wrap((req) => lmra.projects({ search: req.query.q, user: req.user })));
+  router.get('/event/:eventId', wrap((req) => lmra.forEvent(req.params.eventId, req.user)));
   router.get('/', wrap((req) => lmra.list({ projectId: req.query.projectId ? String(req.query.projectId).slice(0, 64) : null, limit: req.query.limit, today: req.query.today === '1' })));
   router.post('/', wrap(async (req) => {
     const r = await lmra.create(req.body || {}, req.user);

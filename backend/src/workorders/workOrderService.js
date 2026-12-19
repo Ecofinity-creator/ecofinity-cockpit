@@ -14,6 +14,7 @@ const Sig = require('../mail/mailSignature');
 const { decoratePages } = require('../safety/lmraService');
 const { cleanWorkOrder } = require('../interventions/interventionService');
 const { toItem, localToItem } = require('../planning/agendaService');
+const { annotateEvents } = require('../planning/visitTypes');
 
 const TZ = 'Europe/Brussels';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -172,6 +173,31 @@ class WorkOrderService {
     return r.rows[0] || null;
   }
 
+  /**
+   * Is er een risicoanalyse (LMRA) voor deze afspraken? Telt: een analyse bij de afspraak zelf, of
+   * een analyse voor het project van de deal op de dag van de afspraak. -> Map eventId -> LMRA-id.
+   */
+  async lmraFor(events) {
+    const list = (events || []).filter((e) => e && e.id);
+    if (!list.length) return new Map();
+    const ids = list.map((e) => String(e.id));
+    const deals = [...new Set(list.map((e) => e.dealId).filter(Boolean))];
+    const proj = deals.length ? (await this._q('SELECT project_id, deal_id FROM projects WHERE deal_id = ANY($1)', [deals]).catch(() => ({ rows: [] }))).rows : [];
+    const projByDeal = new Map();
+    for (const r of proj) { if (!projByDeal.has(r.deal_id)) projByDeal.set(r.deal_id, []); projByDeal.get(r.deal_id).push(r.project_id); }
+    const projIds = proj.map((r) => r.project_id);
+    const r = await this._q(`SELECT id, event_id, project_id, (performed_at AT TIME ZONE '${TZ}')::date AS day FROM site_assessments
+      WHERE event_id = ANY($1) OR project_id = ANY($2)`, [ids, projIds]).catch(() => ({ rows: [] }));
+    const out = new Map();
+    for (const e of list) {
+      const pids = projByDeal.get(e.dealId) || [];
+      const hit = r.rows.find((x) => x.event_id === String(e.id))
+        || r.rows.find((x) => x.project_id && pids.includes(x.project_id) && dstr(x.day) >= e.date && dstr(x.day) <= (e.endDate || e.date));
+      if (hit) out.set(String(e.id), Number(hit.id));
+    }
+    return out;
+  }
+
   /** Afspraken voor de app: gisteren t/m morgen (of een eigen periode), met of er al een werkbon is. */
   async appointments({ user = null, mine = true, from = null, to = null } = {}) {
     const t = today();
@@ -185,13 +211,16 @@ class WorkOrderService {
     const woBy = new Map(wo.map((r) => [r.event_id, Number(r.id)]));
     const ivs = ids.length ? (await this._q("SELECT id, event_id FROM interventions WHERE event_id = ANY($1)", [ids]).catch(() => ({ rows: [] }))).rows : [];
     const ivBy = new Map(ivs.map((r) => [r.event_id, Number(r.id)]));
-    return week.events
-      .filter((x) => x.kind !== 'verlof' && !x.private) // afgeschermde agenda: niet in de app
+    const visible = week.events.filter((x) => x.kind !== 'verlof' && !x.private); // afgeschermde agenda: niet in de app
+    const lmra = await this.lmraFor(visible.filter((x) => x.visitType === 'werk'));
+    return visible
       .map((x) => ({
         eventId: x.id, title: x.title, date: x.date, start: x.start, end: x.end, endDate: x.endDate,
         customer: x.customer ? x.customer.name : null, dealId: x.dealId || null,
         technicians: technicianNames(x.userIds, people), mine: isMine(x, user, people),
         workOrderId: woBy.get(x.id) || null, interventionId: ivBy.get(x.id) || null,
+        visitType: x.visitType || null, visitTypeSource: x.visitTypeSource || null, visitReportId: x.visitReportId || null,
+        report: !!x.report, reportMissing: !!x.reportMissing, lmraId: lmra.get(String(x.id)) || null,
       }))
       .filter((x) => !mine || x.mine)
       .sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
@@ -205,15 +234,29 @@ class WorkOrderService {
     const proj = await this._projectFor(item.dealId);
     const r = await this._q(`${SELECT} WHERE w.source = 'planning' AND w.event_id = $1`, [item.id]);
     const iv = await this._q('SELECT id FROM interventions WHERE event_id = $1 LIMIT 1', [item.id]).catch(() => ({ rows: [] }));
+    item.workOrder = !!r.rows[0];
+    await this._annotate(item);
+    const lmra = await this.lmraFor([item]);
     return {
       event: {
         eventId: item.id, title: item.title, description: item.description || '', date: item.date, start: item.start, end: item.end,
         customer: item.customer ? item.customer.name : null, dealId: item.dealId || null,
         projectId: proj ? proj.project_id : null, projectTitle: proj ? proj.project_title : null,
         technicians: technicianNames(item.userIds, people), interventionId: iv.rows[0] ? Number(iv.rows[0].id) : null,
+        visitType: item.visitType || null, visitTypeSource: item.visitTypeSource || null, visitTypeReason: item.visitTypeReason || null,
+        visitReportId: item.visitReportId || null, lmraId: lmra.get(String(item.id)) || null,
       },
       workOrder: r.rows[0] ? toView(r.rows[0]) : null,
     };
+  }
+
+  /** Soort afspraak + verslag op één agenda-item zetten (zelfde regels als de Planning). */
+  async _annotate(item) {
+    const agenda = this.getAgenda();
+    let activityTypes = [];
+    if (agenda && agenda.lookups) { try { ({ activityTypes } = await agenda.lookups()); } catch (e) { /* zonder namen */ } }
+    await annotateEvents((sql, p) => this._q(sql, p), [item], { activityTypes });
+    return item;
   }
 
   /** Werkbon bij een afspraak bewaren (nieuw of aanvullen). */
@@ -246,6 +289,12 @@ class WorkOrderService {
         item.customer ? item.customer.type : null, item.customer ? item.customer.id : null, item.dealId || null,
         proj ? proj.project_id : null, String(item.title || '').slice(0, 200), wo.text, wo.hours, wo.travel, JSON.stringify(wo.materials),
         wo.followUp, technicianNames(item.userIds, people), sigName, sigPng, who]);
+    // werkbon bij een afspraak van soort bezoek of taak = er werd toch gewerkt -> soort Werk
+    await this._annotate(item);
+    if (item.visitType && item.visitType !== 'werk') {
+      await this._q(`INSERT INTO agenda_event_types (event_id, visit_type, set_by) VALUES ($1,'werk',$2)
+        ON CONFLICT (event_id) DO UPDATE SET visit_type = 'werk', set_by = EXCLUDED.set_by, set_at = now()`, [String(item.id), who]).catch(() => {});
+    }
     if (this.getAgenda() && this.getAgenda().invalidate) this.getAgenda().invalidate();
     return { ok: true, id: Number(r.rows[0].id), ref: ref(r.rows[0].id), created: !!r.rows[0].inserted };
   }

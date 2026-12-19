@@ -53,6 +53,7 @@ async function main() {
   let folderMover = null;
   let replyWatcher = null;
   let lmraService = null;
+  let visitReports = null;
   let inspections = null;
   let loanReminders = null;
   let invoiceHolds = null;
@@ -308,6 +309,13 @@ async function main() {
     const woHolder = { agenda: null };
     const workOrders = new (require('./workorders/workOrderService').WorkOrderService)({ pool, client, getAgenda: () => woHolder.agenda });
     app.use('/api/werk/werkbonnen', require('./api/workOrderRoutes')({ workOrders, allowedOrigins: config.allowedOrigins }));
+    // soort afspraak (bezoek/werk/taak) + bezoeksverslagen + ontbrekende verslagen (vóór /api/werk)
+    lmraService.events = workOrders; // LMRA vanuit een afspraak (ook zonder project)
+    visitReports = new (require('./planning/visitReportService').VisitReportService)({
+      pool, workOrders, getAgenda: () => woHolder.agenda, notes: new QuotesApi(client), mailService,
+      appUrl: process.env.APP_URL || undefined,
+    });
+    app.use('/api/werk/verslagen', require('./api/visitReportRoutes')({ reports: visitReports, allowedOrigins: config.allowedOrigins }));
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
     // losse klantbestellingen (zonder deal/offerte), facturatie als concept in Teamleader
     const { LooseOrderService } = require('./orders/looseOrderService');
@@ -342,7 +350,9 @@ async function main() {
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints, agenda });
     // Offerte-opvolging: afgelopen bezoeken uit de agenda voorstellen als opvolging
     const { QuoteVisitService } = require('./quotes/quoteVisitService');
-    app.use('/api/quote-visits', require('./api/quoteVisitRoutes')({ visits: new QuoteVisitService({ pool, quoteService, agenda }), allowedOrigins: config.allowedOrigins }));
+    const quoteVisits = new QuoteVisitService({ pool, quoteService, agenda });
+    visitReports.quoteVisits = quoteVisits; // bezoeksverslag "opvolging offerte" telt als offerte-opvolging
+    app.use('/api/quote-visits', require('./api/quoteVisitRoutes')({ visits: quoteVisits, allowedOrigins: config.allowedOrigins }));
     // Telefonie: inkomende oproep (Bubble opent de cockpit met #bel=<nummer>) -> klant, offertes, projecten
     callService = new (require('./calls/callService').CallService)({ pool, client, quoteService });
     app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
@@ -625,6 +635,7 @@ async function main() {
       if (returnService) returnService.runDue().catch((err) => console.warn(`[${source}] rappels retours mislukt:`, err.message));
       if (supplierReminders) supplierReminders.runDue().catch((err) => console.warn(`[${source}] rappels leveranciers mislukt:`, err.message));
       if (lmraService) lmraService.runReminders().catch((err) => console.warn(`[${source}] herinneringen risicoanalyse mislukt:`, err.message));
+      if (visitReports) visitReports.runReminders().catch((err) => console.warn(`[${source}] herinneringen verslagen mislukt:`, err.message));
       if (invoiceHolds) invoiceHolds.runDue().catch((err) => console.warn(`[${source}] herinneringen uitgestelde facturatie mislukt:`, err.message));
       if (interventions) interventions.runAlerts().catch((err) => console.warn(`[${source}] alarm interventies mislukt:`, err.message));
       if (quoteFunnel) quoteFunnel.runDue().catch((err) => console.warn(`[${source}] offertemails mislukt:`, err.message));

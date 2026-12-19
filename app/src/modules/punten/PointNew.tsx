@@ -46,7 +46,7 @@ export function PointNew() {
   }
   return (
     <Page title="Nieuw punt" sub={project ? project.customer : 'Kies de klant/het project'} backTo="/punten">
-      {!project ? <ProjectStep onPick={(p: LmraProject) => setProject({ projectId: p.projectId, customer: p.customer, title: p.title })} /> : (
+      {!project ? <ProjectStep onPick={(p: LmraProject) => setProject({ projectId: p.projectId || "", customer: p.customer, title: p.title })} /> : (
         <>
           <div className="card"><b>{project.customer}</b>{project.title ? <div className="muted small">{project.title}</div> : null}
             {!preset ? <button className="linkbtn" onClick={() => setProject(null)}>ander project</button> : null}</div>

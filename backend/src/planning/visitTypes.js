@@ -1,0 +1,110 @@
+/**
+ * Soort afspraak in de Planning (beslissing dec 2026):
+ *   bezoek -> bezoeksverslag verplicht (sjabloon per doel), geen LMRA
+ *   werk   -> werkbon + LMRA (LMRA ontbreekt = waarschuwing, geen blokkering)
+ *   taak   -> geen verslag
+ *
+ * De soort wordt automatisch voorgesteld uit de koppelingen van de afspraak (deriveVisitType);
+ * wie wil kan ze overschrijven (tabel agenda_event_types). Pure functies zijn getest.
+ */
+const VISIT_TYPES = ['bezoek', 'werk', 'taak'];
+const TYPE_LABEL = { bezoek: 'Bezoek', werk: 'Werk', taak: 'Taak' };
+/** Ontbrekende verslagen pas tellen vanaf de invoering (oude afspraken hebben er nooit een gehad). */
+const FEATURE_START = '2026-12-19';
+const MISSING_LOOKBACK_DAYS = 14;
+
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const RE = {
+  taak: /\b(taak|taken|intern|kantoor|administratie|overleg|vergadering|meeting|opleiding|magazijn|telefo\w*|bellen|teams)\b/,
+  bezoek: /(plaatsbezoek|bezoek|opmeting|adviesgesprek|kennismaking|offerte|demo\b|nazicht|controlebezoek)/,
+  werk: /(install|plaatsing|plaatsen|uitvoering|montage|herstel|onderhoud|interventie|service|werken\b|opstart|inregel|levering|aansluit|vervang)/,
+};
+
+/** Soort uit een vrije tekst (activiteitstype of titel); null als niets herkend wordt. */
+function typeFromText(text) {
+  const t = norm(text);
+  if (!t) return null;
+  for (const k of ['taak', 'bezoek', 'werk']) if (RE[k].test(t)) return k;
+  return null;
+}
+
+/**
+ * Soort van één afspraak. Pure functie.
+ * ctx: { override, intervention, projectAppointment, activityName, dealWon (true/false/null) }
+ * Geeft { type, source: 'manual'|'auto', reason }.
+ */
+function deriveVisitType(ev, ctx = {}) {
+  if (!ev || ev.kind === 'verlof') return null;
+  if (ctx.override && VISIT_TYPES.includes(ctx.override)) return { type: ctx.override, source: 'manual', reason: 'handmatig gekozen' };
+  if (ctx.intervention) return { type: 'werk', source: 'auto', reason: 'interventie' };
+  if (ctx.projectAppointment) return { type: 'werk', source: 'auto', reason: 'uitvoering van een project' };
+  const byActivity = typeFromText(ctx.activityName);
+  if (byActivity) return { type: byActivity, source: 'auto', reason: `soort afspraak "${ctx.activityName}"` };
+  const byTitle = typeFromText(ev.title);
+  if (byTitle) return { type: byTitle, source: 'auto', reason: 'titel' };
+  if (!ev.customer && !ev.dealId) return { type: 'taak', source: 'auto', reason: 'geen klant gekoppeld' };
+  if (ev.dealId && ctx.dealWon === true) return { type: 'werk', source: 'auto', reason: 'gewonnen deal' };
+  if (ev.dealId) return { type: 'bezoek', source: 'auto', reason: 'open offerte' };
+  return { type: 'bezoek', source: 'auto', reason: 'klant gekoppeld' };
+}
+
+/** Is de afspraak voorbij? (einddatum + einduur in Brussel) */
+const FMT_NOW = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const nowLocal = (now = new Date()) => FMT_NOW.format(now).replace('T', ' '); // "2026-12-19 07:44"
+function isEnded(ev, now = new Date()) {
+  return `${ev.endDate || ev.date} ${ev.end || '23:59'}` <= nowLocal(now);
+}
+
+/** Ontbreekt het verplichte verslag? Pure functie. */
+function reportMissing(ev, now = new Date(), { since = FEATURE_START } = {}) {
+  if (!ev || !ev.visitType || ev.visitType === 'taak' || ev.report) return false;
+  if ((ev.endDate || ev.date) < since) return false;
+  return isEnded(ev, now);
+}
+
+/** Wat de app/cockpit moet doen bij deze afspraak (pure functie). */
+function requirements(type) {
+  return { report: type === 'bezoek' ? 'bezoeksverslag' : type === 'werk' ? 'werkbon' : null, lmra: type === 'werk' };
+}
+
+/**
+ * Afspraken aanvullen met visitType, visitTypeSource, visitTypeReason, report, reportMissing.
+ * q = (sql, params) => Promise<{rows}>; events = agenda-items (met workOrder-vlag).
+ */
+async function annotateEvents(q, events, { activityTypes = [], now = new Date() } = {}) {
+  const list = (events || []).filter((e) => e && e.kind !== 'verlof');
+  if (!list.length) return events;
+  const ids = list.map((e) => String(e.id));
+  const dealIds = [...new Set(list.map((e) => e.dealId).filter(Boolean))];
+  const safe = (p) => p.then((r) => r.rows).catch(() => []);
+  const [ov, iv, pa, pi, won, vr] = await Promise.all([
+    safe(q('SELECT event_id, visit_type FROM agenda_event_types WHERE event_id = ANY($1)', [ids])),
+    safe(q('SELECT event_id FROM interventions WHERE event_id = ANY($1)', [ids])),
+    safe(q('SELECT event_id FROM project_appointments WHERE event_id = ANY($1)', [ids])),
+    safe(q('SELECT event_id FROM project_installations WHERE event_id = ANY($1)', [ids])),
+    dealIds.length ? safe(q('SELECT deal_id FROM deals WHERE deal_id = ANY($1)', [dealIds])) : Promise.resolve([]),
+    safe(q('SELECT id, event_id FROM visit_reports WHERE event_id = ANY($1)', [ids])),
+  ]);
+  const overrides = new Map(ov.map((r) => [r.event_id, r.visit_type]));
+  const ivSet = new Set(iv.map((r) => r.event_id));
+  const paSet = new Set([...pa, ...pi].map((r) => r.event_id));
+  const wonSet = new Set(won.map((r) => r.deal_id));
+  const vrBy = new Map(vr.map((r) => [r.event_id, Number(r.id)]));
+  const actNames = new Map((activityTypes || []).map((t) => [t.id, t.name]));
+  for (const e of list) {
+    const id = String(e.id);
+    const d = deriveVisitType(e, {
+      override: overrides.get(id), intervention: ivSet.has(id), projectAppointment: paSet.has(id),
+      activityName: e.activityTypeId ? actNames.get(e.activityTypeId) : null,
+      dealWon: e.dealId ? wonSet.has(e.dealId) : null,
+    });
+    if (!d) continue;
+    e.visitType = d.type; e.visitTypeSource = d.source; e.visitTypeReason = d.reason;
+    e.visitReportId = vrBy.get(id) || null;
+    e.report = !!(e.workOrder || e.visitReportId);
+    e.reportMissing = reportMissing(e, now);
+  }
+  return events;
+}
+
+module.exports = { VISIT_TYPES, TYPE_LABEL, FEATURE_START, MISSING_LOOKBACK_DAYS, deriveVisitType, typeFromText, isEnded, reportMissing, requirements, annotateEvents, nowLocal };
