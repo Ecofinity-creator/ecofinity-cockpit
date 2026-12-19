@@ -150,15 +150,15 @@ class AppointmentService {
   }
 
   /** Sluitingsperiode van Ecofinity (Planning → sluitingen) over de gekozen dag(en)? Dan geen afspraak. */
-  async _assertNotClosed(slot) {
-    if (!this.closures) return;
+  async _assertNotClosed(slot, allowClosed = false) {
+    if (!this.closures || allowClosed === true) return;
     let list = [];
     try { list = await this.closures.list(); } catch (e) { return; }
     const last = slot.endDate || slot.date;
     const hit = list.find((c) => c.from <= last && c.to >= slot.date);
     if (hit) {
       const f = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
-      throw fail(409, `Ecofinity is gesloten van ${f(hit.from)} tot en met ${f(hit.to)}${hit.label ? ` (${hit.label})` : ''}. Kies een andere datum.`);
+      throw Object.assign(fail(409, `Ecofinity is gesloten van ${f(hit.from)} tot en met ${f(hit.to)}${hit.label ? ` (${hit.label})` : ''}. Kies een andere datum, of bevestig dat er toch gewerkt wordt.`), { code: 'closed' });
     }
   }
 
@@ -178,9 +178,9 @@ class AppointmentService {
    * createEvent === false) en zet de bevestiging terug op "wacht". Een agendafout houdt het
    * voorstel niet tegen; ze wordt teruggegeven.
    */
-  async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null, groupId = undefined }) {
+  async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null, groupId = undefined, allowClosed = false }) {
     const slot = validateSlot({ date, start, end, endDate });
-    await this._assertNotClosed(slot);
+    await this._assertNotClosed(slot, allowClosed);
     const group = typeof groupId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(groupId) ? groupId : null;
     const current = await this.get(projectId);
     let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
@@ -293,9 +293,9 @@ class AppointmentService {
    * mensen, gekoppeld aan deal en klant). Geen klantmail, geen bevestiging nodig; verzetten gebeurt
    * gewoon in de Planning. De installatiesync pikt ze op als eerstvolgende uitvoeringsdag van het project.
    */
-  async scheduleFollowUp(projectId, { date, endDate, start, end, activityTypeId, userIds = [], author = null }) {
+  async scheduleFollowUp(projectId, { date, endDate, start, end, activityTypeId, userIds = [], author = null, allowClosed = false }) {
     const slot = validateSlot({ date, start, end, endDate });
-    await this._assertNotClosed(slot);
+    await this._assertNotClosed(slot, allowClosed);
     const current = await this.get(projectId);
     let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
     if (!users.length && current && Array.isArray(current.user_ids)) users = current.user_ids;
