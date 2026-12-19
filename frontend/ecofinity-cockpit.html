@@ -1457,7 +1457,10 @@ function workForm(kind){
           return `<select id="wType" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);"><option value="">— iedereen —</option>${wtypes.list.filter(t=>t.active || t.id===v.work_type_id).map(t=>`<option value="${t.id}" ${v.work_type_id===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`; })()}</div>
         ${f.id ? `<div>${lbl('STATUS')}<select id="wStatus" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">${Object.entries(IV_STATUS_LABELS).map(([k,l])=>`<option value="${k}" ${v.status===k?'selected':''}>${l}</option>`).join('')}</select></div>` : '<div></div>'}
       </div>` : `
-      ${lbl('WAT WERD UITGELEEND?')}${inp('wItem','text',v.item,'maxlength="300" placeholder="bv. bouwdroger, elektrische verwarming, ladder…"')}
+      <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px;">
+        <div>${lbl('WAT WERD UITGELEEND?')}${inp('wItem','text',v.item,'maxlength="300" placeholder="bv. bouwdroger, elektrische verwarming, ladder…"')}</div>
+        <div>${lbl('GENOMEN UIT')}${loanPlaceSelect('wTakenFrom', v.taken_from||'')}</div>
+      </div>
       <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
         <div>${lbl('UITGELEEND OP')}${inp('wLoaned','date',v.loaned_on||todayIso())}</div>
         <div>${lbl('UITGELEEND DOOR')}${userSelect('wLoanedBy', f.id ? v.loaned_by_id : (v.loaned_by_id || defaultUserId()))}</div>
@@ -1509,13 +1512,13 @@ async function saveWork(){
   const body = isIv(f.kind)
     ? {customer, description:val('wDesc'), urgency:val('wUrg'), plannedDate:val('wPlanned')||null, note:val('wNote')||null, author, ...(val('wType')!==undefined ? {workTypeId: val('wType') ? Number(val('wType')) : null} : {}), ...(f.id ? {status:val('wStatus')} : {})}
     : {customer:{...customer, email:(val('wEmail')||'').trim()||null}, remindersEnabled: !!(document.getElementById('wRemind')||{checked:true}).checked,
-       ...(f.id ? {} : {sendConfirmation: !!(document.getElementById('wConfirm')||{checked:false}).checked}), item:val('wItem'), loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
+       ...(f.id ? {} : {sendConfirmation: !!(document.getElementById('wConfirm')||{checked:false}).checked}), item:val('wItem'), takenFrom:val('wTakenFrom')||null, loanedOn:val('wLoaned')||null, expectedBack:val('wExpected')||null, note:val('wNote')||null, author,
        ...(val('wLoanedBy')!==undefined ? {loanedById: val('wLoanedBy')||null} : {}),
        ...(f.id ? {returnedOn:val('wReturned')||null, ...(val('wReceivedBy')!==undefined ? {receivedById: val('wReceivedBy')||null} : {})} : {})};
   if(isIv(f.kind) && body.plannedDate && body.status==='open') body.status = 'ingepland';
   if(f.kind==='loans' && f.id && body.returnedOn && !body.receivedById){ f.error = 'Kies wie het teruggebrachte materiaal aangenomen heeft.'; render(); return; }
   if(f.kind==='loans'){ f.values.customer_email = body.customer.email; f.values.reminders_enabled = body.remindersEnabled; f.values.send_confirmation = body.sendConfirmation; }
-  f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status, ...('workTypeId' in body ? {work_type_id: body.workTypeId} : {})};
+  f.values = {...f.values, loaned_by_id:body.loanedById, received_by_id:body.receivedById, description:body.description, urgency:body.urgency, planned_date:body.plannedDate, note:body.note, item:body.item, taken_from:body.takenFrom, loaned_on:body.loanedOn, expected_back:body.expectedBack, returned_on:body.returnedOn, status:body.status||f.values.status, ...('workTypeId' in body ? {work_type_id: body.workTypeId} : {})};
   f.busy = true; f.error = null; render();
   try{
     const saved = await workWrite(f.kind, f.id, body);
@@ -1539,7 +1542,7 @@ async function workWrite(kind, id, body){
     const mapped = {customer_name: body.customer ? body.customer.name : undefined, customer_phone: body.customer ? body.customer.phone : undefined, customer_address: body.customer ? body.customer.address : undefined, customer_type: body.customer ? body.customer.type : undefined,
       description: body.description, urgency: body.urgency, status: body.status, planned_date: body.plannedDate, note: body.note, work_type_id: 'workTypeId' in body ? body.workTypeId : undefined,
       customer_email: body.customer && 'email' in body.customer ? body.customer.email : undefined, reminders_enabled: body.remindersEnabled,
-      item: body.item, loaned_on: body.loanedOn, expected_back: body.expectedBack, returned_on: body.returnedOn,
+      item: body.item, taken_from: body.takenFrom, loaned_on: body.loanedOn, expected_back: body.expectedBack, returned_on: body.returnedOn,
       loaned_by_id: body.loanedById, loaned_by_name: body.loanedById!==undefined ? ((work.users||[]).find(u=>u.id===body.loanedById)||{}).name||null : undefined,
       received_by_id: body.receivedById, received_by_name: body.receivedById!==undefined ? ((work.users||[]).find(u=>u.id===body.receivedById)||{}).name||null : undefined};
     Object.keys(mapped).forEach(k=>mapped[k]===undefined && delete mapped[k]);
@@ -1595,7 +1598,7 @@ function viewWork(kind){
       const late = st==='late';
       return `<tr style="${late?'background:#FCEFE9;':''}">
         <td style="min-width:220px;">${custView(l)}</td>
-        <td style="max-width:300px; white-space:normal;"><b>${esc(l.item)}</b>${l.note?`<div class="sub">${esc(l.note)}</div>`:''}</td>
+        <td style="max-width:300px; white-space:normal;"><b>${esc(l.item)}</b>${l.taken_from?`<div class="sub">📍 uit ${esc(loanPlaceLabel(l.taken_from))}</div>`:''}${l.note?`<div class="sub">${esc(l.note)}</div>`:''}</td>
         <td>${fmt(isoDay(l.loaned_on))}<div class="sub">${daysSince(l.loaned_on)} d.${l.loaned_by_name?' · door '+esc(l.loaned_by_name):''}</div></td>
         <td>${l.expected_back ? `<span style="${late?'color:#c0562e; font-weight:700;':st==='soon'?'color:var(--amber); font-weight:600;':''}">${fmt(isoDay(l.expected_back))}</span>` : '<span class="sub">—</span>'}
           ${late ? `<div style="color:#c0562e; font-size:12px; font-weight:600;">${daysSince(l.expected_back)} d. te laat</div>` : st==='soon' ? '<div class="sub">binnenkort</div>' : ''}</td>
@@ -2558,6 +2561,17 @@ function bindIvSettings(main){
   }));
 }
 
+/** Plaatsen waar uitgeleend materiaal vandaan komt: de locatielijst van Herstellingen (bestelwagens…) + magazijn. */
+function ensureLoanPlaces(){ if(!rep.locations && state.connected && !rep._locLoading){ rep._locLoading = true; repApi('/locations').then(l=>{ rep.locations = l; render(); }).catch(()=>{}).finally(()=>{ rep._locLoading = false; }); } }
+function loanPlaceSelect(id, cur){
+  ensureLoanPlaces();
+  const locs = (rep.locations || []).map(l=>({v:l.name, t:l.name + (l.note ? ' — ' + l.note : '')}));
+  if(!locs.some(x=>/magazijn/i.test(x.v))) locs.unshift({v:'Magazijn', t:'Magazijn'});
+  if(cur && !locs.some(x=>x.v===cur)) locs.push({v:cur, t:cur});
+  return `<select id="${id}" style="width:100%; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+    <option value="">— niet opgegeven —</option>${locs.map(x=>`<option value="${esc(x.v)}" ${x.v===cur?'selected':''}>${esc(x.t)}</option>`).join('')}</select>`;
+}
+const loanPlaceLabel = name => { ensureLoanPlaces(); const l = (rep.locations||[]).find(x=>x.name===name); return name ? name + (l && l.note ? ' (' + l.note + ')' : '') : ''; };
 function returnDialog(){
   const d = work.returnDlg; if(!d) return '';
   const l = (work.loans||[]).find(x=>String(x.id)===String(d.id));
@@ -2565,6 +2579,7 @@ function returnDialog(){
     <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <h3>Teruggebracht</h3>
       <div style="font-size:13px; margin-bottom:8px;"><b>${esc(l?l.item:'')}</b> — ${esc(l?l.customer_name:'')}</div>
+      ${l && l.taken_from ? `<div class="warnbox" style="margin-bottom:8px;">📍 Terugleggen in: <b>${esc(loanPlaceLabel(l.taken_from))}</b></div>` : ''}
       <div class="k" style="margin:8px 0 3px;">TERUGGEBRACHT OP</div>
       <input type="date" id="wRetDate" value="${esc(d.date)}" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
       <div class="k" style="margin:10px 0 3px;">AANGENOMEN DOOR</div>

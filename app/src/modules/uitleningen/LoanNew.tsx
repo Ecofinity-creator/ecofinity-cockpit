@@ -5,7 +5,7 @@ import { useAuth } from '../../core/auth';
 import { PhotoPicker } from '../../core/PhotoSection';
 import { enqueuePhoto } from '../../core/photos';
 import { todayIso } from '../../core/format';
-import { createLoan, listEmployees, loanMailConfig, matchEmployee, searchCustomers, type Customer, type Employee } from './api';
+import { createLoan, listEmployees, listLocations, loanMailConfig, matchEmployee, placeOptions, searchCustomers, type Customer, type Employee } from './api';
 
 export function LoanNew() {
   const { user } = useAuth();
@@ -13,15 +13,17 @@ export function LoanNew() {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Customer[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [f, setF] = useState({ item: '', email: '', loanedOn: todayIso(), expectedBack: '', loanedById: '', note: '' });
+  const [f, setF] = useState({ item: '', takenFrom: '', email: '', loanedOn: todayIso(), expectedBack: '', loanedById: '', note: '' });
   const [confirmMail, setConfirmMail] = useState(true);
   const [reminders, setReminders] = useState(true);
   const [emps, setEmps] = useState<Employee[]>([]);
+  const [locs, setLocs] = useState<{ name: string; note?: string | null }[]>([]);
   const [photos, setPhotos] = useState<Blob[]>([]);
   const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   useEffect(() => {
     listEmployees().then((list) => { setEmps(list); setF((x) => ({ ...x, loanedById: x.loanedById || matchEmployee(list, user?.name) })); }).catch(() => {});
+    listLocations().then(setLocs).catch(() => {});
     loanMailConfig().then((c) => setConfirmMail(c.config.confirmEnabled !== false)).catch(() => {});
   }, [user]);
   useEffect(() => {
@@ -39,7 +41,7 @@ export function LoanNew() {
     try {
       const l = await createLoan({
         customer: { type: customer.type, id: customer.id, name: customer.name, phone: customer.phone || null, address: customer.address || null, email: f.email.trim() || null },
-        item: f.item.trim(), loanedOn: f.loanedOn || null, expectedBack: f.expectedBack || null, loanedById: f.loanedById || null, note: f.note.trim() || null,
+        item: f.item.trim(), takenFrom: f.takenFrom || null, loanedOn: f.loanedOn || null, expectedBack: f.expectedBack || null, loanedById: f.loanedById || null, note: f.note.trim() || null,
         remindersEnabled: reminders, sendConfirmation: confirmMail,
       });
       for (const b of photos) await enqueuePhoto('uitlening', l.id, `${l.customer_name} - ${l.item}`, b, 'bij vertrek');
@@ -60,13 +62,14 @@ export function LoanNew() {
               <Input type="search" placeholder="Zoek klant in Teamleader…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
               {searching ? <span className="field-hint">Zoeken…</span> : null}
               {results ? <div className="results">
-                {results.map((c, i) => <button type="button" key={i} className="result" onClick={() => pick(c)}><b>{c.name}</b><span className="muted small">{[c.type === 'company' ? 'bedrijf' : '', c.address].filter(Boolean).join(' · ')}</span></button>)}
+                {results.map((c, i) => <button type="button" key={i} className="result" onClick={() => pick(c)}><b>{c.suggested ? 'Bedoelde je ' : ''}{c.name}</b><span className="muted small">{[c.type === 'company' ? 'bedrijf' : '', c.address].filter(Boolean).join(' · ')}</span></button>)}
                 <button type="button" className="result" onClick={() => pick({ type: null, id: null, name: q.trim() })}>➕ "{q.trim()}" gebruiken (niet in Teamleader)</button>
               </div> : null}
             </>
           )}
         </Field>
         <Field label="Wat wordt uitgeleend? *"><Input value={f.item} onChange={set('item')} placeholder="bv. bouwdroger, elektrische verwarming" /></Field>
+        <Field label="Genomen uit" hint="Zodat het terug op zijn plaats komt."><Select value={f.takenFrom} onChange={set('takenFrom')}><option value="">— niet opgegeven —</option>{placeOptions(locs).map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}</Select></Field>
         <div className="grid2">
           <Field label="Uitgeleend op"><Input type="date" value={f.loanedOn} onChange={set('loanedOn')} /></Field>
           <Field label="Verwacht terug"><Input type="date" value={f.expectedBack} onChange={set('expectedBack')} /></Field>

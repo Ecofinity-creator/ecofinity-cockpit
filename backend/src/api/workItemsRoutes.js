@@ -244,11 +244,11 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     if (!item) throw fail(400, 'Wat werd uitgeleend?');
     const by = await userRef(b.loanedById, 'uitgeleend door');
     const r = await pool.query(
-      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by, loaned_by_id, loaned_by_name, customer_email, reminders_enabled)
-       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10,$11,$12,$13,$14) RETURNING *`,
+      `INSERT INTO loans (customer_type, customer_id, customer_name, customer_phone, customer_address, item, loaned_on, expected_back, note, created_by, updated_by, loaned_by_id, loaned_by_name, customer_email, reminders_enabled, taken_from)
+       VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),$8,$9,$10,$10,$11,$12,$13,$14,$15) RETURNING *`,
       [c.customer_type, c.customer_id, c.customer_name, c.customer_phone, c.customer_address, item,
         date(b.loanedOn, 'uitgeleend op'), date(b.expectedBack, 'verwacht terug'), text(b.note), author(b), by.id, by.name,
-        email(b.customer && b.customer.email), b.remindersEnabled !== false]);
+        email(b.customer && b.customer.email), b.remindersEnabled !== false, text(b.takenFrom, 120)]);
     const loan = r.rows[0];
     // bevestigingsmail naar de klant; lukt die niet, dan blijft de uitlening toch bewaard
     if (b.sendConfirmation !== false && loanReminders && loan && loan.customer_email) {
@@ -281,6 +281,7 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
     if ('loanedById' in b) { const u = await userRef(b.loanedById, 'uitgeleend door'); set('loaned_by_id', u.id); set('loaned_by_name', u.name); }
     if ('receivedById' in b) { const u = await userRef(b.receivedById, 'aangenomen door'); set('received_by_id', u.id); set('received_by_name', u.name); }
     if ('note' in b) set('note', text(b.note));
+    if ('takenFrom' in b) set('taken_from', text(b.takenFrom, 120));
     if (!sets.length) throw fail(400, 'Niets te wijzigen.');
     set('updated_by', author(b)); sets.push('updated_at = now()');
     const r = await pool.query(`UPDATE loans SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, vals);

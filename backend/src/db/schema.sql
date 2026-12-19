@@ -1388,3 +1388,6 @@ CREATE TABLE IF NOT EXISTS report_reminders (
 ALTER TABLE site_assessments ALTER COLUMN project_id DROP NOT NULL;
 ALTER TABLE site_assessments ADD COLUMN IF NOT EXISTS event_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_site_assessments_event ON site_assessments(event_id) WHERE event_id IS NOT NULL;
+
+-- uitleningen: waar het uitgeleende vandaan komt (bv. bestelwagen Arne), zodat het terug op zijn plaats komt
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS taken_from TEXT;
