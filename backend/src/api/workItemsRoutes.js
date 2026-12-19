@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const { extractContactInfo } = require('../quotes/quoteHelpers');
+const { searchCustomers } = require('../teamleader/customerSearch');
 
 /**
  * Interventies (dringend), losse werkjes (als er eens tijd is) en uitleningen. Gegevens staan enkel in de cockpit; klanten
@@ -80,26 +80,9 @@ function buildWorkItemsRouter({ client, pool, allowedOrigins, loanReminders = nu
   router.get('/customers', wrap(async (req) => {
     const q = text(req.query.q, 80);
     if (!q || q.length < 2) return [];
-    const out = [];
-    const errors = [];
-    for (const [endpoint, type] of [['contacts.list', 'contact'], ['companies.list', 'company']]) {
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        const res = await client.call(endpoint, { filter: { term: q }, page: { size: 8, number: 1 } });
-        for (const c of res.data || []) {
-          const info = extractContactInfo(c) || { phones: [], emails: [], addresses: [] };
-          out.push({
-            type, id: c.id,
-            name: type === 'company' ? c.name : [c.first_name, c.last_name].filter(Boolean).join(' '),
-            phone: info.phones[0] ? info.phones[0].number : null,
-            email: info.emails[0] || null,
-            address: info.addresses[0] ? info.addresses[0].text : null,
-          });
-        }
-      } catch (err) { errors.push(`${type}: ${err.message}`); }
-    }
-    if (!out.length && errors.length === 2) throw fail(502, `Zoeken in Teamleader mislukt (${errors.join('; ')})`);
-    return out;
+    const { results, errors } = await searchCustomers(client, q);
+    if (!results.length && errors.length >= 2) throw fail(502, `Zoeken in Teamleader mislukt (${errors.slice(0, 2).join('; ')})`);
+    return results;
   }));
 
   // ---------- Interventies (dringend) en losse werkjes: zelfde tabel, kolom kind ----------

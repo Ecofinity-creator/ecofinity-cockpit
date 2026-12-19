@@ -165,8 +165,9 @@ class AppointmentService {
    * createEvent === false) en zet de bevestiging terug op "wacht". Een agendafout houdt het
    * voorstel niet tegen; ze wordt teruggegeven.
    */
-  async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null }) {
+  async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null, groupId = undefined }) {
     const slot = validateSlot({ date, start, end, endDate });
+    const group = typeof groupId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(groupId) ? groupId : null;
     const current = await this.get(projectId);
     let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
     // niets gekozen bij een nieuwe datum: dezelfde mensen als bij het vorige voorstel
@@ -257,6 +258,10 @@ class AppointmentService {
          proposed_at = now(), proposed_by = EXCLUDED.proposed_by, proposal_count = project_appointments.proposal_count + 1,
          confirmed_at = NULL, confirmed_by = NULL`,
       [projectId, slot.date, slot.start, slot.end, eventId, author, users, names || null, slot.endDate]);
+    // groep: enkel bij een gezamenlijk voorstel (groupId); een apart nieuw voorstel haalt het project uit de groep
+    if (groupId !== undefined) {
+      await this.pool.query('UPDATE project_appointments SET group_id = $2 WHERE project_id = $1', [projectId, group]).catch((e) => console.warn('[planning] groep:', e.message));
+    }
     // meteen zichtbaar op Kanban/planning; de agendasync bevestigt dit later vanuit Teamleader
     await this.pool.query(
       `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, team_label, synced_at, end_date)
@@ -281,7 +286,7 @@ class AppointmentService {
     const v = appointmentView(ap);
     const res = await this.propose(projectId, { date: v.date, endDate: v.endDate, start: v.start || '08:00', end: v.end || '16:00', userIds: users, author });
     if (ap.confirmed_at) {
-      await this.setConfirmed(projectId, { confirmed: true, author: ap.confirmed_by || author });
+      await this.setConfirmed(projectId, { confirmed: true, author: ap.confirmed_by || author, cascade: false });
       await this.pool.query('UPDATE project_installations SET event_title = replace(event_title, $2, \'\') WHERE project_id = $1', [projectId, PROPOSAL_TAG]).catch(() => {});
     }
     // status van vóór de wijziging terugzetten
@@ -295,7 +300,7 @@ class AppointmentService {
   }
 
   /** Klant heeft bevestigd (of bevestiging intrekken). */
-  async setConfirmed(projectId, { confirmed = true, author = null }) {
+  async setConfirmed(projectId, { confirmed = true, author = null, cascade = true }) {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) throw fail(404, 'Project niet gevonden.');
     let ap = await this.get(projectId);
@@ -336,6 +341,18 @@ class AppointmentService {
       } catch (err) { event = { error: err.message }; console.warn('[planning] titel afspraak bijwerken:', err.message); }
     }
     console.log(`[planning] ${projectId}: ${confirmed ? 'bevestigd door klant' : 'bevestiging ingetrokken'} (${author || 'onbekend'})`);
+    // samen voorgesteld met andere projecten van dezelfde klant: de rest van de groep volgt
+    if (cascade && ap.group_id) {
+      const others = (await this.pool.query(
+        `SELECT a.project_id FROM project_appointments a JOIN projects p ON p.project_id = a.project_id
+         WHERE a.group_id = $1 AND a.project_id <> $2 AND p.current_phase_code = '05' AND NOT COALESCE(p.closed, false)
+           AND (a.confirmed_at IS NULL) = $3`,
+        [ap.group_id, projectId, !!confirmed]).catch((e) => { console.warn('[planning] groep opzoeken:', e.message); return { rows: [] }; })).rows;
+      for (const o of others) {
+        // eslint-disable-next-line no-await-in-loop
+        try { await this.setConfirmed(o.project_id, { confirmed, author, cascade: false }); } catch (e) { console.warn(`[planning] groep ${o.project_id}:`, e.message); }
+      }
+    }
     return { ok: true, confirmed, event };
   }
 }
@@ -349,7 +366,7 @@ function appointmentView(r) {
     date: d(r.install_date), endDate: d(r.end_date), start: t(r.start_time), end: t(r.end_time),
     proposedAt: r.proposed_at || null, proposedBy: r.proposed_by || null, proposalCount: Number(r.proposal_count) || 0,
     confirmedAt: r.confirmed_at || null, confirmedBy: r.confirmed_by || null,
-    userIds: Array.isArray(r.user_ids) ? r.user_ids : [], users: r.user_names || null,
+    userIds: Array.isArray(r.user_ids) ? r.user_ids : [], users: r.user_names || null, groupId: r.group_id || null,
     // antwoord van de klant (gelezen uit de infobox)
     reply: r.reply_at ? { at: r.reply_at, from: r.reply_from || null, text: r.reply_text || '', status: r.reply_status || null, review: /^review/.test(String(r.reply_status || '')) } : null,
   };

@@ -289,14 +289,14 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         if (b.action === 'confirm') mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05' }, author);
       } else if (b.action === 'reschedule') {
         // klant belde: nieuwe datum, meteen bevestigd (agenda verzetten, geen voorstel)
-        await appointments.propose(projectId, { ...(b.appointment || {}), author });
+        await appointments.propose(projectId, { groupId: null, ...(b.appointment || {}), author });
         result = await appointments.setConfirmed(projectId, { confirmed: true, author });
         mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05' }, author);
       } else if (b.action === 'team') {
         // enkel het team wijzigen: zelfde datum, status blijft, geen mail
         result = await appointments.changeTeam(projectId, { userIds: (b.appointment || {}).userIds, author });
       } else if (b.action === 'propose') {
-        result = await appointments.propose(projectId, { ...(b.appointment || {}), author });
+        result = await appointments.propose(projectId, { groupId: null, ...(b.appointment || {}), author });
         mail = await sendCustomerMail(projectId, b.mail && { ...b.mail, phaseCode: '05v' }, author);
       } else throw fail(400, 'Ongeldige actie.');
       const ap = await appointments.get(projectId);

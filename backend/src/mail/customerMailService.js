@@ -144,6 +144,15 @@ class CustomerMailService {
     const WAIT = { aannemer: 'de aannemer', klant: 'uw bevestiging dat alles klaar is', andere: null };
     const wachtenop = row.waiting_note ? row.waiting_note : (row.waiting_for ? WAIT[row.waiting_for] : null);
     const phase = T.MAIL_PHASES.find((p) => p.code === phaseCode);
+    // één mail voor meerdere projecten van dezelfde klant (gezamenlijk voorstel): alle titels
+    let projecttype = row.project_title || rcpt.deal.title || null;
+    const also = (Array.isArray(extra.alsoProjects) ? extra.alsoProjects : []).filter((id) => id !== projectId).slice(0, 5);
+    if (also.length) {
+      const r = await this.pool.query('SELECT project_title FROM projects WHERE project_id = ANY($1)', [also]).catch(() => ({ rows: [] }));
+      const titles = [projecttype, ...r.rows.map((x) => x.project_title)].filter(Boolean);
+      const uniq = [...new Set(titles)];
+      if (uniq.length > 1) projecttype = `${uniq.slice(0, -1).join(', ')} en ${uniq[uniq.length - 1]}`;
+    }
     return {
       row,
       emails: rcpt.emails,
@@ -151,7 +160,7 @@ class CustomerMailService {
         aanspreking: rcpt.aanspreking,
         klant: rcpt.klant,
         voornaam: rcpt.voornaam,
-        projecttype: row.project_title || rcpt.deal.title || null,
+        projecttype,
         fase: phase ? phase.label : null,
         leverdatum: T.fmtDate(extra.delivery || row.delivery_date), // popup 'Materiaal bestellen' -> klaar: datum uit de popup
         vorigeleverdatum: T.fmtDate(extra.prev),
