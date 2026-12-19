@@ -155,7 +155,10 @@ class ReturnService {
 
   static SELECT() {
     return `SELECT r.*, coalesce(nullif(s.reminder_email,''), s.email) AS supplier_email, s.phone AS supplier_phone,
-      s.contact_name AS supplier_contact, s.customer_number AS supplier_customer_number
+      s.contact_name AS supplier_contact, s.customer_number AS supplier_customer_number,
+      -- DATE-kolommen als tekst (yyyy-mm-dd), los van de tijdzone van de server
+      to_char(r.pickup_planned_on, 'YYYY-MM-DD') AS pickup_planned_on, to_char(r.credit_date, 'YYYY-MM-DD') AS credit_date,
+      to_char(r.replacement_delivered_on, 'YYYY-MM-DD') AS replacement_delivered_on
       FROM supplier_returns r LEFT JOIN suppliers s ON s.id = r.supplier_id`;
   }
 
