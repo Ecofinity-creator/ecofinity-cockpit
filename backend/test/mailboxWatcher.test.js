@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { MailboxWatcher, cleanText, isAutomatic, counterparties, indexOpenDeals } = require('../src/mail/mailboxWatcher');
+const { MailboxWatcher, cleanText, isAutomatic, counterparties, indexOpenDeals, companyDomain } = require('../src/mail/mailboxWatcher');
 
 // --- hulpfuncties ---
 assert.ok(isAutomatic({ subject: 'Automatisch antwoord: offerte' }));
@@ -12,6 +12,18 @@ const idx = indexOpenDeals(
   [{ id: 'c1', emails: [{ email: 'Jan@telenet.be' }] }]);
 assert.deepStrictEqual([...idx.byEmail.get('jan@telenet.be')], ['d1', 'd2']);
 assert.deepStrictEqual([...idx.byContactPerson.get('p9')], ['d3']);
+
+// --- domeinkoppeling ---
+assert.strictEqual(companyDomain('joris@Schrijnwerkerij-Mincke.be'), 'schrijnwerkerij-mincke.be');
+assert.strictEqual(companyDomain('https://www.mincke.be/contact'), 'mincke.be');
+assert.strictEqual(companyDomain('jan@telenet.be'), null);
+assert.strictEqual(companyDomain('x@gmail.com'), null);
+assert.strictEqual(companyDomain(''), null);
+const idxD = indexOpenDeals([{ id: 'dm1', lead: { customer: { id: 'cm' } } }, { id: 'dm2', lead: { customer: { id: 'cm' } } }, { id: 'dj', lead: { customer: { id: 'cj' } } }],
+  [{ id: 'cm', emails: [{ email: 'info@schrijnwerkerij-mincke.be' }] }, { id: 'cj', emails: [{ email: 'jan@telenet.be' }], website: 'www.jan-bouw.be' }]);
+assert.deepStrictEqual([...idxD.byDomain.get('schrijnwerkerij-mincke.be')].sort(), ['dm1', 'dm2']);
+assert.deepStrictEqual([...idxD.byDomain.get('jan-bouw.be')], ['dj']);
+assert.ok(!idxD.byDomain.has('telenet.be'), 'algemene provider niet als domein');
 
 // --- volledige ronde met nep-Graph, nep-Teamleader en nep-database ---
 (async () => {
@@ -100,6 +112,31 @@ assert.deepStrictEqual([...idx.byContactPerson.get('p9')], ['d3']);
   await w.run();
   assert.strictEqual(calls.length, before, 'geen dubbele verwerking');
   assert.strictEqual(tlCalls.length, tlBefore, 'gecachete adressen niet opnieuw opgezocht');
+
+  // herscan: mail van joris@ (adres niet in Teamleader, wel bedrijfsdomein) wordt alsnog gekoppeld
+  quoteService._getOpenDeals = async () => ({
+    deals: [{ id: 'dm1', lead: { customer: { id: 'cm' } } }, { id: 'dm2', lead: { customer: { id: 'cm' } } }],
+    included: [{ id: 'cm', emails: [{ email: 'info@schrijnwerkerij-mincke.be' }] }],
+  });
+  const rescanFetch = async (url) => {
+    let body;
+    if (/uniqueBody/.test(url)) body = { uniqueBody: { content: 'Ik had nog enkele vragen.' } };
+    else if (/mailFolders\/inbox\/messages\?/.test(url)) body = { value: [
+      { id: 'j1', internetMessageId: '<j1>', subject: 'Offerte', from: { emailAddress: { address: 'joris@schrijnwerkerij-mincke.be' } }, receivedDateTime: '2026-12-19T08:50:00Z', bodyPreview: 'vragen' },
+      { id: 'u1', internetMessageId: '<u1>', subject: 'Vraag', from: { emailAddress: { address: 'onbekend@telenet.be' } }, receivedDateTime: '2026-12-19T08:55:00Z', bodyPreview: '?' },
+    ] };
+    else body = { value: [] };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const w2 = new MailboxWatcher({ mailer: { configured: true, _getToken: async () => 'tok' }, mailbox: 'steven@ecofinity.eu', pool, quoteService, client, fetchImpl: rescanFetch });
+  calls.length = 0;
+  const rs = await w2.rescan({ days: 3 });
+  assert.deepStrictEqual(rs.errors, []);
+  assert.deepStrictEqual(calls.map((c) => c.dealId).sort(), ['dm1', 'dm2']);
+  assert.ok(rs.unmatched.some((u) => u.address === 'onbekend@telenet.be'), 'niet-gekoppelde mail gemeld');
+  calls.length = 0;
+  await w2.rescan({ days: 3 });
+  assert.strictEqual(calls.length, 0, 'herscan verwerkt niets dubbel');
 
   // niet ingesteld -> niets
   const off = new MailboxWatcher({ mailer: { configured: true }, mailbox: '', pool, quoteService, client });

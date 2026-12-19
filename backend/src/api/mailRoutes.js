@@ -107,6 +107,13 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
   router.get('/folders', wrap(async (req, res) => { res.json(await mover().overview()); }));
   router.get('/folders/source', wrap(async (req, res) => { res.json({ folders: await mover().listSourceFolders() }); }));
   router.post('/folders/settings', wrap(async (req, res) => { adminOnly(req); res.json(await mover().saveSettings(req.body || {})); }));
+  // offerte-opvolging: laatste dagen van de meegelezen mailbox opnieuw koppelen (gemiste klantmails)
+  router.post('/watch/rescan', wrap(async (req, res) => {
+    adminOnly(req);
+    const w = getWatcher();
+    if (!w || !w.configured) throw Object.assign(new Error('Mailbox meelezen is niet ingesteld.'), { status: 400 });
+    res.json(await w.rescan({ days: (req.body || {}).days }));
+  }));
   router.post('/folders/run', wrap(async (req, res) => { adminOnly(req); res.json(await mover().run({ force: true })); }));
   router.post('/folders/move', wrap(async (req, res) => {
     adminOnly(req);
