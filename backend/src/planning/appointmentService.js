@@ -149,6 +149,19 @@ class AppointmentService {
     return r.rows[0] || null;
   }
 
+  /** Sluitingsperiode van Ecofinity (Planning → sluitingen) over de gekozen dag(en)? Dan geen afspraak. */
+  async _assertNotClosed(slot) {
+    if (!this.closures) return;
+    let list = [];
+    try { list = await this.closures.list(); } catch (e) { return; }
+    const last = slot.endDate || slot.date;
+    const hit = list.find((c) => c.from <= last && c.to >= slot.date);
+    if (hit) {
+      const f = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+      throw fail(409, `Ecofinity is gesloten van ${f(hit.from)} tot en met ${f(hit.to)}${hit.label ? ` (${hit.label})` : ''}. Kies een andere datum.`);
+    }
+  }
+
   async _eventContext(projectId) {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) throw fail(404, 'Project niet gevonden.');
@@ -167,6 +180,7 @@ class AppointmentService {
    */
   async propose(projectId, { date, start, end, endDate, activityTypeId, userIds = [], createEvent = true, author = null, groupId = undefined }) {
     const slot = validateSlot({ date, start, end, endDate });
+    await this._assertNotClosed(slot);
     const group = typeof groupId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(groupId) ? groupId : null;
     const current = await this.get(projectId);
     let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
@@ -281,6 +295,7 @@ class AppointmentService {
    */
   async scheduleFollowUp(projectId, { date, endDate, start, end, activityTypeId, userIds = [], author = null }) {
     const slot = validateSlot({ date, start, end, endDate });
+    await this._assertNotClosed(slot);
     const current = await this.get(projectId);
     let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
     if (!users.length && current && Array.isArray(current.user_ids)) users = current.user_ids;

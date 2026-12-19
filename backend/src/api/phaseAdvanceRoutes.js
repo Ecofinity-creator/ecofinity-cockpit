@@ -329,6 +329,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       const followUp = body.action === 'set' && code === '05b' && body.followUp ? body.followUp : null;
       if (followUp && !appointments) throw fail(503, 'Plannen is niet beschikbaar.');
       if (followUp && !(Array.isArray(followUp.userIds) && followUp.userIds.length)) throw fail(400, 'Kies wie verder werkt op de werf (technieker of team).');
+      if (followUp) await appointments._assertNotClosed(require('../planning/appointmentService').validateSlot(followUp));
       await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? code : null, author);
       await pool.query(
         `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
@@ -471,6 +472,11 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if (from === '04' && body.appointment && body.appointment.createEvent !== false
         && !(Array.isArray(body.appointment.userIds) && body.appointment.userIds.length)) {
         throw fail(400, 'Kies voor wie de uitvoering ingepland wordt (technieker of team).');
+      }
+      // sluitingsperiode: controleren vóór de fase op klaar gaat (anders staat het project op ingepland zonder voorstel)
+      if (from === '04' && body.appointment && appointments && appointments._assertNotClosed) {
+        const { validateSlot } = require('../planning/appointmentService');
+        await appointments._assertNotClosed(validateSlot(body.appointment));
       }
 
       // Project met cockpit-beheerde fasen (in Teamleader enkel facturatieschijven): fase in de cockpit

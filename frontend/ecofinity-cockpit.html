@@ -12399,12 +12399,13 @@ function agAutoVt(d){
 function agInvitePending(d){ const inv = (d.notice && d.notice.invite) || d.invite; return !!(inv && !inv.confirmed); }
 function agInviteStatus(d){
   const inv = (d.notice && d.notice.invite) || d.invite; if(!inv || d.mode!=='edit') return '';
-  if(inv.confirmed) return `<div class="sub" style="color:var(--leaf-d,#3d7a1f);">✅ Klant heeft bevestigd${inv.confirmedAt?' op '+esc(fmtDateTime(inv.confirmedAt)):''}${inv.confirmedBy?' ('+esc(inv.confirmedBy)+')':''} <button class="backlink" data-agconfirm="undo" style="margin:0 0 0 6px; font-size:12px;">bevestiging intrekken</button></div>`;
+  if(inv.confirmed) return `<div class="sub" style="color:var(--leaf-d,#3d7a1f);">✅ Klant heeft bevestigd${inv.confirmedAt?' op '+esc(fmtDateTime(inv.confirmedAt)):''}${inv.confirmedBy?' ('+esc(inv.confirmedBy)+')':''} ${inv.projectId ? '' : '<button class="backlink" data-agconfirm="undo" style="margin:0 0 0 6px; font-size:12px;">bevestiging intrekken</button>'}</div>`;
   const rp = inv.reply;
-  return `<div class="warnbox" style="margin:0 0 4px;">⏳ Uitnodiging verstuurd op ${esc(fmtDateTime(inv.at))} — wacht op bevestiging van de klant.
+  return `<div class="warnbox" style="margin:0 0 4px;">⏳ ${inv.projectId ? 'Voorstel uitvoeringsdatum' : 'Uitnodiging'} verstuurd op ${esc(fmtDateTime(inv.at))} — wacht op bevestiging van de klant.
     ${rp ? `<div style="margin-top:6px;"><b>Antwoord klant</b> (${esc(fmtDateTime(rp.at))}${rp.from?', '+esc(rp.from):''}) — nakijken:<div style="white-space:pre-wrap; margin-top:3px; font-size:12px; max-height:120px; overflow:auto;">${esc(rp.text||'')}</div></div>` : ''}
-    <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;"><button class="q-btn" data-agconfirm="mail" ${d.busy?'disabled':''}>Klant heeft bevestigd → bevestigingsmail</button>
-    <button class="q-btn ghost" data-agconfirm="nomail" ${d.busy?'disabled':''}>Bevestigd, zonder mail</button></div></div>`;
+    ${inv.projectId ? `<div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;"><button class="q-btn" data-agproj="${esc(inv.projectId)}">Bevestigen of andere datum (project) →</button></div>`
+      : `<div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;"><button class="q-btn" data-agconfirm="mail" ${d.busy?'disabled':''}>Klant heeft bevestigd → bevestigingsmail</button>
+    <button class="q-btn ghost" data-agconfirm="nomail" ${d.busy?'disabled':''}>Bevestigd, zonder mail</button></div>`}</div>`;
 }
 async function agConfirmInvite(how){
   const d = ag.dlg; if(!d || d.busy) return;
@@ -12670,6 +12671,7 @@ function bindAgenda(main){
   }));
   // rooster
   q('[data-agev]').forEach(el=>el.addEventListener('click', e=>{ e.stopPropagation(); agOpenEvent(el.dataset.agev); }));
+  q('[data-agproj]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); const pid = el.dataset.agproj; ag.dlg = null; state.view = 'kanban'; render(); openApDlg(pid); }));
   q('[data-agleave]').forEach(el=>el.addEventListener('click', e=>{ e.stopPropagation(); const [id, mid] = el.dataset.agleave.split('|'); agOpenLeave(id, mid); }));
   q('[data-agxadd]').forEach(b=>b.addEventListener('click', agAddMember));
   q('[data-agwd]').forEach(b=>b.addEventListener('click', ()=>{ const [id, di] = b.dataset.agwd.split('|'); agToggleWorkDay(id, +di); }));

@@ -365,6 +365,7 @@ async function main() {
     // sluitingsperiodes: melding in de cockpitmails (2 weken vooraf) + sluitingstekst als afwezigheidsmelding
     closures = new (require('./planning/closureService').ClosureService)({ pool, onChange: () => { if (outOfOffice) { outOfOffice._lastRun = 0; } } });
     closures.refreshNotice().catch((e) => console.warn('[sluiting]', e.message));
+    appointments.closures = closures; // geen uitvoeringsvoorstel tijdens een sluitingsperiode
     outOfOffice = new (require('./planning/outOfOfficeService').OutOfOfficeService)({ pool, graph, agenda, mailService, publicBaseUrl: config.publicBaseUrl, closures });
     app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, interventions, outOfOffice, closures,
       // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)
