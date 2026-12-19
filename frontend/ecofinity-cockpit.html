@@ -12229,9 +12229,10 @@ function agNoticeBlock(d){
       ${agInviteStatus(d)}
       <label style="display:flex; gap:6px; align-items:center;">Mail: <select id="ag_mailMode" ${hasCust?'':'disabled'} style="flex:1;">
         <option value="invite" ${mm==='invite'?'selected':''}>Uitnodiging — "past dit?", klant bevestigt eerst</option>
-        <option value="confirm" ${mm==='confirm'?'selected':''}>${d.mode==='edit' ? 'Afspraak gewijzigd — staat vast' : 'Bevestiging — afspraak staat vast'}</option>
+ <option value="confirm" ${mm==='confirm'?'selected':''}>Bevestiging — afspraak staat vast (bv. telefonisch afgesproken)</option>
+        ${d.mode==='edit' ? `<option value="changed" ${mm==='changed'?'selected':''}>Afspraak gewijzigd — nieuw tijdstip staat vast</option>` : ''}
         <option value="none" ${mm==='none'?'selected':''}>Geen mail</option></select></label>
-      <span class="sub">${mm==='invite' ? 'Tekst: Instellingen → Klantmails → Uitnodiging afspraak. Antwoordt de klant met een duidelijk akkoord, dan volgt de bevestigingsmail automatisch; belt hij, klik dan "Klant heeft bevestigd".' : mm==='confirm' ? `Tekst: Instellingen → Klantmails → ${d.mode==='edit'?'Afspraak gewijzigd':'Bevestiging afspraak'}.` : ''}</span>
+      <span class="sub">${mm==='invite' ? 'Tekst: Instellingen → Klantmails → Uitnodiging afspraak. Antwoordt de klant met een duidelijk akkoord, dan volgt de bevestigingsmail automatisch; belt hij, klik dan "Klant heeft bevestigd".' : mm==='confirm' ? 'Tekst: Instellingen → Klantmails → Bevestiging afspraak. Er gaat geen uitnodiging; een openstaande uitnodiging telt dan als bevestigd.' : mm==='changed' ? 'Tekst: Instellingen → Klantmails → Afspraak gewijzigd.' : ''}</span>
       <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa&&hasCust?'checked':''} ${hasCust?'':'disabled'}> WhatsApp-herinnering de avond ervoor (rond 18:00)${mm==='invite'||agInvitePending(d) ? ' <span class="sub">— enkel als de klant bevestigd heeft</span>' : ''}</label>
       ${!hasCust ? '<span class="sub">Kies een klant om hem te verwittigen.</span>' : ''}
       ${state.connected && cfg.mail===false && !cfg.loading ? '<span class="sub">⚠ Mailen is nog niet ingesteld (Microsoft 365).</span>' : ''}
@@ -12239,6 +12240,23 @@ function agNoticeBlock(d){
       ${n && n.mailAt ? `<span class="sub">✓ Laatste mail verstuurd op ${esc(fmtDateTime(n.mailAt))} naar ${esc(n.mailTo||'')}</span>` : ''}
       ${wa ? `<span class="sub">${n.waStatus==='failed'?'⚠':'✓'} ${wa}</span>` : ''}
     </div>`;
+}
+/** Automatische soort (bezoek/werk/taak), zelfde regels als backend/src/planning/visitTypes.js. */
+function agAutoVt(d){
+  if(d.mode==='edit' && d.visitType && d.visitTypeSource!=='manual' && !d.vtDirty) return {type:d.visitType, reason:d.visitTypeReason||'automatisch'};
+  const fold = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const RE = { taak:/\b(taak|taken|intern|kantoor|administratie|overleg|vergadering|meeting|opleiding|magazijn|telefo\w*|bellen|teams)\b/,
+    bezoek:/(plaatsbezoek|bezoek|opmeting|adviesgesprek|kennismaking|offerte|demo\b|nazicht|controlebezoek)/,
+    werk:/(install|plaatsing|plaatsen|uitvoering|montage|herstel|onderhoud|interventie|service|werken\b|opstart|inregel|levering|aansluit|vervang)/ };
+  const fromText = x => { const t = fold(x); if(!t) return null; for(const k of ['taak','bezoek','werk']) if(RE[k].test(t)) return k; return null; };
+  if(d.interventionId) return {type:'werk', reason:'interventie'};
+  const act = (((ag.data && ag.data.activityTypes) || []).find(t=>t.id===d.activityTypeId)||{}).name;
+  const a = fromText(act); if(a) return {type:a, reason:`soort afspraak "${act}"`};
+  const b = fromText(d.title); if(b) return {type:b, reason:'titel'};
+  if(!d.customer && !d.dealId) return {type:'taak', reason:'geen klant gekoppeld'};
+  if(d.dealId && agProjectFor(d.dealId)) return {type:'werk', reason:'gewonnen deal'};
+  if(d.dealId) return {type:'bezoek', reason:'open offerte'};
+  return {type:'bezoek', reason:'klant gekoppeld'};
 }
 /** Openstaande uitnodiging (voorstel) voor deze afspraak? */
 function agInvitePending(d){ const inv = (d.notice && d.notice.invite) || d.invite; return !!(inv && !inv.confirmed); }
@@ -12326,7 +12344,7 @@ function agDialog(){
       return `<label class="${off?'off':''}" title="${l?esc(l.label)+' — niet inplanbaar':''}"><input type="checkbox" data-aguser="${esc(u.id)}" ${d.userIds.includes(u.id)&&!off?'checked':''} ${off?'disabled':''}>${esc(u.name)}${u.extra?' <span class="ag-xtag">extra</span>':''}${l?` <span class="sub">(${l.source==='rooster'?'werkt niet':'verlof'})</span>`:''}</label>`;
     }).join('') || '<span class="sub">Geen medewerkers geladen.</span>'}</div>
     ${isLeave ? '' : lbl('BEZOEK / WERK / TAAK — bepaalt het verslag')+`<select id="ag_vt" style="width:100%;">
-        <option value="" ${!d.vtChoice?'selected':''}>Automatisch${d.visitType && d.visitTypeSource!=='manual' ? `: ${AG_VT[d.visitType].icon} ${AG_VT[d.visitType].label} (${esc(d.visitTypeReason||'')})` : d.mode==='new' ? ' (volgt uit klant, deal en soort afspraak)' : ''}</option>
+        ${(()=>{ const a = agAutoVt(d), t = AG_VT[a.type]; return `<option value="" ${!d.vtChoice?'selected':''}>${t.icon} ${t.label} — ${t.needs} (automatisch: ${esc(a.reason)})</option>`; })()}
         ${Object.entries(AG_VT).map(([k,t])=>`<option value="${k}" ${d.vtChoice===k?'selected':''}>${t.icon} ${t.label} — ${t.needs}</option>`).join('')}
       </select>`}
     ${isLeave ? '' : lbl('SOORT AFSPRAAK IN TEAMLEADER')+`<select id="ag_activityTypeId" style="width:100%;">${d.mode==='edit'?'<option value="">— ongewijzigd —</option>':''}${types.map(t=>`<option value="${esc(t.id)}" ${d.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
@@ -12403,8 +12421,8 @@ async function agSave(){
   const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate && d.endDate > d.date ? d.endDate : null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
-  if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: d.mailMode==='confirm', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
-  if(body.notify && d.mode==='edit'){ body.notify.changed = true; if(d.orig) body.notify.previous = {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null}; }
+  if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = { mail: d.mailMode==='confirm' || d.mailMode==='changed', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
+  if(body.notify && d.mode==='edit' && d.mailMode==='changed'){ body.notify.changed = true; if(d.orig) body.notify.previous = {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null}; }
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
   if(blocked){ d.error = `${agUserName(blocked)} heeft verlof of werkt niet in die periode. Er kan dan niets ingepland worden.`; return render(); }
@@ -12412,7 +12430,7 @@ async function agSave(){
   if(body.notify && (body.notify.mail || body.notify.invite)){
     const who = (d.customer && d.customer.name) || (agProjectFor(d.dealId)||{}).customer || 'de klant';
     const when = body.date.split('-').reverse().join('/') + ' om ' + body.start;
-    const what = body.notify.invite ? 'Uitnodiging ("past dit?")' : d.mode==='edit' ? 'Mail "Afspraak gewijzigd"' : 'Bevestigingsmail';
+    const what = body.notify.invite ? 'Uitnodiging ("past dit?")' : body.notify.changed ? 'Mail "Afspraak gewijzigd"' : 'Bevestigingsmail';
     if(!confirm(`${what} sturen naar ${who} voor de afspraak op ${when}?\n\nOK = bewaren en mail versturen\nAnnuleren = terug (kies "Geen mail" om zonder mail te bewaren)`)) return;
   }
   d.busy = true; d.error = null; render();
@@ -12520,6 +12538,8 @@ function bindAgenda(main){
   q('[data-agwd]').forEach(b=>b.addEventListener('click', ()=>{ const [id, di] = b.dataset.agwd.split('|'); agToggleWorkDay(id, +di); }));
   q('[data-agabs]').forEach(b=>b.addEventListener('click', ()=>{ ag.teamOpen = false; agOpenNew(null, b.dataset.agabs, null); ag.dlg.kind = 'verlof'; ag.dlg.title = 'Verlof'; ag.dlg.start = '00:00'; ag.dlg.end = '23:59'; render(); }));
   q('[data-agxdel]').forEach(b=>b.addEventListener('click', ()=>agRemoveMember(b.dataset.agxdel)));
+  // automatische soort (bezoek/werk/taak) meteen herberekenen
+  ['ag_title','ag_activityTypeId','ag_dealId'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); ag.dlg.vtDirty = true; render(); }); });
   ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{
     const d = ag.dlg, oldDate = d && d.date, oldEnd = d && (d.endDate || d.date);
     agCapture();
@@ -12544,7 +12564,7 @@ function bindAgenda(main){
   ['#ag_date','#ag_start','#ag_end','#ag_endDate'].forEach(sel=>q(sel).forEach(inp=>inp.addEventListener('change', ()=>{
     const d = ag.dlg; if(!d || d.mode!=='edit' || d.mailTouched) return;
     agCapture();
-    const was = d.mailMode; d.mailMode = agMoved(d) && (d.customer || d.dealId) ? (agInvitePending(d) ? 'invite' : 'confirm') : 'none';
+    const was = d.mailMode; d.mailMode = agMoved(d) && (d.customer || d.dealId) ? (agInvitePending(d) ? 'invite' : 'changed') : 'none';
     if(was!==d.mailMode) render();
   })));
   q('[data-agcancelev]').forEach(b=>b.addEventListener('click', agCancelEvent));

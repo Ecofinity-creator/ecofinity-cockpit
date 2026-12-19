@@ -50,7 +50,7 @@ const PLACEHOLDERS = [
   { key: 'keuringsgegevens', help: 'vraag om het ontbrekende rijksregisternummer en/of EAN met de persoonlijke link (leeg als alles binnen is; staat er niet in, dan wordt hij onderaan toegevoegd)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
-  { key: 'afspraak', help: 'titel van de afspraak in de Planning (mail "Bevestiging afspraak")' },
+  { key: 'afspraak', help: 'waarvoor we komen: titel van de afspraak zonder klantnaam, anders de titel van de deal, anders "een bezoek ter plaatse" (mails afspraak Planning)' },
   { key: 'afspraakdatum', help: 'datum van de afspraak, bv. "dinsdag 16 december 2026" (mail "Bevestiging afspraak")' },
   { key: 'vorigeafspraak', help: 'het vroegere tijdstip, bv. "Voorheen: dinsdag 16 december 2026 om 8:00." (mail "Afspraak gewijzigd"; leeg als niet gekend)' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
@@ -130,18 +130,18 @@ const DEFAULT_TEMPLATES = {
       + 'Komt er toch iets tussen? Laat het ons zo snel mogelijk weten.' + SIGNATURE,
   },
   afsw: {
-    subject: 'Gewijzigd tijdstip van onze afspraak – {afspraakdatum}',
+    subject: 'Gewijzigd tijdstip van onze afspraak – {afspraak} – {afspraakdatum}',
     body: '{aanspreking},\n\nOnze afspraak werd gewijzigd. We komen nu op {afspraakdatum}{uur}: {afspraak}.\n\n{vorigeafspraak}\n\n'
       + 'Past dit nieuwe tijdstip niet? Laat het ons dan zo snel mogelijk weten door op deze mail te antwoorden of te bellen naar 055 49 58 65.' + SIGNATURE,
   },
   afv: {
-    subject: 'Voorstel afspraak – {afspraakdatum}',
+    subject: 'Voorstel afspraak – {afspraak} – {afspraakdatum}',
     body: '{aanspreking},\n\nWij stellen voor om langs te komen op {afspraakdatum}{uur}: {afspraak}.\n\n'
       + 'Past dit voor u? Laat het ons even weten door op deze mail te antwoorden. '
       + 'Past het niet, geef dan gerust enkele momenten door die wel passen, dan zoeken we samen een oplossing.' + SIGNATURE,
   },
   afs: {
-    subject: 'Bevestiging afspraak – {afspraakdatum}',
+    subject: 'Bevestiging afspraak – {afspraak} – {afspraakdatum}',
     body: '{aanspreking},\n\nHierbij bevestigen we onze afspraak op {afspraakdatum}{uur}: {afspraak}.\n\n'
       + 'Zorg er a.u.b. voor dat we op dat moment toegang hebben tot de plaats van de werken. '
       + 'Komt er toch iets tussen? Laat het ons zo snel mogelijk weten, dan zoeken we samen een nieuwe datum.' + SIGNATURE,

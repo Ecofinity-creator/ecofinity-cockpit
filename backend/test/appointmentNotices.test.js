@@ -140,5 +140,10 @@ function fakePool() {
   // instellingen
   await assert.rejects(() => n.saveWaSettings({ template: 'Herinnering Afspraak' }), /kleine letters/);
   assert.strictEqual((await n.saveWaSettings({ template: 'afspraak_morgen', language: 'nl_BE' })).language, 'nl_BE');
+  // waarvoor komen we: niet de klantnaam
+  const { purposeOf } = require('../src/planning/appointmentNotices');
+  assert.strictEqual(purposeOf({ title: 'Sofie Vanooteghem', customer: { name: 'Sofie Vanooteghem' } }, { dealTitle: 'Warmtepomp lucht-water Vanooteghem Sofie' }), 'warmtepomp lucht-water');
+  assert.strictEqual(purposeOf({ title: 'Onderhoud warmtepomp - Sofie Vanooteghem', customer: { name: 'Sofie Vanooteghem' } }, {}), 'onderhoud warmtepomp');
+  assert.strictEqual(purposeOf({ title: 'Fam. Janssens' }, { names: ['Janssens'] }), 'een bezoek ter plaatse');
   console.log('appointmentNotices OK');
 })().catch((e) => { console.error(e); process.exit(1); });
