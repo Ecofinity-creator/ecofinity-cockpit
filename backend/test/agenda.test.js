@@ -260,3 +260,21 @@ assert.strictEqual(toItem({ id: 'e2', starts_at: '2026-12-09T23:30:00+00:00', en
   assert.strictEqual(r.leave[1].label, 'Verlof');
   console.log('agenda afscherming OK');
 }
+
+// events.update: "attendees must be valid" -> ongewijzigde deelnemers: opnieuw zonder attendees
+(async () => {
+  const { TeamleaderAgendaSource } = require('../src/planning/agendaService');
+  const calls = [];
+  const client = { async call(m, b) {
+    calls.push([m, b]);
+    if (m === 'events.update' && b.attendees) throw new Error('Teamleader API-fout op events.update: attendees must be valid (HTTP 400)');
+    if (m === 'events.info') return { data: { attendees: [{ type: 'user', id: 'u1' }, { type: 'contact', id: 'c1' }] } };
+    return {};
+  } };
+  const src = new TeamleaderAgendaSource(client);
+  const ev = { title: 'Taak', date: '2026-12-21', endDate: '2026-12-21', start: '11:30', end: '12:30', userIds: ['u1'] };
+  await src.update('e1', ev);
+  assert.ok(calls.some(([m, b]) => m === 'events.update' && !b.attendees && b.starts_at), JSON.stringify(calls));
+  await assert.rejects(() => src.update('e1', { ...ev, userIds: ['u2'] }), /aanvaardt deze medewerkers niet/);
+  console.log('agenda attendees-fallback OK');
+})().catch((e) => { console.error(e); process.exit(1); });
