@@ -5,7 +5,7 @@ import { fmtDate, fmtDateTime } from '../../core/format';
 import { PhotoSection } from '../../core/PhotoSection';
 import { SignaturePad } from '../../core/SignaturePad';
 import { openPdf } from '../../core/pdf';
-import { getForEvent, pdfPath, saveForEvent, type EventInfo, type WorkOrder } from './api';
+import { getForEvent, pdfPath, saveForEvent, VISIT, type EventInfo, type WorkOrder } from './api';
 
 type Mat = { desc: string; qty: string };
 
@@ -66,6 +66,15 @@ export function WbEvent({ eventId }: { eventId: string }) {
         {ev.technicians ? <Row k="Ingepland">{ev.technicians}</Row> : null}
         {ev.description ? <div className="muted small" style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{ev.description}</div> : null}
       </section>
+
+      {ev.visitType && ev.visitType !== 'werk' ? (
+        <Notice tone="warn">Deze afspraak staat als <b>{VISIT[ev.visitType].label}</b>. Bewaar je hier een werkbon, dan wordt ze <b>Werk</b>.{' '}
+          {ev.visitType === 'bezoek' ? <button className="linkbtn" onClick={() => navigate(`/verslagen/afspraak/${encodeURIComponent(eventId)}`, true)}>Liever een bezoeksverslag</button> : null}</Notice>
+      ) : null}
+      {!ev.interventionId && !ev.lmraId ? (
+        <Notice tone="warn">🦺 Nog geen risicoanalyse (LMRA) voor deze werf{ev.date ? ` op ${fmtDate(ev.date)}` : ''}.{' '}
+          <button className="linkbtn" onClick={() => navigate(`/werf/nieuw?afspraak=${encodeURIComponent(eventId)}`)}>Nu invullen</button></Notice>
+      ) : ev.lmraId ? <div className="muted small" style={{ margin: '4px 0 8px' }}>🦺 Risicoanalyse ingevuld ✓</div> : null}
 
       {saved ? <Notice>✓ Werkbon bewaard.</Notice> : null}
 

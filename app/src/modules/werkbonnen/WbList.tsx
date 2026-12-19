@@ -3,7 +3,7 @@ import { Badge, Card, Empty, ErrorBox, Page, Spinner } from '../../core/ui';
 import { navigate } from '../../core/router';
 import { fmtDate, todayIso } from '../../core/format';
 import { useAuth } from '../../core/auth';
-import { myAppointments, recentWorkOrders, type Appointment, type WorkOrder } from './api';
+import { myAppointments, recentWorkOrders, VISIT, type Appointment, type WorkOrder } from './api';
 
 export function WbList() {
   const { user } = useAuth();
@@ -19,9 +19,18 @@ export function WbList() {
   };
   useEffect(load, [all]);
   const today = todayIso();
-  const open = (a: Appointment) => navigate(a.interventionId ? `/interventies/${a.interventionId}` : `/werkbonnen/afspraak/${encodeURIComponent(a.eventId)}`);
+  const open = (a: Appointment) => navigate(a.interventionId ? `/interventies/${a.interventionId}`
+    : a.visitType && a.visitType !== 'werk' ? `/verslagen/afspraak/${encodeURIComponent(a.eventId)}` : `/werkbonnen/afspraak/${encodeURIComponent(a.eventId)}`);
+  const status = (a: Appointment) => {
+    if (a.workOrderId) return <Badge tone="green">📝 werkbon</Badge>;
+    if (a.visitReportId) return <Badge tone="green">🗣 verslag</Badge>;
+    if (a.interventionId) return <Badge tone="orange">interventie</Badge>;
+    if (a.reportMissing) return <Badge tone="red">⚠ {a.visitType === 'werk' ? 'werkbon' : 'verslag'} ontbreekt</Badge>;
+    if (a.visitType === 'taak') return <Badge tone="grey">taak</Badge>;
+    return <Badge tone={a.date === today ? 'blue' : a.date < today ? 'orange' : 'grey'}>{a.date === today ? 'vandaag' : fmtDate(a.date)}</Badge>;
+  };
   return (
-    <Page title="Werkbonnen" sub="Werkbon bij een afspraak uit de Planning" backTo="/">
+    <Page title="Werkbonnen & verslagen" sub="Bezoek = verslag · werk = werkbon + LMRA · taak = niets" backTo="/">
       <div className="chips" style={{ marginBottom: 10 }}>
         <button className={`chip${!all ? ' on' : ''}`} onClick={() => setAll(false)}>Mijn afspraken</button>
         <button className={`chip${all ? ' on' : ''}`} onClick={() => setAll(true)}>{manager ? 'Iedereen' : 'Alle afspraken'}</button>
@@ -30,12 +39,10 @@ export function WbList() {
       {!items && !error ? <Spinner /> : null}
       {items && !items.length ? <Empty>{all ? 'Geen afspraken van eergisteren tot morgen.' : 'Je staat van eergisteren tot morgen niet ingepland.'}</Empty> : null}
       {(items || []).map((a) => (
-        <Card key={a.eventId} onClick={() => open(a)}>
-          <div className="card-top"><b>{a.customer || a.title}</b>
-            {a.workOrderId ? <Badge tone="green">📝 werkbon</Badge> : a.interventionId ? <Badge tone="orange">interventie</Badge>
-              : <Badge tone={a.date === today ? 'blue' : a.date < today ? 'orange' : 'grey'}>{a.date === today ? 'vandaag' : fmtDate(a.date)}</Badge>}
-          </div>
+        <Card key={a.eventId} onClick={() => open(a)} tone={a.reportMissing ? 'late' : undefined}>
+          <div className="card-top"><b>{a.visitType ? `${VISIT[a.visitType].icon} ` : ''}{a.customer || a.title}</b>{status(a)}</div>
           {a.customer ? <div>{a.title}</div> : null}
+          {a.visitType === 'werk' && !a.lmraId && !a.workOrderId && a.date === today ? <div className="muted small">🦺 nog geen risicoanalyse</div> : null}
           <div className="card-meta">
             <span className="muted small">{a.date === today ? 'vandaag' : fmtDate(a.date)}{a.start ? ` ${a.start}${a.end ? `–${a.end}` : ''}` : ''}</span>
             <span className="muted small">{a.technicians || ''}</span>

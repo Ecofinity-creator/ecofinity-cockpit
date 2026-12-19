@@ -14,6 +14,7 @@
  *  - annuleren = events.cancel (events.delete bestaat niet).
  */
 const { brusselsToUtc } = require('./appointmentService');
+const { annotateEvents } = require('./visitTypes');
 
 /** Marge rond de opgevraagde periode bij het ophalen van Teamleader-verlof (lang verlof). */
 const LEAVE_MARGIN_DAYS = 120;
@@ -209,6 +210,7 @@ function redactWeek(week, { privateIds, mine }) {
   const events = week.events.map((ev) => (!isHidden(ev.userIds, privateIds, mine) ? ev : {
     id: ev.id, kind: ev.kind, source: ev.source, date: ev.date, start: ev.start, endDate: ev.endDate, end: ev.end,
     userIds: ev.userIds, done: ev.done, workOrder: false, proposal: false,
+    visitType: ev.visitType, report: ev.report, reportMissing: ev.reportMissing,
     title: 'Bezet', description: '', customer: null, dealId: null, activityTypeId: null, private: true,
   }));
   const leave = week.leave.map((l) => (!privateIds.has(String(l.memberId)) || mine.includes(String(l.memberId)) ? l : {
@@ -574,6 +576,8 @@ class AgendaService {
       const wo = this._wo.get(it.id);
       return { ...it, userIds: [...it.userIds, ...add], workOrder: !!(wo && wo.has) || cwo.has(it.id) };
     });
+    // soort afspraak (bezoek/werk/taak) + verslag aanwezig/ontbrekend
+    await annotateEvents((sql, p) => this._q(sql, p), [...items, ...local], { activityTypes });
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
     const out = {
       from, to, events: [...items, ...local], leave: leaves, leaveError: hit.leaveError,
@@ -648,6 +652,12 @@ class AgendaService {
       await this.source.update(id, ev);
       await this._setExtras(id, ev.extraIds);
       await this._syncProjectDates(id, ev); // verzette uitvoeringsafspraak: Kanban/planning volgt mee
+    }
+    if (newId !== id) {
+      // afspraak kreeg een nieuw id (cockpit <-> Teamleader): soort en verslag verhuizen mee
+      await this._q('UPDATE agenda_event_types SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
+      await this._q('UPDATE visit_reports SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
+      await this._q("UPDATE work_orders SET event_id = $2 WHERE event_id = $1 AND source = 'planning'", [id, String(newId)]).catch(() => {});
     }
     this.invalidate();
     console.log(`[agenda] gewijzigd: ${id}${newId !== id ? ` -> ${newId}` : ''} -> ${ev.date} ${ev.start} (${author || 'onbekend'})`);

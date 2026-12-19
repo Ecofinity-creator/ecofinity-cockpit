@@ -8,7 +8,7 @@ import { sendOrQueue } from '../../core/outbox';
 import { fmtDate } from '../../core/format';
 import { listEmployees, matchEmployee, type Employee } from '../uitleningen/api';
 import { getProjectPoints, customerPath, type Point } from '../punten/api';
-import { RESULT, evaluate, findProjects, getChecklist, type Answer, type Checklist, type LmraProject, type Question, type Result } from './api';
+import { RESULT, evaluate, findProjects, getChecklist, lmraForEvent, type Answer, type Checklist, type LmraProject, type Question, type Result } from './api';
 
 const STEPS = ['Werf', 'Vragen', 'Ploeg', 'Handtekening', 'Versturen'];
 const blobToDataUrl = (b: Blob) => new Promise<string>((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => ko(r.error); r.readAsDataURL(b); });
@@ -31,7 +31,10 @@ export function LmraNew() {
   const clientId = useRef(uid());
   const startedAt = useRef(new Date().toISOString());
 
-  useEffect(() => { getChecklist().then(setChecklist).catch((e) => setError((e as Error).message)); listEmployees().then(setEmps).catch(() => {}); }, []);
+  // vanuit een werkbon: ?afspraak=<id> -> werf van die afspraak (ook zonder project, bv. interventie)
+  const fromEvent = useRef(new URLSearchParams(location.hash.split('?')[1] || '').get('afspraak'));
+  const [empsLoaded, setEmpsLoaded] = useState(false);
+  useEffect(() => { getChecklist().then(setChecklist).catch((e) => setError((e as Error).message)); listEmployees().then(setEmps).catch(() => {}).finally(() => setEmpsLoaded(true)); }, []);
 
   const questions: Question[] = useMemo(() => (checklist ? checklist.questions.filter((q) => q.active && blocks.includes(q.block)) : []), [checklist, blocks]);
   const ev = evaluate(questions, answers);
@@ -40,7 +43,7 @@ export function LmraNew() {
   const pickProject = (p: LmraProject) => {
     setProject(p);
     setPoints(null);
-    getProjectPoints(p.projectId).then((r) => { const items = [...r.points.filter((x) => x.status === 'open'), ...r.otherProjects]; if (r.customerKey && items.length) setPoints({ key: r.customerKey, items }); }).catch(() => {});
+    if (p.projectId) getProjectPoints(p.projectId).then((r) => { const items = [...r.points.filter((x) => x.status === 'open'), ...r.otherProjects]; if (r.customerKey && items.length) setPoints({ key: r.customerKey, items }); }).catch(() => {});
     setBlocks(p.blocks.length ? p.blocks : ['algemeen']);
     // ploeg voorstellen: wie aangemeld is + wie voor deze uitvoering ingepland staat
     const me = matchEmployee(emps, user?.name);
@@ -48,6 +51,12 @@ export function LmraNew() {
     setTeam([...new Set([me, ...emps.filter((e) => planned.includes(e.name.toLowerCase())).map((e) => e.id)].filter(Boolean))]);
     setStep(1); window.scrollTo(0, 0);
   };
+  useEffect(() => {
+    const id = fromEvent.current;
+    if (!id || !checklist || !empsLoaded || project) return;
+    fromEvent.current = null;
+    lmraForEvent(id).then((p) => pickProject({ ...p, eventId: id })).catch((e) => setError((e as Error).message));
+  }, [checklist, empsLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const next = () => {
     setError(null);
     if (step === 1) {
@@ -62,14 +71,15 @@ export function LmraNew() {
     if (!project || !checklist) return;
     setBusy(true); setError(null);
     const body = {
-      clientId: clientId.current, projectId: project.projectId, blocks, answers, performedAt: startedAt.current,
+      clientId: clientId.current, projectId: project.projectId, eventId: project.eventId || null, blocks, answers, performedAt: startedAt.current,
       team: teamEmps.map((e) => ({ id: e.id, name: e.name })),
       signatures: teamEmps.map((e) => ({ name: e.name, png: sigs[e.name].png, at: sigs[e.name].at })),
       photos,
     };
     try {
       const r = await sendOrQueue<{ id: number; result: Result }>(clientId.current, '/api/werk/lmra', body, `Risicoanalyse ${project.customer}`);
-      navigate(`/werf?${r ? `ok=${r.result}` : 'wacht=1'}&klant=${encodeURIComponent(project.customer)}`, true);
+      if (project.eventId) navigate(`/werkbonnen/afspraak/${encodeURIComponent(project.eventId)}`, true);
+      else navigate(`/werf?${r ? `ok=${r.result}` : 'wacht=1'}&klant=${encodeURIComponent(project.customer)}`, true);
     } catch (e) { setError((e as Error).message); setBusy(false); }
   };
 

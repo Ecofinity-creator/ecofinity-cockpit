@@ -1324,3 +1324,56 @@ CREATE TABLE IF NOT EXISTS supplier_return_events (
   at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_return_events_return ON supplier_return_events(return_id);
+
+-- Soort afspraak in de Planning (bezoek = bezoeksverslag, werk = werkbon + LMRA, taak = niets).
+-- Enkel als iemand de automatische soort overschrijft; anders wordt ze afgeleid.
+CREATE TABLE IF NOT EXISTS agenda_event_types (
+  event_id   TEXT PRIMARY KEY,                       -- Teamleader-id of L<nummer>
+  visit_type TEXT NOT NULL CHECK (visit_type IN ('bezoek','werk','taak')),
+  set_by     TEXT,
+  set_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Bezoeksverslag bij een afspraak van soort "bezoek" (sjabloon per doel, aanpasbaar in Instellingen).
+CREATE TABLE IF NOT EXISTS visit_reports (
+  id             SERIAL PRIMARY KEY,
+  event_id       TEXT NOT NULL UNIQUE,
+  template_key   TEXT NOT NULL,
+  template_label TEXT,
+  fields         JSONB NOT NULL DEFAULT '[]',        -- [{id, label, type, value}] zoals toen gevraagd
+  summary        TEXT,
+  work_date      DATE NOT NULL,
+  start_time     TEXT,
+  end_time       TEXT,
+  title          TEXT,
+  customer_name  TEXT,
+  customer_type  TEXT,
+  customer_id    TEXT,
+  deal_id        TEXT,
+  project_id     TEXT,
+  technicians    TEXT,
+  created_by     TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by     TEXT,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  note_at        TIMESTAMPTZ,                         -- notitie op de deal in Teamleader
+  note_error     TEXT,
+  followup_at    TIMESTAMPTZ                          -- geregistreerd als offerte-opvolging
+);
+CREATE INDEX IF NOT EXISTS idx_visit_reports_date ON visit_reports(work_date DESC);
+
+-- Herinnering 's avonds: verplicht verslag (bezoeksverslag of werkbon) nog niet gemaakt.
+CREATE TABLE IF NOT EXISTS report_reminders (
+  event_id TEXT NOT NULL,
+  day      DATE NOT NULL,
+  to_email TEXT NOT NULL,
+  status   TEXT NOT NULL DEFAULT 'sent',
+  error    TEXT,
+  sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_id, day, to_email)
+);
+
+-- LMRA ook bij een afspraak zonder project (bv. interventie); koppeling met de afspraak.
+ALTER TABLE site_assessments ALTER COLUMN project_id DROP NOT NULL;
+ALTER TABLE site_assessments ADD COLUMN IF NOT EXISTS event_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_site_assessments_event ON site_assessments(event_id) WHERE event_id IS NOT NULL;
