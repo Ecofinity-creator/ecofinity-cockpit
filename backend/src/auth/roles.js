@@ -14,7 +14,7 @@ const FINANCE_KEYS = new Set([
   'financials', 'estimatedValue', 'estimated_value', 'wonValue', 'totalValue', 'totalExcl', 'total',
   'purchasePrice', 'purchase_price', 'quoteCost', 'extraCost', 'margin', 'marginPct', 'amount_excl', 'taxes', 'lines',
   'existingInvoices', 'invoices', 'unit_price', 'budget', 'actuals', 'price',
-  'stockValue', 'freeValue', 'reservedValue', 'quote_unit_cost', 'stockGain',
+  'stockValue', 'freeValue', 'reservedValue', 'quote_unit_cost', 'stockGain', 'credit_amount',
 ]);
 
 function stripFinance(value, depth = 0) {
