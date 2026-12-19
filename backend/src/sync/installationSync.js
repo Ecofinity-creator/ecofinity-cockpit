@@ -10,7 +10,7 @@
  * Resultaat in project_installations (datum, start, einde, deelnemers); de rest van de cockpit
  * (waarschuwing "geen planningsafspraak", Kanban, klantmail {uitvoeringsdatum}) leest daaruit.
  */
-const RELEVANT_PHASES = ['04', '05', '06', '06a', '06b'];
+const RELEVANT_PHASES = ['04', '05', '05b', '06', '06a', '06b'];
 const TZ = 'Europe/Brussels';
 
 /** Teamleader wil datums als 2026-12-01T10:55:00+00:00 (geen milliseconden, geen "Z"). */
@@ -81,7 +81,7 @@ function assignEvents(picks) {
   for (const idx of byEvent.values()) {
     const deals = new Set(idx.map((i) => out[i].project.deal_id));
     if (deals.size < 2) continue;
-    const planned = idx.filter((i) => ['05', '06a'].includes(out[i].project.phase));
+    const planned = idx.filter((i) => ['05', '05b', '06a'].includes(out[i].project.phase));
     if (planned.length) idx.filter((i) => !planned.includes(i)).forEach((i) => { out[i].ev = null; });
   }
   return out.map(({ project, ev }) => ({ project, ev }));

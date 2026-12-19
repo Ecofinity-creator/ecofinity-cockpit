@@ -632,17 +632,21 @@ const PHASES = [
   {code:'03b', label:'Geleverd, wachten op OK', optional:true}, // enkel bij projecten die deze fase hebben
   {code:'04', label:'Uitvoering in te plannen'},
   {code:'05', label:'Uitvoering ingepland'},
+  {code:'05b', label:'In uitvoering', optional:true, cockpitOnly:true}, // enkel cockpit (Teamleader blijft op 05): werf loopt nog
   {code:'06', label:'Uitvoering afgewerkt'},
   {code:'06a', label:'Keuring in te plannen', optional:true, cockpitOnly:true}, // enkel cockpit (Teamleader blijft op 06)
   {code:'06b', label:'Keuring ingepland', optional:true, cockpitOnly:true},
   {code:'07', label:'Administratie afgewerkt'},
 ];
-const KANBAN_LABELS = [
-  'BIJ<br>BESTELLING','MATERIAAL<br>BESTELLEN','WACHT OP<br>LEVERING','GELEVERD,<br>WACHTEN OP OK',
-  'UITVOERING<br>IN TE PLANNEN','UITVOERING<br>INGEPLAND','UITVOERING<br>AFGEWERKT','KEURING<br>IN TE PLANNEN','KEURING<br>INGEPLAND','ADMINISTRATIE<br>AFGEWERKT'
+/** Kolommen van de Kanban (10, één schermbreedte). De twee keuringsfasen delen één kolom. */
+const KANBAN_COLS = [
+  {codes:['01'], label:'BIJ<br>BESTELLING'}, {codes:['02'], label:'MATERIAAL<br>BESTELLEN'}, {codes:['03'], label:'WACHT OP<br>LEVERING'},
+  {codes:['03b'], label:'GELEVERD,<br>WACHTEN OP OK'}, {codes:['04'], label:'UITVOERING<br>IN TE PLANNEN'}, {codes:['05'], label:'UITVOERING<br>INGEPLAND'},
+  {codes:['05b'], label:'IN<br>UITVOERING'}, {codes:['06'], label:'UITVOERING<br>AFGEWERKT'}, {codes:['06a','06b'], label:'KEURING'},
+  {codes:['07'], label:'ADMINISTRATIE<br>AFGEWERKT'},
 ];
 /** Fasen die enkel in de cockpit bestaan -> de Teamleader-fase waarop het project dan blijft staan. */
-const OVERLAY_BASE = {'03b':'04', '06a':'06', '06b':'06'};
+const OVERLAY_BASE = {'03b':'04', '05b':'05', '06a':'06', '06b':'06'};
 /** Teamleader-fase van een project (ook als het in de cockpit op een cockpitfase staat). */
 function tlPhase(p){ return p && p.cockpitPhase ? (OVERLAY_BASE[p.cockpitPhase.code] || p.currentPhaseCode) : (p ? p.currentPhaseCode : null); }
 
@@ -836,8 +840,10 @@ function kLegend(){
 }
 function hasIssue(pr){
   return !!(pr.hold || pr.dataIssue || pr.unknownPhase || pr.missingProject ||
-    (pr.currentPhaseCode==='05' && !pr.installation));
+    (pr.currentPhaseCode==='05' && !pr.installation) || followMissing(pr));
 }
+/** "In uitvoering" zonder komende werkdag: vervolgafspraak ontbreekt of is voorbij. */
+function followMissing(pr){ return pr.currentPhaseCode==='05b' && !pr.hold && !(pr.installation && (pr.installation.endDate||pr.installation.date) >= todayIso()); }
 function phaseLabelOf(pr){
   if(pr.missingProject) return 'Geen Teamleader-project gekoppeld';
   if(pr.unknownPhase) return pr.unknownPhase;
@@ -5246,6 +5252,7 @@ function viewDashboard(){
     {label:'Geleverd, wachten op OK',   num:count('03b'), filter:{phase:'03b'}},
     {label:'Uitvoering in te plannen',  num:count('04'), filter:{phase:'04'}},
     {label:'Uitvoering ingepland',      num:count('05'), filter:{phase:'05'}},
+    {label:'In uitvoering',             num:count('05b'), filter:{phase:'05b'}},
     {label:'Uitvoering afgewerkt',      num:count('06'), filter:{phase:'06'}},
     {label:'Keuring in te plannen',     num:count('06a'), filter:{phase:'06a'}},
     {label:'Keuring ingepland',         num:count('06b'), filter:{phase:'06b'}},
@@ -5361,7 +5368,7 @@ function tlLink(p){
 
 function rowQueue(p){
   const st = deadlineStatus(p);
-  const install = p.installation ? `${fmt(p.installation.date)}${p.installation.start ? ' '+p.installation.start+(p.installation.end?'–'+p.installation.end:'') : ''}` : (p.currentPhaseCode==='05' ? '⚠ ontbreekt' : '—');
+  const install = p.installation ? `${fmt(p.installation.date)}${p.installation.start ? ' '+p.installation.start+(p.installation.end?'–'+p.installation.end:'') : ''}` : (['05','05b'].includes(p.currentPhaseCode) ? '⚠ ontbreekt' : '—');
   return `
     <tr class="clickrow" data-open="${p.id}">
       <td class="prio">#${String(p.priority).padStart(3,'0')}</td>
@@ -5541,6 +5548,26 @@ function invoicePreviewBlockInner(a){
 
 /* ---------- Uitvoeringsafspraak: voorstel aan de klant -> bevestiging ---------- */
 const isPlanStep = a => !!a && a.mode==='advance' && a.from==='04' && a.to==='05';
+/** Ingepland -> "In uitvoering": vervolgafspraak in de Planning. */
+const isFollowStep = a => !!a && a.mode==='overlay-set' && a.to==='05b';
+function followFields(o){
+  const ap = o.ap, op = o.opts, dis = o.busy ? 'disabled' : '';
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
+    <b>🔨 Wanneer werken we verder?</b> <span class="sub">(vervolgafspraak in de Planning, later gewoon te verzetten)</span>
+    <div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;">
+      <input type="date" data-apf="date" value="${esc(ap.date||'')}" min="${todayIso()}" ${dis}>
+      <span class="sub">van</span><input type="time" data-apf="start" value="${esc(ap.start||'')}" step="900" ${dis}>
+      <span class="sub">tot</span><input type="time" data-apf="end" value="${esc(ap.end||'')}" step="900" ${dis}>
+    </div>
+    <label style="display:flex; gap:8px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-apmulti ${ap.endDate?'checked':''} ${dis}> <span>Over meerdere dagen</span></label>
+    ${ap.endDate ? `<div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin:4px 0 0 24px;"><span class="sub">tot en met</span><input type="date" data-apf="endDate" value="${esc(ap.endDate)}" min="${esc(ap.date||todayIso())}" ${dis}></div>` : ''}
+    ${o.optsLoading ? '<div class="sub" style="margin-top:6px;">Teamleden laden…</div>' : o.optsError ? `<div class="sub" style="margin-top:6px; color:#b5502b;">Kon Teamleader-gegevens niet laden (${esc(o.optsError)}).</div>` : op ? `
+      <div style="margin-top:8px;"><span class="sub">Soort afspraak</span> <select data-apf="activityTypeId" ${dis}>${(op.activityTypes||[]).map(t=>`<option value="${esc(t.id)}" ${ap.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select></div>
+      <div style="margin-top:8px;"><b>Wie werkt verder</b> <span class="sub">(komt in hun agenda)</span></div>
+      <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>` : ''}
+    <div class="sub" style="margin-top:6px;">Geen mail naar de klant. Het project blijft in Teamleader op "Uitvoering ingepland"; sleep de kaart naar "Uitvoering afgewerkt" als de werf klaar is.</div>
+  </div>`;
+}
 function apStatus(p){
   const ap = p.appointment;
   if(ap && ap.confirmedAt) return {code:'ok', text: ap.confirmedBy==='klant via mail' ? 'bevestigd door klant (mail)' : 'bevestigd door klant'};
@@ -5777,7 +5804,7 @@ function bindAppointment(main){
     loadApOptions(d); loadApMail(d); render();
   }));
   // velden: gedeeld door de Kanban-popup (voorstel bij "in te plannen" op klaar) en de afspraakpopup
-  const target = () => state.apDlg || (isPlanStep(state.kAdvance) ? state.kAdvance : null);
+  const target = () => state.apDlg || (isPlanStep(state.kAdvance) || isFollowStep(state.kAdvance) ? state.kAdvance : null);
   main.querySelectorAll('[data-apf]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return;
     const k = el.getAttribute('data-apf'); o.ap[k] = el.value;
@@ -7201,7 +7228,7 @@ function delFields(a){
     ${d.date ? '<div class="sub" style="margin-top:6px;">De klantmail hieronder vermeldt nu de voorziene leverdatum.</div>' : ''}
   </div>`;
 }
-function mailPhaseFor(a){ return a.mode==='overlay-clear' ? null : (isDelStep(a) && a.del && a.del.date) ? 'lev' : isPlanStep(a) ? '05v' : (a.mode==='overlay-set' && a.to==='06a') ? 'kp' : (a.mode==='advance' && a.from==='05' && a.keuring) ? 'kp' : a.to; }
+function mailPhaseFor(a){ return a.mode==='overlay-clear' || isFollowStep(a) ? null : (isDelStep(a) && a.del && a.del.date) ? 'lev' : isPlanStep(a) ? '05v' : (a.mode==='overlay-set' && a.to==='06a') ? 'kp' : (a.mode==='advance' && a.from==='05' && a.keuring) ? 'kp' : a.to; }
 async function loadMailPreview(a){
   const code = mailPhaseFor(a);
   if(!a || !code) return;
@@ -7300,6 +7327,7 @@ function kanbanModal(){
         <span><b>Materiaalfiche afdrukken</b><br><span class="sub">A5 om op het materiaal in het magazijn te hangen. Later opnieuw afdrukken kan via het project.</span></span>
       </label>` : ''}
       ${isPlanStep(a) && a.ap ? apFields(a, true) : ''}
+      ${isFollowStep(a) && a.ap ? followFields(a) : ''}
       ${isDelStep(a) ? delFields(a) : ''}
       ${opMoveWarning(a)}
       ${invoicePreviewBlock(a)}
@@ -7326,6 +7354,9 @@ async function confirmKanbanAdvance(){
   }
   if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
+  if(isFollowStep(a) && a.ap && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
+  if(isFollowStep(a) && a.ap && !(a.ap.userIds||[]).length){ a.error = 'Kies wie verder werkt op de werf.'; render(); return; }
+  const followPayload = isFollowStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds} : null;
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent} : null;
   // samen voorstellen met andere projecten van dezelfde klant (die nog op "Uitvoering in te plannen" staan)
@@ -7340,13 +7371,15 @@ async function confirmKanbanAdvance(){
   try{
     let newCode = a.to;
     const author = (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null;
+    let followRes = null;
     const cockpitPhase = async (action, mail) => {
       if(!state.connected) return null;
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/cockpit-phase', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, code: action==='set' ? (a.overlay || a.to) : undefined, confirm:true, author, mail: mail || undefined}),
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, code: action==='set' ? (a.overlay || a.to) : undefined, confirm:true, author, mail: mail || undefined, followUp: action==='set' && followPayload ? followPayload : undefined}),
       });
       const d = await r.json().catch(()=>({}));
       if(!r.ok){ if(r.status===409) refreshCockpitData(); throw new Error(d.error || ('HTTP '+r.status)); }
+      followRes = d.followUp || null;
       return d.mail || null;
     };
     if(a.mode==='overlay-set' || a.mode==='overlay-clear'){
@@ -7355,12 +7388,14 @@ async function confirmKanbanAdvance(){
         p.currentPhaseCode = a.to; p.phaseEnteredDate = new Date().toISOString().slice(0,10);
         p.cockpitPhase = a.mode==='overlay-set' ? {code:a.to, base:OVERLAY_BASE[a.to]} : null;
         if(p.history){
-          ['03b','06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; });
+          ['03b','05b','06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; });
           if(a.mode==='overlay-set'){ p.history[a.to] = {done:false, cockpitOnly:true}; if(a.to==='06b') p.history['06a'] = {done:true, cockpitOnly:true}; }
         }
       }
       state.kAdvance = null;
-      kanbanToast(`✓ ${p ? p.customer+': ' : ''}"${phaseByCode(a.to).label}" (enkel in de cockpit, Teamleader ongewijzigd).${mailInfo(mailRes)}`);
+      if(p && followPayload && (!state.connected || (followRes && followRes.ok))) p.installation = {...(p.installation||{}), date:followPayload.date, endDate:followPayload.endDate||null, start:followPayload.start, end:followPayload.end};
+      const fInfo = !followPayload ? '' : !state.connected ? ` 🔨 Vervolg ${fmt(followPayload.date)} (demo, niet in de agenda).` : followRes && followRes.ok ? ` 🔨 Vervolgafspraak ${fmt(followPayload.date)} in de Planning gezet.` : ` ⚠ Vervolgafspraak niet gemaakt: ${(followRes && followRes.error) || 'onbekende reden'}. Plan ze in de Planning.`;
+      kanbanToast(`✓ ${p ? p.customer+': ' : ''}"${phaseByCode(a.to).label}" (enkel in de cockpit, Teamleader ongewijzigd).${fInfo}${mailInfo(mailRes)}`);
       if(state.connected) setTimeout(refreshCockpitData, 1500);
       return;
     }
@@ -7442,7 +7477,8 @@ async function confirmKanbanAdvance(){
       await cockpitPhase('set'); newCode = '03b';
       if(p){ p.cockpitPhase = {code:'03b', base:'04'}; if(p.history) p.history['03b'] = {done:false, cockpitOnly:true}; }
     }
-    if(p && a.mode==='advance' && p.cockpitPhase && !(a.keuring && a.from==='05')){ p.cockpitPhase = null; if(p.history) ['06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; }); }
+    if(p && a.mode==='advance' && p.cockpitPhase && p.cockpitPhase.code==='05b' && a.keuring && a.from==='05'){ p.cockpitPhase = null; if(p.history) delete p.history['05b']; }
+    if(p && a.mode==='advance' && p.cockpitPhase && !(a.keuring && a.from==='05')){ p.cockpitPhase = null; if(p.history) ['05b','06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; }); }
     if(p){ p.currentPhaseCode = newCode; p.phaseEnteredDate = new Date().toISOString().slice(0,10); }
     state.kAdvance = null;
     kanbanToast(`✓ "${phaseByCode(a.from).label}" staat op klaar${state.connected ? ' in Teamleader' : ' (demo, niet naar Teamleader)'}${p ? ' voor '+p.customer : ''}.${a.keuringInfo || ''}${a.dealInfo || ''}${a.invoiceInfo || (!state.connected && a.invoiceOn ? ' 🧾 (demo: geen factuur aangemaakt)' : '')}${a.apInfo || ''}${a.alsoInfo || ''}${a.delInfo || ''}${a.mailInfo || ''}`);
@@ -7538,6 +7574,11 @@ function moveMode(p, from, to){
   // 03b (geleverd, wachten op OK)
   if(p.cockpitPhase && p.cockpitPhase.code==='03b') return to==='04' ? 'overlay-clear' : null;
   if(to==='03b' && !tlHas03b) return from==='04' ? 'overlay-set' : from==='03' ? 'advance+overlay' : null;
+  // in uitvoering (05b): Teamleader blijft op 05; kan terug naar "ingepland" of door naar "afgewerkt"
+  if(tl==='05'){
+    if(p.cockpitPhase && p.cockpitPhase.code==='05b') return to==='05' ? 'overlay-clear' : to===nextTL('05') ? 'advance-tl' : null;
+    if(!p.cockpitPhase && to==='05b') return 'overlay-set';
+  }
   // keuring (06a/06b): Teamleader blijft op 06
   if(tl==='06'){
     if(to==='06a' || to==='06b') return 'overlay-set';
@@ -7688,7 +7729,8 @@ function bindKanban(main){
       const tgt = col.getAttribute('data-drop');
       const dp0 = PROJECTS.find(x=>x.projectId===dragId);
       const ok = !!moveMode(dp0, dragFrom, tgt);
-      col.classList.toggle('drop-ok', ok); col.classList.toggle('drop-no', !ok && col.getAttribute('data-drop')!==dragFrom);
+      const own = (col.getAttribute('data-codes')||'').split(',').includes(dragFrom);
+      col.classList.toggle('drop-ok', ok && !own); col.classList.toggle('drop-no', !ok && !own);
       e.dataTransfer.dropEffect = 'move'; // drop altijd laten doorgaan, dan kunnen we uitleggen waarom het niet mag
     });
     col.addEventListener('dragleave', ()=>col.classList.remove('drop-ok','drop-no'));
@@ -7696,22 +7738,27 @@ function bindKanban(main){
       e.preventDefault();
       const to = col.getAttribute('data-drop');
       col.classList.remove('drop-ok','drop-no');
-      if(!dragId || to===dragFrom){ dragId=null; return; }
+      if(!dragId || to===dragFrom || (col.getAttribute('data-codes')||'').split(',').includes(dragFrom)){ dragId=null; return; }
       const dp = PROJECTS.find(x=>x.projectId===dragId);
       const mode = moveMode(dp, dragFrom, to);
       if(mode && mode!=='advance'){
         // advance(+overlay): Teamleader-fase 'from' gaat op klaar (bij een cockpitfase = de basisfase)
         state.kAdvance = {projectId:dragId, from: mode==='advance-tl' ? tlPhase(dp) : dragFrom, to, mode: mode==='advance-tl' ? 'advance' : mode, overlay: OVERLAY_BASE[to] ? to : null, busy:false, error:null};
+        if(isFollowStep(state.kAdvance)){
+          const inst = dp.installation || {}, ap0 = dp.appointment || {};
+          state.kAdvance.ap = {date:'', endDate:'', start: inst.start || ap0.start || '08:00', end: inst.end || ap0.end || '16:00', activityTypeId:'', userIds:(ap0.userIds||[]).slice(), createEvent:true};
+          loadApOptions(state.kAdvance);
+        }
         dragId = null; render(); loadInvoicePreview(state.kAdvance); loadMailPreview(state.kAdvance); return;
       }
       if(!mode && dp && dp.cockpitPhase){
-        kanbanToast(`Dit project staat enkel in de cockpit op "${phaseByCode(dp.cockpitPhase.code).label}". Het kan van hieruit enkel naar ${dp.cockpitPhase.code==='03b' ? '"Uitvoering in te plannen"' : 'een andere keuringsfase of "Administratie afgewerkt"'}.`);
+        kanbanToast(`Dit project staat enkel in de cockpit op "${phaseByCode(dp.cockpitPhase.code).label}". Het kan van hieruit enkel naar ${dp.cockpitPhase.code==='03b' ? '"Uitvoering in te plannen"' : dp.cockpitPhase.code==='05b' ? '"Uitvoering ingepland" of "Uitvoering afgewerkt"' : '"Administratie afgewerkt"'}.`);
         dragId=null; return;
       }
       if(to!==next(dragFrom)){
         const dp = PROJECTS.find(x=>x.projectId===dragId);
         const missing = phaseByCode(to) && phaseByCode(to).optional && !phaseByCode(to).cockpitOnly && !phasesOf(dp).some(ph=>ph.code===to);
-        if(phaseByCode(to) && phaseByCode(to).cockpitOnly){ kanbanToast('De keuringsfasen komen na "Uitvoering afgewerkt".'); dragId=null; return; }
+        if(phaseByCode(to) && phaseByCode(to).cockpitOnly){ kanbanToast(to==='05b' ? '"In uitvoering" komt na "Uitvoering ingepland".' : 'De keuring komt na "Uitvoering afgewerkt".'); dragId=null; return; }
         kanbanToast(missing ? `Dit project heeft de fase "${phaseByCode(to).label}" niet in Teamleader (ouder project). Het gaat rechtstreeks naar "${phaseByCode(next(dragFrom)).label}".`
                             : 'Een project kan enkel naar de volgende fase. Grotere wijzigingen doe je in Teamleader.');
         dragId=null; return;
@@ -8221,7 +8268,7 @@ function viewKanban(){
   return `
     <div class="pagehead">
       <h1>Kanban</h1>
-      <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "Keuring in te plannen" en "Keuring ingepland" bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
+      <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "In uitvoering" en de keuringsfasen bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen", "Uitvoering ingepland" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
     </div>
     ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGapButton(live)}${kanbanGrandTotal(live.filter(p=>kShown(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
     ${kanbanModal()}${closeModal()}${stockModal()}
@@ -8230,30 +8277,32 @@ function viewKanban(){
     ${kanbanOffBoard(live)}
     ${kLegend()}
     <div class="kanban">
-      ${PHASES.map((ph,i)=>{
+      ${KANBAN_COLS.map(col=>{
         // facturatie uitgesteld (en nog niet verlopen) -> onderaan, zodat nieuwe bestellingen bovenaan staan
         const parked = p => p.invoiceHold && !p.invoiceHold.expired ? 1 : 0;
-        const items = live.filter(p=>p.currentPhaseCode===ph.code && kShown(p)).sort((a,b)=>parked(a)-parked(b) || a.priority-b.priority);
+        const items = live.filter(p=>col.codes.includes(p.currentPhaseCode) && kShown(p)).sort((a,b)=>parked(a)-parked(b) || a.priority-b.priority);
         return `
-        <div class="kcol" data-drop="${ph.code}">
-          <div class="khead">${KANBAN_LABELS[i]}${kanbanTotals(items)}</div>
+        <div class="kcol" data-drop="${col.codes[0]}" data-codes="${col.codes.join(',')}">
+          <div class="khead">${col.label}${kanbanTotals(items)}</div>
           <div class="kbody">
             ${items.map(p=>`
-              <div class="kcard ks-${kStatus(p)} ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(ph.code==='05' && p.appointment && p.appointment.confirmedAt) || (ph.code==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && ph.code!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
+              <div class="kcard ks-${kStatus(p)} ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(p.currentPhaseCode==='05' && p.appointment && p.appointment.confirmedAt) || (p.currentPhaseCode==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && p.currentPhaseCode!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
                 <div class="kc-name">${p.customer} ${lmraChip(p)} ${opChip(p)}</div>
-                <div class="kc-type">${p.type}</div>${followupChip(p, ph.code)}
+                <div class="kc-type">${p.type}</div>${followupChip(p, p.currentPhaseCode)}
                 <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${stkChip(p)}
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
                 ${p.invoiceHold ? `<div class="kc-flagline" title="${esc(p.invoiceHold.reason||'')}">${p.invoiceHold.expired ? '⏰ uitstel facturatie verlopen' : '🧾 factuur uitgesteld tot '+fmt(p.invoiceHold.until)}</div>` : ''}
                 ${(!p.hold && p.currentPhaseCode==='05' && !p.installation && !(p.appointment&&p.appointment.date)) ? `<div class="kc-flagline">⚠ geen planning gevonden</div>` : ''}
+                ${followMissing(p) ? `<div class="kc-flagline">⚠ geen vervolgafspraak</div>` : ''}
+                ${col.codes.length>1 ? `<div class="kc-meta"><span>${p.currentPhaseCode==='06b' ? '📅 keuring ingepland' : '⏳ keuring in te plannen'}</span></div>` : ''}
                 ${(!p.installation && p.appointment && p.appointment.date && ['04','05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.appointment.date)}${p.appointment.start ? ' '+esc(p.appointment.start) : ''}</span></div>` : ''}
-                ${(p.installation && ['05','06a','06b'].includes(p.currentPhaseCode)) ? `<div class="kc-meta"><span>📅 ${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${p.currentPhaseCode==='05' && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
+                ${(p.installation && ['05','05b','06a','06b'].includes(p.currentPhaseCode) && !followMissing(p)) ? `<div class="kc-meta"><span>${p.currentPhaseCode==='05b' ? '🔨 verder ' : '📅 '}${fmt(p.installation.date)}${(p.installation.endDate||(p.appointment&&p.appointment.endDate)) ? ' → '+fmt(p.installation.endDate||p.appointment.endDate) : ''}${p.installation.start ? ' '+esc(p.installation.start) : ''}</span></div>${['05','05b'].includes(p.currentPhaseCode) && p.appointment && p.appointment.users ? `<div class="kc-meta"><span>👷 ${esc(p.appointment.users)}</span></div>` : ''}` : ''}
                 ${(!p.hold && p.dataIssue) ? `<div class="kc-flagline">⚠ fasen inconsistent</div>` : ''}
                 ${finGap(p) ? `<div class="kc-flagline" data-xcopen="${esc(p.id)}" title="Klik om de kostprijs in te geven">⚠ geen ${finGap(p)==='bedrag'?'bedrag':'kostprijs'}${finGap(p)==='kostprijs'?' <u>invullen</u>':''}</div>` : ''}
-                ${ph.code==='02' && p.projectId && !p.hold ? `<label class="kc-stock" data-stock="${esc(p.projectId)}" title="Niets te bestellen: meteen naar Uitvoering in te plannen" style="display:flex; gap:6px; align-items:center; margin-top:7px; font-size:12px; cursor:pointer; white-space:nowrap;"><input type="checkbox" tabindex="-1" style="pointer-events:none;"> Op voorraad</label>` : ''}
-                ${ph.code==='07' && p.projectId ? `<button class="pill-btn" data-pclose="${esc(p.projectId)}" style="width:100%; box-sizing:border-box; text-align:center; margin-top:7px;">✓ Afsluiten</button>` : ''}
+                ${p.currentPhaseCode==='02' && p.projectId && !p.hold ? `<label class="kc-stock" data-stock="${esc(p.projectId)}" title="Niets te bestellen: meteen naar Uitvoering in te plannen" style="display:flex; gap:6px; align-items:center; margin-top:7px; font-size:12px; cursor:pointer; white-space:nowrap;"><input type="checkbox" tabindex="-1" style="pointer-events:none;"> Op voorraad</label>` : ''}
+                ${p.currentPhaseCode==='07' && p.projectId ? `<button class="pill-btn" data-pclose="${esc(p.projectId)}" style="width:100%; box-sizing:border-box; text-align:center; margin-top:7px;">✓ Afsluiten</button>` : ''}
               </div>`).join('')}
           </div>
         </div>`;
@@ -9481,7 +9530,7 @@ const fin = {loading:false, loaded:false, error:null, data:null, year:new Date()
 // welke fasen horen bij welke financiële toestand (moet logisch blijven met de 7 Ecofinity-fasen)
 const FIN_GROUPS = {
   notDelivered: ['01','02','03'],      // materiaal nog niet bij ons
-  inStock:      ['03b','04','05'],     // materiaal bij ons, nog niet bij de klant
+  inStock:      ['03b','04','05','05b'],     // materiaal bij ons, nog niet bij de klant
   executed:     ['06','06a','06b','07'], // uitgevoerd (incl. keuring), (administratief) af te werken
 };
 async function loadFinance(refresh){
@@ -9506,7 +9555,7 @@ function demoFinance(year){
   const projects = {};
   for(const p of activeProjects()){
     const f = projectFin(p); if(!f || f.totalExcl==null) continue;
-    const ord = ['01','02','03','03b','04','05','06','06a','06b','07'].indexOf(p.currentPhaseCode);
+    const ord = ['01','02','03','03b','04','05','05b','06','06a','06b','07'].indexOf(p.currentPhaseCode);
     const inv = ord>=1 ? f.totalExcl*0.3 : 0;
     projects[p.projectId] = {invoicedExcl: Math.round(inv), draftsExcl: p.currentPhaseCode==='07' ? Math.round(f.totalExcl*0.7) : 0, count: inv?1:0, invoices:[]};
   }
@@ -9998,7 +10047,7 @@ function viewFinance(){
   if(!d) return head + '<div class="sub">Laden…</div>';
 
   const nd = finRows(FIN_GROUPS.notDelivered), st = finRows(FIN_GROUPS.inStock), ex = finRows(FIN_GROUPS.executed);
-  const all = finRows(['01','02','03','03b','04','05','06','06a','06b','07']);
+  const all = finRows(['01','02','03','03b','04','05','05b','06','06a','06b','07']);
   const ys = d.yearSummary;
   const pending = rows => rows.filter(r=>!r.known).length;
   const kpi = (num, label, sub) => `<div class="kpi"><div class="num">${num}</div><div class="lbl">${label}</div>${sub?`<div class="sub2">${sub}</div>`:''}</div>`;
@@ -10785,6 +10834,7 @@ function viewDetail(){
   if(p.unknownPhase) warnings.push({crit:false, text:`Onbekende projectfase in Teamleader: "${p.unknownPhase}". Fase wordt getoond zoals ze in Teamleader staat, niet genegeerd.`});
   if(p.dataIssue) warnings.push({crit:true, text:'Projectfasen lijken inconsistent: '+p.dataIssue});
   if(p.hold) warnings.push({crit:false, text:`On hold — ${p.hold.reason}: ${p.hold.note}`});
+  if(followMissing(p)) warnings.push({crit:false, text:'Project staat "In uitvoering", maar er is geen komende werkdag gepland. Plan een vervolgafspraak in de Planning (gekoppeld aan de deal) of zet het project op "Uitvoering afgewerkt".'});
   if(p.currentPhaseCode==='05' && !p.installation) warnings.push({crit:true, text:'Uitvoering staat als ingepland, maar er werd geen afspraak in de Teamleader-agenda gevonden. Koppel de afspraak in Teamleader aan de klant of de deal (of zet de klantnaam in de titel); de cockpit kijkt elke 5 minuten opnieuw.'});
 
   return `

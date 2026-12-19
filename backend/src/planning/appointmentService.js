@@ -275,6 +275,52 @@ class AppointmentService {
   }
 
   /**
+   * Werf loopt nog ("In uitvoering"): vervolgafspraak in de Planning (Teamleader-agenda van de gekozen
+   * mensen, gekoppeld aan deal en klant). Geen klantmail, geen bevestiging nodig; verzetten gebeurt
+   * gewoon in de Planning. De installatiesync pikt ze op als eerstvolgende uitvoeringsdag van het project.
+   */
+  async scheduleFollowUp(projectId, { date, endDate, start, end, activityTypeId, userIds = [], author = null }) {
+    const slot = validateSlot({ date, start, end, endDate });
+    const current = await this.get(projectId);
+    let users = (Array.isArray(userIds) ? userIds : []).map(String).filter((id) => /^[A-Za-z0-9-]{1,64}$/.test(id)).slice(0, 15);
+    if (!users.length && current && Array.isArray(current.user_ids)) users = current.user_ids;
+    if (!users.length) throw fail(400, 'Kies wie verder werkt op de werf (technieker of team).');
+    const ctx = await this._eventContext(projectId);
+    const cust = ctx.links.find((l) => l.type === 'contact' || l.type === 'company');
+    const deal = ctx.links.find((l) => l.type === 'deal');
+    const typeId = activityTypeId || (await this._defaults()).activityTypeId || null;
+    const description = await this._withPoints(projectId, `Vervolg van de werken (project "In uitvoering").${multiDayNote(slot)}`);
+    const title = `${ctx.title} (vervolg)`.slice(0, 180);
+    let id;
+    if (this.agenda) {
+      const r = await this.agenda.create({
+        kind: 'afspraak', title, description, date: slot.date, endDate: slot.endDate || slot.date, start: slot.start, end: slot.end, userIds: users,
+        activityTypeId: typeId, customer: cust ? { type: cust.type, id: cust.id, name: ctx.customer || null } : null, dealId: deal ? deal.id : null,
+      }, author);
+      id = r.id;
+    } else {
+      if (users.some((u) => EXTRA_ID.test(u))) throw fail(400, 'Extra teamleden kunnen hier niet ingepland worden.');
+      if (!typeId) throw fail(400, 'Geen soort afspraak gekozen.');
+      const r = await this.client.call('events.create', {
+        title, description, activity_type_id: String(typeId), links: ctx.links,
+        starts_at: brusselsToUtc(slot.date, slot.start), ends_at: brusselsToUtc(slot.endDate || slot.date, slot.end),
+        attendees: users.map((u) => ({ type: 'user', id: u })),
+      });
+      id = (r && r.data && r.data.id) || null;
+      await require('./agendaService').enforceAttendees(this.client, id, users);
+    }
+    // meteen zichtbaar op de kaart; de agendasync houdt dit daarna bij (ook als de afspraak verzet wordt)
+    await this.pool.query(
+      `INSERT INTO project_installations (project_id, install_date, start_time, end_time, event_id, event_title, synced_at, end_date)
+       VALUES ($1,$2,$3,$4,$5,$6, now(), $7)
+       ON CONFLICT (project_id) DO UPDATE SET install_date = EXCLUDED.install_date, start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time,
+         end_date = EXCLUDED.end_date, event_id = EXCLUDED.event_id, event_title = EXCLUDED.event_title, synced_at = now()`,
+      [projectId, slot.date, slot.start, slot.end, id, title, slot.endDate]).catch((e) => console.warn('[planning] installatie bijwerken:', e.message));
+    console.log(`[planning] ${projectId}: vervolgafspraak ${slot.date}${slot.endDate ? ` t/m ${slot.endDate}` : ''} ${slot.start}-${slot.end} (${author || 'onbekend'})`);
+    return { ok: true, id, slot };
+  }
+
+  /**
    * Enkel het team wijzigen (zelfde datum): agenda bijwerken, status (bevestigd / voorstel, antwoord klant)
    * blijft zoals ze was. Geen mail naar de klant.
    */

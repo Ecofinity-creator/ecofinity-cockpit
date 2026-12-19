@@ -18,7 +18,7 @@ const LiveDataProvider = require('../src/data/liveDataProvider');
   const lp = new LiveDataProvider(pool, {});
   const st = await lp.getDurationStats();
   const by = Object.fromEntries(st.map((x) => [x.code, x]));
-  assert.deepEqual(st.map((x) => x.code), ['01', '02', '03', '03b', '04', '05', '06', '06a', '06b', '07']);
+  assert.deepEqual(st.map((x) => x.code), ['01', '02', '03', '03b', '04', '05', '05b', '06', '06a', '06b', '07']);
   assert.equal(by['03'].avg, 20); assert.equal(by['03'].basis, 'afgewerkt'); assert.equal(by['03'].active, 1); assert.equal(by['03'].oldest, 40);
   assert.equal(by['04'].basis, 'lopend', 'minder dan 3 afgewerkt -> lopend'); assert.equal(by['04'].active, 2); assert.equal(by['04'].avg, 8);
   assert.equal(by['06b'].active, 1); assert.equal(by['06b'].oldest, 2); assert.equal(by['06'].active, 0, 'overlay telt niet bij 06');

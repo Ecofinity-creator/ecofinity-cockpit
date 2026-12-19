@@ -287,7 +287,7 @@ class FinanceService {
 /** Fasegroepen voor de standen (gelijk aan het Financieel-scherm in de cockpit). */
 FinanceService.GROUPS = {
   notDelivered: ['01', '02', '03'],
-  inStock: ['03b', '04', '05'],
+  inStock: ['03b', '04', '05', '05b'],
   executed: ['06', '06a', '06b', '07'],
 };
 

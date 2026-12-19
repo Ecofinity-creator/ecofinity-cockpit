@@ -16,7 +16,7 @@ const fmtBe = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // Volgorde van alle fasen, ook de cockpit-fasen (03b, 06a, 06b)
-const ORDER = ['01', '02', '03', '03b', '04', '05', '06', '06a', '06b', '07'];
+const ORDER = ['01', '02', '03', '03b', '04', '05', '05b', '06', '06a', '06b', '07'];
 const rank = (code) => { const i = ORDER.indexOf(code); return i >= 0 ? i : -1; };
 
 /** Schijven waarvan de fase al voorbij is (pure functie, getest). */
