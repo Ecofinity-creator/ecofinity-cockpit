@@ -326,11 +326,13 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         throw fail(409, `Dit kan enkel voor projecten die in Teamleader op "${baseLabel}" staan.`);
       }
       // "In uitvoering": vervolgafspraak controleren vóór de fase gezet wordt
-      const followUp = body.action === 'set' && code === '05b' && body.followUp ? body.followUp : null;
+      // "geen vervolgafspraak" (bv. doe-het-zelf): fase zetten zonder afspraak in de Planning
+      const noFollowUp = body.action === 'set' && code === '05b' && body.noFollowUp === true;
+      const followUp = body.action === 'set' && code === '05b' && !noFollowUp && body.followUp ? body.followUp : null;
       if (followUp && !appointments) throw fail(503, 'Plannen is niet beschikbaar.');
       if (followUp && !(Array.isArray(followUp.userIds) && followUp.userIds.length)) throw fail(400, 'Kies wie verder werkt op de werf (technieker of team).');
       if (followUp) await appointments._assertNotClosed(require('../planning/appointmentService').validateSlot(followUp), followUp.allowClosed === true);
-      await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? code : null, author);
+      await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? code : null, author, noFollowUp);
       await pool.query(
         `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
         [projectId, body.action === 'set' ? 'cockpit:set' : 'cockpit:clear', code, author]);

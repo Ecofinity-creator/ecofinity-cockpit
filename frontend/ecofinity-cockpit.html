@@ -642,7 +642,7 @@ const PHASES = [
 const KANBAN_COLS = [
   {codes:['01'], label:'BIJ<br>BESTELLING'}, {codes:['02'], label:'MATERIAAL<br>BESTELLEN'}, {codes:['03'], label:'WACHT OP<br>LEVERING'},
   {codes:['03b'], label:'GELEVERD,<br>WACHTEN OP OK'}, {codes:['04'], label:'UITVOERING<br>IN TE PLANNEN'}, {codes:['05'], label:'UITVOERING<br>INGEPLAND'},
-  {codes:['05b'], label:'IN<br>UITVOERING'}, {codes:['06'], label:'UITVOERING<br>AFGEWERKT'}, {codes:['06a','06b'], label:'KEURING'},
+  {codes:['05b'], label:'IN<br>UITVOERING'}, {codes:['06'], label:'UITVOERING<br>AFGEWERKT'}, {codes:['06a','06b'], label:'KEURING<br>&nbsp;'},
   {codes:['07'], label:'ADMINISTRATIE<br>AFGEWERKT'},
 ];
 /** Fasen die enkel in de cockpit bestaan -> de Teamleader-fase waarop het project dan blijft staan. */
@@ -843,7 +843,7 @@ function hasIssue(pr){
     (pr.currentPhaseCode==='05' && !pr.installation) || followMissing(pr));
 }
 /** "In uitvoering" zonder komende werkdag: vervolgafspraak ontbreekt of is voorbij. */
-function followMissing(pr){ return pr.currentPhaseCode==='05b' && !pr.hold && !(pr.installation && (pr.installation.endDate||pr.installation.date) >= todayIso()); }
+function followMissing(pr){ return pr.currentPhaseCode==='05b' && !pr.hold && !(pr.cockpitPhase && pr.cockpitPhase.noFollowUp) && !(pr.installation && (pr.installation.endDate||pr.installation.date) >= todayIso()); }
 function phaseLabelOf(pr){
   if(pr.missingProject) return 'Geen Teamleader-project gekoppeld';
   if(pr.unknownPhase) return pr.unknownPhase;
@@ -5598,6 +5598,8 @@ function followFields(o){
   const ap = o.ap, op = o.opts, dis = o.busy ? 'disabled' : '';
   return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
     <b>🔨 Wanneer werken we verder?</b> <span class="sub">(vervolgafspraak in de Planning, later gewoon te verzetten)</span>
+    <label style="display:flex; gap:8px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-apnofollow ${ap.none?'checked':''} ${dis}> <span><b>Geen vervolgafspraak</b> <span class="sub">(bv. doe-het-zelf: wij moeten niet terug naar de werf)</span></span></label>
+    ${ap.none ? `<div class="sub" style="margin-top:6px;">Er komt niets in de Planning. Het project staat in de cockpit op "In uitvoering" zonder waarschuwing "geen vervolgafspraak"; sleep de kaart naar "Uitvoering afgewerkt" als de werf klaar is.</div>` : `
     <div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;">
       <input type="date" data-apf="date" value="${esc(ap.date||'')}" min="${todayIso()}" ${dis}>
       <span class="sub">van</span><input type="time" data-apf="start" value="${esc(ap.start||'')}" step="900" ${dis}>
@@ -5608,8 +5610,8 @@ function followFields(o){
     ${o.optsLoading ? '<div class="sub" style="margin-top:6px;">Teamleden laden…</div>' : o.optsError ? `<div class="sub" style="margin-top:6px; color:#b5502b;">Kon Teamleader-gegevens niet laden (${esc(o.optsError)}).</div>` : op ? `
       <div style="margin-top:8px;"><span class="sub">Soort afspraak</span> <select data-apf="activityTypeId" ${dis}>${(op.activityTypes||[]).map(t=>`<option value="${esc(t.id)}" ${ap.activityTypeId===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select></div>
       <div style="margin-top:8px;"><b>Wie werkt verder</b> <span class="sub">(komt in hun agenda)</span></div>
-      <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>` : ''}
-    <div class="sub" style="margin-top:6px;">Geen mail naar de klant. Het project blijft in Teamleader op "Uitvoering ingepland"; sleep de kaart naar "Uitvoering afgewerkt" als de werf klaar is.</div>
+      <div style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px;">${(op.users||[]).map(u=>`<label style="display:flex; gap:4px; align-items:center; cursor:pointer;"><input type="checkbox" data-apuser="${esc(u.id)}" ${ap.userIds.includes(u.id)?'checked':''} ${dis}>${esc(u.name)}${u.extra?' <span class="sub">(cockpit)</span>':''}</label>`).join('')}</div>` : ''}`}
+    <div class="sub" style="margin-top:6px;">Geen mail naar de klant. Het project blijft in Teamleader op "Uitvoering ingepland"${ap.none?'.':'; sleep de kaart naar "Uitvoering afgewerkt" als de werf klaar is.'}</div>
   </div>`;
 }
 function apStatus(p){
@@ -5858,6 +5860,10 @@ function bindAppointment(main){
     const k = el.getAttribute('data-apf'); o.ap[k] = el.value;
     if(k==='date' && o.ap.endDate && o.ap.endDate <= o.ap.date) o.ap.endDate = addDaysIso(o.ap.date, 1);
     if(['date','start','end','endDate'].includes(k)){ if(k==='endDate') render(); if(o===state.apDlg) loadApMail(o); else loadMailPreview(o); }
+  }));
+  main.querySelectorAll('[data-apnofollow]').forEach(el=>el.addEventListener('change', ()=>{
+    const o = target(); if(!o) return;
+    o.ap.none = el.checked; o.error = null; render();
   }));
   main.querySelectorAll('[data-apmulti]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return;
@@ -7402,9 +7408,10 @@ async function confirmKanbanAdvance(){
   }
   if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
   if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
-  if(isFollowStep(a) && a.ap && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
-  if(isFollowStep(a) && a.ap && !(a.ap.userIds||[]).length){ a.error = 'Kies wie verder werkt op de werf.'; render(); return; }
-  const followPayload = isFollowStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, allowClosed:!!a.ap.allowClosed} : null;
+  if(isFollowStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
+  if(isFollowStep(a) && a.ap && !a.ap.none && !(a.ap.userIds||[]).length){ a.error = 'Kies wie verder werkt op de werf.'; render(); return; }
+  const noFollowUp = !!(isFollowStep(a) && a.ap && a.ap.none);
+  const followPayload = isFollowStep(a) && a.ap && !noFollowUp ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, allowClosed:!!a.ap.allowClosed} : null;
   if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
   const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent, allowClosed:!!a.ap.allowClosed} : null;
   // samen voorstellen met andere projecten van dezelfde klant (die nog op "Uitvoering in te plannen" staan)
@@ -7423,7 +7430,7 @@ async function confirmKanbanAdvance(){
     const cockpitPhase = async (action, mail) => {
       if(!state.connected) return null;
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/cockpit-phase', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, code: action==='set' ? (a.overlay || a.to) : undefined, confirm:true, author, mail: mail || undefined, followUp: action==='set' && followPayload ? followPayload : undefined}),
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, code: action==='set' ? (a.overlay || a.to) : undefined, confirm:true, author, mail: mail || undefined, followUp: action==='set' && followPayload ? followPayload : undefined, noFollowUp: action==='set' && noFollowUp ? true : undefined}),
       });
       const d = await r.json().catch(()=>({}));
       if(!r.ok){ if(r.status===409) refreshCockpitData(); throw new Error(d.error || ('HTTP '+r.status)); }
@@ -7434,7 +7441,7 @@ async function confirmKanbanAdvance(){
       const mailRes = await cockpitPhase(a.mode==='overlay-set' ? 'set' : 'clear', a.mode==='overlay-set' ? mailPayload : null);
       if(p){
         p.currentPhaseCode = a.to; p.phaseEnteredDate = new Date().toISOString().slice(0,10);
-        p.cockpitPhase = a.mode==='overlay-set' ? {code:a.to, base:OVERLAY_BASE[a.to]} : null;
+        p.cockpitPhase = a.mode==='overlay-set' ? {code:a.to, base:OVERLAY_BASE[a.to], noFollowUp} : null;
         if(p.history){
           ['03b','05b','06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; });
           if(a.mode==='overlay-set'){ p.history[a.to] = {done:false, cockpitOnly:true}; if(a.to==='06b') p.history['06a'] = {done:true, cockpitOnly:true}; }

@@ -84,6 +84,7 @@ const DEFAULTS = {
   fieldName: 'Type offerte', // keuzeveld op de deal dat de reeks bepaalt (vroeger 'Type warmtepomp')
   titleFallback: true, // veld leeg -> dealtitel (zonnepanelen/batterij) als vangnet
   off: ['andere-offerte'], // keuzewaarden zonder mails
+  skipTitleWords: ['reinig', 'kuis', 'onderhoud'], // dienst-offertes (bv. zonnepanelen reinigen): nooit een verkoopreeks
   delays: [0, 4, 10], // dagen na het inschrijven (MailCamp: direct / 96 u / 240 u)
   templates: {}, // { "<funnel|default>:<stap>": { subject, body, enabled } }
 };
@@ -104,6 +105,9 @@ function matchFunnel(deal, field, cfg = {}) {
   const options = (field && field.options) || [];
   const title = String((deal && deal.title) || '').toLowerCase();
   const done = (key, label, via) => (off.has(key) ? { key: null, reason: `geen mails voor "${label}" (Instellingen)` } : { key, label, via });
+  // dienst-offerte (reinigen, onderhoud ...): de verkoopmails passen niet, ook al staat het veld op bv. "Thuisbatterij"
+  const skip = (cfg.skipTitleWords || DEFAULTS.skipTitleWords).map((w) => String(w).trim().toLowerCase()).filter(Boolean).find((w) => title.includes(w));
+  if (skip) return { key: null, reason: `dienst-offerte ("${skip}" in de titel): geen opvolgmails` };
   if (field && field.id) {
     const cf = ((deal && deal.custom_fields) || []).find((c) => c && c.definition && c.definition.id === field.id);
     const raw = cf && cf.value != null ? (typeof cf.value === 'object' ? (cf.value.value || cf.value.name || cf.value.id || '') : cf.value) : '';
@@ -200,6 +204,7 @@ class QuoteFunnelService {
       fieldName: v.fieldName ? String(v.fieldName) : DEFAULTS.fieldName,
       titleFallback: v.titleFallback === undefined ? DEFAULTS.titleFallback : !!v.titleFallback,
       off: Array.isArray(v.off) ? v.off.map(String) : DEFAULTS.off,
+      skipTitleWords: Array.isArray(v.skipTitleWords) ? v.skipTitleWords.map(String) : DEFAULTS.skipTitleWords,
       delays,
       templates: v.templates && typeof v.templates === 'object' ? v.templates : {},
       activatedAt: v.activatedAt || null,
@@ -216,9 +221,10 @@ class QuoteFunnelService {
     if (!fieldName) throw Object.assign(new Error('Geef de naam van het dealveld.'), { status: 400 });
     const titleFallback = b.titleFallback === undefined ? cur.titleFallback : !!b.titleFallback;
     const off = Array.isArray(b.off) ? [...new Set(b.off.map((x) => keyOf(x)).filter(Boolean))].slice(0, 50) : cur.off;
+    const skipTitleWords = Array.isArray(b.skipTitleWords) ? [...new Set(b.skipTitleWords.map((x) => String(x).trim().toLowerCase()).filter(Boolean))].slice(0, 30) : cur.skipTitleWords;
     const enabled = b.enabled === undefined ? cur.enabled : !!b.enabled;
     if (enabled && !this.configured) throw Object.assign(new Error('Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).'), { status: 400 });
-    const next = { ...cur, enabled, phaseName, fieldName, titleFallback, off, delays, activatedAt: enabled && !cur.enabled ? new Date().toISOString() : cur.activatedAt, updatedBy: author };
+    const next = { ...cur, enabled, phaseName, fieldName, titleFallback, off, skipTitleWords, delays, activatedAt: enabled && !cur.enabled ? new Date().toISOString() : cur.activatedAt, updatedBy: author };
     await this._saveRaw(next);
     if (fieldName !== cur.fieldName) { this._field = null; await this.pool.query('DELETE FROM settings WHERE key = $1', [FIELDS_KEY]).catch(() => {}); }
     return next;
@@ -327,6 +333,13 @@ class QuoteFunnelService {
         // eslint-disable-next-line no-await-in-loop
         const reason = await this._closedReason(r.deal_id);
         if (reason) { await this._stop(r.deal_id, reason); stats.stopped += 1; } // eslint-disable-line no-await-in-loop
+      }
+
+      // 2b. lopende reeksen van dienst-offertes (reinigen, onderhoud ...): stoppen
+      const words = (cfg.skipTitleWords || DEFAULTS.skipTitleWords).map((w) => String(w).trim().toLowerCase()).filter(Boolean);
+      for (const d of inPhase) {
+        const r = byDeal.get(d.id), t = String(d.title || '').toLowerCase(), w = words.find((x) => t.includes(x));
+        if (r && r.status === 'active' && w) { await this._stop(d.id, `dienst-offerte ("${w}" in de titel)`); r.status = 'stopped'; stats.stopped += 1; } // eslint-disable-line no-await-in-loop
       }
 
       // 3. nieuwe offertes in de fase inschrijven (+ 'nomatch' af en toe opnieuw bekijken)
@@ -574,7 +587,7 @@ class QuoteFunnelService {
     return {
       configured: this.configured,
       from: this.mailService && this.mailService.mailer ? this.mailService.mailer.from : null,
-      config: { enabled: cfg.enabled, phaseName: cfg.phaseName, fieldName: cfg.fieldName, titleFallback: cfg.titleFallback, off: cfg.off, delays: cfg.delays, activatedAt: cfg.activatedAt },
+      config: { enabled: cfg.enabled, phaseName: cfg.phaseName, fieldName: cfg.fieldName, titleFallback: cfg.titleFallback, off: cfg.off, skipTitleWords: cfg.skipTitleWords, delays: cfg.delays, activatedAt: cfg.activatedAt },
       field: field ? { found: true, label: field.label, type: field.type, options: field.options.length } : { found: false, error: fieldError, diag: this._fieldDiag || null },
       templates: cfg.templates,
       defaults: DEFAULT_TEMPLATES,

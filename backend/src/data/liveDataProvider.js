@@ -243,7 +243,7 @@ class LiveDataProvider {
           expired: until <= new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()) }; })() : null,
       missingProject: false,
       currentPhaseCode: cockpitOnly ? project.cockpit_phase_code : project.current_phase_code,
-      cockpitPhase: cockpitOnly ? { code: project.cockpit_phase_code, base: cp.base, since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null } : null,
+      cockpitPhase: cockpitOnly ? { code: project.cockpit_phase_code, base: cp.base, since: toDateStr(project.cockpit_phase_since), by: project.cockpit_phase_by || null, noFollowUp: !!project.cockpit_no_followup } : null,
       closed: project.closed,
       cockpitManaged: !!project.cockpit_managed,
       localOnly: !!project.local_only,

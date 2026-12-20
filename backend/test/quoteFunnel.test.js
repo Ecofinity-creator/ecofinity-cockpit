@@ -20,6 +20,9 @@ assert.equal(matchFunnel({ title: 'x', custom_fields: cf('o6') }, FIELD, CFG).ke
 assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Laadpaal') }, FIELD, CFG).key, 'laadpaal', 'nieuwe waarde = nieuwe reeks');
 assert.equal(matchFunnel({ title: 'x', custom_fields: cf('Overig') }, FIELD, CFG).key, null, 'waarde uitgezet');
 assert.match(matchFunnel({ title: 'x', custom_fields: cf('Overig') }, FIELD, CFG).reason, /geen mails/);
+assert.equal(matchFunnel({ title: 'Reinigen zonnepanelen', custom_fields: cf('Thuisbatterij') }, FIELD, CFG).key, null, 'dienst-offerte: geen verkoopreeks');
+assert.match(matchFunnel({ title: 'Onderhoud warmtepomp', custom_fields: [] }, FIELD, CFG).reason, /dienst-offerte/);
+assert.equal(matchFunnel({ title: 'Reinigen', custom_fields: cf('Thuisbatterij') }, FIELD, { ...CFG, skipTitleWords: [] }).key, 'thuisbatterij', 'lijst leeg = uit');
 // vangnet op de titel als het veld leeg is
 assert.equal(matchFunnel({ title: 'Zonnepanelen 6 kWp + batterij 10 kWh' }, FIELD, CFG).key, 'zonnepanelen-batterij', 'combi = één reeks');
 assert.equal(matchFunnel({ title: 'Thuisbatterij Sigenergy' }, FIELD, CFG).key, 'thuisbatterij');
