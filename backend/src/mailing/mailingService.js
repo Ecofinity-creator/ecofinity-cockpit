@@ -21,9 +21,17 @@ const CATEGORIES = [
   { key: 'zonnepanelen', label: 'Zonnepanelen', tag: 'Zonnepanelen', re: /zonnepan|\bpv\b|pv-installatie|omvormer|panelen/ },
   { key: 'thuisbatterij', label: 'Thuisbatterij', tag: 'Thuisbatterij', re: /batt?t?erij|thuisbat/ },
   { key: 'warmtepompboiler', label: 'Warmtepompboiler', tag: 'Warmtepompboiler', re: /warmtepompboiler|wp-?boiler/ },
-  { key: 'warmtepomp', label: 'Warmtepomp', tag: 'Warmtepomp', re: /warmtepomp(?!boiler)|lucht[\s/-]*water|geothermie|monoblock|\bwp\b/ },
-  { key: 'airco', label: 'Airco (lucht-lucht)', tag: 'Airco', re: /airco|lucht[\s/-]*lucht|multi-?split|\bsplit\b/ },
+  { key: 'lucht-water', label: 'Warmtepomp lucht-water', tag: 'Warmtepomp lucht-water', re: /lucht[\s/-]*water|monoblock/ },
+  { key: 'geothermie', label: 'Warmtepomp geothermie', tag: 'Warmtepomp geothermie', re: /geotherm|bodem[\s/-]*water|grond[\s/-]*water|boring/ },
+  { key: 'lucht-lucht', label: 'Warmtepomp lucht-lucht (airco)', tag: 'Warmtepomp lucht-lucht', re: /airco|lucht[\s/-]*lucht|multi-?split|\bsplit\b/ },
   { key: 'laadpunt', label: 'Laadpunt', tag: 'Laadpunt', re: /laadpa|laadpunt|laadstation|wallbox|laadinfra/ },
+  { key: 'zonneboiler', label: 'Zonneboiler', tag: 'Zonneboiler', re: /zonneboiler/ },
+  { key: 'ventilatie', label: 'Ventilatie', tag: 'Ventilatie', re: /ventilatie|\bwtw\b|systeem d\b/ },
+  { key: 'cv-ketel', label: 'CV ketel', tag: 'CV ketel', re: /cv[\s-]*ketel|condensatieketel|gasketel|stookolieketel/ },
+  { key: 'sanitair', label: 'Sanitair', tag: 'Sanitair', re: /sanitair|badkamer/ },
+  { key: 'domotica', label: 'Domotica', tag: 'Domotica', re: /domotica|loxone|\bknx\b/ },
+  { key: 'elektriciteit', label: 'Elektriciteit', tag: 'Elektriciteit', re: /elektri/ },
+  { key: 'windenergie', label: 'Windenergie', tag: 'Windenergie', re: /windturbine|windmolen|windenergie/ },
 ];
 // Dienstverlening, geen aankoop van een installatie: telt niet als "ooit gekocht".
 const SERVICE_RE = /reinig|\bkuis|onderhoud|herstel|interventie|nazicht|keuring|verplaats/;
@@ -32,6 +40,7 @@ const DEFAULTS = {
   tagMap: Object.fromEntries(CATEGORIES.map((c) => [c.key, c.tag])),
   perMinute: 20,
   dailyMax: 2000,
+  excludeTags: ['unsubscribed'], // klanten met deze Teamleader-tag krijgen nooit een campagne
 };
 
 const PLACEHOLDERS = [
@@ -66,7 +75,8 @@ function pickEmail(c) {
  * Doelgroep uit Teamleader-records ([{type, rec}]) — pure functie, getest.
  * unsub: Set van uitgeschreven adressen (kleine letters).
  */
-function buildAudience(items, unsub = new Set()) {
+function buildAudience(items, unsub = new Set(), excludeTags = DEFAULTS.excludeTags) {
+  const ex = new Set((excludeTags || []).map(norm));
   const recipients = []; const excluded = []; const seen = new Set();
   for (const { type, rec } of items) {
     if (!rec || !rec.id) continue;
@@ -78,6 +88,8 @@ function buildAudience(items, unsub = new Set()) {
     const base = { customerType: type, customerId: rec.id, name, email };
     if (rec.status && rec.status !== 'active') { excluded.push({ ...base, reason: 'gedeactiveerd in Teamleader' }); continue; }
     if (!email) { excluded.push({ ...base, reason: 'geen e-mailadres' }); continue; }
+    const hit = (rec.tags || []).find((t) => ex.has(norm(t)));
+    if (hit) { excluded.push({ ...base, reason: `tag "${hit}" in Teamleader` }); continue; }
     if (rec.marketing_mails_consent === false) { excluded.push({ ...base, reason: 'geen toestemming marketingmails (Teamleader)' }); continue; }
     if (unsub.has(email.toLowerCase())) { excluded.push({ ...base, reason: 'uitgeschreven' }); continue; }
     if (recipients.some((r) => r.email.toLowerCase() === email.toLowerCase())) { excluded.push({ ...base, reason: 'zelfde e-mailadres al in de lijst' }); continue; }
@@ -150,6 +162,7 @@ class MailingService {
       tagMap: { ...DEFAULTS.tagMap, ...(v.tagMap && typeof v.tagMap === 'object' ? v.tagMap : {}) },
       perMinute: intIn(v.perMinute, 1, 30, DEFAULTS.perMinute),
       dailyMax: intIn(v.dailyMax, 10, 9000, DEFAULTS.dailyMax),
+      excludeTags: Array.isArray(v.excludeTags) ? v.excludeTags.map(String) : DEFAULTS.excludeTags,
     };
   }
 
@@ -159,7 +172,8 @@ class MailingService {
     if (b.tagMap && typeof b.tagMap === 'object') {
       for (const c of CATEGORIES) if (b.tagMap[c.key] !== undefined) tagMap[c.key] = String(b.tagMap[c.key] || '').trim().slice(0, 60);
     }
-    const next = { tagMap, perMinute: intIn(b.perMinute, 1, 30, cur.perMinute), dailyMax: intIn(b.dailyMax, 10, 9000, cur.dailyMax) };
+    const excludeTags = Array.isArray(b.excludeTags) ? [...new Set(b.excludeTags.map((t) => String(t).trim()).filter(Boolean))].slice(0, 20) : cur.excludeTags;
+    const next = { tagMap, perMinute: intIn(b.perMinute, 1, 30, cur.perMinute), dailyMax: intIn(b.dailyMax, 10, 9000, cur.dailyMax), excludeTags };
     await this.pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [SETTINGS_KEY, JSON.stringify(next)]);
     return next;
   }
@@ -209,7 +223,7 @@ class MailingService {
     const clean = [...new Set((tags || []).map((t) => String(t).trim()).filter(Boolean))].slice(0, 20);
     if (!clean.length) throw err('Kies minstens één tag.');
     const items = await this._fetchTagged(clean);
-    return buildAudience(items, await this._unsubSet());
+    return buildAudience(items, await this._unsubSet(), (await this.getConfig()).excludeTags);
   }
 
   // ---------- campagnes ----------

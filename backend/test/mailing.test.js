@@ -3,14 +3,18 @@ const { MailingService, detectCategories, buildAudience, computeProposals, pickE
 
 // productgroepen uit dealtitels
 assert.deepEqual(detectCategories('Zonnepanelen 12 st. + batterij 10 kWh'), ['zonnepanelen', 'thuisbatterij']);
-assert.deepEqual(detectCategories('Lucht/water warmtepomp Mitsubishi'), ['warmtepomp']);
+assert.deepEqual(detectCategories('Lucht/water warmtepomp Mitsubishi'), ['lucht-water']);
+assert.deepEqual(detectCategories('Warmtepomp geothermie + boring'), ['geothermie']);
+assert.deepEqual(detectCategories('Zonneboiler 300 l'), ['zonneboiler']);
+assert.deepEqual(detectCategories('Ventilatie systeem D'), ['ventilatie']);
+assert.deepEqual(detectCategories('Vervanging CV-ketel'), ['cv-ketel']);
 assert.deepEqual(detectCategories('Warmtepompboiler 270 l'), ['warmtepompboiler']);
-assert.deepEqual(detectCategories('Airco multisplit 3 binnenunits'), ['airco']);
+assert.deepEqual(detectCategories('Airco multisplit 3 binnenunits'), ['lucht-lucht']);
 assert.deepEqual(detectCategories('Laadpaal Wallbox Pulsar'), ['laadpunt']);
-assert.deepEqual(detectCategories('x', 'Lucht-lucht'), ['airco'], 'Type offerte telt mee');
+assert.deepEqual(detectCategories('x', 'Lucht-lucht'), ['lucht-lucht'], 'Type offerte telt mee');
 assert.deepEqual(detectCategories('Reinigen zonnepanelen'), [], 'dienstverlening is geen aankoop');
 assert.deepEqual(detectCategories('Onderhoud warmtepomp'), []);
-assert.deepEqual(detectCategories('Verbouwing badkamer'), []);
+assert.deepEqual(detectCategories('Dakwerken'), []);
 
 // doelgroep
 assert.equal(pickEmail({ emails: [{ type: 'invoicing', email: 'f@x.be' }, { type: 'primary', email: 'p@x.be' }] }), 'p@x.be');
@@ -23,6 +27,7 @@ const items = [
   { type: 'contact', rec: { id: 'c4', first_name: 'Oud', last_name: 'Klant', status: 'deactivated', emails: [{ type: 'primary', email: 'oud@x.be' }] } },
   { type: 'company', rec: { id: 'b1', name: 'BV Test', status: 'active', emails: [{ type: 'primary', email: 'Info@Test.be' }] } },
   { type: 'contact', rec: { id: 'c5', first_name: 'Weg', last_name: 'Mee', status: 'active', emails: [{ type: 'primary', email: 'weg@x.be' }] } },
+  { type: 'contact', rec: { id: 'c7', first_name: 'Tag', last_name: 'Uit', status: 'active', tags: ['Zonnepanelen', 'Unsubscribed'], emails: [{ type: 'primary', email: 'tag@x.be' }] } },
   { type: 'contact', rec: { id: 'c6', first_name: 'Dubbel', last_name: 'Adres', status: 'active', emails: [{ type: 'primary', email: 'jan@x.be' }] } },
 ];
 const a = buildAudience(items, new Set(['weg@x.be']));
@@ -31,7 +36,7 @@ assert.equal(a.recipients[0].aanspreking, 'Beste Jan');
 assert.equal(a.recipients[1].aanspreking, 'Beste klant');
 const why = Object.fromEntries(a.excluded.map((x) => [x.customerId, x.reason]));
 assert.match(why.c2, /toestemming/); assert.match(why.c3, /e-mailadres/); assert.match(why.c4, /gedeactiveerd/);
-assert.match(why.c5, /uitgeschreven/); assert.match(why.c6, /zelfde e-mailadres/);
+assert.match(why.c5, /uitgeschreven/); assert.match(why.c7, /unsubscribed/i); assert.match(why.c6, /zelfde e-mailadres/);
 
 // tagvoorstellen
 const deals = [
