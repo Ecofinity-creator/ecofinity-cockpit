@@ -84,3 +84,44 @@ assert.ok(m.body.includes('https://cockpit-api.ecofinity.eu/uitschrijven/TOKEN12
   await assert.rejects(() => s.unsubscribe('ONBEKEND12345'), /niet \(meer\) geldig/);
   console.log('MAILING OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// automatisch taggen bij gewonnen deals
+{
+  const { autoTagsFor, MailingService: MS } = require('../src/mailing/mailingService');
+  const map = { zonnepanelen: 'Zonnepanelen', thuisbatterij: 'Thuisbatterij', 'lucht-water': 'Warmtepomp lucht-water' };
+  assert.deepEqual(autoTagsFor('Zonnepanelen + batterij', '', map), { tags: ['Zonnepanelen', 'Thuisbatterij'], doubt: null });
+  assert.deepEqual(autoTagsFor('Warmtepomp Daikin', 'Lucht-water', map).tags, ['Warmtepomp lucht-water'], 'Type offerte beslist de soort');
+  assert.match(autoTagsFor('Warmtepomp Daikin', '', map).doubt, /zonder soort/);
+  assert.deepEqual(autoTagsFor('Reinigen zonnepanelen', '', map), { tags: [], doubt: null });
+
+  (async () => {
+    const db = { settings: { mailing_config: { autoTag: true, autoTagSince: '2026-12-20' } }, log: [] };
+    const pool = { query: async (sql, p = []) => {
+      if (/FROM settings WHERE key = \$1/.test(sql)) return { rows: db.settings[p[0]] ? [{ value: db.settings[p[0]] }] : [] };
+      if (/key = 'quote_funnel_fields'/.test(sql)) return { rows: [{ value: { field: { id: 'F' } } }] };
+      if (/FROM deals d WHERE/.test(sql)) return { rows: [{ deal_id: 'd1' }, { deal_id: 'd2' }, { deal_id: 'd3' }].filter((d) => !db.log.some((l) => l[0] === d.deal_id)) };
+      if (/INSERT INTO mailing_auto_tagged/.test(sql)) { db.log.push(p); return { rows: [] }; }
+      throw new Error(`onverwachte query: ${sql}`);
+    } };
+    const deals = {
+      d1: { status: 'won', title: 'Zonnepanelen 10 st.', lead: { customer: { type: 'contact', id: 'c1' } }, custom_fields: [] },
+      d2: { status: 'won', title: 'Warmtepomp', lead: { customer: { type: 'company', id: 'b1' } }, custom_fields: [{ definition: { id: 'F' }, value: 'Lucht-water' }] },
+      d3: { status: 'won', title: 'Warmtepomp Mitsubishi', lead: { customer: { type: 'contact', id: 'c2' } }, custom_fields: [] },
+    };
+    const tagged = [];
+    const client = { call: async (ep, b) => {
+      if (ep === 'deals.info') return { data: deals[b.id] };
+      if (ep === 'contacts.info') return { data: { id: b.id, first_name: 'Jan', last_name: 'P', tags: b.id === 'c1' ? ['zonnepanelen'] : [] } };
+      if (ep === 'companies.info') return { data: { id: b.id, name: 'BV X', tags: [] } };
+      if (/\.tag$/.test(ep)) { tagged.push([ep, b]); return {}; }
+      throw new Error(ep);
+    } };
+    const s = new MS({ pool, client, mailService: null, publicBaseUrl: 'x' });
+    const st = await s.runAutoTag();
+    assert.deepEqual(tagged, [['companies.tag', { id: 'b1', tags: ['Warmtepomp lucht-water'] }]], 'enkel wat ontbreekt en duidelijk is');
+    assert.deepEqual(db.log.map((l) => [l[0], l[4]]), [['d1', 'nothing'], ['d2', 'tagged'], ['d3', 'doubt']]);
+    assert.equal(st.tagged, 1);
+    assert.deepEqual(await s.runAutoTag(), { tagged: 0, doubt: 0, nothing: 0, errors: 0 }, 'elke deal maar één keer');
+    console.log('MAILING AUTOTAG OK');
+  })().catch((e) => { console.error(e); process.exit(1); });
+}

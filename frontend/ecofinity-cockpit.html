@@ -9395,7 +9395,18 @@ function viewMlTags(){
   const tagsIn = [...new Set(pend.map(x=>x.tag))].sort();
   const shown = pend.filter(x=>!ml.propFilter || x.tag===ml.propFilter);
   const done = (p.proposals||[]).filter(x=>x.status==='applied').length;
-  return `<div class="panel">
+  if(ml.auto===undefined){ ml.auto = null; mlApi('/autotag').then(j=>{ ml.auto = j; render(); }).catch(()=>{}); }
+  const au = ml.auto;
+  const RES = {tagged:['✓ getagd','ok'], doubt:['twijfel','warn'], nothing:['niets toegevoegd','hold'], error:['fout','late']};
+  const autoPanel = `<div class="panel" style="margin-bottom:14px;">
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><b>Automatisch bij gewonnen deals</b>
+        <label style="display:flex; gap:5px; align-items:center; margin-left:auto; cursor:pointer;"><input type="checkbox" data-mlauto ${au&&au.enabled?'checked':''} ${au?'':'disabled'}> aan</label></div>
+      <div class="sub" style="margin-top:4px;">Wordt een deal gewonnen, dan zet de cockpit de duidelijke tag(s) meteen bij de klant in Teamleader. "Warmtepomp" zonder soort wordt niet getagd (twijfel): vul dan "Type offerte" in of tag zelf.${au&&au.since?` Actief voor deals gewonnen vanaf ${esc(fmt(au.since))}.`:''}</div>
+      ${au && au.log && au.log.length ? `<details style="margin-top:8px;" ${au.log.some(x=>x.result==='doubt')?'open':''}><summary class="sub" style="cursor:pointer;">Laatste ${au.log.length} gewonnen deals (${au.log.filter(x=>x.result==='tagged').length} getagd, ${au.log.filter(x=>x.result==='doubt').length} twijfel)</summary>
+        <table class="ledger" style="margin-top:6px;"><tbody>${au.log.map(x=>{ const r = RES[x.result]||[x.result,'hold']; return `<tr><td>${fmtDateTime(x.at)}</td><td>${esc(x.customer||'—')}<div class="sub">${esc(x.title||'')}</div></td>
+          <td><span class="badge ${r[1]}">${r[0]}</span> ${(x.tags||[]).map(t=>`<span class="badge ok">${esc(t)}</span>`).join(' ')}${x.note?`<div class="sub">${esc(x.note)}</div>`:''}</td></tr>`; }).join('')}</tbody></table></details>` : ''}
+    </div>`;
+  return autoPanel + `<div class="panel">
       <div>De cockpit overloopt alle <b>gewonnen deals</b> in Teamleader en kijkt in de dealtitel (en "Type offerte") wat de klant kocht (zonnepanelen, batterij, warmtepomp lucht-water / geothermie / lucht-lucht, warmtepompboiler, laadpunt, zonneboiler, ventilatie, CV ketel, sanitair, domotica, elektriciteit, windenergie). Een titel met enkel "warmtepomp" zonder soort krijgt geen voorstel. Ontbreekt de bijhorende tag bij de klant, dan verschijnt hier een voorstel. Dienstverlening (reinigen, onderhoud…) telt niet mee. Pas je tagnamen aan onder "Instellingen".</div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
         <button class="q-btn" data-mlscan ${scan.running?'disabled':''}>${scan.running?'Bezig…':'Voorstellen berekenen'}</button>
@@ -9447,7 +9458,7 @@ function viewMlSettings(){
 function bindMailings(main){
   if(state.view!=='mailings') return;
   const run = async (fn, okMsg) => { ml.busy = true; ml.msg = null; render(); try{ await fn(); if(okMsg) ml.msg = {ok:okMsg}; }catch(e){ ml.msg = {err:e.message}; } ml.busy = false; render(); };
-  main.querySelectorAll('[data-mltab]').forEach(b=>b.addEventListener('click', ()=>{ ml.tab = b.dataset.mltab; ml.msg = null; if(ml.tab==='tags') ml.props = null; if(ml.tab==='unsub') ml.unsub = null; if(ml.tab==='settings') ml.cfg = null; render(); }));
+  main.querySelectorAll('[data-mltab]').forEach(b=>b.addEventListener('click', ()=>{ ml.tab = b.dataset.mltab; ml.msg = null; if(ml.tab==='tags'){ ml.props = null; ml.auto = undefined; } if(ml.tab==='unsub') ml.unsub = null; if(ml.tab==='settings') ml.cfg = null; render(); }));
   main.querySelectorAll('[data-mlnew]').forEach(b=>b.addEventListener('click', ()=>{ ml.sel = null; ml.audience = null; ml.msg = null; ml.form = {name:'', subject:'', body:'{aanspreking},\n\n', tags:[]}; if(!ml.cfg) mlApi('/config').then(j=>{ ml.cfg=j.config; ml.cats=j.categories; }).catch(()=>{}); render(); }));
   main.querySelectorAll('[data-mlopen]').forEach(r=>r.addEventListener('click', ()=>openMlCampaign(r.dataset.mlopen)));
   main.querySelectorAll('[data-mlback]').forEach(b=>b.addEventListener('click', ()=>{ ml.form = null; ml.sel = null; ml.audience = null; ml.msg = null; loadMl(); render(); }));
@@ -9481,6 +9492,7 @@ function bindMailings(main){
     run(async ()=>{ ml.sel = await mlApi('/campaigns/' + ml.sel.campaign.id + '/' + a, {}); loadMl(); mlPoll(); });
   }));
   // tags aanvullen
+  main.querySelectorAll('[data-mlauto]').forEach(cb=>cb.addEventListener('change', ()=>run(async ()=>{ await mlApi('/config', {autoTag: cb.checked}); ml.auto = await mlApi('/autotag'); }, cb.checked ? 'Automatisch taggen staat aan.' : 'Automatisch taggen staat uit.')));
   main.querySelectorAll('[data-mlscan]').forEach(b=>b.addEventListener('click', ()=>run(async ()=>{ ml.props.scan = await mlApi('/proposals/scan', {}); setTimeout(loadMlProps, 2000); })));
   const pf = main.querySelector('#mlPropFilter'); if(pf) pf.addEventListener('change', ()=>{ ml.propFilter = pf.value; ml.propSel.clear(); render(); });
   main.querySelectorAll('[data-mlprop]').forEach(cb=>cb.addEventListener('change', ()=>{ const id = Number(cb.dataset.mlprop); if(cb.checked) ml.propSel.add(id); else ml.propSel.delete(id); render(); }));

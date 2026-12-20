@@ -41,7 +41,21 @@ const DEFAULTS = {
   perMinute: 20,
   dailyMax: 2000,
   excludeTags: ['unsubscribed'], // klanten met deze Teamleader-tag krijgen nooit een campagne
+  autoTag: true, // bij een gewonnen deal de duidelijke tags meteen in Teamleader zetten
 };
+
+/**
+ * Welke tags zet de cockpit automatisch bij een gewonnen deal? Pure functie, getest.
+ * Enkel wat duidelijk is; "warmtepomp" zonder soort = twijfel (komt in de voorstellenlijst niet terecht, wel in het logboek).
+ */
+function autoTagsFor(title, typeValue, tagMap) {
+  const cats = detectCategories(title, typeValue);
+  const tags = [...new Set(cats.map((c) => tagMap[c]).filter(Boolean))];
+  const t = `${title || ''} ${typeValue || ''}`.toLowerCase();
+  const wpOnly = /warmtepomp(?!boiler)/.test(t) && !cats.some((c) => ['lucht-water', 'geothermie', 'lucht-lucht'].includes(c));
+  const doubt = wpOnly && !SERVICE_RE.test(t) ? 'warmtepomp zonder soort (lucht-water, geothermie of lucht-lucht?)' : null;
+  return { tags, doubt };
+}
 
 const PLACEHOLDERS = [
   { key: 'aanspreking', help: 'Beste Jan (voornaam), of Beste klant' },
@@ -163,6 +177,8 @@ class MailingService {
       perMinute: intIn(v.perMinute, 1, 30, DEFAULTS.perMinute),
       dailyMax: intIn(v.dailyMax, 10, 9000, DEFAULTS.dailyMax),
       excludeTags: Array.isArray(v.excludeTags) ? v.excludeTags.map(String) : DEFAULTS.excludeTags,
+      autoTag: v.autoTag === undefined ? DEFAULTS.autoTag : !!v.autoTag,
+      autoTagSince: v.autoTagSince || null,
     };
   }
 
@@ -173,7 +189,8 @@ class MailingService {
       for (const c of CATEGORIES) if (b.tagMap[c.key] !== undefined) tagMap[c.key] = String(b.tagMap[c.key] || '').trim().slice(0, 60);
     }
     const excludeTags = Array.isArray(b.excludeTags) ? [...new Set(b.excludeTags.map((t) => String(t).trim()).filter(Boolean))].slice(0, 20) : cur.excludeTags;
-    const next = { tagMap, perMinute: intIn(b.perMinute, 1, 30, cur.perMinute), dailyMax: intIn(b.dailyMax, 10, 9000, cur.dailyMax), excludeTags };
+    const autoTag = b.autoTag === undefined ? cur.autoTag : !!b.autoTag;
+    const next = { tagMap, perMinute: intIn(b.perMinute, 1, 30, cur.perMinute), dailyMax: intIn(b.dailyMax, 10, 9000, cur.dailyMax), excludeTags, autoTag, autoTagSince: cur.autoTagSince };
     await this.pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [SETTINGS_KEY, JSON.stringify(next)]);
     return next;
   }
@@ -350,6 +367,10 @@ class MailingService {
     const stats = { sent: 0, failed: 0 };
     try {
       await this._retryTeamleaderOptOut().catch((e) => console.warn('[mailing] uitschrijving naar Teamleader:', e.message));
+      if (!this._lastAuto || now.getTime() - this._lastAuto > 10 * 60 * 1000) {
+        this._lastAuto = now.getTime();
+        await this.runAutoTag({ now }).catch((e) => console.warn('[mailing] automatisch taggen:', e.message));
+      }
       if (!this.configured || !inSendWindow(now)) return stats;
       const cfg = await this.getConfig();
       const today = (await this.pool.query(`SELECT COUNT(*)::int AS n FROM mailing_recipients WHERE status IN ('sent','failed') AND sent_at > date_trunc('day', now() AT TIME ZONE 'Europe/Brussels') AT TIME ZONE 'Europe/Brussels'`)).rows[0].n;
@@ -430,6 +451,67 @@ class MailingService {
 
   async unsubscribes() {
     return (await this.pool.query('SELECT email, customer_type, customer_id, at, tl_done, tl_error FROM mailing_unsubscribes ORDER BY at DESC LIMIT 500')).rows;
+  }
+
+  // ---------- automatisch taggen bij gewonnen deals ----------
+  /** Deals die sinds het aanzetten gewonnen werden (lokale tabel deals, gevuld door de sync): elk één keer. */
+  async runAutoTag({ now = new Date(), limit = 20 } = {}) {
+    const cfg = await this.getConfig();
+    if (!cfg.autoTag) return { skipped: 'uit' };
+    if (!cfg.autoTagSince) {
+      // eerste keer: "vanaf nu" (oudere klanten via de voorstellenlijst)
+      const since = new Date(now.getTime()).toISOString().slice(0, 10);
+      await this.pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        [SETTINGS_KEY, JSON.stringify({ ...cfg, autoTagSince: since })]);
+      cfg.autoTagSince = since;
+    }
+    const todo = (await this.pool.query(`SELECT d.deal_id FROM deals d WHERE d.deal_closed_at >= $1::date
+      AND NOT EXISTS (SELECT 1 FROM mailing_auto_tagged a WHERE a.deal_id = d.deal_id) ORDER BY d.deal_closed_at LIMIT $2`, [cfg.autoTagSince, limit])).rows;
+    const typeField = todo.length ? await this._typeFieldId().catch(() => null) : null;
+    const stats = { tagged: 0, doubt: 0, nothing: 0, errors: 0 };
+    for (const { deal_id: dealId } of todo) {
+      let title = null; let customerName = null;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const deal = (await this.client.call('deals.info', { id: dealId })).data || {};
+        title = deal.title || null;
+        if (deal.status && deal.status !== 'won') { await this._autoLog(dealId, title, null, [], 'nothing', 'deal niet (meer) gewonnen'); continue; } // eslint-disable-line no-await-in-loop
+        const cf = typeField ? (deal.custom_fields || []).find((c) => c && c.definition && c.definition.id === typeField) : null;
+        const tv = cf && cf.value != null ? (typeof cf.value === 'object' ? (cf.value.value || cf.value.name || '') : cf.value) : '';
+        const cust = deal.lead && deal.lead.customer;
+        const { tags, doubt } = autoTagsFor(title, tv, cfg.tagMap);
+        if (!cust || !cust.id) { await this._autoLog(dealId, title, null, [], 'nothing', 'geen klant op de deal'); stats.nothing += 1; continue; } // eslint-disable-line no-await-in-loop
+        const ep = cust.type === 'company' ? 'companies' : 'contacts';
+        // eslint-disable-next-line no-await-in-loop
+        const c = (await this.client.call(`${ep}.info`, { id: cust.id })).data || {};
+        customerName = c.name || [c.first_name, c.last_name].filter(Boolean).join(' ') || null;
+        const have = new Set((c.tags || []).map(norm));
+        const add = tags.filter((t) => !have.has(norm(t)));
+        if (add.length) await this.client.call(`${ep}.tag`, { id: cust.id, tags: add }); // eslint-disable-line no-await-in-loop
+        const result = add.length ? 'tagged' : doubt ? 'doubt' : 'nothing';
+        const note = doubt || (tags.length && !add.length ? 'tag(s) stonden er al' : !tags.length ? 'geen productgroep herkend' : null);
+        await this._autoLog(dealId, title, customerName, add, result, note); // eslint-disable-line no-await-in-loop
+        stats[result] += 1;
+      } catch (e) {
+        stats.errors += 1;
+        // fout: niet vastleggen, volgende ronde opnieuw (tenzij de deal niet meer bestaat)
+        if (/not.?found|404/i.test(e.message)) await this._autoLog(dealId, title, customerName, [], 'error', String(e.message).slice(0, 200)).catch(() => {}); // eslint-disable-line no-await-in-loop
+        else console.warn(`[mailing] automatisch taggen deal ${dealId}:`, e.message);
+      }
+    }
+    if (stats.tagged || stats.doubt) console.log(`[mailing] automatisch getagd: ${stats.tagged}, twijfel: ${stats.doubt}`);
+    return stats;
+  }
+
+  async _autoLog(dealId, title, customer, tags, result, note) {
+    await this.pool.query(`INSERT INTO mailing_auto_tagged (deal_id, title, customer, tags, result, note) VALUES ($1,$2,$3,$4,$5,$6)
+      ON CONFLICT (deal_id) DO NOTHING`, [dealId, title, customer, JSON.stringify(tags), result, note]);
+  }
+
+  async autoTagLog() {
+    const cfg = await this.getConfig();
+    const r = await this.pool.query('SELECT deal_id, title, customer, tags, result, note, at FROM mailing_auto_tagged ORDER BY at DESC LIMIT 100');
+    return { enabled: cfg.autoTag, since: cfg.autoTagSince, log: r.rows };
   }
 
   // ---------- tags aanvullen ----------
@@ -522,4 +604,4 @@ class MailingService {
   }
 }
 
-module.exports = { MailingService, CATEGORIES, detectCategories, buildAudience, computeProposals, pickEmail, inSendWindow, PLACEHOLDERS };
+module.exports = { MailingService, CATEGORIES, detectCategories, autoTagsFor, buildAudience, computeProposals, pickEmail, inSendWindow, PLACEHOLDERS };
