@@ -394,6 +394,7 @@ async function main() {
     app.use('/api/mailings', require('./api/mailingRoutes')({ mailing, allowedOrigins: config.allowedOrigins }));
     app.use('/uitschrijven', require('./api/unsubscribePublicRoutes')({ mailing }));
     mailing.startTimer();
+    dealsRepo.onWonDeal = (dealId, closedAt) => mailing.autoTagDeal(dealId, closedAt);
     // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
     const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
     replyWatcher = new AppointmentReplyWatcher({ mailer: mailService.mailer, mailbox: config.mail.replyMailbox, pool, appointments, mailService, notes: new QuotesApi(client) });

@@ -164,6 +164,7 @@ class MailingService {
     this.scan = { running: false, startedAt: null, finishedAt: null, error: null, progress: '' };
     this._sending = false;
     this._timer = null;
+    this._busyDeals = new Set();
   }
 
   get configured() { return !!(this.mailService && this.mailService.configured); }
@@ -367,7 +368,7 @@ class MailingService {
     const stats = { sent: 0, failed: 0 };
     try {
       await this._retryTeamleaderOptOut().catch((e) => console.warn('[mailing] uitschrijving naar Teamleader:', e.message));
-      if (!this._lastAuto || now.getTime() - this._lastAuto > 10 * 60 * 1000) {
+      if (!this._lastAuto || now.getTime() - this._lastAuto > 60 * 60 * 1000) { // vangnet; normaal meteen via autoTagDeal
         this._lastAuto = now.getTime();
         await this.runAutoTag({ now }).catch((e) => console.warn('[mailing] automatisch taggen:', e.message));
       }
@@ -467,40 +468,60 @@ class MailingService {
     }
     const todo = (await this.pool.query(`SELECT d.deal_id FROM deals d WHERE d.deal_closed_at >= $1::date
       AND NOT EXISTS (SELECT 1 FROM mailing_auto_tagged a WHERE a.deal_id = d.deal_id) ORDER BY d.deal_closed_at LIMIT $2`, [cfg.autoTagSince, limit])).rows;
-    const typeField = todo.length ? await this._typeFieldId().catch(() => null) : null;
     const stats = { tagged: 0, doubt: 0, nothing: 0, errors: 0 };
     for (const { deal_id: dealId } of todo) {
-      let title = null; let customerName = null;
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        const deal = (await this.client.call('deals.info', { id: dealId })).data || {};
-        title = deal.title || null;
-        if (deal.status && deal.status !== 'won') { await this._autoLog(dealId, title, null, [], 'nothing', 'deal niet (meer) gewonnen'); continue; } // eslint-disable-line no-await-in-loop
-        const cf = typeField ? (deal.custom_fields || []).find((c) => c && c.definition && c.definition.id === typeField) : null;
-        const tv = cf && cf.value != null ? (typeof cf.value === 'object' ? (cf.value.value || cf.value.name || '') : cf.value) : '';
-        const cust = deal.lead && deal.lead.customer;
-        const { tags, doubt } = autoTagsFor(title, tv, cfg.tagMap);
-        if (!cust || !cust.id) { await this._autoLog(dealId, title, null, [], 'nothing', 'geen klant op de deal'); stats.nothing += 1; continue; } // eslint-disable-line no-await-in-loop
-        const ep = cust.type === 'company' ? 'companies' : 'contacts';
-        // eslint-disable-next-line no-await-in-loop
-        const c = (await this.client.call(`${ep}.info`, { id: cust.id })).data || {};
-        customerName = c.name || [c.first_name, c.last_name].filter(Boolean).join(' ') || null;
-        const have = new Set((c.tags || []).map(norm));
-        const add = tags.filter((t) => !have.has(norm(t)));
-        if (add.length) await this.client.call(`${ep}.tag`, { id: cust.id, tags: add }); // eslint-disable-line no-await-in-loop
-        const result = add.length ? 'tagged' : doubt ? 'doubt' : 'nothing';
-        const note = doubt || (tags.length && !add.length ? 'tag(s) stonden er al' : !tags.length ? 'geen productgroep herkend' : null);
-        await this._autoLog(dealId, title, customerName, add, result, note); // eslint-disable-line no-await-in-loop
-        stats[result] += 1;
-      } catch (e) {
-        stats.errors += 1;
-        // fout: niet vastleggen, volgende ronde opnieuw (tenzij de deal niet meer bestaat)
-        if (/not.?found|404/i.test(e.message)) await this._autoLog(dealId, title, customerName, [], 'error', String(e.message).slice(0, 200)).catch(() => {}); // eslint-disable-line no-await-in-loop
-        else console.warn(`[mailing] automatisch taggen deal ${dealId}:`, e.message);
-      }
+      if (this._busyDeals.has(dealId)) continue;
+      const r = await this._tagDeal(dealId, cfg); // eslint-disable-line no-await-in-loop
+      stats[r] = (stats[r] || 0) + 1;
     }
     if (stats.tagged || stats.doubt) console.log(`[mailing] automatisch getagd: ${stats.tagged}, twijfel: ${stats.doubt}`);
     return stats;
+  }
+
+  /** Meteen bij een gewonnen deal (dealsRepo.upsertDeal). Elke deal maar één keer. */
+  async autoTagDeal(dealId, closedAt) {
+    const cfg = await this.getConfig();
+    if (!cfg.autoTag || !cfg.autoTagSince) return null; // nog nooit aangezet: de eerste ronde legt "vanaf" vast
+    if (closedAt && String(closedAt).slice(0, 10) < cfg.autoTagSince) return null; // oude deal (historische sync)
+    const done = await this.pool.query('SELECT 1 FROM mailing_auto_tagged WHERE deal_id = $1', [dealId]);
+    if (done.rows.length) return null;
+    if (this._busyDeals.has(dealId)) return null;
+    this._busyDeals.add(dealId);
+    try {
+      const r = await this._tagDeal(dealId, cfg);
+      if (r === 'tagged' || r === 'doubt') console.log(`[mailing] gewonnen deal ${dealId}: ${r}`);
+      return r;
+    } finally { this._busyDeals.delete(dealId); }
+  }
+
+  async _tagDeal(dealId, cfg) {
+    const typeField = await this._typeFieldId().catch(() => null);
+    let title = null; let customerName = null;
+    try {
+      const deal = (await this.client.call('deals.info', { id: dealId })).data || {};
+      title = deal.title || null;
+      if (deal.status && deal.status !== 'won') { await this._autoLog(dealId, title, null, [], 'nothing', 'deal niet (meer) gewonnen'); return 'nothing'; }
+      const cf = typeField ? (deal.custom_fields || []).find((c) => c && c.definition && c.definition.id === typeField) : null;
+      const tv = cf && cf.value != null ? (typeof cf.value === 'object' ? (cf.value.value || cf.value.name || '') : cf.value) : '';
+      const cust = deal.lead && deal.lead.customer;
+      const { tags, doubt } = autoTagsFor(title, tv, cfg.tagMap);
+      if (!cust || !cust.id) { await this._autoLog(dealId, title, null, [], 'nothing', 'geen klant op de deal'); return 'nothing'; }
+      const ep = cust.type === 'company' ? 'companies' : 'contacts';
+      const c = (await this.client.call(`${ep}.info`, { id: cust.id })).data || {};
+      customerName = c.name || [c.first_name, c.last_name].filter(Boolean).join(' ') || null;
+      const have = new Set((c.tags || []).map(norm));
+      const add = tags.filter((t) => !have.has(norm(t)));
+      if (add.length) await this.client.call(`${ep}.tag`, { id: cust.id, tags: add });
+      const result = add.length ? 'tagged' : doubt ? 'doubt' : 'nothing';
+      const note = doubt || (tags.length && !add.length ? 'tag(s) stonden er al' : !tags.length ? 'geen productgroep herkend' : null);
+      await this._autoLog(dealId, title, customerName, add, result, note);
+      return result;
+    } catch (e) {
+      // fout: niet vastleggen, volgende ronde opnieuw (tenzij de deal niet meer bestaat)
+      if (/not.?found|404/i.test(e.message)) await this._autoLog(dealId, title, customerName, [], 'error', String(e.message).slice(0, 200)).catch(() => {});
+      else console.warn(`[mailing] automatisch taggen deal ${dealId}:`, e.message);
+      return 'errors';
+    }
   }
 
   async _autoLog(dealId, title, customer, tags, result, note) {

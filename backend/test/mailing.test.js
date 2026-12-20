@@ -122,6 +122,22 @@ assert.ok(m.body.includes('https://cockpit-api.ecofinity.eu/uitschrijven/TOKEN12
     assert.deepEqual(db.log.map((l) => [l[0], l[4]]), [['d1', 'nothing'], ['d2', 'tagged'], ['d3', 'doubt']]);
     assert.equal(st.tagged, 1);
     assert.deepEqual(await s.runAutoTag(), { tagged: 0, doubt: 0, nothing: 0, errors: 0 }, 'elke deal maar één keer');
+    // meteen bij een nieuwe gewonnen deal (dealsRepo.onWonDeal)
+    deals.d4 = { status: 'won', title: 'Laadpaal', lead: { customer: { type: 'contact', id: 'c9' } }, custom_fields: [] };
+    s.getConfig = async () => ({ autoTag: true, autoTagSince: '2026-12-20', tagMap: { laadpunt: 'Laadpunt' } });
+    const origQ = pool.query;
+    pool.query = async (sql, p = []) => (/SELECT 1 FROM mailing_auto_tagged/.test(sql) ? { rows: db.log.some((l) => l[0] === p[0]) ? [{}] : [] } : origQ(sql, p));
+    assert.equal(await s.autoTagDeal('d4', '2026-12-20'), 'tagged');
+    assert.deepEqual(tagged.at(-1), ['contacts.tag', { id: 'c9', tags: ['Laadpunt'] }]);
+    assert.equal(await s.autoTagDeal('d4', '2026-12-20'), null, 'tweede keer niets');
+    assert.equal(await s.autoTagDeal('d5', '2025-03-01'), null, 'oude deal uit historische sync: niets');
+    // dealsRepo roept de koppeling aan na het bewaren
+    const DealsRepo = require('../src/db/repositories/dealsRepo');
+    const repo = new DealsRepo({ query: async () => ({ rows: [] }) });
+    const seen = []; repo.onWonDeal = async (id, at) => { seen.push([id, at]); };
+    await repo.upsertDeal({ dealId: 'd6', customer: 'X', title: 'T', dealClosedAt: '2026-12-21' });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(seen, [['d6', '2026-12-21']]);
     console.log('MAILING AUTOTAG OK');
   })().catch((e) => { console.error(e); process.exit(1); });
 }
