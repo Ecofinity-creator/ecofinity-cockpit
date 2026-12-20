@@ -1213,6 +1213,7 @@ const NAV = [
   ]},
   {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
   {key:'quotes', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>', label:'Offertes'},
+  {key:'mailings', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>', label:'Mailings'},
   {group:'service', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>', label:'Service', items:[
     {key:'tickets', label:'Tickets'},
     {key:'interventions', label:'Interventies'},
@@ -1252,7 +1253,7 @@ function renderNav(){
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
   const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='returns' ? rtBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
-  const visible = item => !(item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.key==='loose' || item.group==='fin') || canFin();
+  const visible = item => !(item.key==='mailings' || item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.key==='loose' || item.group==='fin') || canFin();
   nav.innerHTML = NAV.filter(visible).map(item=>{
     if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
     const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
@@ -9235,6 +9236,266 @@ function viewLinks(){
         <div class="acts"><button data-linkedit="${l.id}">Bewerken</button></div>
       </div>`).join('')}</div>`).join('')}`;
 }
+/* ---------- Mailings: campagnes naar klanten met een Teamleader-tag ---------- */
+const ml = {tab:'campaigns', list:null, error:null, loading:false, sel:null, form:null, tags:null, tagsError:null,
+  audience:null, audBusy:false, msg:null, busy:false, testTo:null, props:null, propFilter:'', propSel:new Set(), unsub:null, cfg:null, cats:null};
+const ML_STATUS = {draft:['Concept','hold'], sending:['Bezig met versturen','warn'], paused:['Gepauzeerd','hold'], done:['Verstuurd','ok'], cancelled:['Gestopt','late']};
+async function mlApi(path, body){
+  const r = await fetch(state.apiBase + '/api/mailings' + path, body===undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+async function loadMl(){
+  if(ml.loading || !state.connected) return;
+  ml.loading = true;
+  try{ const j = await mlApi(''); ml.list = j.campaigns; ml.meta = j; ml.error = null; }catch(e){ ml.error = e.message; }
+  ml.loading = false;
+  if(state.view==='mailings') render();
+}
+async function loadMlTags(){
+  try{ const j = await mlApi('/tags'); ml.tags = j.tags; ml.tagsError = j.error||null; }catch(e){ ml.tags = []; ml.tagsError = e.message; }
+  if(state.view==='mailings') render();
+}
+async function openMlCampaign(id){
+  ml.msg = null; ml.audience = null;
+  try{
+    const j = await mlApi('/campaigns/' + id);
+    ml.sel = j;
+    ml.form = j.campaign.status==='draft' ? {id:j.campaign.id, name:j.campaign.name, subject:j.campaign.subject, body:j.campaign.body, tags:(j.campaign.tags||[]).slice()} : null;
+  }catch(e){ ml.msg = {err:e.message}; }
+  render(); window.scrollTo(0,0);
+  if(ml.sel && ['sending','paused'].includes(ml.sel.campaign.status)) mlPoll();
+}
+function mlPoll(){
+  clearTimeout(ml._poll);
+  ml._poll = setTimeout(async ()=>{
+    if(state.view!=='mailings' || !ml.sel || !['sending','paused'].includes(ml.sel.campaign.status)) return;
+    try{ ml.sel = await mlApi('/campaigns/' + ml.sel.campaign.id); render(); }catch(e){}
+    mlPoll();
+  }, 20000);
+}
+function mlSample(text){
+  return String(text||'').replace(/\{aanspreking\}/g,'Beste Jan').replace(/\{voornaam\}/g,'Jan').replace(/\{klant\}/g,'Jan Peeters');
+}
+function mlMailPreview(subject, body){
+  const html = esc(mlSample(body)).replace(/\*\*([^*\n]+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>');
+  return `<div class="panel" style="background:#fff;">
+    <div class="sub">Voorbeeld (voor "Jan Peeters")</div>
+    <div style="font-weight:700; margin:6px 0 10px;">${esc(mlSample(subject))||'<span class="sub">(geen onderwerp)</span>'}</div>
+    <div style="font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:1.5;">${html||'<span class="sub">(nog geen tekst)</span>'}</div>
+    <div class="sub" style="margin-top:12px; border-top:1px solid var(--line); padding-top:8px;">+ handtekening van Ecofinity en onderaan: "Je ontvangt deze mail omdat je klant bent bij Ecofinity. Liever geen nieuws en acties meer van ons? Schrijf je hier uit: <u>persoonlijke link</u>"</div>
+  </div>`;
+}
+function viewMailings(){
+  if(!state.connected) return `<div class="pagehead"><h1>Mailings</h1><div class="desc">Enkel beschikbaar met de live koppeling naar Teamleader.</div></div>`;
+  if(ml.list===null && !ml.error) setTimeout(loadMl, 0);
+  const tabs = [['campaigns','Campagnes'],['tags','Tags aanvullen'],['unsub','Uitschrijvingen'],['settings','Instellingen']];
+  const head = `<div class="pagehead"><h1>Mailings</h1>
+    <div class="desc">Gerichte mails naar klanten die iets bij ons kochten, op basis van de <b>tags bij de klant in Teamleader</b>. Klanten zonder toestemming voor marketingmails in Teamleader of die zich uitschreven, worden altijd overgeslagen. Verstuurd vanuit ${esc((ml.meta&&ml.meta.from)||'info@ecofinity.eu')}, gespreid over de dag (ma–za 8–20 u).</div></div>
+    <div class="settings-tabs">${tabs.map(([k,l])=>`<button class="settings-tab ${ml.tab===k?'on':''}" data-mltab="${k}">${l}</button>`).join('')}</div>
+    ${ml.msg ? `<div class="warnbox ${ml.msg.err?'crit':''}" style="${ml.msg.ok?'background:#EAF5E2; border-color:var(--moss); color:#2f6417;':''} margin-bottom:12px;">${esc(ml.msg.err||ml.msg.ok)}</div>` : ''}`;
+  if(ml.tab==='tags') return head + viewMlTags();
+  if(ml.tab==='unsub') return head + viewMlUnsub();
+  if(ml.tab==='settings') return head + viewMlSettings();
+  if(ml.form) return head + viewMlEditor();
+  if(ml.sel) return head + viewMlDetail();
+  return head + `
+    <div style="margin-bottom:14px;"><button class="q-btn" data-mlnew>+ Nieuwe campagne</button></div>
+    ${ml.error ? `<div class="warnbox crit">Kon de campagnes niet laden: ${esc(ml.error)}</div>` : ''}
+    ${ml.list===null && !ml.error ? '<div class="sub">Laden…</div>' : ''}
+    ${ml.list && !ml.list.length ? '<div class="panel"><div class="sub">Nog geen campagnes. Vul eerst de tags aan (tab "Tags aanvullen") en maak dan je eerste campagne.</div></div>' : ''}
+    ${ml.list && ml.list.length ? `<table class="ledger"><thead><tr><th>Campagne</th><th>Tags</th><th>Status</th><th class="r">Verstuurd</th><th class="r">Uitgeschreven</th><th>Aangemaakt</th></tr></thead><tbody>
+      ${ml.list.map(c=>{ const st = ML_STATUS[c.status]||[c.status,'hold']; return `<tr class="clickrow" data-mlopen="${c.id}">
+        <td><b>${esc(c.name)}</b><div class="sub">${esc(c.subject||'')}</div></td>
+        <td>${(c.tags||[]).map(t=>`<span class="badge unknown" style="margin:0 4px 4px 0;">${esc(t)}</span>`).join('')}</td>
+        <td><span class="badge ${st[1]}">${esc(st[0])}</span></td>
+        <td class="r">${c.status==='draft'?'—':`${c.sent} / ${c.total}${c.failed?` <span style="color:var(--brick);">(${c.failed} mislukt)</span>`:''}`}</td>
+        <td class="r">${c.status==='draft'?'—':c.unsubscribed}</td>
+        <td>${fmtDateTime(c.created_at)}<div class="sub">${esc(c.created_by||'')}</div></td></tr>`; }).join('')}
+    </tbody></table>` : ''}`;
+}
+function viewMlEditor(){
+  const f = ml.form;
+  if(ml.tags===null){ ml.tags = []; loadMlTags(); }
+  const allTags = [...new Set([...(ml.tags||[]), ...f.tags])].sort((a,b)=>a.localeCompare(b,'nl'));
+  const a = ml.audience;
+  const testTo = ml.testTo != null ? ml.testTo : ((auth.user && auth.user.email) || '');
+  return `<div style="margin-bottom:12px;"><button class="pill-btn" data-mlback>← Alle campagnes</button></div>
+    <div style="display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:18px; align-items:start;">
+    <form class="panel mailbox" id="mlForm">
+      <h3 style="margin-top:0;">${f.id?'Campagne bewerken':'Nieuwe campagne'}</h3>
+      <div class="lbl">NAAM (intern)</div><input type="text" name="name" value="${esc(f.name||'')}" placeholder="bv. Batterijactie voorjaar 2027" required>
+      <div class="lbl" style="margin-top:12px;">ONTVANGERS — klanten met minstens één van deze tags</div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:4px;">
+        ${allTags.length ? allTags.map(t=>`<label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" data-mltag="${esc(t)}" ${f.tags.includes(t)?'checked':''}>${esc(t)}</label>`).join('') : '<span class="sub">Tags laden…</span>'}
+      </div>
+      ${ml.tagsError ? `<div class="sub" style="color:#b5502b; margin-top:4px;">${esc(ml.tagsError)}</div>` : ''}
+      <div style="display:flex; gap:6px; margin-top:6px;"><input type="text" id="mlNewTag" placeholder="andere tag (exact zoals in Teamleader)" style="max-width:280px;"><button class="pill-btn" type="button" data-mladdtag>+ Tag</button></div>
+      <div class="lbl" style="margin-top:12px;">ONDERWERP</div><input type="text" name="subject" value="${esc(f.subject||'')}" placeholder="bv. {voornaam}, haal meer uit je zonnepanelen">
+      <div class="lbl" style="margin-top:12px;">TEKST</div>
+      <textarea name="body" rows="14" style="width:100%; font-family:'Open Sans'; font-size:13px;" placeholder="{aanspreking},&#10;&#10;…">${esc(f.body||'')}</textarea>
+      <div class="sub">Invulvelden: <span class="mono">{aanspreking}</span> (Beste Jan / Beste klant), <span class="mono">{voornaam}</span>, <span class="mono">{klant}</span>. <span class="mono">**vet**</span> voor vetgedrukt. Handtekening en uitschrijflink komen er automatisch onder.</div>
+      <div style="display:flex; gap:10px; margin-top:14px; flex-wrap:wrap;">
+        <button class="q-btn" type="submit" ${ml.busy?'disabled':''}>${ml.busy?'Bewaren…':'Bewaren'}</button>
+        ${f.id ? '<button class="pill-btn" type="button" data-mldel style="margin-left:auto;">Verwijderen</button>' : ''}
+      </div>
+    </form>
+    <div>
+      ${mlMailPreview(f.subject, f.body)}
+      ${f.id ? `<div class="panel" style="margin-top:14px;">
+        <h3 style="margin-top:0;">Testen en versturen</h3>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;"><input type="text" id="mlTestTo" value="${esc(testTo)}" placeholder="jouw e-mailadres" style="max-width:240px;"><button class="pill-btn" data-mltest ${ml.busy?'disabled':''}>Testmail sturen</button></div>
+        <div style="margin-top:12px;"><button class="pill-btn" data-mlaud ${ml.audBusy?'disabled':''}>${ml.audBusy?'Doelgroep ophalen uit Teamleader…':'Doelgroep bekijken'}</button> <span class="sub">eerst bewaren als je tags wijzigde</span></div>
+        ${a ? `<div style="margin-top:12px;">
+          <div style="font-size:15px;"><b>${a.recipients.length}</b> ontvangers · <span class="sub">${a.excluded.length} overgeslagen</span></div>
+          ${a.excluded.length ? `<details style="margin-top:6px;"><summary class="sub" style="cursor:pointer;">Overgeslagen (${Object.entries(a.excluded.reduce((m,x)=>(m[x.reason]=(m[x.reason]||0)+1,m),{})).map(([k,v])=>`${v}× ${k}`).join(' · ')})</summary>
+            <div style="max-height:180px; overflow:auto; font-size:12px; margin-top:6px;">${a.excluded.map(x=>`<div>${esc(x.name)} ${x.email?`<span class="sub">${esc(x.email)}</span>`:''} — ${esc(x.reason)}</div>`).join('')}</div></details>` : ''}
+          <details style="margin-top:6px;"><summary class="sub" style="cursor:pointer;">Ontvangers tonen</summary>
+            <div style="max-height:220px; overflow:auto; font-size:12px; margin-top:6px;">${a.recipients.map(x=>`<div>${esc(x.name)} <span class="sub">${esc(x.email)}</span></div>`).join('')}</div></details>
+          ${a.recipients.length ? `<button class="q-btn" data-mlstart style="margin-top:12px;" ${ml.busy?'disabled':''}>Versturen naar ${a.recipients.length} klanten…</button>
+            <div class="sub" style="margin-top:4px;">± ${Math.ceil(a.recipients.length / ((ml.cfg&&ml.cfg.perMinute)||20))} min verzendtijd binnen de verzenduren.</div>` : ''}
+        </div>` : ''}
+      </div>` : '<div class="sub" style="margin-top:10px;">Bewaar de campagne om een testmail te sturen en de doelgroep te bekijken.</div>'}
+    </div></div>`;
+}
+function viewMlDetail(){
+  const {campaign:c, recipients:rs} = ml.sel;
+  const st = ML_STATUS[c.status]||[c.status,'hold'];
+  const cnt = s => rs.filter(r=>r.status===s).length;
+  const uns = rs.filter(r=>r.unsubscribed_at).length;
+  return `<div style="margin-bottom:12px;"><button class="pill-btn" data-mlback>← Alle campagnes</button></div>
+    <div class="panel">
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><h3 style="margin:0;">${esc(c.name)}</h3><span class="badge ${st[1]}">${esc(st[0])}</span>
+        <div style="margin-left:auto; display:flex; gap:8px;">
+          ${c.status==='sending'?'<button class="pill-btn" data-mlact="pause">Pauzeren</button>':''}
+          ${c.status==='paused'?'<button class="pill-btn" data-mlact="resume">Hervatten</button>':''}
+          ${['sending','paused'].includes(c.status)?'<button class="pill-btn" data-mlact="cancel">Stoppen</button>':''}
+          <button class="pill-btn" data-mldup>Dupliceren</button>
+        </div></div>
+      <div class="sub" style="margin-top:6px;">Tags: ${(c.tags||[]).map(esc).join(', ')} · gestart ${fmtDateTime(c.started_at)} door ${esc(c.started_by||'—')}${c.finished_at?' · klaar '+fmtDateTime(c.finished_at):''}</div>
+      <div style="display:flex; gap:22px; margin-top:12px; font-size:14px; flex-wrap:wrap;">
+        <div><b>${cnt('sent')}</b> / ${rs.length} verstuurd</div><div><b>${cnt('pending')}</b> wachtend</div>
+        <div style="${cnt('failed')?'color:var(--brick);':''}"><b>${cnt('failed')}</b> mislukt</div><div><b>${cnt('skipped')}</b> overgeslagen</div><div><b>${uns}</b> uitgeschreven</div>
+      </div>
+      ${c.status==='sending' ? '<div class="sub" style="margin-top:6px;">Er vertrekken elke minuut enkele mails (ma–za 8–20 u). Deze pagina ververst vanzelf.</div>' : ''}
+    </div>
+    <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:18px; margin-top:14px; align-items:start;">
+      ${mlMailPreview(c.subject, c.body)}
+      <table class="ledger"><thead><tr><th>Klant</th><th>Status</th></tr></thead><tbody>
+        ${rs.map(r=>`<tr><td>${esc(r.name)}<div class="sub">${esc(r.email)}</div></td>
+          <td>${r.status==='sent'?`✓ ${fmtDateTime(r.sent_at)}`:r.status==='pending'?'wachtend':r.status==='failed'?`<span style="color:var(--brick);">mislukt: ${esc(r.error||'')}</span>`:esc(r.error||r.status)}${r.unsubscribed_at?'<div class="sub">uitgeschreven</div>':''}</td></tr>`).join('')}
+      </tbody></table>
+    </div>`;
+}
+function viewMlTags(){
+  if(ml.props===null){ ml.props = {proposals:[], scan:{}}; loadMlProps(); }
+  const p = ml.props; const scan = p.scan||{};
+  const pend = (p.proposals||[]).filter(x=>x.status==='pending' || x.status==='failed');
+  const tagsIn = [...new Set(pend.map(x=>x.tag))].sort();
+  const shown = pend.filter(x=>!ml.propFilter || x.tag===ml.propFilter);
+  const done = (p.proposals||[]).filter(x=>x.status==='applied').length;
+  return `<div class="panel">
+      <div>De cockpit overloopt alle <b>gewonnen deals</b> in Teamleader en kijkt in de dealtitel (en "Type offerte") wat de klant kocht: zonnepanelen, batterij, warmtepomp, warmtepompboiler, airco, laadpunt. Ontbreekt de bijhorende tag bij de klant, dan verschijnt hier een voorstel. Dienstverlening (reinigen, onderhoud…) telt niet mee. Pas je tagnamen aan onder "Instellingen".</div>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
+        <button class="q-btn" data-mlscan ${scan.running?'disabled':''}>${scan.running?'Bezig…':'Voorstellen berekenen'}</button>
+        <span class="sub">${scan.running?esc(scan.progress||''):scan.error?`<span style="color:var(--brick);">${esc(scan.error)}</span>`:scan.finishedAt?esc(scan.progress||'')+' · '+fmtDateTime(scan.finishedAt):''}</span>
+        ${done ? `<span class="sub" style="margin-left:auto;">${done} tag(s) al toegevoegd in Teamleader</span>` : ''}
+      </div></div>
+    ${pend.length ? `<div style="display:flex; gap:10px; align-items:center; margin:16px 0 10px; flex-wrap:wrap;">
+        <select id="mlPropFilter"><option value="">Alle tags (${pend.length})</option>${tagsIn.map(t=>`<option value="${esc(t)}" ${ml.propFilter===t?'selected':''}>${esc(t)} (${pend.filter(x=>x.tag===t).length})</option>`).join('')}</select>
+        <label style="display:flex; gap:5px; align-items:center;"><input type="checkbox" data-mlpropall ${shown.length && shown.every(x=>ml.propSel.has(x.id))?'checked':''}> alles selecteren</label>
+        <button class="q-btn" data-mlapply ${!ml.propSel.size||ml.busy?'disabled':''}>${ml.busy?'Bezig…':`Tags toevoegen in Teamleader (${ml.propSel.size})`}</button>
+        <button class="pill-btn" data-mlignore ${!ml.propSel.size||ml.busy?'disabled':''}>Negeren</button>
+      </div>
+      <table class="ledger"><thead><tr><th style="width:30px;"></th><th>Klant</th><th>Tag toevoegen</th><th>Op basis van</th></tr></thead><tbody>
+        ${shown.slice(0,1000).map(x=>`<tr><td><input type="checkbox" data-mlprop="${x.id}" ${ml.propSel.has(x.id)?'checked':''}></td>
+          <td>${esc(x.name)} <span class="sub">${x.customer_type==='company'?'bedrijf':''}</span></td>
+          <td><span class="badge ok">${esc(x.tag)}</span>${x.status==='failed'?`<div class="sub" style="color:var(--brick);">${esc(x.error||'mislukt')}</div>`:''}</td>
+          <td class="sub">${esc(x.reason||'')}</td></tr>`).join('')}
+      </tbody></table>${shown.length>1000?`<div class="sub">Eerste 1000 van ${shown.length} getoond — filter per tag.</div>`:''}` : (scan.running ? '' : '<div class="sub" style="margin-top:14px;">Geen openstaande voorstellen.</div>')}`;
+}
+async function loadMlProps(){
+  try{ ml.props = await mlApi('/proposals'); }catch(e){ ml.msg = {err:e.message}; }
+  if(state.view==='mailings') render();
+  clearTimeout(ml._propPoll);
+  if(ml.props && ml.props.scan && ml.props.scan.running) ml._propPoll = setTimeout(()=>{ if(state.view==='mailings' && ml.tab==='tags') loadMlProps(); }, 3000);
+}
+function viewMlUnsub(){
+  if(ml.unsub===null){ ml.unsub = []; mlApi('/unsubscribes').then(j=>{ ml.unsub = j.unsubscribes; render(); }).catch(e=>{ ml.msg={err:e.message}; render(); }); }
+  return `<div class="sub" style="margin-bottom:10px;">Wie op de uitschrijflink klikt, krijgt geen campagnemails meer. In Teamleader zet de cockpit dan "toestemming marketingmails" uit bij die klant.</div>
+    ${ml.unsub.length ? `<table class="ledger"><thead><tr><th>E-mailadres</th><th>Uitgeschreven op</th><th>Teamleader</th></tr></thead><tbody>
+      ${ml.unsub.map(u=>`<tr><td>${esc(u.email)}</td><td>${fmtDateTime(u.at)}</td><td>${u.tl_done?'✓ toestemming uitgezet':u.tl_error?`<span style="color:var(--brick);">⚠ ${esc(u.tl_error)}</span> <span class="sub">(wordt opnieuw geprobeerd)</span>`:'…'}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="panel"><div class="sub">Nog niemand uitgeschreven.</div></div>'}`;
+}
+function viewMlSettings(){
+  if(ml.cfg===null){ ml.cfg = {}; mlApi('/config').then(j=>{ ml.cfg = j.config; ml.cats = j.categories; render(); }).catch(e=>{ ml.msg={err:e.message}; render(); }); }
+  if(!ml.cats) return '<div class="sub">Laden…</div>';
+  return `<form class="panel mailbox" id="mlCfgForm" style="max-width:640px;">
+    <h3 style="margin-top:0;">Tagnamen in Teamleader</h3>
+    <div class="sub" style="margin-bottom:8px;">Welke Teamleader-tag hoort bij welke productgroep (voor de tagvoorstellen)? Laat leeg om een groep over te slaan.</div>
+    ${ml.cats.map(c=>`<div style="display:grid; grid-template-columns:200px 1fr; gap:10px; align-items:center; margin:6px 0;"><span>${esc(c.label)}</span><input type="text" name="tag_${esc(c.key)}" value="${esc((ml.cfg.tagMap||{})[c.key]||'')}"></div>`).join('')}
+    <h3>Verzending</h3>
+    <div style="display:grid; grid-template-columns:200px 120px; gap:10px; align-items:center; margin:6px 0;"><span>Mails per minuut</span><input type="number" name="perMinute" min="1" max="30" value="${ml.cfg.perMinute||20}"></div>
+    <div style="display:grid; grid-template-columns:200px 120px; gap:10px; align-items:center; margin:6px 0;"><span>Max. per dag</span><input type="number" name="dailyMax" min="10" max="9000" value="${ml.cfg.dailyMax||2000}"></div>
+    <div class="sub">Microsoft 365 laat max. 10.000 ontvangers per dag toe per mailbox; hou ruimte voor de gewone mails van info@.</div>
+    <button class="q-btn" type="submit" style="margin-top:12px;">Bewaren</button></form>`;
+}
+function bindMailings(main){
+  if(state.view!=='mailings') return;
+  const run = async (fn, okMsg) => { ml.busy = true; ml.msg = null; render(); try{ await fn(); if(okMsg) ml.msg = {ok:okMsg}; }catch(e){ ml.msg = {err:e.message}; } ml.busy = false; render(); };
+  main.querySelectorAll('[data-mltab]').forEach(b=>b.addEventListener('click', ()=>{ ml.tab = b.dataset.mltab; ml.msg = null; if(ml.tab==='tags') ml.props = null; if(ml.tab==='unsub') ml.unsub = null; if(ml.tab==='settings') ml.cfg = null; render(); }));
+  main.querySelectorAll('[data-mlnew]').forEach(b=>b.addEventListener('click', ()=>{ ml.sel = null; ml.audience = null; ml.msg = null; ml.form = {name:'', subject:'', body:'{aanspreking},\n\n', tags:[]}; if(!ml.cfg) mlApi('/config').then(j=>{ ml.cfg=j.config; ml.cats=j.categories; }).catch(()=>{}); render(); }));
+  main.querySelectorAll('[data-mlopen]').forEach(r=>r.addEventListener('click', ()=>openMlCampaign(r.dataset.mlopen)));
+  main.querySelectorAll('[data-mlback]').forEach(b=>b.addEventListener('click', ()=>{ ml.form = null; ml.sel = null; ml.audience = null; ml.msg = null; loadMl(); render(); }));
+  const form = main.querySelector('#mlForm');
+  if(form){
+    form.addEventListener('input', e=>{ if(e.target.name){ ml.form[e.target.name] = e.target.value; if(e.target.name!=='name'){ const pv = main.querySelector('.panel[style*="background:#fff"]'); if(pv) pv.outerHTML = mlMailPreview(ml.form.subject, ml.form.body); } } });
+    form.addEventListener('submit', e=>{ e.preventDefault(); const f = ml.form; run(async ()=>{
+      const j = await mlApi(f.id ? '/campaigns/' + f.id : '/campaigns', {name:f.name, subject:f.subject, body:f.body, tags:f.tags});
+      ml.sel = j; ml.form = {id:j.campaign.id, name:j.campaign.name, subject:j.campaign.subject, body:j.campaign.body, tags:(j.campaign.tags||[]).slice()}; ml.audience = null; loadMl();
+    }, 'Bewaard.'); });
+  }
+  main.querySelectorAll('[data-mltag]').forEach(cb=>cb.addEventListener('change', ()=>{ const t = cb.dataset.mltag; ml.form.tags = cb.checked ? [...new Set([...ml.form.tags, t])] : ml.form.tags.filter(x=>x!==t); ml.audience = null; render(); }));
+  main.querySelectorAll('[data-mladdtag]').forEach(b=>b.addEventListener('click', ()=>{ const i = main.querySelector('#mlNewTag'); const t = (i&&i.value||'').trim(); if(!t) return; ml.form.tags = [...new Set([...ml.form.tags, t])]; ml.audience = null; render(); }));
+  const tt = main.querySelector('#mlTestTo'); if(tt) tt.addEventListener('input', ()=>{ ml.testTo = tt.value; });
+  main.querySelectorAll('[data-mltest]').forEach(b=>b.addEventListener('click', ()=>{ const to = (ml.testTo != null ? ml.testTo : (auth.user&&auth.user.email)||'').trim(); run(()=>mlApi('/campaigns/' + ml.form.id + '/test', {to}), `Testmail verstuurd naar ${to}. Bewaar eerst als je tekst wijzigde.`); }));
+  main.querySelectorAll('[data-mlaud]').forEach(b=>b.addEventListener('click', async ()=>{
+    ml.audBusy = true; ml.msg = null; render();
+    try{ ml.audience = await mlApi('/audience', {tags: ml.form.tags}); }catch(e){ ml.msg = {err:e.message}; }
+    ml.audBusy = false; render();
+  }));
+  main.querySelectorAll('[data-mlstart]').forEach(b=>b.addEventListener('click', ()=>{
+    const n = ml.audience.recipients.length;
+    if(!confirm(`"${ml.form.subject}" nu versturen naar ${n} klanten?\n\nDe mails vertrekken gespreid vanuit info@. Je kan pauzeren of stoppen, maar verstuurde mails niet terughalen.`)) return;
+    run(async ()=>{ const j = await mlApi('/campaigns/' + ml.form.id + '/start', {confirm:true, expectedCount:n}); ml.sel = j; ml.form = null; ml.audience = null; loadMl(); mlPoll(); }, `Gestart: ${n} mails worden gespreid verstuurd.`);
+  }));
+  main.querySelectorAll('[data-mldel]').forEach(b=>b.addEventListener('click', ()=>{ if(!confirm('Dit concept verwijderen?')) return; run(async ()=>{ await mlApi('/campaigns/' + ml.form.id + '/delete', {}); ml.form = null; ml.sel = null; await loadMl(); }); }));
+  main.querySelectorAll('[data-mldup]').forEach(b=>b.addEventListener('click', ()=>run(async ()=>{ const j = await mlApi('/campaigns/' + ml.sel.campaign.id + '/duplicate', {}); ml.sel = j; ml.form = {id:j.campaign.id, name:j.campaign.name, subject:j.campaign.subject, body:j.campaign.body, tags:(j.campaign.tags||[]).slice()}; loadMl(); }, 'Kopie gemaakt — pas aan en verstuur.')));
+  main.querySelectorAll('[data-mlact]').forEach(b=>b.addEventListener('click', ()=>{
+    const a = b.dataset.mlact;
+    if(a==='cancel' && !confirm('De verzending stoppen? Wie nog niets kreeg, krijgt deze mail niet meer.')) return;
+    run(async ()=>{ ml.sel = await mlApi('/campaigns/' + ml.sel.campaign.id + '/' + a, {}); loadMl(); mlPoll(); });
+  }));
+  // tags aanvullen
+  main.querySelectorAll('[data-mlscan]').forEach(b=>b.addEventListener('click', ()=>run(async ()=>{ ml.props.scan = await mlApi('/proposals/scan', {}); setTimeout(loadMlProps, 2000); })));
+  const pf = main.querySelector('#mlPropFilter'); if(pf) pf.addEventListener('change', ()=>{ ml.propFilter = pf.value; ml.propSel.clear(); render(); });
+  main.querySelectorAll('[data-mlprop]').forEach(cb=>cb.addEventListener('change', ()=>{ const id = Number(cb.dataset.mlprop); if(cb.checked) ml.propSel.add(id); else ml.propSel.delete(id); render(); }));
+  main.querySelectorAll('[data-mlpropall]').forEach(cb=>cb.addEventListener('change', ()=>{
+    const shown = (ml.props.proposals||[]).filter(x=>(x.status==='pending'||x.status==='failed') && (!ml.propFilter || x.tag===ml.propFilter)).slice(0,1000);
+    shown.forEach(x=> cb.checked ? ml.propSel.add(x.id) : ml.propSel.delete(x.id)); render();
+  }));
+  main.querySelectorAll('[data-mlapply]').forEach(b=>b.addEventListener('click', ()=>{
+    const n = ml.propSel.size; if(!confirm(`${n} tag(s) toevoegen bij de klanten in Teamleader?`)) return;
+    run(async ()=>{ const j = await mlApi('/proposals/apply', {ids:[...ml.propSel]}); ml.propSel.clear(); await loadMlProps(); ml.tags = null; ml.msg = j.failed ? {err:`${j.applied} toegevoegd, ${j.failed} mislukt (zie lijst).`} : {ok:`${j.applied} tag(s) toegevoegd in Teamleader.`}; });
+  }));
+  main.querySelectorAll('[data-mlignore]').forEach(b=>b.addEventListener('click', ()=>run(async ()=>{ await mlApi('/proposals/ignore', {ids:[...ml.propSel]}); ml.propSel.clear(); await loadMlProps(); })));
+  const cf = main.querySelector('#mlCfgForm');
+  if(cf) cf.addEventListener('submit', e=>{ e.preventDefault(); const d = Object.fromEntries(new FormData(cf).entries());
+    const tagMap = {}; Object.keys(d).filter(k=>k.startsWith('tag_')).forEach(k=>{ tagMap[k.slice(4)] = d[k]; });
+    run(async ()=>{ ml.cfg = await mlApi('/config', {tagMap, perMinute:Number(d.perMinute), dailyMax:Number(d.dailyMax)}); ml.tags = null; }, 'Instellingen bewaard.'); });
+}
+
 function bindLinks(main){
   if(state.view!=='links') return;
   const se = main.querySelector('#linkSearch');
@@ -12845,6 +13106,7 @@ function render(){
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
+      case 'mailings': html = viewMailings(); break;
       case 'materials': html = viewMaterials(); break;
       case 'documents': html = viewDocs(); break;
       case 'manuals': html = viewManuals(); break;
@@ -12920,6 +13182,7 @@ function render(){
   bindFinance(main);
   bindMargins(main);
   bindLinks(main);
+  bindMailings(main);
   bindMaterials(main);
   bindDocs(main);
   bindManuals(main);

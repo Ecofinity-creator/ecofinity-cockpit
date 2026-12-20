@@ -389,6 +389,11 @@ async function main() {
     quoteService.funnel = quoteFunnel;
     mailboxWatcher.funnel = quoteFunnel;
     app.use('/api/quote-funnel', require('./api/quoteFunnelRoutes')({ funnel: quoteFunnel, allowedOrigins: config.allowedOrigins }));
+    // mailingcampagnes naar klanten met een Teamleader-tag (+ publieke uitschrijfpagina)
+    const mailing = new (require('./mailing/mailingService').MailingService)({ pool, client, mailService, publicBaseUrl: config.publicBaseUrl });
+    app.use('/api/mailings', require('./api/mailingRoutes')({ mailing, allowedOrigins: config.allowedOrigins }));
+    app.use('/uitschrijven', require('./api/unsubscribePublicRoutes')({ mailing }));
+    mailing.startTimer();
     // antwoorden op het voorstel van uitvoeringsdatum lezen in de infobox
     const { AppointmentReplyWatcher } = require('./planning/appointmentReplyWatcher');
     replyWatcher = new AppointmentReplyWatcher({ mailer: mailService.mailer, mailbox: config.mail.replyMailbox, pool, appointments, mailService, notes: new QuotesApi(client) });
