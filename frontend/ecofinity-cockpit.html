@@ -9396,7 +9396,7 @@ function viewMlTags(){
   const shown = pend.filter(x=>!ml.propFilter || x.tag===ml.propFilter);
   const done = (p.proposals||[]).filter(x=>x.status==='applied').length;
   return `<div class="panel">
-      <div>De cockpit overloopt alle <b>gewonnen deals</b> in Teamleader en kijkt in de dealtitel (en "Type offerte") wat de klant kocht: zonnepanelen, batterij, warmtepomp, warmtepompboiler, airco, laadpunt. Ontbreekt de bijhorende tag bij de klant, dan verschijnt hier een voorstel. Dienstverlening (reinigen, onderhoud…) telt niet mee. Pas je tagnamen aan onder "Instellingen".</div>
+      <div>De cockpit overloopt alle <b>gewonnen deals</b> in Teamleader en kijkt in de dealtitel (en "Type offerte") wat de klant kocht (zonnepanelen, batterij, warmtepomp lucht-water / geothermie / lucht-lucht, warmtepompboiler, laadpunt, zonneboiler, ventilatie, CV ketel, sanitair, domotica, elektriciteit, windenergie). Een titel met enkel "warmtepomp" zonder soort krijgt geen voorstel. Ontbreekt de bijhorende tag bij de klant, dan verschijnt hier een voorstel. Dienstverlening (reinigen, onderhoud…) telt niet mee. Pas je tagnamen aan onder "Instellingen".</div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
         <button class="q-btn" data-mlscan ${scan.running?'disabled':''}>${scan.running?'Bezig…':'Voorstellen berekenen'}</button>
         <span class="sub">${scan.running?esc(scan.progress||''):scan.error?`<span style="color:var(--brick);">${esc(scan.error)}</span>`:scan.finishedAt?esc(scan.progress||'')+' · '+fmtDateTime(scan.finishedAt):''}</span>
@@ -9435,6 +9435,9 @@ function viewMlSettings(){
     <h3 style="margin-top:0;">Tagnamen in Teamleader</h3>
     <div class="sub" style="margin-bottom:8px;">Welke Teamleader-tag hoort bij welke productgroep (voor de tagvoorstellen)? Laat leeg om een groep over te slaan.</div>
     ${ml.cats.map(c=>`<div style="display:grid; grid-template-columns:200px 1fr; gap:10px; align-items:center; margin:6px 0;"><span>${esc(c.label)}</span><input type="text" name="tag_${esc(c.key)}" value="${esc((ml.cfg.tagMap||{})[c.key]||'')}"></div>`).join('')}
+    <h3>Nooit mailen</h3>
+    <div style="display:grid; grid-template-columns:200px 1fr; gap:10px; align-items:center; margin:6px 0;"><span>Klanten met tag(s)</span><input type="text" name="excludeTags" value="${esc((ml.cfg.excludeTags||[]).join(', '))}" placeholder="unsubscribed"></div>
+    <div class="sub">Komma-gescheiden. Naast deze tags slaat de cockpit ook altijd klanten over zonder toestemming marketingmails in Teamleader en wie zich uitschreef.</div>
     <h3>Verzending</h3>
     <div style="display:grid; grid-template-columns:200px 120px; gap:10px; align-items:center; margin:6px 0;"><span>Mails per minuut</span><input type="number" name="perMinute" min="1" max="30" value="${ml.cfg.perMinute||20}"></div>
     <div style="display:grid; grid-template-columns:200px 120px; gap:10px; align-items:center; margin:6px 0;"><span>Max. per dag</span><input type="number" name="dailyMax" min="10" max="9000" value="${ml.cfg.dailyMax||2000}"></div>
@@ -9493,7 +9496,7 @@ function bindMailings(main){
   const cf = main.querySelector('#mlCfgForm');
   if(cf) cf.addEventListener('submit', e=>{ e.preventDefault(); const d = Object.fromEntries(new FormData(cf).entries());
     const tagMap = {}; Object.keys(d).filter(k=>k.startsWith('tag_')).forEach(k=>{ tagMap[k.slice(4)] = d[k]; });
-    run(async ()=>{ ml.cfg = await mlApi('/config', {tagMap, perMinute:Number(d.perMinute), dailyMax:Number(d.dailyMax)}); ml.tags = null; }, 'Instellingen bewaard.'); });
+    run(async ()=>{ ml.cfg = await mlApi('/config', {tagMap, perMinute:Number(d.perMinute), dailyMax:Number(d.dailyMax), excludeTags:String(d.excludeTags||'').split(',').map(x=>x.trim()).filter(Boolean)}); ml.tags = null; }, 'Instellingen bewaard.'); });
 }
 
 function bindLinks(main){
