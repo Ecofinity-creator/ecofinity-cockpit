@@ -6499,6 +6499,18 @@ function bindOpenPointsOverview(main){
   if(s) s.addEventListener('input', ()=>{ opOv.q = s.value; render(); const n = document.getElementById('opOvSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
 }
 /** Waarschuwing in de doorschuif-popup naar "Administratie afgewerkt". */
+/** Waarschuwing: na deze stap staan alle fasen op klaar -> project afgewerkt en weg van de Kanban. */
+function finishWarning(a){
+  if(!a || a.mode!=='advance' || a.keuring || a.to==='07') return '';
+  const p = PROJECTS.find(x=>x.projectId===a.projectId);
+  if(!p || !p.history) return '';
+  const fi = phaseIdx(a.from);
+  const later = phasesOf(p).filter(ph=>!ph.cockpitOnly && phaseIdx(ph.code) > fi);
+  if(!later.length || !later.every(ph=>p.history[ph.code] && p.history[ph.code].done)) return '';
+  return `<div class="warnbox crit" style="margin-top:10px;">⚠ <b>Na deze stap staat het project volledig op klaar.</b><br>
+    ${later.map(ph=>`"${esc(ph.label)}"`).join(' en ')} ${later.length===1?'staat':'staan'} in Teamleader al op klaar. Het project wordt dus afgewerkt en verdwijnt van de Kanban.
+    Moet er nog iets gebeuren? Zet die fase dan eerst in Teamleader terug open.</div>`;
+}
 function opMoveWarning(a){
   const p = PROJECTS.find(x=>x.projectId===a.projectId);
   const c = opCounts(p);
@@ -7384,6 +7396,7 @@ function kanbanModal(){
       ${isPlanStep(a) && a.ap ? apFields(a, true) : ''}
       ${isFollowStep(a) && a.ap ? followFields(a) : ''}
       ${isDelStep(a) ? delFields(a) : ''}
+      ${finishWarning(a)}
       ${opMoveWarning(a)}
       ${invoicePreviewBlock(a)}
       ${mailBlock(a)}
