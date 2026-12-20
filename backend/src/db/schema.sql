@@ -1405,3 +1405,60 @@ CREATE TABLE IF NOT EXISTS event_photo_sets (
   created_by    TEXT,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Mailingcampagnes naar bestaande klanten (dec 2026): doelgroep via Teamleader-tags, uitschrijflink, tagvoorstellen.
+CREATE TABLE IF NOT EXISTS mailing_campaigns (
+  id          SERIAL PRIMARY KEY,
+  name        TEXT NOT NULL,
+  subject     TEXT NOT NULL DEFAULT '',
+  body        TEXT NOT NULL DEFAULT '',
+  tags        JSONB NOT NULL DEFAULT '[]',
+  status      TEXT NOT NULL DEFAULT 'draft',   -- draft | sending | paused | done | cancelled
+  created_by  TEXT,
+  updated_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at  TIMESTAMPTZ,
+  started_by  TEXT,
+  finished_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS mailing_recipients (
+  id              SERIAL PRIMARY KEY,
+  campaign_id     INTEGER NOT NULL REFERENCES mailing_campaigns(id) ON DELETE CASCADE,
+  customer_type   TEXT,
+  customer_id     TEXT,
+  name            TEXT,
+  email           TEXT NOT NULL,
+  aanspreking     TEXT,
+  voornaam        TEXT,
+  token           TEXT NOT NULL UNIQUE,
+  status          TEXT NOT NULL DEFAULT 'pending',   -- pending | sent | failed | skipped
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  error           TEXT,
+  sent_at         TIMESTAMPTZ,
+  unsubscribed_at TIMESTAMPTZ,
+  UNIQUE (campaign_id, email)
+);
+CREATE INDEX IF NOT EXISTS idx_mailing_recipients_pending ON mailing_recipients(campaign_id) WHERE status = 'pending';
+CREATE TABLE IF NOT EXISTS mailing_unsubscribes (
+  email         TEXT PRIMARY KEY,                    -- kleine letters
+  customer_type TEXT,
+  customer_id   TEXT,
+  campaign_id   INTEGER,
+  at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  tl_done       BOOLEAN NOT NULL DEFAULT FALSE,      -- marketing_mails_consent in Teamleader op false gezet
+  tl_error      TEXT
+);
+CREATE TABLE IF NOT EXISTS mailing_tag_proposals (
+  id            SERIAL PRIMARY KEY,
+  customer_type TEXT NOT NULL,
+  customer_id   TEXT NOT NULL,
+  name          TEXT,
+  tag           TEXT NOT NULL,
+  reason        TEXT,
+  status        TEXT NOT NULL DEFAULT 'pending',     -- pending | applied | ignored | failed
+  error         TEXT,
+  decided_at    TIMESTAMPTZ,
+  decided_by    TEXT,
+  UNIQUE (customer_type, customer_id, tag)
+);
