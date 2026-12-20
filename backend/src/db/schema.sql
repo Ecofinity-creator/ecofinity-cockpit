@@ -40,6 +40,8 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS legacy_project_id TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_code TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_since TIMESTAMPTZ;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_phase_by TEXT;
+-- "In uitvoering" zonder vervolgafspraak (bv. doe-het-zelf: de klant werkt zelf verder)
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cockpit_no_followup BOOLEAN NOT NULL DEFAULT FALSE;
 -- Opvolgvelden enkel in de cockpit (de sync raakt ze niet aan):
 --  * bevestigde leverdatum (fase "Materialen in afwachting van levering")
 --  * waarop wachten we (fase "Geleverd, wachten op OK")

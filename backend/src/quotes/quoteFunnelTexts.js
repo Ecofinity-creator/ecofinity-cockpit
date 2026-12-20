@@ -4,6 +4,20 @@
  * **vet**, regels met "• " = opsomming. Afsluiter/handtekening zet de cockpit er zelf onder.
  */
 module.exports = {
+  "reiniging-zonnepanelen": {
+    "1": {
+      "subject": "Je offerte goed ontvangen?",
+      "body": "{aanspreking},\n\nJe hebt onlangs van ons een offerte ontvangen voor het reinigen van je zonnepanelen. Ik wilde even checken of alles goed is aangekomen en of de offerte duidelijk is.\n\nHeb je vragen over hoe we te werk gaan, hoe lang het duurt of wat je zelf moet voorzien? Stel ze gerust - we overlopen het met plezier even samen, telefonisch of via WhatsApp.\n\nAntwoord op deze mail of bel ons op **+32 55 49 58 65**."
+    },
+    "2": {
+      "subject": "Waarom je zonnepanelen laten reinigen?",
+      "body": "{aanspreking},\n\nZonnepanelen liggen het hele jaar buiten. Stof, pollen, bladeren, mos en vogelpoep vormen langzaam een laagje dat het zonlicht tegenhoudt - en dat zie je vanop de grond meestal niet.\n\n• **Meer opbrengst.** Schone panelen vangen meer licht en wekken dus meer stroom op. Elke kWh die je terugwint, hoef je niet aan te kopen.\n• **Langere levensduur.** Vuil dat blijft liggen, zoals mos of vogelpoep, kan plaatselijk warmte vasthouden en de panelen op termijn belasten.\n• **Veilig en zonder risico.** Wij werken met het juiste materiaal en de nodige veiligheidsmaatregelen op je dak - je hoeft zelf niet op de ladder.\n• **Even nakijken.** Zitten we toch op je dak, dan zien we meteen of er iets opvalt aan de panelen of de bevestiging.\n\nWil je de offerte nog even samen doornemen of een geschikt moment afspreken?\n\nAntwoord op deze mail of bel ons op **+32 55 49 58 65**."
+    },
+    "3": {
+      "subject": "Nog iets te verduidelijken?",
+      "body": "{aanspreking},\n\nWe willen je niet blijven mailen - dit is de laatste keer dat we even polsen over de reiniging van je zonnepanelen. Misschien is het er door drukte gewoon nog niet van gekomen, en dat is perfect begrijpelijk.\n\nDe vragen die we het vaakst krijgen:\n\n• **Moet ik thuis zijn?** Meestal niet, zolang we vlot aan je dak kunnen. We spreken het vooraf met je af.\n• **Wanneer kan het?** We plannen de reiniging op een droge dag die jou past.\n• **Blijft de offerte geldig?** Laat het ons weten, dan bekijken we of de voorwaarden nog kloppen.\n\nÉén antwoord op deze mail of een korte telefoon volstaat. En als het voorlopig niet nodig is, ook prima - laat het gerust weten, dan stoppen we de opvolging.\n\nBel ons gerust op **+32 55 49 58 65**."
+    }
+  },
   "zonnepanelen": {
     "1": {
       "subject": "Je offerte goed ontvangen?",

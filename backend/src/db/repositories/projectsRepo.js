@@ -233,10 +233,10 @@ class ProjectsRepo {
     await this.pool.query(`UPDATE projects SET ${sets.join(', ')} WHERE project_id = $1`, vals);
   }
 
-  async setCockpitPhase(projectId, code, author) {
+  async setCockpitPhase(projectId, code, author, noFollowUp = false) {
     await this.pool.query(
       `UPDATE projects SET cockpit_phase_code = $2, cockpit_phase_since = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
-         cockpit_phase_by = $3 WHERE project_id = $1`, [projectId, code, code ? author : null]);
+         cockpit_phase_by = $3, cockpit_no_followup = $4 WHERE project_id = $1`, [projectId, code, code ? author : null, !!(code && noFollowUp)]);
   }
 
   async clearHold(projectId) {

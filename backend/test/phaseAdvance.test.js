@@ -15,7 +15,7 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     projectsRepo: {
       getLegacyProjectId: async (id) => (id === 'p1' ? 'L1' : null), findDealIdByProjectId: async () => 'd1',
       getProjectRow: async (id) => ({ p4: { current_phase_code: '04', closed: false }, p5: { current_phase_code: '05', closed: false }, p6: { current_phase_code: '06', closed: false, cockpit_phase_code: '06a' } }[id] || null),
-      setCockpitPhase: async (id, code, author) => cockpit.push([id, code, author]),
+      setCockpitPhase: async (id, code, author, noFu) => { cockpit.push([id, code, author]); cockpit.noFu = noFu; },
       setFollowup: async (id, f, a) => followups.push([id, f, a]),
     },
     dealsApi: { getDeal: async () => ({ id: 'd1', pipeline: { id: 'pl' }, current_phase: { id: dealPhase } }) },
@@ -77,6 +77,10 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     assert.equal(r.status, 400, 'onbekende cockpitfase');
     r = await post('p6/cockpit-phase', { action: 'clear', confirm: true });
     assert.equal(r.status, 200); assert.equal(r.body.currentPhaseCode, '06');
+    // "In uitvoering" zonder vervolgafspraak (doe-het-zelf): geen afspraak, geen planning nodig
+    r = await post('p5/cockpit-phase', { action: 'set', code: '05b', confirm: true, noFollowUp: true, followUp: { date: '2027-01-20', userIds: [] } });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.currentPhaseCode, '05b'); assert.equal(r.body.followUp, null);
+    assert.deepEqual(cockpit.at(-1), ['p5', '05b', null]); assert.equal(cockpit.noFu, true);
     assert.equal(closed.length, nClosed, 'cockpit-fase schrijft niets naar Teamleader');
     r = await post('p4/followup', { deliveryDate: '2026-12-12', deliveryNote: 'bevestigd door leverancier', author: 'Isabel' });
     assert.equal(r.status, 200); assert.deepEqual(followups.at(-1), ['p4', { deliveryDate: '2026-12-12', deliveryNote: 'bevestigd door leverancier' }, 'Isabel']);
