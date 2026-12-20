@@ -1462,3 +1462,13 @@ CREATE TABLE IF NOT EXISTS mailing_tag_proposals (
   decided_by    TEXT,
   UNIQUE (customer_type, customer_id, tag)
 );
+-- Automatisch taggen bij gewonnen deals (dec 2026): per deal één keer, met resultaat.
+CREATE TABLE IF NOT EXISTS mailing_auto_tagged (
+  deal_id  TEXT PRIMARY KEY,
+  title    TEXT,
+  customer TEXT,
+  tags     JSONB NOT NULL DEFAULT '[]',   -- toegevoegde tags
+  result   TEXT NOT NULL,                 -- tagged | nothing | doubt | error
+  note     TEXT,
+  at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);

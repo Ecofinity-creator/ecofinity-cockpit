@@ -19,6 +19,8 @@ class DealsRepo {
          updated_at = now()`,
       [dealId, customer, title, dealClosedAt, webUrl, estimatedValue]
     );
+    // gewonnen deal binnen in de cockpit: o.a. meteen de productgroep-tag(s) in Teamleader zetten
+    if (this.onWonDeal) setImmediate(() => Promise.resolve(this.onWonDeal(dealId, dealClosedAt)).catch((e) => console.warn('[deals] na gewonnen deal:', e.message)));
   }
 
   /**

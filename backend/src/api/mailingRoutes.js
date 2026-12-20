@@ -32,6 +32,7 @@ function buildMailingRouter({ mailing, allowedOrigins = [] }) {
   router.post('/audience', wrap((req) => mailing.audience((req.body || {}).tags)));
   router.get('/unsubscribes', wrap(async () => ({ unsubscribes: await mailing.unsubscribes() })));
   router.get('/proposals', wrap(() => mailing.proposals()));
+  router.get('/autotag', wrap(() => mailing.autoTagLog()));
   router.post('/proposals/scan', wrap(() => mailing.startScan()));
   router.post('/proposals/apply', wrap((req) => mailing.applyProposals(ids(req), who(req))));
   router.post('/proposals/ignore', wrap((req) => mailing.ignoreProposals(ids(req), who(req))));
