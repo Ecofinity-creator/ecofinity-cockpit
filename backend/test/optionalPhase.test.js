@@ -15,4 +15,12 @@ assert.equal(derive(h(OLD, 7)).closed, true);
 assert.equal(derive(h(NEW, 3)).currentPhaseCode, '03b');
 assert.equal(derive(h(NEW, 4)).currentPhaseCode, '04');
 assert.equal(derive(h(NEW, 8)).closed, true);
+// latere fasen al klaar, eerdere nog open -> fase blijft de eerste open fase, maar wordt geflagd
+const odd = { ...h(OLD, 4), '06': { done: true }, '07': { done: true } };
+const r = derive(odd);
+assert.equal(r.currentPhaseCode, '05');
+assert.equal(r.closed, false);
+assert.equal(r.inconsistent, true);
+assert.ok(/Uitvoering ingepland staat nog open/.test(r.dataIssue) && /Administratie afgewerkt/.test(r.dataIssue), r.dataIssue);
+assert.equal(derive(h(OLD, 4)).inconsistent, false, 'gewone doorloop: geen melding');
 console.log('OPTIONAL PHASE TESTS OK');

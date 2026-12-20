@@ -172,6 +172,20 @@ function deriveCurrentProjectPhase(input) {
     // expliciete fase ligt vóór de sequentiële -> vertrouw de sequentie (data-achterstand in Teamleader-veld)
   }
 
+  // Regel 5: een latere fase staat al op klaar terwijl deze (eerdere) fase nog open staat -> flaggen.
+  // Anders verdwijnt het project ongemerkt van het bord zodra deze fase op klaar gaat.
+  const laterDone = phases.slice(seqIdx + 1).filter((ph) => history[ph.code] && history[ph.code].done);
+  if (laterDone.length) {
+    return {
+      currentPhaseCode: seqCode,
+      closed: false,
+      inconsistent: true,
+      dataIssue:
+        `${phaseByCode(seqCode).label} staat nog open, terwijl ${laterDone.map((ph) => phaseByCode(ph.code).label).join(' en ')} al op klaar ${laterDone.length === 1 ? 'staat' : 'staan'} in Teamleader.`,
+      unknown: false,
+    };
+  }
+
   return { currentPhaseCode: seqCode, closed: false, inconsistent: false, dataIssue: null, unknown: false };
 }
 
