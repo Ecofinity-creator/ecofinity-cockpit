@@ -5648,8 +5648,13 @@ function addDaysIso(iso, n){ let d = new Date(String(iso).slice(0,10)+'T12:00:00
 function apFields(o, withAgenda){
   const ap = o.ap, op = o.opts;
   const dis = o.busy ? 'disabled' : '';
+  const noPlanBox = o===state.kAdvance ? `<label style="display:flex; gap:8px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-apnoplan ${ap.none?'checked':''} ${dis}> <span><b>Geen afspraak inplannen</b> <span class="sub">(geen datum, niets in de agenda, geen voorstel naar de klant)</span></span></label>` : '';
+  if(o===state.kAdvance && ap.none) return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
+    <b>📅 Uitvoering</b>${noPlanBox}
+    <div class="sub" style="margin-top:6px;">Het project gaat naar <b>"Uitvoering ingepland"</b> zonder afspraak: er komt niets in de Teamleader-agenda of de Planning en de klant krijgt geen datumvoorstel. Een datum kan je later nog via de kaart inplannen.</div>
+  </div>`;
   return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
-    <b>📅 Voorgestelde uitvoeringsdatum</b>
+    <b>📅 Voorgestelde uitvoeringsdatum</b>${noPlanBox}
     ${ap.existing ? `<div class="sub" style="margin-top:4px;">✓ Overgenomen uit de agenda: ${esc(ap.existing.title||'bestaande afspraak')}${ap.existing.team?' · '+esc(ap.existing.team):''}. Die afspraak blijft staan, er komt geen tweede bij. Wijzig je datum of uur, vink dan de agenda hieronder aan om ze te verzetten.</div>` : ''}
     <div class="row" style="flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;">
       <input type="date" data-apf="date" value="${esc(ap.date||'')}" min="${todayIso()}" ${dis}>
@@ -5861,6 +5866,11 @@ function bindAppointment(main){
     const k = el.getAttribute('data-apf'); o.ap[k] = el.value;
     if(k==='date' && o.ap.endDate && o.ap.endDate <= o.ap.date) o.ap.endDate = addDaysIso(o.ap.date, 1);
     if(['date','start','end','endDate'].includes(k)){ if(k==='endDate') render(); if(o===state.apDlg) loadApMail(o); else loadMailPreview(o); }
+  }));
+  main.querySelectorAll('[data-apnoplan]').forEach(el=>el.addEventListener('change', ()=>{
+    const o = state.kAdvance; if(!o || !o.ap) return;
+    o.ap.none = el.checked; o.error = null;
+    if(el.checked){ o.mail = null; o.mailOn = false; o.mailWait = false; render(); } else loadMailPreview(o);
   }));
   main.querySelectorAll('[data-apnofollow]').forEach(el=>el.addEventListener('change', ()=>{
     const o = target(); if(!o) return;
@@ -7308,6 +7318,7 @@ async function loadMailPreview(a){
                   : {date:'', start:'08:00', end:'16:00', activityTypeId:'', userIds:[], createEvent:true};
       loadApOptions(a);
     }
+    if(a.ap.none){ a.mail = null; a.mailOn = false; a.mailWait = false; render(); return; }
     if(!a.ap.date){ a.mail = null; a.mailOn = false; a.mailWait = true; render(); return; }
     a.mailWait = false;
   }
@@ -7421,13 +7432,13 @@ async function confirmKanbanAdvance(){
     mailPayload = {send:true, phaseCode: mailPhaseFor(a), to, subject:a.mail.subject, body:a.mail.body};
   }
   if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
-  if(isPlanStep(a) && a.ap && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
+  if(isPlanStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isFollowStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
   if(isFollowStep(a) && a.ap && !a.ap.none && !(a.ap.userIds||[]).length){ a.error = 'Kies wie verder werkt op de werf.'; render(); return; }
   const noFollowUp = !!(isFollowStep(a) && a.ap && a.ap.none);
   const followPayload = isFollowStep(a) && a.ap && !noFollowUp ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, allowClosed:!!a.ap.allowClosed} : null;
-  if(isPlanStep(a) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
-  const appointmentPayload = isPlanStep(a) && a.ap ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent, allowClosed:!!a.ap.allowClosed} : null;
+  if(isPlanStep(a) && !(a.ap && a.ap.none) && apMissingUsers(a)){ a.error = 'Kies voor wie de uitvoering ingepland wordt (technieker of team).'; render(); return; }
+  const appointmentPayload = isPlanStep(a) && a.ap && !a.ap.none ? {date:a.ap.date, endDate:a.ap.endDate||null, start:a.ap.start, end:a.ap.end, activityTypeId:a.ap.activityTypeId||null, userIds:a.ap.userIds, createEvent:!!a.ap.createEvent, allowClosed:!!a.ap.allowClosed} : null;
   // samen voorstellen met andere projecten van dezelfde klant (die nog op "Uitvoering in te plannen" staan)
   const alsoIds = isPlanStep(a) && appointmentPayload && a.alsoIds ? a.alsoIds.filter(id=>planSiblings(PROJECTS.find(x=>x.projectId===a.projectId)).some(x=>x.projectId===id)) : [];
   if(alsoIds.length) appointmentPayload.groupId = a.projectId;
