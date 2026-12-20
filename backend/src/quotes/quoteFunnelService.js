@@ -41,7 +41,11 @@ const KNOWN = [
   { key: 'zonnepanelen-batterij', label: 'Zonnepanelen + batterij' },
   { key: 'thuisbatterij', label: 'Thuisbatterij' },
   { key: 'zonnepanelen', label: 'Zonnepanelen' },
+  { key: 'reiniging-zonnepanelen', label: 'Reiniging zonnepanelen' },
 ];
+/** Reiniging herkennen we aan de dealtitel; die gaat voor op het veld (dat staat soms nog op bv. Thuisbatterij). */
+const CLEANING_RE = /reinig|\bkuis/;
+const CLEANING_KEY = 'reiniging-zonnepanelen';
 /** Vangnet op de dealtitel (enkel als het veld leeg is): welke soort waarde zoeken we in de veldopties? */
 const TITLE_RULES = [
   { test: (t) => /zonnepan|\bpv\b/.test(t) && /batt?t?erij/.test(t), want: (k) => /zon|pv/.test(k) && /batt?t?erij/.test(k), fallback: 'zonnepanelen-batterij' },
@@ -84,7 +88,7 @@ const DEFAULTS = {
   fieldName: 'Type offerte', // keuzeveld op de deal dat de reeks bepaalt (vroeger 'Type warmtepomp')
   titleFallback: true, // veld leeg -> dealtitel (zonnepanelen/batterij) als vangnet
   off: ['andere-offerte'], // keuzewaarden zonder mails
-  skipTitleWords: ['reinig', 'kuis', 'onderhoud'], // dienst-offertes (bv. zonnepanelen reinigen): nooit een verkoopreeks
+  skipTitleWords: ['onderhoud'], // dienst-offertes zonder eigen reeks: geen verkoopmails (reinigen heeft een eigen reeks)
   delays: [0, 4, 10], // dagen na het inschrijven (MailCamp: direct / 96 u / 240 u)
   templates: {}, // { "<funnel|default>:<stap>": { subject, body, enabled } }
 };
@@ -105,7 +109,12 @@ function matchFunnel(deal, field, cfg = {}) {
   const options = (field && field.options) || [];
   const title = String((deal && deal.title) || '').toLowerCase();
   const done = (key, label, via) => (off.has(key) ? { key: null, reason: `geen mails voor "${label}" (Instellingen)` } : { key, label, via });
-  // dienst-offerte (reinigen, onderhoud ...): de verkoopmails passen niet, ook al staat het veld op bv. "Thuisbatterij"
+  // reiniging zonnepanelen: eigen reeks, ook als het veld op iets anders staat
+  if (CLEANING_RE.test(title)) {
+    const opt = options.find((o) => /reinig|kuis/.test(o.key));
+    return done(opt ? opt.key : CLEANING_KEY, opt ? opt.label : 'Reiniging zonnepanelen', 'titel');
+  }
+  // andere dienst-offerte (onderhoud ...): de verkoopmails passen niet, ook al staat het veld op bv. "Thuisbatterij"
   const skip = (cfg.skipTitleWords || DEFAULTS.skipTitleWords).map((w) => String(w).trim().toLowerCase()).filter(Boolean).find((w) => title.includes(w));
   if (skip) return { key: null, reason: `dienst-offerte ("${skip}" in de titel): geen opvolgmails` };
   if (field && field.id) {
@@ -335,11 +344,21 @@ class QuoteFunnelService {
         if (reason) { await this._stop(r.deal_id, reason); stats.stopped += 1; } // eslint-disable-line no-await-in-loop
       }
 
-      // 2b. lopende reeksen van dienst-offertes (reinigen, onderhoud ...): stoppen
+      // 2b. lopende reeksen van dienst-offertes: reiniging -> verder in de reinigingsreeks, andere (onderhoud ...) stoppen
       const words = (cfg.skipTitleWords || DEFAULTS.skipTitleWords).map((w) => String(w).trim().toLowerCase()).filter(Boolean);
       for (const d of inPhase) {
-        const r = byDeal.get(d.id), t = String(d.title || '').toLowerCase(), w = words.find((x) => t.includes(x));
-        if (r && r.status === 'active' && w) { await this._stop(d.id, `dienst-offerte ("${w}" in de titel)`); r.status = 'stopped'; stats.stopped += 1; } // eslint-disable-line no-await-in-loop
+        const r = byDeal.get(d.id), t = String(d.title || '').toLowerCase();
+        if (!r || r.status !== 'active') continue;
+        if (CLEANING_RE.test(t)) {
+          if (!/reinig|kuis/.test(r.funnel_key || '')) {
+            await this.pool.query(`UPDATE quote_funnel SET funnel_key = $2 WHERE deal_id = $1 AND status = 'active'`, [d.id, CLEANING_KEY]); // eslint-disable-line no-await-in-loop
+            console.log(`[offertemails] deal ${d.id}: reeks ${r.funnel_key} -> ${CLEANING_KEY} (reiniging in de titel)`);
+            r.funnel_key = CLEANING_KEY;
+          }
+          continue;
+        }
+        const w = words.find((x) => t.includes(x));
+        if (w) { await this._stop(d.id, `dienst-offerte ("${w}" in de titel)`); r.status = 'stopped'; stats.stopped += 1; } // eslint-disable-line no-await-in-loop
       }
 
       // 3. nieuwe offertes in de fase inschrijven (+ 'nomatch' af en toe opnieuw bekijken)
@@ -567,7 +586,7 @@ class QuoteFunnelService {
   _funnelList(cfg, field, usedKeys = []) {
     const list = new Map();
     for (const o of (field && field.options) || []) list.set(o.key, { key: o.key, label: o.label, inField: true });
-    const extra = [...usedKeys, ...Object.keys(cfg.templates).map((k) => k.split(':')[0]).filter((k) => k !== 'default')];
+    const extra = [...usedKeys, ...Object.keys(FUNNEL_TEXTS).filter((k) => k === CLEANING_KEY), ...Object.keys(cfg.templates).map((k) => k.split(':')[0]).filter((k) => k !== 'default')];
     for (const k of extra) if (k && !list.has(k)) list.set(k, { key: k, label: (KNOWN.find((x) => x.key === k) || {}).label || k, inField: false });
     return [...list.values()].map((f) => ({ ...f, off: cfg.off.includes(f.key) }));
   }
