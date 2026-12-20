@@ -244,9 +244,10 @@ table.ledger tr.clickrow:hover{background:#F1F7EB;}
 .call-panel .head b{font-size:14.5px;}
 .call-panel .x{margin-left:auto; border:0; background:none; cursor:pointer; font-size:15px; padding:2px 6px;}
 .call-panel h4{margin:10px 0 3px; font-size:11px; letter-spacing:.05em; color:var(--ink-soft);}
-.modal-back{position:fixed; inset:0; background:rgba(30,40,25,.35); display:flex; align-items:center; justify-content:center; z-index:50;}
+/* bovenaan verankerd (niet verticaal gecentreerd): als de inhoud groeit/krimpt bij een vinkje, blijft de bovenrand staan */
+.modal-back{position:fixed; inset:0; background:rgba(30,40,25,.35); display:flex; align-items:flex-start; justify-content:center; padding-top:5vh; z-index:50;}
 .modal{background:var(--paper-raised); border-radius:12px; padding:20px 22px; width:min(460px,92vw); box-shadow:0 10px 40px rgba(0,0,0,.18);}
-.modal.wide{width:min(640px,94vw); max-height:90vh; overflow:auto;}
+.modal.wide{width:min(640px,94vw); max-height:90vh; overflow:auto; overflow-anchor:none;}
 .mailbox input[type=text], .mailbox textarea{width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); background:var(--paper-raised);}
 .mailbox textarea{min-height:170px; resize:vertical; line-height:1.45;}
 .mailbox .lbl{font-size:11px; letter-spacing:.6px; color:var(--slate); margin:8px 0 3px; font-weight:600;}
@@ -13170,8 +13171,12 @@ function render(){
   const winScroll = window.scrollY;
   // scrollpositie van lijsten behouden bij het hertekenen (bv. klantenlijst bij Documenten)
   const keepScroll = ['docsCustList'].map(id=>{ const el = document.getElementById(id); return el ? [id, el.scrollTop] : null; }).filter(Boolean);
+  // popups en het Kanban-bord: scrollpositie bewaren, anders springt alles bij elk vinkje terug
+  const keepSel = ['.modal', '.kanban', '.kcol'];
+  const keepEls = keepSel.map(sel=>[...main.querySelectorAll(sel)].map(el=>[el.scrollTop, el.scrollLeft]));
   main.innerHTML = html;
   keepScroll.forEach(([id, top])=>{ const el = document.getElementById(id); if(el) el.scrollTop = top; });
+  keepSel.forEach((sel, i)=>{ const now = main.querySelectorAll(sel); keepEls[i].forEach(([t, l], j)=>{ const el = now[j]; if(el){ el.scrollTop = t; el.scrollLeft = l; } }); });
   const newDrawer = main.querySelector('.q-drawer');
   if(newDrawer && drawerScroll!=null) newDrawer.scrollTop = drawerScroll;
   if(focusedId && focusedId!=='qSearch'){ const f=document.getElementById(focusedId); if(f && f.tagName!=='BUTTON') { f.focus({preventScroll:true}); if(caret) try{ f.setSelectionRange(caret[0], caret[1]); }catch(e){} } }
