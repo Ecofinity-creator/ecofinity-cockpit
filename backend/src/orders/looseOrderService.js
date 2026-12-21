@@ -315,6 +315,7 @@ class LooseOrderService {
         sectionTitle: o.title,
         lines: o.lines.map((l) => ({ description: l.description, quantity: l.quantity, amount: l.unitPrice, taxRateId: tax.id, productId: l.productId || undefined })),
         paymentTerm, invoiceDate: today, deliveryDate: FMT_DAY.format(new Date(o.ready_at || Date.now())),
+        productCategoryId: this.billing._ledgerCategoryId ? await this.billing._ledgerCategoryId(tax.department && tax.department.id) : null,
       });
       const r = await this.client.call('invoices.draft', body);
       const invoiceId = r.data && r.data.id;
