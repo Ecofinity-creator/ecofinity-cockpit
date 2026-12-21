@@ -189,7 +189,22 @@ function pickDeliveryDate(events, { dealId, customerId, closedAt, today }) {
  * paymentTerm: de betaaltermijn uit de klantgegevens (contacts.info / companies.info -> payment_term).
  * Geen termijn bij de klant -> veld weglaten, dan past Teamleader zijn standaard toe.
  */
-function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentTerm, invoiceDate, deliveryDate }) {
+/**
+ * Grootboekrekening per lijn: Teamleader koppelt die via de productcategorie (productCategories.list ->
+ * ledgers[].ledger_account_number per afdeling). Zonder categorie op de lijn faalt de sync naar Yuki.
+ * Geeft het id van de categorie met rekening `ledger` voor deze afdeling (of zonder afdeling: de eerste match).
+ */
+const DEFAULT_LEDGER_ACCOUNT = String(process.env.DEFAULT_LEDGER_ACCOUNT || '700000');
+function pickLedgerCategory(categories, departmentId, ledger = DEFAULT_LEDGER_ACCOUNT) {
+  const want = String(ledger).trim();
+  const list = (categories || []).filter((c) => c && Array.isArray(c.ledgers));
+  const hit = (c, dep) => c.ledgers.some((l) => String(l.ledger_account_number || '').trim() === want && (!dep || (l.department && l.department.id === dep)));
+  const exact = departmentId ? list.find((c) => hit(c, departmentId)) : null;
+  const any = exact || list.find((c) => hit(c, null));
+  return any ? any.id : null;
+}
+
+function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentTerm, invoiceDate, deliveryDate, productCategoryId }) {
   return {
     invoicee: { customer: { type: customer.type, id: customer.id } },
     department_id: departmentId,
@@ -206,9 +221,10 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
         unit_price: { amount: l.amount, tax: 'excluding' },
         tax_rate_id: l.taxRateId,
         ...(l.productId ? { product_id: l.productId } : {}),
+        ...((l.productCategoryId || productCategoryId) ? { product_category_id: l.productCategoryId || productCategoryId } : {}),
       })),
     }],
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };

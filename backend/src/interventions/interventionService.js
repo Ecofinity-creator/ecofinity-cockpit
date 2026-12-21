@@ -338,6 +338,7 @@ class InterventionService {
         departmentId: tax.department && tax.department.id,
         sectionTitle: `Interventie ${dateLabel}${iv.device_brand ? ` – ${[iv.device_brand, iv.device_model].filter(Boolean).join(' ')}` : ''}`,
         lines, paymentTerm, invoiceDate: today, deliveryDate: FMT_DAY.format(new Date(iv.workorder.at || Date.now())),
+        productCategoryId: this.billing._ledgerCategoryId ? await this.billing._ledgerCategoryId(tax.department && tax.department.id) : null,
       });
       const r = await this.client.call('invoices.draft', body);
       const invoiceId = r.data && r.data.id;
