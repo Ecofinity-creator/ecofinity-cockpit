@@ -426,6 +426,8 @@ CREATE TABLE IF NOT EXISTS contact_form_mails (
   moved_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- ingelezen formuliervelden (naam, adres, technieken, bericht …) om in de cockpit open te klappen
+ALTER TABLE contact_form_mails ADD COLUMN IF NOT EXISTS fields JSONB;
 
 -- "Offerte online bekeken" (uit de Teamleader-meldingsmails, CloudSign). Per deal + offertetitel:
 -- aantal keer bekeken (teller uit de mail) en eerste/laatste keer.

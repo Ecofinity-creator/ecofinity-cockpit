@@ -82,10 +82,11 @@ function setup({ existing = [], moveFails = false } = {}) {
     async query(sql, p) {
       if (/FROM settings/.test(sql)) return { rows: settings.has(p[0]) ? [{ value: JSON.parse(settings.get(p[0])) }] : [] };
       if (/INTO settings/.test(sql)) { settings.set(p[0], p[1]); return { rows: [] }; }
-      if (/SELECT status, contact_id FROM contact_form_mails/.test(sql)) return { rows: rows.has(p[0]) ? [rows.get(p[0])] : [] };
+      if (/UPDATE contact_form_mails SET fields/.test(sql)) return { rows: [] };
+      if (/SELECT status, contact_id, \(fields IS NULL\)/.test(sql)) return { rows: rows.has(p[0]) ? [rows.get(p[0])] : [] };
       if (/INSERT INTO contact_form_mails/.test(sql)) {
         const prev = rows.get(p[0]) || {};
-        rows.set(p[0], { message_key: p[0], status: p[5], detail: p[6], contact_id: p[7] || prev.contact_id || null, moved_at: p[8] || prev.moved_at || null });
+        rows.set(p[0], { message_key: p[0], status: p[5], detail: p[6], contact_id: p[7] || prev.contact_id || null, moved_at: p[8] || prev.moved_at || null, fields: p[9] ? JSON.parse(p[9]) : prev.fields || null, no_fields: !(p[9] || prev.fields) });
         return { rows: [] };
       }
       if (/UPDATE contact_form_mails SET status = 'force'/.test(sql)) { rows.get(p[0]).status = 'force'; return { rows: [] }; }
@@ -107,6 +108,7 @@ function setup({ existing = [], moveFails = false } = {}) {
     assert.strictEqual(t.added.length, 0);
     assert.strictEqual(t.inbox.length, 2);
     assert.strictEqual(t.rows.get('<a@x>').status, 'preview');
+    assert.strictEqual(t.rows.get('<a@x>').fields.city, 'Gent'); // bewaard om open te klappen
     assert.strictEqual(t.rows.get('<b@x>').status, 'unreadable');
   }
   // aan: klant aanmaken + mail naar Postvak IN/Verwerkt (map wordt aangemaakt als ze ontbreekt)
