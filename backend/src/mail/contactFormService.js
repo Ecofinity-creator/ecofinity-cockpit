@@ -219,13 +219,15 @@ class ContactFormService {
 
   async _record(key, m, f, status, extra = {}) {
     await this.pool.query(
-      `INSERT INTO contact_form_mails (message_key, received_at, name, email, phone, status, detail, contact_id, moved_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
+      `INSERT INTO contact_form_mails (message_key, received_at, name, email, phone, status, detail, contact_id, moved_at, fields, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
        ON CONFLICT (message_key) DO UPDATE SET status = EXCLUDED.status, detail = EXCLUDED.detail,
+         fields = COALESCE(EXCLUDED.fields, contact_form_mails.fields),
          contact_id = COALESCE(EXCLUDED.contact_id, contact_form_mails.contact_id),
          moved_at = COALESCE(EXCLUDED.moved_at, contact_form_mails.moved_at), updated_at = now()`,
       [key, m.receivedDateTime || null, (f && (f.name || [f.firstName, f.lastName].filter(Boolean).join(' '))) || null,
-        (f && f.email) || null, (f && f.phone) || null, status, extra.detail || null, extra.contactId || null, extra.moved ? new Date().toISOString() : null]);
+        (f && f.email) || null, (f && f.phone) || null, status, extra.detail || null, extra.contactId || null, extra.moved ? new Date().toISOString() : null,
+        f && Object.keys(f).length ? JSON.stringify(f) : null]);
   }
 
   async _move(m) {
@@ -248,7 +250,13 @@ class ContactFormService {
         if (done >= MAX_PER_RUN) break;
         const key = m.internetMessageId || m.id;
         // eslint-disable-next-line no-await-in-loop
-        const prev = (await this.pool.query('SELECT status, contact_id FROM contact_form_mails WHERE message_key = $1', [key])).rows[0];
+        const prev = (await this.pool.query('SELECT status, contact_id, (fields IS NULL) AS no_fields FROM contact_form_mails WHERE message_key = $1', [key])).rows[0];
+        // eerder gezien zonder bewaarde velden (vóór het openklappen bestond): velden aanvullen
+        if (prev && prev.no_fields) {
+          const pf = parseContactForm(m.body && m.body.content);
+          // eslint-disable-next-line no-await-in-loop
+          if (Object.keys(pf).length) await this.pool.query('UPDATE contact_form_mails SET fields = $2 WHERE message_key = $1', [key, JSON.stringify(pf)]).catch(() => {});
+        }
         // bestaande klant / onleesbaar: blijft in Postvak IN, niet telkens opnieuw opzoeken
         if (prev && ['existing', 'unreadable', 'skipped'].includes(prev.status)) continue;
         // voorbeeldmodus: elk formulier maar één keer opzoeken
@@ -344,7 +352,7 @@ class ContactFormService {
   async overview() {
     const { mode } = await this.getSettings();
     const r = await this.pool.query(
-      `SELECT message_key, received_at, name, email, phone, status, detail, contact_id, moved_at FROM contact_form_mails
+      `SELECT message_key, received_at, name, email, phone, status, detail, contact_id, moved_at, fields FROM contact_form_mails
        WHERE status <> 'skipped' AND (status <> 'created' OR updated_at > now() - interval '30 days')
        ORDER BY received_at DESC NULLS LAST LIMIT 200`).catch(() => ({ rows: [] }));
     return { mailbox: this.mailbox, configured: this.configured, mode, folder: this.folderName, senders: this.senders, lastRun: this.lastRun, items: r.rows };
