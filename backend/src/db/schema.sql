@@ -313,6 +313,17 @@ CREATE TABLE IF NOT EXISTS useful_links (
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','supervisor','user'));
 
+-- Tweestapsverificatie: authenticator-app (TOTP) + herstelcodes (enkel SHA-256), koppeling met Microsoft (Entra oid),
+-- en per sessie hoe ze gestart is (password / totp / microsoft) voor het beleid "MFA verplicht".
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret     TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending    TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step  BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes  JSONB;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ms_oid          TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ms_oid ON users(ms_oid) WHERE ms_oid IS NOT NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS method TEXT;
+
 -- Documenten (SharePoint): welke map hoort bij welk project. De bestanden zelf staan enkel in SharePoint.
 CREATE TABLE IF NOT EXISTS document_folders (
   project_id TEXT PRIMARY KEY,

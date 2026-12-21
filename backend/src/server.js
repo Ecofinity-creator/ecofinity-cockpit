@@ -116,8 +116,15 @@ async function main() {
     // Aanmelden: alle /api- en /admin-routes vragen een geldige sessie (zie auth/authRoutes.js).
     const { AuthService } = require('./auth/authService');
     const { buildRequireLogin, buildAuthRouter } = require('./auth/authRoutes');
-    const authService = new AuthService({ pool, setupCode: process.env.SETUP_CODE || '' });
-    app.use('/api/auth', buildAuthRouter({ authService }));
+    const { MicrosoftLogin } = require('./auth/microsoftLogin');
+    const msLoginOn = MicrosoftLogin.enabled(process.env, config.mail);
+    const authService = new AuthService({ pool, setupCode: process.env.SETUP_CODE || '', microsoftEnabled: msLoginOn });
+    const microsoftLogin = msLoginOn ? new MicrosoftLogin({
+      tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret,
+      redirectUri: process.env.MS_REDIRECT_URI || `${config.publicBaseUrl.replace(/\/+$/, '')}/api/auth/microsoft/callback`,
+      allowedOrigins: config.allowedOrigins, authService,
+    }) : null;
+    app.use('/api/auth', buildAuthRouter({ authService, microsoftLogin }));
     app.use(['/api', '/admin'], buildRequireLogin(authService, config.allowedOrigins));
     // Gebruikersniveaus: gewone gebruikers krijgen nergens bedragen te zien (zie auth/roles.js).
     const { financeFilter, requireFinance } = require('./auth/roles');

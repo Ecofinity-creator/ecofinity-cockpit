@@ -43,7 +43,7 @@ function buildRequireLogin(authService, allowedOrigins) {
   };
 }
 
-function buildAuthRouter({ authService }) {
+function buildAuthRouter({ authService, microsoftLogin = null }) {
   const router = express.Router();
   router.use(express.json());
   router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -65,6 +65,30 @@ function buildAuthRouter({ authService }) {
   router.get('/status', wrap(async (req, res) => res.json(await authService.status())));
   router.post('/setup', wrap(async (req, res) => res.json(await authService.setup(req.body || {}, ipOf(req)))));
   router.post('/login', wrap(async (req, res) => res.json(await authService.login(req.body || {}, ipOf(req)))));
+  router.post('/login/mfa', wrap(async (req, res) => res.json(await authService.loginMfa(req.body || {}, ipOf(req)))));
+
+  // Aanmelden met Microsoft (enkel als MS_LOGIN=on, zie microsoftLogin.js)
+  const ms = () => { if (!microsoftLogin) throw Object.assign(new Error('Aanmelden met Microsoft staat niet aan.'), { status: 404 }); return microsoftLogin; };
+  router.get('/microsoft/start', wrap(async (req, res) => {
+    const { url, cookie } = ms().start(req.query.return);
+    res.set('Set-Cookie', cookie);
+    res.redirect(302, url);
+  }));
+  router.get('/microsoft/callback', async (req, res) => {
+    if (!microsoftLogin) return res.status(404).send('Aanmelden met Microsoft staat niet aan.');
+    const r = await microsoftLogin.callback(req.query || {}, req);
+    res.set('Set-Cookie', 'ecof_ms_state=; Path=/api/auth/microsoft; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
+    if (r.redirect) return res.redirect(302, r.redirect);
+    res.status(400).type('text/plain; charset=utf-8').send(r.error || 'Aanmelden mislukt.');
+  });
+  router.post('/microsoft/exchange', wrap(async (req, res) => res.json(ms().exchange((req.body || {}).code))));
+
+  // Tweestapsverificatie beheren (aangemeld)
+  router.post('/mfa/setup', wrap(async (req, res) => res.json(await authService.startMfaSetup(await authed(req)))));
+  router.post('/mfa/enable', wrap(async (req, res) => res.json(await authService.enableMfa(await authed(req), req.body || {}, tokenOf(req)))));
+  router.post('/mfa/disable', wrap(async (req, res) => { await authService.disableMfa(await authed(req), req.body || {}); res.json({ ok: true }); }));
+  router.post('/mfa/policy', wrap(async (req, res) => res.json(await authService.setMfaPolicy(req.body || {}, await admin(req)))));
+
   router.post('/logout', wrap(async (req, res) => { await authService.logout(tokenOf(req)); res.json({ ok: true }); }));
   router.get('/me', wrap(async (req, res) => res.json({ user: await authed(req) })));
   router.post('/password', wrap(async (req, res) => {

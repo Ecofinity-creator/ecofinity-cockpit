@@ -102,6 +102,25 @@ zoals beschreven in `backend/README.md` (inclusief een Postgres-database — Ren
 daar ook een gratis laag voor via **New + → PostgreSQL**).
 
 
+## Tweestapsverificatie (MFA)
+
+Twee manieren, naast elkaar:
+
+1. **Aanmelden met Microsoft** (cockpit en app) — Microsoft dwingt de MFA af. Eenmalig instellen:
+   - Entra-beheercentrum → App-registraties → **Ecofinity Cockpit** → **Verificatie** → *Platform toevoegen* → **Web** →
+     redirect-URI `https://cockpit-api.ecofinity.eu/api/auth/microsoft/callback`.
+   - **API-machtigingen** → *Microsoft Graph* → *Gedelegeerd*: `openid`, `profile`, `email` → beheerderstoestemming verlenen.
+   - Zorg dat MFA in Entra afgedwongen wordt (standaardinstellingen voor beveiliging, of een beleid voor voorwaardelijke toegang voor alle gebruikers).
+   - Render → Environment: `MS_LOGIN=on` (gebruikt dezelfde `MS_TENANT_ID` / `MS_CLIENT_ID` / `MS_CLIENT_SECRET`).
+   - Een cockpitgebruiker wordt gekoppeld op zijn e-mailadres (daarna op zijn Microsoft-id). Een nieuwe gebruiker
+     zonder wachtwoord kan zich enkel met Microsoft aanmelden.
+2. **Wachtwoord + authenticator-code** (voor wie geen M365-account heeft, bv. in de app): Instellingen → Gebruikers →
+   *Authenticator-app instellen*. Bij het koppelen krijg je 10 eenmalige herstelcodes.
+
+**Verplicht maken:** Instellingen → Gebruikers → *Tweestapsverificatie verplicht voor iedereen* (enkel mogelijk als je zelf
+met MFA aangemeld bent). Sessies zonder tweede stap stoppen dan meteen; wie nog geen app heeft, koppelt er een bij de
+volgende aanmelding. Gsm kwijt: de beheerder klikt *App-koppeling resetten* bij die gebruiker.
+
 ## Mailbox meelezen voor de offerte-opvolging
 
 De cockpit kan één mailbox meelezen (`MAIL_WATCH_MAILBOX`, bv. `steven@ecofinity.eu`). Elke ronde (5 min)
