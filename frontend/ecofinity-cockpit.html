@@ -5724,10 +5724,13 @@ function openApDlg(projectId){
 async function loadApMail(d){
   const code = d.mode==='confirm' || d.mode==='phone' ? '05' : d.mode==='propose' ? '05v' : null;
   const withDate = d.mode==='phone';
-  d.mail = null; d.mailOn = false;
-  if(!code) return;
-  if((code==='05v' || withDate) && !d.ap.date){ d.mailWait = true; render(); return; }
-  d.mailWait = false; d.mailLoading = true; render();
+  // zelfde mailsoort: huidige mail en keuze laten staan tijdens het herladen (geen verspringend scherm)
+  const prev = d.mail && d.mail.applicable && !d.mail.error && d.mailCode===code ? d.mail : null;
+  if(!prev){ d.mail = null; d.mailEdited = null; if(d.mailCode!==code) d.mailChoice = undefined; }
+  if(!code){ d.mailOn = false; return; }
+  if((code==='05v' || withDate) && !d.ap.date){ d.mail = null; d.mailOn = false; d.mailWait = true; render(); return; }
+  const seq = d.mailSeq = (d.mailSeq||0) + 1;
+  d.mailWait = false; if(!prev){ d.mailLoading = true; render(); }
   const p = PROJECTS.find(x=>x.projectId===d.projectId);
   try{
     let m;
@@ -5736,10 +5739,13 @@ async function loadApMail(d){
       const r = await fetch(apMailUrl(d.projectId, code, d.ap, p, withDate));
       m = await r.json().catch(()=>({})); if(!r.ok) throw new Error(m.error || ('HTTP '+r.status));
     }
+    if(seq !== d.mailSeq) return;
     if(m && m.applicable) m.toText = (m.to||[]).join(', ');
+    if(m && m.applicable && prev && d.mailEdited) for(const f of Object.keys(d.mailEdited)) m[f] = prev[f];
     d.mail = m; d.mailCode = code;
-    d.mailOn = !!(m && m.applicable && m.enabled && (m.to||[]).length && (m.configured || m.demo));
-  }catch(err){ d.mail = {applicable:true, error:err.message}; }
+    const can = !!(m && m.applicable && (m.configured || m.demo));
+    d.mailOn = typeof d.mailChoice === 'boolean' ? (d.mailChoice && can) : !!(can && m.enabled && (m.to||[]).length);
+  }catch(err){ if(seq !== d.mailSeq) return; d.mail = {applicable:true, error:err.message}; d.mailOn = false; }
   d.mailLoading = false;
   if(state.apDlg===d) render();
 }
@@ -5901,10 +5907,11 @@ function bindAppointment(main){
     if(d.mode==='propose' || d.mode==='phone' || d.mode==='team') loadApOptions(d);
     loadApMail(d); render();
   }));
-  main.querySelectorAll('[data-apmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.apDlg){ state.apDlg.mailOn = el.checked; render(); } }));
+  main.querySelectorAll('[data-apmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.apDlg){ state.apDlg.mailOn = state.apDlg.mailChoice = el.checked; render(); } }));
   main.querySelectorAll('[data-apmf]').forEach(el=>el.addEventListener('input', ()=>{
     const d = state.apDlg; if(!d || !d.mail) return;
     d.mail[el.getAttribute('data-apmf')] = el.value;
+    (d.mailEdited = d.mailEdited || {})[el.getAttribute('data-apmf')] = true;
     const info = main.querySelector('[data-apmissing]');
     if(info){ const miss = mailMissing(d.mail); info.innerHTML = miss.length ? `<span class="missing">Vul nog aan: ${miss.map(esc).join(', ')}</span>` : ''; }
   }));
@@ -7331,7 +7338,10 @@ async function loadMailPreview(a){
     if(!a.ap.date){ a.mail = null; a.mailOn = false; a.mailWait = true; render(); return; }
     a.mailWait = false;
   }
-  a.mailLoading = true; render();
+  // bestaande mail blijft staan tijdens het herladen (geen verspringend scherm); antwoorden van een oudere aanvraag negeren
+  const prev = a.mail && a.mail.applicable && !a.mail.error ? a.mail : null;
+  const seq = a.mailSeq = (a.mailSeq||0) + 1;
+  if(!prev){ a.mailLoading = true; render(); }
   try{
     if(isPlanStep(a)){
       a.mail = !state.connected ? demoApMail('05v', a.ap, p) : await (async()=>{ const r = await fetch(apMailUrl(a.projectId, '05v', a.ap, p) + (a.alsoIds && a.alsoIds.length ? '&also=' + encodeURIComponent(a.alsoIds.join(',')) : '')); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; })();
@@ -7346,10 +7356,17 @@ async function loadMailPreview(a){
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
       a.mail = data;
     }
+    if(seq !== a.mailSeq) return;
     const m = a.mail;
     if(m && m.applicable) m.toText = (m.to||[]).join(', ');
-    a.mailOn = !!(m && m.applicable && m.enabled && (m.to||[]).length && (m.configured || m.demo) && !m.alreadySent);
-  }catch(err){ a.mail = {applicable:true, error:err.message}; a.mailOn = false; }
+    // wat de gebruiker zelf aanpaste (adres, onderwerp, tekst) blijft behouden
+    if(m && m.applicable && prev && a.mailEdited) for(const f of Object.keys(a.mailEdited)) m[f] = prev[f];
+    const can = !!(m && m.applicable && (m.configured || m.demo));
+    // vinkje: keuze van de gebruiker blijft staan; anders de standaard
+    a.mailOn = typeof a.mailChoice === 'boolean' ? (a.mailChoice && can)
+      : !!(can && m.enabled && (m.to||[]).length && !m.alreadySent);
+    a.mailStale = !!(m && a.mailEdited && a.mailEdited.body);
+  }catch(err){ if(seq !== a.mailSeq) return; a.mail = {applicable:true, error:err.message}; a.mailOn = false; }
   a.mailLoading = false;
   if(state.kAdvance===a) render();
 }
@@ -7380,6 +7397,7 @@ function mailBlock(a){
       <div class="lbl">AAN</div><input type="text" data-kmailf="toText" value="${esc(m.toText||'')}" placeholder="naam@voorbeeld.be">
       <div class="lbl">ONDERWERP</div><input type="text" data-kmailf="subject" value="${esc(m.subject||'')}">
       <div class="lbl">TEKST</div><textarea data-kmailf="body">${esc(m.body||'')}</textarea>
+      ${a.mailStale ? '<div class="sub" style="margin-top:4px; color:#b5502b;">Je paste de tekst zelf aan; die blijft staan. Controleer of de datum in de tekst nog klopt.</div>' : ''}
       <div class="sub" style="margin-top:4px;">De Ecofinity-handtekening met logo komt er automatisch onder.</div>
       <div class="sub" data-kmailmissing style="margin-top:4px;">${missing.length ? `<span class="missing">Vul nog aan in de tekst: ${missing.map(esc).join(', ')}</span> (vervang <span class="mono">[… invullen]</span>).` : 'Je kan de tekst hier nog aanpassen; dit verandert de standaardtekst niet.'}</div>
     ` : ''}
@@ -7879,13 +7897,13 @@ function bindKanban(main){
     }catch(err){ a.schemeBusy = false; a.schemeError = err.message; render(); }
   }));
   main.querySelectorAll('[data-kfiche]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(a) a.ficheOn = el.checked; }));
-  main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; loadMailPreview(a); }));
+  main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; a.mailEdited = null; a.mailStale = false; loadMailPreview(a); }));
   main.querySelectorAll('[data-kdel]').forEach(el=>el.addEventListener('change', ()=>{
     const a = state.kAdvance; if(!a || !a.del) return;
     const k = el.getAttribute('data-kdel'), before = mailPhaseFor(a), prevDate = a.del.date;
     a.del[k] = el.value;
     // andere leverdatum -> mailtekst opnieuw voorbereiden (met of zonder datum)
-    if(k==='date' && (a.del.date !== prevDate) && (before==='lev' || mailPhaseFor(a)==='lev')){ a.mail = null; loadMailPreview(a); }
+    if(k==='date' && (a.del.date !== prevDate) && (before==='lev' || mailPhaseFor(a)==='lev')){ if(before !== mailPhaseFor(a)){ a.mail = null; a.mailEdited = null; a.mailStale = false; } loadMailPreview(a); }
     else if(k==='date') render();
     else if(k==='supplierId'){ a.del.addError = null; a.del.addedName = null; render(); if(el.value==='__new'){ const i = main.querySelector('[data-kdelnew="name"]'); if(i) i.focus(); } }
   }));
@@ -7913,10 +7931,11 @@ function bindKanban(main){
     d.adding = false; render();
   }));
   main.querySelectorAll('[data-kdel="ref"]').forEach(el=>el.addEventListener('input', ()=>{ const a = state.kAdvance; if(a && a.del) a.del.ref = el.value; }));
-  main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
+  main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = state.kAdvance.mailChoice = el.checked; render(); } }));
   main.querySelectorAll('[data-kmailf]').forEach(el=>el.addEventListener('input', ()=>{
     const a = state.kAdvance; if(!a || !a.mail) return;
     a.mail[el.getAttribute('data-kmailf')] = el.value;
+    (a.mailEdited = a.mailEdited || {})[el.getAttribute('data-kmailf')] = true;
     const info = main.querySelector('[data-kmailmissing]');
     if(info){ const miss = mailMissing(a.mail); info.innerHTML = miss.length ? `<span class="missing">Vul nog aan in de tekst: ${miss.map(esc).join(', ')}</span>` : 'Alles ingevuld.'; }
   }));
