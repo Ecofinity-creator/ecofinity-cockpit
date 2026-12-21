@@ -31,7 +31,7 @@ class BillingService {
   }
 
   /**
-   * Productcategorie met de standaard grootboekrekening (70000) voor deze afdeling; null als die niet bestaat.
+   * Productcategorie met de standaard grootboekrekening (700000 Omzet) voor deze afdeling; null als die niet bestaat.
    * Wordt op elke lijn van een conceptfactuur gezet, anders faalt de sync naar Yuki.
    */
   async _ledgerCategoryId(departmentId) {

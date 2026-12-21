@@ -194,7 +194,7 @@ function pickDeliveryDate(events, { dealId, customerId, closedAt, today }) {
  * ledgers[].ledger_account_number per afdeling). Zonder categorie op de lijn faalt de sync naar Yuki.
  * Geeft het id van de categorie met rekening `ledger` voor deze afdeling (of zonder afdeling: de eerste match).
  */
-const DEFAULT_LEDGER_ACCOUNT = String(process.env.DEFAULT_LEDGER_ACCOUNT || '70000');
+const DEFAULT_LEDGER_ACCOUNT = String(process.env.DEFAULT_LEDGER_ACCOUNT || '700000');
 function pickLedgerCategory(categories, departmentId, ledger = DEFAULT_LEDGER_ACCOUNT) {
   const want = String(ledger).trim();
   const list = (categories || []).filter((c) => c && Array.isArray(c.ledgers));
