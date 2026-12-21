@@ -5918,6 +5918,81 @@ function bindAppointment(main){
   main.querySelectorAll('[data-apsave]').forEach(el=>el.addEventListener('click', saveApDlg));
 }
 
+/* ---------- Contactformulieren website (info@) -> nieuwe klant in Teamleader ---------- */
+const contactForms = {loaded:false, loading:false, error:null, data:null, busy:false, msg:null};
+async function loadContactForms(){
+  if(contactForms.loading) return;
+  contactForms.loading = true;
+  try{
+    if(!state.connected){ contactForms.data = {mailbox:'info@ecofinity.eu', configured:false, mode:'preview', folder:'Verwerkt', items:[], demo:true}; }
+    else{ const r = await fetch(state.apiBase + '/api/mail/contactforms'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); contactForms.data = d; }
+    contactForms.error = null;
+  }catch(err){ contactForms.error = err.message; }
+  contactForms.loading = false; contactForms.loaded = true; render();
+}
+async function contactFormsPost(path, body){
+  const r = await fetch(state.apiBase + '/api/mail/contactforms' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+}
+function contactFormsPanel(){
+  if(!contactForms.loaded && !contactForms.loading) setTimeout(loadContactForms, 0);
+  const d = contactForms.data;
+  if(!d) return `<div class="panel" style="margin-bottom:14px; font-size:13px;"><b>Contactformulieren website</b> — ${contactForms.error ? `<span style="color:#b5502b;">${esc(contactForms.error)}</span>` : 'laden…'}</div>`;
+  const r = d.lastRun, items = d.items || [];
+  const by = (...st) => items.filter(i=>st.includes(i.status));
+  const row = (i, actions) => `<tr><td><b>${esc(i.name||'(geen naam)')}</b><div class="sub">${esc([i.email, i.phone].filter(Boolean).join(' · '))}${i.received_at?` · ontvangen ${fmtDateTime(i.received_at)}`:''}</div></td>
+    <td class="sub">${esc(i.detail||'')}</td>${actions ? `<td style="white-space:nowrap;">${actions(i)}</td>` : ''}</tr>`;
+  const table = (list, actions) => list.length ? `<table class="ledger" style="margin-top:6px;"><tbody>${list.map(i=>row(i, actions)).join('')}</tbody></table>` : '';
+  const dis = contactForms.busy||d.demo ? 'disabled' : '';
+  const existActs = i => `<button class="pill-btn" data-cfres="create" data-key="${esc(i.message_key)}" ${dis} title="Bv. een ander gezinslid met hetzelfde adres/nummer">Toch nieuwe klant</button> <button class="pill-btn" data-cfres="skip" data-key="${esc(i.message_key)}" ${dis} title="Zelf afgehandeld — uit de lijst">Afgehandeld</button>`;
+  const retryActs = i => `<button class="pill-btn" data-cfres="retry" data-key="${esc(i.message_key)}" ${dis}>Opnieuw</button> <button class="pill-btn" data-cfres="skip" data-key="${esc(i.message_key)}" ${dis}>Afgehandeld</button>`;
+  const preview = by('preview'), prevEx = by('preview-existing'), created = by('created'), ex = by('existing'), bad = by('unreadable','error');
+  return `<div class="panel" style="margin-bottom:14px; font-size:13px;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <b>Contactformulieren website in ${esc(d.mailbox||'de infobox')}</b> <span class="sub">nieuwe klant → Teamleader, mail → Postvak IN/${esc(d.folder)}</span>
+      <select data-cfmode style="margin-left:auto;" ${dis}>
+        <option value="preview" ${d.mode==='preview'?'selected':''}>Voorbeeld — niets aanmaken</option>
+        <option value="on" ${d.mode==='on'?'selected':''}>Aan — automatisch aanmaken</option>
+        <option value="off" ${d.mode==='off'?'selected':''}>Uit</option>
+      </select>
+      <button class="pill-btn" data-cfrun ${dis}>${contactForms.busy?'Bezig…':'Nu controleren'}</button>
+    </div>
+    <div class="sub" style="margin-top:4px;">Mails van het websiteformulier (${esc((d.senders||['noreply@ecofinity.eu']).join(', '))}) in Postvak IN, laatste 30 dagen. Bestaat de klant nog niet in Teamleader (zelfde e-mailadres of telefoonnummer — nooit op naam), dan wordt het contact aangemaakt met naam, e-mail, telefoon, adres, technieken en bericht (tag "Website lead") en gaat de mail naar ${esc(d.folder)}. Bestaat de klant al, dan blijft de mail in Postvak IN.</div>
+    ${d.demo ? '<div class="sub" style="margin-top:4px;">Demo-modus: geen verbinding met de mailbox.</div>' : !d.configured ? '<div class="warnbox" style="margin-top:6px;">De koppeling met Microsoft 365 is niet ingesteld.</div>' : ''}
+    ${r && !r.skipped ? `<div class="sub" style="margin-top:4px;">Laatste controle ${fmtDateTime(r.at)}: ${r.mails} formulier${r.mails===1?'':'en'} in Postvak IN · ${r.created} klant${r.created===1?'':'en'} aangemaakt · ${r.moved} naar ${esc(d.folder)}${r.wouldCreate?` · ${r.wouldCreate} zou aangemaakt worden`:''}.</div>` : ''}
+    ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|Access|toegang|denied/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het recht Mail.ReadWrite op deze mailbox (zie README).</b>' : ''}</div>` : ''}
+    ${contactForms.msg ? `<div class="q-msg ${contactForms.msg.ok?'ok':'err'}" style="margin-top:6px;">${esc(contactForms.msg.text)}</div>` : ''}
+    ${preview.length ? `<div style="margin-top:10px;"><b>Zou aangemaakt worden (${preview.length})</b>${d.mode==='preview' ? ' <span class="sub">— zet de modus op "Aan" als dit klopt</span>' : ''}${table(preview)}</div>` : ''}
+    ${prevEx.length ? `<div style="margin-top:10px;"><b>Bestaat al — wordt niet aangemaakt (${prevEx.length})</b>${table(prevEx)}</div>` : ''}
+    ${ex.length ? `<div style="margin-top:10px;"><b>Bestaande klant — mail blijft in Postvak IN (${ex.length})</b>${table(ex, existActs)}</div>` : ''}
+    ${bad.length ? `<div style="margin-top:10px;"><b>Niet verwerkt (${bad.length})</b>${table(bad, retryActs)}</div>` : ''}
+    ${created.length ? `<div style="margin-top:10px;"><b>Aangemaakt (laatste 30 dagen, ${created.length})</b>${table(created)}</div>` : ''}
+  </div>`;
+}
+function bindContactForms(main){
+  main.querySelectorAll('[data-cfmode]').forEach(el=>el.addEventListener('change', async ()=>{
+    if(el.value==='on' && !confirm('Nieuwe klanten uit het contactformulier voortaan automatisch aanmaken in Teamleader en de mail naar "Verwerkt" verplaatsen?')){ render(); return; }
+    contactForms.busy = true; render();
+    try{ await contactFormsPost('/settings', {mode: el.value}); const st = await contactFormsPost('/run'); contactForms.msg = {ok:true, text: el.value==='on' ? `Staat aan.${st && st.created ? ` ${st.created} klant(en) aangemaakt.` : ''}` : el.value==='off' ? 'Uitgeschakeld.' : 'Voorbeeldmodus: er wordt niets aangemaakt.'}; }
+    catch(err){ contactForms.msg = {ok:false, text: err.message}; }
+    contactForms.busy = false; contactForms.loaded = false; loadContactForms();
+  }));
+  main.querySelectorAll('[data-cfrun]').forEach(el=>el.addEventListener('click', async ()=>{
+    contactForms.busy = true; render();
+    try{ const st = await contactFormsPost('/run'); contactForms.msg = st.skipped ? {ok:false, text:'Niet uitgevoerd: '+st.reason} : st.errors && st.errors.length ? {ok:false, text:'Controle met fouten — zie de melding hierboven.'} : {ok:true, text:'Controle klaar.'}; }
+    catch(err){ contactForms.msg = {ok:false, text: err.message}; }
+    contactForms.busy = false; contactForms.loaded = false; loadContactForms();
+  }));
+  main.querySelectorAll('[data-cfres]').forEach(el=>el.addEventListener('click', async ()=>{
+    const action = el.getAttribute('data-cfres');
+    if(action==='create' && !confirm('Toch een nieuwe klant aanmaken in Teamleader voor dit formulier?')) return;
+    contactForms.busy = true; render();
+    try{ await contactFormsPost('/resolve', {key: el.getAttribute('data-key'), action}); contactForms.msg = {ok:true, text: action==='skip' ? 'Uit de lijst gehaald.' : action==='create' ? 'Klant aangemaakt.' : 'Opnieuw geprobeerd.'}; }
+    catch(err){ contactForms.msg = {ok:false, text: err.message}; }
+    contactForms.busy = false; contactForms.loaded = false; loadContactForms();
+  }));
+}
+
 /* ---------- Klantmappen in de gedeelde mailbox: Offertes -> Lopende projecten ---------- */
 const mailFolders = {loaded:false, loading:false, error:null, data:null, source:null, sourceLoading:false, busy:false, msg:null, pick:{}, showNotFound:false};
 async function loadMailFolders(){
@@ -10627,6 +10702,7 @@ function mailboxSection(){
         ${r ? `<div class="sub" style="margin-top:4px;">Laatste ronde ${fmtDateTime(r.at)}: ${r.messages} nieuwe mail${r.messages===1?'':'s'}, ${r.replies} antwoord${r.replies===1?'':'en'} op een voorstel (${r.confirmed} bevestigd, ${r.review} na te kijken).</div>` : (w.mailbox ? '<div class="sub" style="margin-top:4px;">Nog geen ronde gelopen sinds de herstart.</div>' : '')}
         ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|toegang|denied|Access/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het leesrecht op deze mailbox (zie README).</b>' : ''}</div>` : ''}
       </div>`; })()}
+    ${contactFormsPanel()}
     ${mailFoldersPanel()}
     ${mailArchivePanel()}
 `;
@@ -13257,6 +13333,7 @@ function render(){
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
   bindAgPriv(); bindOoo(); bindCl(); if(state.view==='deliveries') bindDeliveries(); bindNas();
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
+  bindContactForms(main);
   bindMailFolders(main);
   bindMailArchive(main);
   bindLocalProject(main);

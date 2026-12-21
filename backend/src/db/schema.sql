@@ -413,6 +413,20 @@ CREATE TABLE IF NOT EXISTS mail_address_lookup (
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Contactformulieren van de website in info@ -> nieuwe klant in Teamleader (zie mail/contactFormService.js)
+CREATE TABLE IF NOT EXISTS contact_form_mails (
+  message_key TEXT PRIMARY KEY,
+  received_at TIMESTAMPTZ,
+  name TEXT,
+  email TEXT,
+  phone TEXT,
+  status TEXT NOT NULL,          -- preview | preview-existing | created | existing | unreadable | error | force | skipped
+  detail TEXT,
+  contact_id TEXT,
+  moved_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- "Offerte online bekeken" (uit de Teamleader-meldingsmails, CloudSign). Per deal + offertetitel:
 -- aantal keer bekeken (teller uit de mail) en eerste/laatste keer.
 CREATE TABLE IF NOT EXISTS quote_views (
