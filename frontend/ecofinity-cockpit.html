@@ -7299,9 +7299,17 @@ function delFields(a){
       <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:160px;">Leverancier<select data-kdel="supplierId" ${a.busy?'disabled':''} style="${st}">
         <option value="">— kies —</option>
         ${sups.map(x=>`<option value="${x.id}" ${String(d.supplierId||'')===String(x.id)?'selected':''}>${esc(x.name)}${x.reminder_email?'':' (geen rappeladres)'}</option>`).join('')}
+        <option value="__new" ${d.supplierId==='__new'?'selected':''}>+ nieuwe leverancier…</option>
       </select></label>
       <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:120px;">Bestelreferentie<input type="text" data-kdel="ref" maxlength="80" value="${esc(d.ref||'')}" ${a.busy?'disabled':''} style="${st}"></label>
     </div>
+    ${d.supplierId==='__new' ? `<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; align-items:flex-end; padding:8px 10px; background:var(--green-tint); border-radius:8px;">
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:160px;">Naam nieuwe leverancier<input type="text" data-kdelnew="name" maxlength="120" value="${esc(d.newName||'')}" ${d.adding?'disabled':''} style="${st}"></label>
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:180px;">Rappeladres (optioneel)<input type="email" data-kdelnew="email" maxlength="200" placeholder="levertermijnen@…" value="${esc(d.newEmail||'')}" ${d.adding?'disabled':''} style="${st}"></label>
+      <button type="button" class="q-btn" data-kdeladd ${d.adding?'disabled':''}>${d.adding?'Bezig…':'Toevoegen'}</button>
+    </div>
+    ${d.addError ? `<div class="sub" style="margin-top:4px; color:var(--brick);">${esc(d.addError)}</div>` : ''}` : ''}
+    ${d.addedName ? `<div class="sub" style="margin-top:4px;">✓ ${esc(d.addedName)} toegevoegd. Webshop en klantnummer kan je aanvullen in Materiaal &amp; leveranciers.</div>` : ''}
     ${state.connected && !mat.data ? `<div class="sub" style="margin-top:4px;">${mat.error ? 'Leveranciers konden niet geladen worden: '+esc(mat.error) : 'Leveranciers laden…'}</div>` : ''}
     ${d.date ? '<div class="sub" style="margin-top:6px;">De klantmail hieronder vermeldt nu de voorziene leverdatum.</div>' : ''}
   </div>`;
@@ -7533,7 +7541,7 @@ async function confirmKanbanAdvance(){
     }
     // "Materiaal bestellen" klaar + verwachte leverdatum ingevuld -> bewaren als 📦-leverdatum (enkel cockpit)
     if(isDelStep(a) && a.del && (a.del.date || a.del.supplierId || a.del.ref)){
-      const db = {deliveryDate:a.del.date||null, deliverySupplierId:a.del.supplierId||null, deliveryRef:(a.del.ref||'').trim()||null};
+      const db = {deliveryDate:a.del.date||null, deliverySupplierId:(a.del.supplierId && a.del.supplierId!=='__new') ? a.del.supplierId : null, deliveryRef:(a.del.ref||'').trim()||null};
       try{
         if(state.connected){
           const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/followup', {
@@ -7879,6 +7887,30 @@ function bindKanban(main){
     // andere leverdatum -> mailtekst opnieuw voorbereiden (met of zonder datum)
     if(k==='date' && (a.del.date !== prevDate) && (before==='lev' || mailPhaseFor(a)==='lev')){ a.mail = null; loadMailPreview(a); }
     else if(k==='date') render();
+    else if(k==='supplierId'){ a.del.addError = null; a.del.addedName = null; render(); if(el.value==='__new'){ const i = main.querySelector('[data-kdelnew="name"]'); if(i) i.focus(); } }
+  }));
+  main.querySelectorAll('[data-kdelnew]').forEach(el=>el.addEventListener('input', ()=>{
+    const a = state.kAdvance; if(!a || !a.del) return;
+    a.del[el.getAttribute('data-kdelnew')==='name' ? 'newName' : 'newEmail'] = el.value;
+  }));
+  main.querySelectorAll('[data-kdeladd]').forEach(b=>b.addEventListener('click', async ()=>{
+    const a = state.kAdvance; if(!a || !a.del) return;
+    const d = a.del, name = String(d.newName||'').trim(), email = String(d.newEmail||'').trim();
+    if(!name){ d.addError = 'Vul een naam in.'; render(); return; }
+    if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ d.addError = 'Ongeldig e-mailadres.'; render(); return; }
+    if(!mat.data) mat.data = {suppliers:[], items:[]};
+    // bestaat er al een leverancier met die naam? dan die gebruiken
+    const ex = (mat.data.suppliers||[]).find(x=>String(x.name||'').toLowerCase()===name.toLowerCase());
+    if(ex){ d.supplierId = String(ex.id); d.addedName = null; d.addError = null; d.newName = ''; d.newEmail = ''; render(); return; }
+    d.adding = true; d.addError = null; render();
+    try{
+      let sup;
+      if(!state.connected) sup = {id: Date.now(), name, kind:'leverancier', reminder_email: email||null};
+      else sup = (await matPost('/suppliers', {name, kind:'leverancier', reminder_email: email||null})).supplier;
+      mat.data.suppliers.push(sup);
+      d.supplierId = String(sup.id); d.addedName = name; d.newName = ''; d.newEmail = '';
+    }catch(err){ d.addError = err.message; }
+    d.adding = false; render();
   }));
   main.querySelectorAll('[data-kdel="ref"]').forEach(el=>el.addEventListener('input', ()=>{ const a = state.kAdvance; if(a && a.del) a.del.ref = el.value; }));
   main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
