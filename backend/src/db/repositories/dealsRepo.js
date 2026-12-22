@@ -4,23 +4,26 @@ class DealsRepo {
   }
 
   async upsertDeal({ dealId, customer, title, dealClosedAt, webUrl = null, estimatedValue = null }) {
-    await this.pool.query(
+    const res = await this.pool.query(
       `INSERT INTO deals (deal_id, customer, title, deal_closed_at, web_url, estimated_value, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT (deal_id) DO UPDATE SET
          customer = EXCLUDED.customer,
          title = EXCLUDED.title,
-         -- opnieuw gewonnen na heropenen: oorspronkelijke besteldatum (en dus bestelpositie) behouden
-         deal_closed_at = CASE WHEN deals.reopened_at IS NOT NULL THEN deals.deal_closed_at ELSE EXCLUDED.deal_closed_at END,
+         -- besteldatum ligt vast zodra ze gekend is: Teamleader kan de windatum op vandaag zetten als een
+         -- deal van fase of pijplijn verandert (bv. bij het opruimen van dealfasen)
+         deal_closed_at = COALESCE(deals.deal_closed_at, EXCLUDED.deal_closed_at),
          web_url = COALESCE(EXCLUDED.web_url, deals.web_url),
          estimated_value = COALESCE(EXCLUDED.estimated_value, deals.estimated_value),
          reopened_at = NULL,
          reopened_status = NULL,
-         updated_at = now()`,
+         updated_at = now()
+       RETURNING deal_closed_at::text AS deal_closed_at`,
       [dealId, customer, title, dealClosedAt, webUrl, estimatedValue]
     );
+    const orderedAt = (res && res.rows && res.rows[0] && res.rows[0].deal_closed_at) || dealClosedAt;
     // gewonnen deal binnen in de cockpit: o.a. meteen de productgroep-tag(s) in Teamleader zetten
-    if (this.onWonDeal) setImmediate(() => Promise.resolve(this.onWonDeal(dealId, dealClosedAt)).catch((e) => console.warn('[deals] na gewonnen deal:', e.message)));
+    if (this.onWonDeal) setImmediate(() => Promise.resolve(this.onWonDeal(dealId, orderedAt)).catch((e) => console.warn('[deals] na gewonnen deal:', e.message)));
   }
 
   /**

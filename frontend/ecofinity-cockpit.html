@@ -5524,8 +5524,6 @@ function kanbanToast(msg){
   clearTimeout(kanbanToast._t); kanbanToast._t = setTimeout(()=>{ state.kToast = null; if(state.view==='kanban') render(); }, 5000);
 }
 
-// Moet overeenkomen met DEAL_PHASE_ON_CLOSE in backend/src/api/phaseAdvanceRoutes.js
-const DEAL_PHASE_ON_CLOSE = {'02':'Materialen besteld', '03':'Materialen geleverd'};
 
 const eur2 = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(v);
 
@@ -7562,7 +7560,6 @@ function kanbanModal(){
         : a.mode==='overlay-clear' ? `Het project gaat in de cockpit terug naar <b>"${esc(toL)}"</b> en komt weer in de planningswachtrij.<br>In Teamleader verandert er <b>niets</b>.`
         : p && (p.cockpitManaged || p.localOnly) ? `Fase <b>"${esc(fromL)}"</b> wordt in de cockpit op <b>klaar</b> gezet en het project schuift naar <b>"${esc(toL)}"</b>.<br>Dit project heeft in Teamleader enkel facturatieschijven: daar verandert er <b>niets</b>.`
         : `Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>Het project schuift daarmee naar <b>"${esc(toL)}"</b>${a.mode==='advance+overlay' ? ' (enkel in de cockpit; in Teamleader wordt dat "Uitvoering in te plannen")' : ''}.`}
-        ${DEAL_PHASE_ON_CLOSE[a.from] && !(p && (p.cockpitManaged || p.localOnly)) && a.mode!=='overlay-set' && a.mode!=='overlay-clear' ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
         ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
       </div>
       ${a.mode==='advance' && a.from==='05' && a.to==='06' ? `
@@ -7851,7 +7848,7 @@ async function openProjectClose(projectId){
   const c = state.pClose = {projectId, loading:true, busy:false, error:null, pv:null};
   render();
   try{
-    if(!state.connected) c.pv = {deal:{current:'Materialen geleverd', target:'Afgewerkt', willMove:true}};
+    if(!state.connected) c.pv = {deal:{current:'Aanvaard', target:'Afgewerkt', willMove:true}};
     else{
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/close-preview');
       const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
@@ -7869,7 +7866,7 @@ function stockModal(){
     <h3>Materiaal op voorraad?</h3>
     <div style="font-size:13px; line-height:1.5;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle || p.type || '')}
       <ul style="margin:8px 0 0 18px; padding:0;"><li>Er moet niets besteld worden: het project gaat meteen naar <b>"Uitvoering in te plannen"</b> en komt in de planningswachtrij op bestelpositie #${String(p.priority).padStart(3,'0')}.</li>
-        <li>In Teamleader worden "Materiaal bestellen" en "Materialen in afwachting van levering" op klaar gezet; de deal gaat naar "Materialen geleverd".</li></ul></div>
+        <li>In Teamleader worden "Materiaal bestellen" en "Materialen in afwachting van levering" op klaar gezet.</li></ul></div>
     <label style="display:flex; gap:8px; align-items:flex-start; margin:12px 0 4px; font-size:13px; cursor:pointer;">
       <input type="checkbox" data-skfiche ${c.ficheOn!==false?'checked':''} ${c.busy?'disabled':''} style="margin-top:2px;">
       <span><b>Materiaalfiche afdrukken</b><br><span class="sub">Om het voorraadmateriaal voor deze klant apart te zetten.</span></span></label>

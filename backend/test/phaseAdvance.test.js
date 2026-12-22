@@ -45,12 +45,12 @@ const NAMES = ['Bij bestelling', 'Materiaal bestellen', 'Materialen in afwachtin
     assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(closed, ['m2'], 'enkel de huidige fase op klaar');
     assert.equal(r.body.closedPhaseCode, '03'); assert.equal(r.body.currentPhaseCode, '04');
     assert.deepEqual(writes[0], ['p1', 'm2', '03', 'Steven'], 'audit');
-    assert.deepEqual(moves, [['deals.move', { id: 'd1', phase_id: 'dp3' }]], '03 klaar -> deal naar Materialen geleverd');
-    assert.equal(r.body.deal.to, 'Materialen geleverd');
+    assert.deepEqual(moves, [], '03 klaar -> deal blijft staan');
+    assert.equal(r.body.deal, null);
     // deal staat al verder: niet terugzetten
     dealPhase = 'dp4'; closedCount = 1; moves.length = 0;
     r = await post('p1', { fromPhaseCode: '02', confirm: true });
-    assert.equal(r.status, 200); assert.equal(moves.length, 0); assert.equal(r.body.deal.moved, false);
+    assert.equal(r.status, 200); assert.equal(moves.length, 0); assert.equal(r.body.deal, null);
     // fase zonder dealkoppeling (04): deal blijft
     dealPhase = 'dp1'; closedCount = 3;
     r = await post('p1', { fromPhaseCode: '04', confirm: true });
