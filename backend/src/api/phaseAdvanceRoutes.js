@@ -122,6 +122,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       const pv = await billing.preview(projectId, from);
       if (!pv) return res.json({ installment: null });
       const { _ctx, ...out } = pv;
+      out.deliveryAddress = await billing.deliveryInfo(projectId);
       res.json(out);
     } catch (err) { sendErr(res, err); }
   });
@@ -480,6 +481,9 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         const { validateSlot } = require('../planning/appointmentService');
         await appointments._assertNotClosed(validateSlot(body.appointment), body.appointment.allowClosed === true);
       }
+
+      // leveradres van dit project (bij de facturatie): bewaren vóór de fase op klaar gaat
+      if (body.deliveryAddress && billing) await billing.saveDeliveryChoice(projectId, body.deliveryAddress, author);
 
       // Project met cockpit-beheerde fasen (in Teamleader enkel facturatieschijven): fase in de cockpit
       // op klaar zetten, niets naar de projectmodule van Teamleader.

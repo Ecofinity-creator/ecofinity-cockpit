@@ -72,12 +72,21 @@ class InvoiceHoldService {
     const current = row.local_only ? row.cockpit_phase_code : (row.cockpit_phase_code || row.current_phase_code);
     const passed = passedInstallments(scheme, current, row.closed);
     const done = new Set((await this.pool.query('SELECT installment FROM cockpit_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.installment));
-    return { scheme, items: passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct })) };
+    const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct }));
+    return { scheme, items };
   }
 
-  async createNow(projectId, phaseCode, user) {
+  /** Openstaande schijven + leveradres (enkel ophalen als er iets te factureren valt). */
+  async pendingWithAddress(projectId) {
+    const pend = await this.pending(projectId);
+    if (pend.items.length) pend.deliveryAddress = await this.billing.deliveryInfo(projectId);
+    return pend;
+  }
+
+  async createNow(projectId, phaseCode, user, deliveryAddress = null) {
     const pend = await this.pending(projectId);
     if (!pend.items.some((i) => i.phase === phaseCode)) throw fail(409, 'Deze schijf staat niet (meer) open om te factureren.');
+    if (deliveryAddress) await this.billing.saveDeliveryChoice(projectId, deliveryAddress, (user && user.name) || null);
     const r = await this.billing.createDraft(projectId, phaseCode, (user && user.name) || null);
     if (!r || !r.created) throw fail(409, (r && r.reason) || 'Er werd geen factuur gemaakt.');
     console.log(`[facturatie] ${projectId}: uitgestelde factuur gemaakt (${r.installment.label})`);

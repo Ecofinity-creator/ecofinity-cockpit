@@ -5529,6 +5529,45 @@ const DEAL_PHASE_ON_CLOSE = {'02':'Materialen besteld', '03':'Materialen gelever
 
 const eur2 = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(v);
 
+/* ---------- Leveradres op de factuur (per project) ---------- */
+/** Invulblok-status uit het antwoord van de backend. */
+function daFrom(info){
+  const i = info || {}, c = i.choice || {}, x = c.address || {};
+  return {same: c.same===true, line1: x.line_1||'', postalCode: x.postal_code||'', city: x.city||'', country: x.country||'BE',
+    customerAddress: i.customerAddress||null, otherProject: i.otherProject||null, fromCustomer: !!i.fromCustomer, error: i.error||null};
+}
+const DA_DEMO = {customerAddress:'Stationsstraat 12, 9660 Brakel', choice:{same:true}};
+function daMissing(d){ return !!d && !d.same && !(d.line1.trim() && d.postalCode.trim() && d.city.trim()); }
+function daPayload(d){ return !d ? undefined : d.same ? {same:true} : {line1:d.line1, postalCode:d.postalCode, city:d.city, country:d.country}; }
+function deliveryAddressBlock(d, busy){
+  if(!d) return '';
+  const dis = busy ? 'disabled' : '', st = 'padding:5px 8px; border:1px solid var(--line-strong); box-sizing:border-box;';
+  const lands = ['BE','NL','FR','LU','DE']; if(!lands.includes(d.country)) lands.push(d.country);
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
+    <b>📍 Leveradres op de factuur</b>
+    <label style="display:flex; gap:8px; align-items:flex-start; margin-top:6px; cursor:pointer;"><input type="checkbox" data-dasame ${d.same?'checked':''} ${dis} style="margin-top:2px;">
+      <span>Leveradres = facturatieadres (klantadres)${d.customerAddress ? `<br><span class="sub">${esc(d.customerAddress)}</span>` : ''}</span></label>
+    ${d.same ? '' : `
+    ${d.otherProject ? `<div class="sub" style="margin-top:6px; color:#b5502b;">Op de klantfiche staat nu het leveradres van een ander project (${esc(d.otherProject)}). Vul het adres van dit project in of vink het klantadres aan.</div>` : ''}
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+      <input type="text" data-da="line1" maxlength="200" placeholder="Straat en nummer" aria-label="Straat en nummer" value="${esc(d.line1)}" ${dis} style="flex:1 1 100%; ${st}">
+      <input type="text" data-da="postalCode" maxlength="20" placeholder="Postcode" aria-label="Postcode" value="${esc(d.postalCode)}" ${dis} style="width:90px; ${st}">
+      <input type="text" data-da="city" maxlength="100" placeholder="Gemeente" aria-label="Gemeente" value="${esc(d.city)}" ${dis} style="flex:1; min-width:120px; ${st}">
+      <select data-da="country" aria-label="Land" ${dis} style="${st}">${lands.map(l=>`<option ${l===d.country?'selected':''}>${esc(l)}</option>`).join('')}</select>
+    </div>
+    ${d.fromCustomer ? '<div class="sub" style="margin-top:4px;">Overgenomen van de klantfiche in Teamleader.</div>' : ''}`}
+    ${d.error ? `<div class="sub" style="margin-top:6px;">⚠ Klantadres kon niet opgehaald worden: ${esc(d.error)}</div>` : ''}
+    <div class="sub" style="margin-top:6px;">De cockpit zet dit adres als leveradres op de klantfiche in Teamleader, vlak voor de conceptfactuur gemaakt wordt.</div>
+  </div>`;
+}
+function bindDeliveryAddress(main, d){
+  if(!d) return;
+  main.querySelectorAll('[data-dasame]').forEach(el=>el.addEventListener('change', ()=>{ d.same = el.checked; render(); }));
+  main.querySelectorAll('[data-da]').forEach(el=>['input','change'].forEach(ev=>el.addEventListener(ev, ()=>{ d[el.getAttribute('data-da')] = el.value; })));
+}
+/** Leveradres tonen zodra er een schijf is: ook als het schema nog gekozen moet worden. */
+function kNeedsAddress(a){ const pv = a && a.preview; return !!(a && a.da && pv && pv.installment && (!pv.blocked || !pv.scheme)); }
+
 /** Conceptfactuur die bij deze fasewijziging hoort (vinkje staat standaard aan). */
 async function loadInvoicePreview(a){
   if(!a || (a.mode!=='advance' && a.mode!=='advance+overlay')) return;
@@ -5543,6 +5582,8 @@ async function loadInvoicePreview(a){
       a.preview = data;
     }
     a.invoiceOn = !!(a.preview && a.preview.installment && !a.preview.blocked);
+    // één keer invullen: wat al ingetikt is blijft staan als het schema gekozen wordt
+    if(!a.da && a.preview && a.preview.installment) a.da = daFrom(state.connected ? a.preview.deliveryAddress : DA_DEMO);
     const ihp = PROJECTS.find(x=>x.projectId===a.projectId);
     if(ihp && ihp.invoiceHold && !ihp.invoiceHold.expired) a.invoiceOn = false; // facturatie uitgesteld
   }catch(err){ a.preview = {installment:null, error:err.message}; a.invoiceOn = false; }
@@ -5557,7 +5598,7 @@ function invoiceHoldNote(a){
   return `<div class="warnbox" style="margin-top:10px;">🧾 ${h.expired ? 'Uitstel facturatie verlopen sinds' : 'Facturatie uitgesteld tot'} <b>${fmt(h.until)}</b>: ${esc(h.reason||'')}.
     ${h.expired ? '' : 'Het vinkje staat daarom uit; vink aan om toch nu te factureren. De factuur maak je later vanop de projectpagina.'}</div>`;
 }
-function invoicePreviewBlock(a){ return invoiceHoldNote(a) + invoicePreviewBlockInner(a); }
+function invoicePreviewBlock(a){ return invoiceHoldNote(a) + invoicePreviewBlockInner(a) + (kNeedsAddress(a) && !a.previewLoading ? deliveryAddressBlock(a.da, a.busy) : ''); }
 function invoicePreviewBlockInner(a){
   if(!canFin()){
     const pv = a.preview;
@@ -7561,6 +7602,8 @@ async function confirmKanbanAdvance(){
     if(!to.length){ a.error = 'Geef een e-mailadres voor de klant in (of zet het vinkje uit).'; render(); return; }
     mailPayload = {send:true, phaseCode: mailPhaseFor(a), to, subject:a.mail.subject, body:a.mail.body};
   }
+  const makesInvoice = !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked);
+  if(makesInvoice && daMissing(a.da)){ a.error = 'Vul het leveradres voor de factuur volledig in, of vink "Leveradres = facturatieadres" aan.'; render(); return; }
   if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
   if(isPlanStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isFollowStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
@@ -7612,7 +7655,7 @@ async function confirmKanbanAdvance(){
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked), mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: makesInvoice, deliveryAddress: kNeedsAddress(a) && !daMissing(a.da) ? daPayload(a.da) : undefined, mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){
@@ -7624,7 +7667,7 @@ async function confirmKanbanAdvance(){
       a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
-      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}${canFin() ? ', '+eur2(data.invoice.totalExcl) : ''}).`
+      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}${canFin() ? ', '+eur2(data.invoice.totalExcl) : ''}).${data.invoice.deliveryAddress ? ` 📍 Leveradres: ${data.invoice.deliveryAddress}.` : ''}${(data.invoice.deliveryWarnings||[]).map(w=>' ⚠ '+w).join('')}`
         : ` ⚠ Geen factuur: ${data.invoice.error || data.invoice.reason || 'onbekende reden'}.`;
       if(state.fin) delete state.fin[a.projectId];
       a.mailInfo = mailInfo(data.mail);
@@ -7986,6 +8029,7 @@ function bindKanban(main){
   }));
   main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
   main.querySelectorAll('[data-fintodo]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); fin.open.todo = true; state.view='finance'; render(); setTimeout(()=>{ const t=document.getElementById('finTodo'); if(t) t.scrollIntoView({behavior:'smooth'}); }, 300); }));
+  if(state.kAdvance) bindDeliveryAddress(main, state.kAdvance.da);
   main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
   // facturatieschema meteen in de popup bevestigen (cockpit-project zonder schema)
   main.querySelectorAll('[data-kscheme]').forEach(el=>el.addEventListener('click', async ()=>{
@@ -8371,6 +8415,7 @@ async function ihLoadPending(p){
       st.pending = d;
     }
   }catch(err){ st.pending = {items:[], error: err.message}; }
+  st.da = (st.pending.items||[]).length ? daFrom(state.connected ? st.pending.deliveryAddress : DA_DEMO) : null;
   st.pendingLoading = false; if(state.view==='detail') render();
 }
 function ihSiblings(p){ return PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId && x.customer===p.customer && !x.closed); }
@@ -8398,6 +8443,7 @@ function invoiceHoldBlock(p){
     ${st.pendingLoading ? '<div class="sub" style="margin-top:10px;">Openstaande facturen controleren…</div>'
       : items.length ? `<div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
           <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
+          ${st.da ? `<div style="margin-bottom:10px;">${deliveryAddressBlock(st.da, st.busy)}</div>` : ''}
           ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
             <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
           <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
@@ -8437,13 +8483,15 @@ function bindInvoiceHold(main){
     try{ if(state.connected) await ihPost(p, '/clear', {}); p.invoiceHold = null; st.msg = 'Uitstel opgeheven.'; }catch(err){ st.error = err.message; }
     st.busy = false; render();
   }));
+  bindDeliveryAddress(main, st.da);
   q('[data-ihinvoice]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(daMissing(st.da)){ st.error = 'Vul het leveradres voor de factuur volledig in, of vink "Leveradres = facturatieadres" aan.'; return render(); }
     const it = ((st.pending||{}).items||[]).find(i=>i.phase===b.dataset.ihinvoice);
     if(!confirm(`Conceptfactuur maken in Teamleader: ${it ? it.label : ''}?`)) return;
     st.busy = true; st.error = null; render();
     try{
-      if(state.connected) await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice});
-      st.msg = `Conceptfactuur gemaakt: ${it ? it.label : ''}.`; st.pending = null;
+      const r = state.connected ? await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice, deliveryAddress: daPayload(st.da)}) : {};
+      st.msg = `Conceptfactuur gemaakt: ${it ? it.label : ''}.${r.deliveryAddress ? ` Leveradres: ${r.deliveryAddress}.` : ''}${(r.deliveryWarnings||[]).map(w=>' ⚠ '+w).join('')}`; st.pending = null;
     }catch(err){ st.error = 'Factuur maken mislukt: ' + err.message; }
     st.busy = false; render();
   }));
