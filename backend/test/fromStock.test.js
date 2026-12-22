@@ -43,7 +43,7 @@ const { mapLegacyMilestones } = require('../src/teamleader/projectsApi');
     assert.deepEqual(closed, ['m1', 'm2', 'm3'], '02, 03 en 03b op klaar');
     assert.deepEqual(r.body.closed, ['02', '03', '03b']);
     assert.deepEqual(writes.map((w) => w[2]), ['02', '03', '03b']);
-    assert.deepEqual(moves, [['deals.move', { id: 'd1', phase_id: 'dp3' }]], 'deal meteen naar Materialen geleverd');
+    assert.deepEqual(moves, [], 'deal blijft staan');
     // Teamleader staat intussen verder -> niets doen
     closed.length = 0; closedCount = 2;
     r = await post('p1', { confirm: true });

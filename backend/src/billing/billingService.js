@@ -286,7 +286,10 @@ class BillingService {
   async _deliveryDate(deal) {
     const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
     const today = fmt.format(new Date());
-    const closedAt = deal.closed_at ? fmt.format(new Date(deal.closed_at)) : null;
+    // vaste besteldatum uit de cockpit; de windatum in Teamleader kan wijzigen als de deal verzet wordt
+    const own = await this.pool.query('SELECT deal_closed_at::text AS deal_closed_at FROM deals WHERE deal_id = $1', [deal.id]).catch(() => null);
+    const ordered = (own && own.rows && own.rows[0] && own.rows[0].deal_closed_at) || deal.closed_at;
+    const closedAt = ordered ? fmt.format(new Date(ordered)) : null;
     const customer = deal.lead && deal.lead.customer;
     const fetchAll = async (filter) => {
       const all = [];
