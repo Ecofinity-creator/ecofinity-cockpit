@@ -8415,7 +8415,8 @@ async function ihLoadPending(p){
       st.pending = d;
     }
   }catch(err){ st.pending = {items:[], error: err.message}; }
-  st.da = (st.pending.items||[]).length ? daFrom(state.connected ? st.pending.deliveryAddress : DA_DEMO) : null;
+  const daInfo = state.connected ? st.pending.deliveryAddress : (p.closed ? null : DA_DEMO);
+  st.da = daInfo ? daFrom(daInfo) : null;
   st.pendingLoading = false; if(state.view==='detail') render();
 }
 function ihSiblings(p){ return PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId && x.customer===p.customer && !x.closed); }
@@ -8440,10 +8441,10 @@ function invoiceHoldBlock(p){
         <button class="q-btn ${h?'ghost':''}" data-ihopen>${h ? 'Uitstel wijzigen / verlengen' : 'Facturatie uitstellen…'}</button>
         ${h ? `<button class="q-btn ghost" data-ihclear ${st.busy?'disabled':''}>Uitstel opheffen</button>` : ''}</div>` : form}
     ${st.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>` : ''}
-    ${st.pendingLoading ? '<div class="sub" style="margin-top:10px;">Openstaande facturen controleren…</div>'
+    ${st.da && !st.pendingLoading ? `${deliveryAddressBlock(st.da, st.busy)}<button class="q-btn" data-dasave ${st.busy?'disabled':''} style="margin-top:8px;">Leveradres bewaren</button>` : ''}
+    ${st.pendingLoading ? '<div class="sub" style="margin-top:10px;">Leveradres en openstaande facturen ophalen…</div>'
       : items.length ? `<div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
           <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
-          ${st.da ? `<div style="margin-bottom:10px;">${deliveryAddressBlock(st.da, st.busy)}</div>` : ''}
           ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
             <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
           <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
@@ -8484,6 +8485,17 @@ function bindInvoiceHold(main){
     st.busy = false; render();
   }));
   bindDeliveryAddress(main, st.da);
+  q('[data-dasave]').forEach(b=>b.addEventListener('click', async ()=>{
+    st.msg = null; st.error = null;
+    if(daMissing(st.da)){ st.error = 'Vul het leveradres volledig in, of vink "Leveradres = facturatieadres" aan.'; return render(); }
+    st.busy = true; render();
+    try{
+      if(state.connected) await ihPost(p, '/delivery-address', {deliveryAddress: daPayload(st.da)});
+      st.da.otherProject = null; st.da.fromCustomer = false;
+      st.msg = 'Leveradres bewaard. Het komt automatisch op elke conceptfactuur van dit project.';
+    }catch(err){ st.error = 'Leveradres bewaren mislukt: ' + err.message; }
+    st.busy = false; render();
+  }));
   q('[data-ihinvoice]').forEach(b=>b.addEventListener('click', async ()=>{
     if(daMissing(st.da)){ st.error = 'Vul het leveradres voor de factuur volledig in, of vink "Leveradres = facturatieadres" aan.'; return render(); }
     const it = ((st.pending||{}).items||[]).find(i=>i.phase===b.dataset.ihinvoice);

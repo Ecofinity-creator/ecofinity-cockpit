@@ -76,11 +76,20 @@ class InvoiceHoldService {
     return { scheme, items };
   }
 
-  /** Openstaande schijven + leveradres (enkel ophalen als er iets te factureren valt). */
+  /** Openstaande schijven + leveradres voor de projectpagina (afgesloten project: enkel als er nog iets openstaat). */
   async pendingWithAddress(projectId) {
     const pend = await this.pending(projectId);
-    if (pend.items.length) pend.deliveryAddress = await this.billing.deliveryInfo(projectId);
+    const row = await this.projectsRepo.getProjectRow(projectId);
+    if (pend.items.length || !row.closed) pend.deliveryAddress = await this.billing.deliveryInfo(projectId);
     return pend;
+  }
+
+  /** Leveradres vooraf bewaren; het gaat pas naar de klantfiche als er een conceptfactuur gemaakt wordt. */
+  async saveAddress(projectId, input, user) {
+    if (!(await this.projectsRepo.getProjectRow(projectId))) throw fail(404, 'Project niet gevonden.');
+    if (!input) throw fail(400, 'Geen leveradres meegegeven.');
+    await this.billing.saveDeliveryChoice(projectId, input, (user && user.name) || null);
+    return { ok: true };
   }
 
   async createNow(projectId, phaseCode, user, deliveryAddress = null) {
