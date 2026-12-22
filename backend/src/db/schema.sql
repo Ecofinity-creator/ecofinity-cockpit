@@ -1488,3 +1488,19 @@ CREATE TABLE IF NOT EXISTS mailing_auto_tagged (
   note     TEXT,
   at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Leveradres per project (dec 2026). Teamleader kent per klant maar één leveradres en neemt dat over op de
+-- factuur; de cockpit zet het juiste adres op de klantfiche vlak voor ze een conceptfactuur maakt.
+CREATE TABLE IF NOT EXISTS project_delivery_addresses (
+  project_id    TEXT PRIMARY KEY,
+  same_as_customer BOOLEAN NOT NULL DEFAULT FALSE,  -- leveradres = facturatieadres (klantadres)
+  line_1        TEXT,
+  postal_code   TEXT,
+  city          TEXT,
+  country       TEXT,
+  customer_type TEXT,                               -- ingevuld zodra het adres op de klantfiche gezet werd
+  customer_id   TEXT,
+  applied_at    TIMESTAMPTZ,
+  updated_by    TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_project_delivery_customer ON project_delivery_addresses(customer_id);

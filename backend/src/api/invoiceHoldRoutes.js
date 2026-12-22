@@ -21,8 +21,8 @@ function buildInvoiceHoldRouter({ holds, allowedOrigins }) {
   const user = (req) => req.user || (req.body && req.body.author ? { name: String(req.body.author).slice(0, 80) } : null);
   router.post('/:projectId', wrap((req) => holds.set([req.params.projectId, ...((req.body && req.body.alsoProjectIds) || [])], req.body || {}, user(req))));
   router.post('/:projectId/clear', wrap((req) => holds.clear(req.params.projectId, user(req))));
-  router.get('/:projectId/pending', wrap((req) => holds.pending(req.params.projectId)));
-  router.post('/:projectId/invoice', wrap((req) => holds.createNow(req.params.projectId, String((req.body || {}).phaseCode || ''), user(req))));
+  router.get('/:projectId/pending', wrap((req) => holds.pendingWithAddress(req.params.projectId)));
+  router.post('/:projectId/invoice', wrap((req) => holds.createNow(req.params.projectId, String((req.body || {}).phaseCode || ''), user(req), (req.body || {}).deliveryAddress || null)));
   return router;
 }
 
