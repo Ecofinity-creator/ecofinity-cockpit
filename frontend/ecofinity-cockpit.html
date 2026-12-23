@@ -2042,7 +2042,7 @@ function tkDemoDetail(id){
     {id:4, kind:'mail_out', party:'partij', to_emails:'support@solaredge.be', body:'Beste,\n\nOmvormer SE5000H bij klant De Smet toont sinds 3 dagen geen productie. Foutcode 18xA. Kunnen jullie meekijken?', author:'Isabel', created_at:h(80)},
     {id:5, kind:'mail_out', party:'partij', to_emails:'support@solaredge.be', body:'Beste,\n\nOp 10 december vroegen we jullie een update … We hebben nog geen antwoord ontvangen.', author:'automatisch', created_at:h(8)},
     {id:6, kind:'note', body:'Klant gebeld: begrijpt dat we op SolarEdge wachten.', author:'Isabel', created_at:h(6)});
-  return {...t, salutation:'Beste heer Peeters', messages:msgs, parties:(t.parties||[]).map(p=>({id:p.id, name:p.name, email:'support@solaredge.be', kind:'leverancier', waiting:p.waiting, waiting_since:p.since, reminder_count:p.reminders, gave_up_at:null, nextReminderAt:new Date(Date.now()+64*3600e3).toISOString()})),
+  return {...t, salutation:'Beste heer Peeters', quickMails:t.customer_email?[{key:'ontvangst',label:'Ticket aangemaakt (ontvangstmail)',subject:`[${t.number}] ${t.subject}`,body:`Beste klant,\n\nBedankt voor je bericht. We hebben je vraag goed ontvangen onder ticketnummer **${t.number}**.`},{key:'opgelost',label:'Probleem opgelost, ticket gesloten',close:true,subject:`[${t.number}] Opgelost: ${t.subject}`,body:`Beste klant,\n\nWe hebben de werking opgevolgd en het probleem is opgelost. We sluiten daarom je ticket **${t.number}** (${t.subject}).`}]:[], messages:msgs, parties:(t.parties||[]).map(p=>({id:p.id, name:p.name, email:'support@solaredge.be', kind:'leverancier', waiting:p.waiting, waiting_since:p.since, reminder_count:p.reminders, gave_up_at:null, nextReminderAt:new Date(Date.now()+64*3600e3).toISOString()})),
     interventions:t.intervention_count?[{id:12, description:'Airco lekt water', status:'open'}]:[], deadlines: t.status==='wacht_klant'?{remindAt:null, closeAt:new Date(Date.now()+92*3600e3).toISOString()}:null, mailbox:'service@ecofinity.eu'};
 }
 
@@ -2074,7 +2074,7 @@ async function tkLoadRefs(){
 }
 async function tkOpen(id){
   tk.detail = null; tk.detailError = null; tk.detailLoading = true; tk.dmsg = null; tk.subjEdit = null; tk.custEdit = false;
-  tk.compose = {...tk.compose, to:'klant', text:'', texts:{}, wait:false, close:false, partyId:'', supplierId:'', pName:'', pEmail:'', cc:''};
+  tk.compose = {...tk.compose, to:'klant', mail:'', text:'', texts:{}, wait:false, close:false, partyId:'', supplierId:'', pName:'', pEmail:'', cc:''};
   render(); tkLoadRefs();
   try{ tk.detail = state.connected ? await tkApi('/' + id) : tkDemoDetail(id); }
   catch(e){ tk.detailError = e.message; }
@@ -2265,8 +2265,9 @@ function tkDetailModal(){
   const tab = (k,l) => `<button class="settings-tab ${c.to===k?'on':''}" data-tkto="${k}" ${dis}>${l}</button>`;
   let composer = '';
   if(c.to==='klant') composer = t.customer_email ? `
-      <div class="sub" style="margin-bottom:4px;">Naar ${esc(t.customer_email)} · vanaf ${esc(t.mailbox||'')} · onderwerp “[${esc(t.number)}] ${esc(t.subject)}”</div>
-      <textarea id="tkText" rows="5" placeholder="Bericht aan de klant… (**vet** wordt vet)" style="${st}">${esc(c.text)}</textarea>
+      ${(t.quickMails||[]).length ? `<div style="display:flex; gap:8px; align-items:center; margin-bottom:6px; font-size:13px; flex-wrap:wrap;"><label for="tkMail"><b>Standaardmail</b></label><select id="tkMail" style="${st} width:auto; min-width:280px;" ${dis}><option value="">— zelf schrijven —</option>${t.quickMails.map(q=>`<option value="${q.key}" ${c.mail===q.key?'selected':''}>${esc(q.label)}</option>`).join('')}</select><span class="sub">Je kan de tekst nog aanpassen voor je verstuurt.</span></div>` : ''}
+      <div class="sub" style="margin-bottom:4px;">Naar ${esc(t.customer_email)} · vanaf ${esc(t.mailbox||'')} · onderwerp “${esc(((t.quickMails||[]).find(q=>q.key===c.mail)||{}).subject || `[${t.number}] ${t.subject}`)}”</div>
+      <textarea id="tkText" rows="${c.mail?10:5}" placeholder="Bericht aan de klant… (**vet** wordt vet)" style="${st}">${esc(c.text)}</textarea>
       <label style="display:flex; gap:6px; align-items:center; margin-top:6px; font-size:13px; cursor:pointer;"><input type="checkbox" id="tkWait" ${c.wait?'checked':''}> Dit is een <b>vraag</b>: wacht op antwoord (rappel na ${cfg.customerReminderDays} d, gesloten na ${cfg.customerCloseDays} d zonder antwoord)</label>
       <label style="display:flex; gap:6px; align-items:center; margin-top:4px; font-size:13px; cursor:pointer;"><input type="checkbox" id="tkClose" ${c.close?'checked':''}> Ticket daarna sluiten (opgelost)</label>`
     : `<div class="warnbox">Dit ticket heeft geen e-mailadres van de klant. Vul het in bij “Klant”.</div>`;
@@ -2288,7 +2289,7 @@ function tkDetailModal(){
       ${!t.customer_email ? '' : t.forwarded_notice_at ? `<div class="sub" style="margin-top:4px;">De klant kreeg op ${fmtDateTime(t.forwarded_notice_at)} al bericht dat zijn vraag doorgegeven is.</div>`
         : `<label style="display:flex; gap:6px; align-items:center; margin-top:4px; font-size:13px; cursor:pointer;"><input type="checkbox" id="tkNotify" ${c.notify?'checked':''}> Klant laten weten dat zijn vraag doorgegeven is (eenmalig)</label>`}`;
   } else composer = `<textarea id="tkText" rows="4" placeholder="Interne notitie (de klant ziet dit niet)…" style="${st}">${esc(c.text)}</textarea>`;
-  const sendLabel = c.to==='note' ? 'Notitie bewaren' : c.to==='partij' ? '✉ Versturen naar leverancier' : (c.wait ? '✉ Vraag versturen' : '✉ Versturen naar klant');
+  const sendLabel = c.to==='note' ? 'Notitie bewaren' : c.to==='partij' ? '✉ Versturen naar leverancier' : (c.wait ? '✉ Vraag versturen' : c.close ? '✉ Versturen en ticket sluiten' : '✉ Versturen naar klant');
   return `<div class="modal-back" data-tkclose><div class="modal" style="max-width:880px; width:95vw; max-height:92vh; overflow:auto;" onclick="event.stopPropagation()">
     <div style="display:flex; gap:10px; align-items:flex-start;">
       <div style="flex:1;"><div class="mono sub">${esc(t.number)} · ${t.source==='telefoon'?'📞 telefoon':t.source==='mail'?'✉ mail':esc(t.source||'')} · ${fmtDateTime(t.created_at)}</div>
@@ -2383,13 +2384,23 @@ function tkCaptureCompose(){
   if(g('tkPWait')) c.pWait = g('tkPWait').checked;
   if(g('tkNotify')) c.notify = g('tkNotify').checked;
 }
+/** Standaardmail in het tekstvak zetten; vraagt eerst bevestiging als er al een eigen tekst staat. */
+function tkPickMail(key){
+  tkCaptureCompose();
+  const c = tk.compose, mails = tk.detail.quickMails || [];
+  const old = mails.find(x=>x.key===c.mail), q = mails.find(x=>x.key===key);
+  const typed = c.text.trim() && c.text.trim()!==String(c.tpl||'').trim() && !(old && c.text.trim()===old.body.trim());
+  if(typed && !confirm('Je hebt al een tekst geschreven of aangepast. Die vervangen?')){ render(); return; }
+  c.mail = q ? key : ''; c.text = q ? q.body : ''; c.close = !!(q && q.close); if(q) c.wait = false;
+  tk.dmsg = null; render();
+}
 async function tkSend(){
   tkCaptureCompose();
   const t = tk.detail; const c = tk.compose;
   if(!c.text.trim() || c.text.trim()===c.tpl.trim()){ tk.dmsg = {ok:false, text:'Schrijf eerst een bericht.'}; render(); return; }
   if(c.to==='note') return tkAction(()=>tkApi(`/${t.id}/note`, {text:c.text, author:quoteAuthor()||null}), ()=>{ c.text=''; return 'Notitie bewaard.'; });
-  if(c.to==='klant') return tkAction(()=>tkApi(`/${t.id}/reply`, {to:'klant', text:c.text, waitForAnswer:c.wait, close:c.close && !c.wait, author:quoteAuthor()||null}),
-    ()=>{ const w = c.wait; c.text=''; c.wait=false; c.close=false; return w ? 'Vraag verstuurd. De cockpit rappelleert en sluit het ticket als de klant niet antwoordt.' : 'Verstuurd naar de klant.'; });
+  if(c.to==='klant') return tkAction(()=>tkApi(`/${t.id}/reply`, {to:'klant', text:c.text, waitForAnswer:c.wait, close:c.close && !c.wait, template:c.mail||null, author:quoteAuthor()||null}),
+    ()=>{ const w = c.wait, cl = c.close && !w; c.text=''; c.mail=''; c.wait=false; c.close=false; return cl ? 'Verstuurd naar de klant en ticket gesloten. Antwoordt de klant nog, dan gaat het vanzelf terug open.' : w ? 'Vraag verstuurd. De cockpit rappelleert en sluit het ticket als de klant niet antwoordt.' : 'Verstuurd naar de klant.'; });
   let body = {to:'partij', text:c.text, cc:c.cc, waitForAnswer:c.pWait, notifyCustomer:c.notify, author:quoteAuthor()||null};
   const pid = c.partyId || ((t.parties||[])[0] ? String(t.parties[0].id) : ((tk.suppliers||[])[0] ? 's'+tk.suppliers[0].id : 'new'));
   if(pid==='new') body.newParty = {name:c.pName, email:c.pEmail, kind:c.pKind};
@@ -2436,8 +2447,8 @@ function bindTickets(main){
     try{
       const t = await tkApi('/', {subject:f.subject, text:f.text, customer:{type:f.customer.type||null, id:f.customer.id||null, name:f.customer.name||null, phone:f.phone||null}, customerEmail:f.email||null, priority:f.priority, source:'telefoon', sendAck:f.ack, assigneeId:f.assigneeId?Number(f.assigneeId):null, author:quoteAuthor()||null});
       tk.newOpen = false; tk.busy = false;
-      tk.msg = {ok:true, text:`Ticket ${t.number} aangemaakt${t.ack && t.ack.sent ? ' en ontvangstmail verstuurd' : t.ack && t.ack.error ? ' (ontvangstmail mislukt: '+t.ack.error+')' : ''}.`};
-      await tkLoad(); tkOpen(t.id);
+      tk.msg = {ok:true, text:`Ticket ${t.number} aangemaakt${t.ack && t.ack.sent ? ' en ontvangstmail verstuurd' : t.ack && t.ack.error ? ' (ontvangstmail mislukt: '+t.ack.error+')' : f.ack && !f.email ? ', maar zonder ontvangstmail: er is geen e-mailadres' : ', zonder ontvangstmail'}.`};
+      const made = tk.msg; await tkLoad(); await tkOpen(t.id); if(tk.detail && tk.detail.id===t.id){ tk.dmsg = made; render(); }
     }catch(e){ tk.busy = false; f.error = e.message; render(); }
   }));
   // detail
@@ -2454,6 +2465,8 @@ function bindTickets(main){
   ['tkText','tkCc','tkPName','tkPEmail'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('input', tkCaptureCompose); });
   ['tkWait','tkClose','tkPWait','tkPKind'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ tkCaptureCompose(); if(id==='tkWait'||id==='tkClose') render(); }); });
   main.querySelectorAll('[data-tksend]').forEach(b=>b.addEventListener('click', tkSend));
+  const qm = main.querySelector('#tkMail'); if(qm) qm.addEventListener('change', ()=>tkPickMail(qm.value));
+  ['tkWait','tkClose'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ tkCaptureCompose(); if(el.checked) tk.compose[id==='tkWait'?'close':'wait'] = false; render(); }); });
   const ta = main.querySelector('#tkText');
   if(ta && tk.compose.tpl && ta.value===tk.compose.tpl && tk.focusText){ tk.focusText = false; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
   const as = main.querySelector('#tkAssign');
@@ -2484,12 +2497,12 @@ function bindTickets(main){
 
 /* ---------- instellingen ---------- */
 async function tkLoadSettings(){
-  if(!state.connected){ tk.settings = {settings:{mailbox:'tickets@ecofinity.eu', autoReply:true, notifyAssignee:true, customerReminderDays:3, customerCloseDays:7, partyReminderDays:3, partyMaxReminders:3, templates:{ontvangst:{subject:'[{nummer}] {onderwerp}', body:'{aanspreking},\n\nBedankt voor je bericht. …'}, rappelKlant:{subject:'[{nummer}] Herinnering: we wachten nog op je antwoord', body:'…'}, sluitingKlant:{subject:'[{nummer}] Je ticket werd gesloten', body:'…'}, doorgestuurd:{subject:'[{nummer}] Update over je vraag', body:'…'}, rappelPartij:{subject:'[{nummer}] Herinnering: graag een update', body:'…'}}}, placeholders:{ontvangst:['aanspreking','nummer','onderwerp'], rappelKlant:['aanspreking','nummer','onderwerp','vraag','dagen'], sluitingKlant:['aanspreking','nummer','onderwerp','vraag'], doorgestuurd:['aanspreking','nummer','onderwerp','partij'], rappelPartij:['nummer','onderwerp','klant','vraag','datum']}, configured:false, lastRun:null};
+  if(!state.connected){ tk.settings = {settings:{mailbox:'tickets@ecofinity.eu', autoReply:true, notifyAssignee:true, customerReminderDays:3, customerCloseDays:7, partyReminderDays:3, partyMaxReminders:3, templates:{ontvangst:{subject:'[{nummer}] {onderwerp}', body:'{aanspreking},\n\nBedankt voor je bericht. …'}, rappelKlant:{subject:'[{nummer}] Herinnering: we wachten nog op je antwoord', body:'…'}, sluitingKlant:{subject:'[{nummer}] Je ticket werd gesloten', body:'…'}, doorgestuurd:{subject:'[{nummer}] Update over je vraag', body:'…'}, inBehandeling:{subject:'[{nummer}] We zijn ermee bezig', body:'…'}, nietBereikt:{subject:'[{nummer}] We probeerden je te bereiken', body:'…'}, opgelost:{subject:'[{nummer}] Opgelost: {onderwerp}', body:'…'}, rappelPartij:{subject:'[{nummer}] Herinnering: graag een update', body:'…'}}}, placeholders:{inBehandeling:['aanspreking','nummer','onderwerp'], nietBereikt:['aanspreking','nummer','onderwerp'], opgelost:['aanspreking','nummer','onderwerp'], ontvangst:['aanspreking','nummer','onderwerp'], rappelKlant:['aanspreking','nummer','onderwerp','vraag','dagen'], sluitingKlant:['aanspreking','nummer','onderwerp','vraag'], doorgestuurd:['aanspreking','nummer','onderwerp','partij'], rappelPartij:['nummer','onderwerp','klant','vraag','datum']}, configured:false, lastRun:null};
   } else { try{ tk.settings = await tkApi('/settings'); }catch(e){ tk.settings = {error:e.message}; } }
   if(tk.settings.settings) tk.settingsForm = JSON.parse(JSON.stringify(tk.settings.settings));
   render();
 }
-const TK_TPL = [['ontvangst','Ontvangstmail','meteen bij een nieuw ticket, met het ticketnummer'],['rappelKlant','Rappel aan de klant','als de klant niet antwoordt op een vraag'],['sluitingKlant','Ticket gesloten','als de klant ook na de rappel niet antwoordt'],['doorgestuurd','Doorgegeven aan leverancier','eenmalig aan de klant, de eerste keer dat je een leverancier of groothandel mailt'],['rappelPartij','Rappel aan leverancier/groothandel','zolang zij geen update sturen']];
+const TK_TPL = [['ontvangst','Ontvangstmail','meteen bij een nieuw ticket, met het ticketnummer; ook te kiezen als standaardmail in het ticket'],['rappelKlant','Rappel aan de klant','als de klant niet antwoordt op een vraag'],['sluitingKlant','Ticket gesloten','als de klant ook na de rappel niet antwoordt'],['doorgestuurd','Doorgegeven aan leverancier','eenmalig aan de klant, de eerste keer dat je een leverancier of groothandel mailt'],['inBehandeling','We zijn ermee bezig','te kiezen als standaardmail in het ticket'],['nietBereikt','Telefonisch niet bereikt','te kiezen als standaardmail in het ticket'],['opgelost','Probleem opgelost','te kiezen als standaardmail in het ticket; sluit het ticket'],['rappelPartij','Rappel aan leverancier/groothandel','zolang zij geen update sturen']];
 function tkSettingsPanel(){
   if(!tk.settings){ setTimeout(tkLoadSettings, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
   if(tk.settings.error) return `<div class="panel"><div class="warnbox crit">${esc(tk.settings.error)}</div></div>`;
@@ -2512,7 +2525,7 @@ function tkSettingsPanel(){
         <span>Leverancier/groothandel: rappel om de ${n('partyReminderDays')} dagen, max. ${n('partyMaxReminders')} keer</span>
       </div>
       <div class="sub" style="margin-top:4px;">Rappels en sluitingen vertrekken op werkdagen tussen 8 en 18 u. De klant kan altijd antwoorden: het ticket gaat dan vanzelf terug open.</div>
-      ${TK_TPL.map(([k,title,help])=>`<div class="mailbox" style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
+      ${TK_TPL.filter(([k])=>f.templates[k]).map(([k,title,help])=>`<div class="mailbox" style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
         <b>${title}</b> <span class="sub">${help}</span>
         <div class="lbl">ONDERWERP</div><input type="text" data-tkt="${k}" data-f="subject" value="${esc(f.templates[k].subject)}" ${dis}>
         <div class="lbl">TEKST</div><textarea data-tkt="${k}" data-f="body" style="min-height:140px;" ${dis}>${esc(f.templates[k].body)}</textarea>

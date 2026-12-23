@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { numberFromSubject, numberFromText, isInternalForward, originalSender, forwardText, TicketService, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render } = require('../src/tickets/ticketService');
+const { numberFromSubject, numberFromText, isInternalForward, originalSender, forwardText, quickMailsFor, DEFAULTS, TicketService, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render } = require('../src/tickets/ticketService');
 
 // ticketnummer in het onderwerp
 assert.equal(numberFromSubject('RE: [T-2026-0042] Warmtepomp lekt'), 'T-2026-0042');
@@ -92,5 +92,18 @@ async function verwerk({ from = 'steven@ecofinity.eu', subject = 'FW: Vraag', bo
   await assert.rejects(() => svc.setSubject(1, ' '), /onderwerp/);
   await svc.setCustomer(1, { id: 'c1', type: 'contact', name: 'Sofie', email: 'sofie@x.be', phone: null });
   assert.deepEqual(upd.find(([q]) => /SET customer_type/.test(q))[1].slice(4), ['sofie@x.be', null], 'telefoon van de vorige klant blijft niet staan');
+  // standaardmails
+  const qm = quickMailsFor({ number: 'T-2026-0007', subject: 'Omvormer' }, DEFAULTS.templates, 'Beste Jan');
+  assert.deepEqual(qm.map((q) => q.key), ['ontvangst', 'inBehandeling', 'nietBereikt', 'opgelost']);
+  assert.ok(qm.every((q) => !/\{[a-z]+\}/i.test(q.subject + q.body) && q.body.startsWith('Beste Jan,')));
+  assert.deepEqual(qm.filter((q) => q.close).map((q) => q.key), ['opgelost']);
+  const uit = []; const st = [];
+  svc._ticket = async () => ({ id: 1, number: 'T-2026-0007', subject: 'Omvormer', status: 'open', customer_email: 'jan@x.be' });
+  svc._send = async (t, m) => { uit.push(m); return { sent: true }; };
+  svc.setStatus = async (id, b) => { st.push(b.status); };
+  await svc.reply(1, { to: 'klant', text: 'Hallo', template: 'opgelost', close: true }, 'Steven');
+  await svc.reply(1, { to: 'klant', text: 'Hallo', template: 'rappelPartij' }, 'Steven');
+  assert.deepEqual(uit.map((m) => m.subject), ['[T-2026-0007] Opgelost: Omvormer', 'Omvormer']);
+  assert.deepEqual(st, ['gesloten']);
   console.log('tickets: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

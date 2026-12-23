@@ -61,6 +61,21 @@ const DEFAULTS = {
       body: '{aanspreking},\n\nEven een update over je ticket **{nummer}** ({onderwerp}): we hebben je vraag doorgegeven aan {partij}. '
         + 'Zodra we van hen antwoord krijgen, laten we je iets weten.\n\nHeb je intussen nog een vraag? Antwoord gewoon op deze mail.',
     },
+    inBehandeling: {
+      subject: '[{nummer}] We zijn ermee bezig',
+      body: '{aanspreking},\n\nEven een update over je ticket **{nummer}** ({onderwerp}): we zijn ermee bezig. '
+        + 'Zodra we meer weten, laten we je iets weten.\n\nWil je intussen nog iets toevoegen? Antwoord dan gewoon op deze mail.',
+    },
+    nietBereikt: {
+      subject: '[{nummer}] We probeerden je te bereiken',
+      body: '{aanspreking},\n\nWe probeerden je telefonisch te bereiken over je ticket **{nummer}** ({onderwerp}), maar dat lukte niet.\n\n'
+        + 'Wanneer kunnen we je best terugbellen? Antwoord gewoon op deze mail, of bel ons op 055 49 58 65.',
+    },
+    opgelost: {
+      subject: '[{nummer}] Opgelost: {onderwerp}',
+      body: '{aanspreking},\n\nWe hebben de werking opgevolgd en het probleem is opgelost. We sluiten daarom je ticket **{nummer}** ({onderwerp}).\n\n'
+        + 'Merk je toch nog iets? Antwoord dan gewoon op deze mail: het ticket gaat dan automatisch terug open.',
+    },
     rappelPartij: {
       subject: '[{nummer}] Herinnering: graag een update',
       body: 'Beste,\n\nOp {datum} vroegen we jullie een update over het volgende (ons ticket **{nummer}**, klant {klant}):\n\n"{vraag}"\n\n'
@@ -75,8 +90,24 @@ const PLACEHOLDERS = {
   rappelKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag', 'dagen'],
   sluitingKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag'],
   doorgestuurd: ['aanspreking', 'nummer', 'onderwerp', 'partij'],
+  inBehandeling: ['aanspreking', 'nummer', 'onderwerp'],
+  nietBereikt: ['aanspreking', 'nummer', 'onderwerp'],
+  opgelost: ['aanspreking', 'nummer', 'onderwerp'],
   rappelPartij: ['nummer', 'onderwerp', 'klant', 'vraag', 'datum'],
 };
+
+/** Standaardmails die je in het ticket zelf kan kiezen (tekst uit Instellingen -> Tickets). */
+const QUICK_MAILS = [
+  { key: 'ontvangst', label: 'Ticket aangemaakt (ontvangstmail)' },
+  { key: 'inBehandeling', label: 'We zijn ermee bezig' },
+  { key: 'nietBereikt', label: 'We konden je telefonisch niet bereiken' },
+  { key: 'opgelost', label: 'Probleem opgelost, ticket gesloten', close: true },
+];
+/** Standaardmails ingevuld voor één ticket (pure functie, getest). */
+function quickMailsFor(t, templates, aanspreking) {
+  const vars = { aanspreking, nummer: t.number, onderwerp: t.subject };
+  return QUICK_MAILS.map((q) => ({ key: q.key, label: q.label, close: !!q.close, subject: render(templates[q.key].subject, vars), body: render(templates[q.key].body, vars) }));
+}
 
 /** Ticketnummer uit een onderwerp (pure functie, getest). */
 function numberFromSubject(subject) {
@@ -314,7 +345,7 @@ class TicketService {
       this.pool.query('SELECT id, number, subject, created_at, merged_at, merged_by FROM tickets WHERE merged_into_id = $1 ORDER BY id', [t.id]).then((r) => r.rows).catch(() => []),
       t.merged_into_id ? this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [t.merged_into_id]).then((r) => r.rows[0] || null).catch(() => null) : null,
     ]);
-    return { ...t, salutation, duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
+    return { ...t, salutation, quickMails: t.customer_email ? quickMailsFor(t, s.templates, salutation) : [], duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
   }
 
   async _log(ticketId, m) {
@@ -637,7 +668,11 @@ class TicketService {
     }
     // klant
     if (!t.customer_email) throw fail(400, 'Dit ticket heeft geen e-mailadres van de klant.');
-    const out = await this._send(t, { to: [t.customer_email], cc, subject: t.subject, body: text, author });
+    let subject = t.subject;
+    if (QUICK_MAILS.some((q) => q.key === b.template)) {
+      subject = render((await this.getSettings()).templates[b.template].subject, { nummer: t.number, onderwerp: t.subject, aanspreking: '' });
+    }
+    const out = await this._send(t, { to: [t.customer_email], cc, subject, body: text, author });
     if (b.waitForAnswer) {
       await this.pool.query(`UPDATE tickets SET status = 'wacht_klant', waiting_since = now(), customer_reminded_at = NULL, closed_at = NULL, closed_reason = NULL WHERE id = $1`, [t.id]);
     } else if (b.close) {
@@ -842,4 +877,4 @@ class TicketService {
   }
 }
 
-module.exports = { TicketService, numberFromSubject, numberFromText, isInternalForward, originalSender, forwardText, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render, DEFAULTS };
+module.exports = { TicketService, numberFromSubject, numberFromText, isInternalForward, originalSender, forwardText, quickMailsFor, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render, DEFAULTS };
