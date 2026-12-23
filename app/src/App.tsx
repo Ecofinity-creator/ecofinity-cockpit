@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AuthProvider, useAuth } from './core/auth';
+import { AuthProvider, useAuth, type LoginResult } from './core/auth';
+import { apiBase } from './core/config';
 import { Link, match, navigate, usePath } from './core/router';
 import { Button, Card, Empty, ErrorBox, Field, Input, Page, Row, Spinner } from './core/ui';
 import { QrScanner } from './core/QrScanner';
@@ -51,22 +52,79 @@ function Shell() {
 }
 
 function Login() {
-  const { login, error: meError } = useAuth();
+  const { login, loginMfa, complete, error: meError, microsoftError } = useAuth();
   const [email, setEmail] = useState(''); const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<LoginResult | null>(null); // tweede stap (code of app koppelen)
+  const [code, setCode] = useState('');
+  const [recovery, setRecovery] = useState<LoginResult | null>(null); // herstelcodes tonen vóór de app opent
+  const [msOn, setMsOn] = useState(false);
+  useEffect(() => { api<{ microsoft?: boolean }>('/api/auth/status').then((s) => setMsOn(!!s.microsoft)).catch(() => {}); }, []);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null);
-    try { await login(email.trim(), pw); } catch (err) { setError((err as Error).message); setBusy(false); }
+    try {
+      const r = await login(email.trim(), pw);
+      if (r.mfaRequired || r.mfaSetup) { setStep(r); setCode(''); setBusy(false); }
+    } catch (err) { setError((err as Error).message); setBusy(false); }
   };
+  const submitCode = async (e: FormEvent) => {
+    e.preventDefault(); if (!step?.ticket) return; setBusy(true); setError(null);
+    try {
+      const r = await loginMfa(step.ticket, code.trim());
+      if (r.recoveryCodes?.length) { setRecovery(r); setBusy(false); } else complete(r);
+    } catch (err) {
+      const msg = (err as Error).message; setError(msg); setBusy(false);
+      if (/opnieuw aan/.test(msg)) setStep(null);
+    }
+  };
+  const microsoft = () => {
+    location.href = `${apiBase()}/api/auth/microsoft/start?return=${encodeURIComponent(location.origin + location.pathname)}`;
+  };
+
+  if (recovery) return (
+    <div className="login">
+      <h1>Bewaar je herstelcodes</h1>
+      <p className="muted">Gsm kwijt? Dan meld je je aan met een van deze codes (elke code werkt één keer). Je ziet ze maar één keer.</p>
+      <div className="recovery-codes">{recovery.recoveryCodes!.map((c) => <code key={c}>{c}</code>)}</div>
+      <Button className="btn-block" onClick={() => complete(recovery)}>Ik heb ze bewaard — verder</Button>
+    </div>
+  );
+  if (step) return (
+    <div className="login">
+      <h1>{step.mfaSetup ? 'Authenticator-app koppelen' : 'Code invullen'}</h1>
+      <p className="muted">{step.mfaSetup
+        ? 'Tweestapsverificatie is verplicht. Installeer Microsoft Authenticator of Google Authenticator, scan de QR-code (of tik de sleutel over) en vul de code van 6 cijfers in.'
+        : 'Open je authenticator-app en vul de code van 6 cijfers in. Gsm kwijt? Vul een herstelcode in.'}</p>
+      {step.mfaSetup && <>
+        <img src={step.qr} alt="QR-code" width={200} height={200} style={{ alignSelf: 'center', imageRendering: 'pixelated' }} />
+        <p className="muted small" style={{ wordBreak: 'break-all', textAlign: 'center' }}>Sleutel: <code>{step.secret}</code></p>
+        {step.otpauthUrl && <a className="btn btn-light btn-block" href={step.otpauthUrl}>Openen in authenticator-app (op deze gsm)</a>}
+      </>}
+      <form onSubmit={submitCode} className="form">
+        <Field label="Code"><Input inputMode="numeric" autoComplete="one-time-code" maxLength={12} value={code} onChange={(e) => setCode(e.target.value)} required autoFocus /></Field>
+        <ErrorBox error={error} />
+        <Button busy={busy} type="submit" className="btn-block">Bevestigen</Button>
+      </form>
+      <Button variant="ghost" onClick={() => { setStep(null); setError(null); }}>Terug</Button>
+    </div>
+  );
   return (
     <div className="login">
       <img className="login-logo" src="./icon-512.png" alt="Ecofinity" />
       <h1>Aanmelden</h1>
       <p className="muted">Met je account van de Ecofinity-cockpit.</p>
+      {msOn && <>
+        <Button className="btn-block" onClick={microsoft}>
+          <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true" style={{ marginRight: 8, verticalAlign: '-2px' }}><rect x="1" y="1" width="9" height="9" fill="#f25022" /><rect x="11" y="1" width="9" height="9" fill="#7fba00" /><rect x="1" y="11" width="9" height="9" fill="#00a4ef" /><rect x="11" y="11" width="9" height="9" fill="#ffb900" /></svg>
+          Aanmelden met Microsoft</Button>
+        <ErrorBox error={microsoftError} />
+        <p className="muted small" style={{ textAlign: 'center' }}>of met je wachtwoord</p>
+      </>}
       <form onSubmit={submit} className="form">
         <Field label="E-mail"><Input type="email" inputMode="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
         <Field label="Wachtwoord"><Input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>
-        <ErrorBox error={error || meError} />
+        <ErrorBox error={error || meError || (!msOn ? microsoftError : null)} />
         <Button busy={busy} type="submit" className="btn-block">Aanmelden</Button>
       </form>
       <p className="muted small">De eerste keer kan het tot een minuut duren als de server nog moet opstarten.</p>

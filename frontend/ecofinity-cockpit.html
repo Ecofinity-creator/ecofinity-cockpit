@@ -910,7 +910,8 @@ const DEMO_CHOSEN_KEY = 'ecofinity_cockpit_demo';
    "Authorization: Bearer …". Een 401 toont het aanmeldscherm.
    ============================================================ */
 const AUTH_TOKEN_KEY = 'ecofinity_cockpit_token';
-const auth = {token:null, user:null, need:false, status:null, url:null, error:null, busy:false, users:null, usersError:null, msg:{}, last:{}};
+const auth = {token:null, user:null, need:false, status:null, url:null, error:null, busy:false, users:null, usersError:null, msg:{}, last:{},
+  mfa:null /* {mode:'code'|'setup', ticket, qr, secret} */, recovery:null /* herstelcodes, één keer tonen */, msError:null, mfaSetup:null};
 try{ auth.token = localStorage.getItem(AUTH_TOKEN_KEY); }catch(e){}
 const _origFetch = window.fetch.bind(window);
 window.fetch = function(input, init){
@@ -944,7 +945,7 @@ async function loadMe(base){
 }
 function needLogin(base){
   if(auth.need) return;
-  auth.need = true; auth.url = base; auth.user = null; auth.error = null;
+  auth.need = true; auth.url = base; auth.user = null; auth.error = null; auth.mfa = null;
   renderCall();
   loadAuthStatus(base).then(()=>render());
   render();
@@ -956,12 +957,42 @@ async function doLogout(){
   PROJECTS = FALLBACK_PROJECTS; state.connected = false;
   if(base) needLogin(base);
 }
+function recoveryCodesHtml(codes){
+  return `<div class="mono" style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px 18px; font-size:15px; margin:10px 0 14px; padding:12px; background:var(--paper-raised); border:1px solid var(--line-strong);">${codes.map(c=>`<span>${esc(c)}</span>`).join('')}</div>`;
+}
 function viewLogin(){
   const st = auth.status || {};
   const setup = st.setupRequired;
+  if(auth.recovery){
+    return `<div class="login-wrap"><div class="pagehead"><h1>Bewaar je herstelcodes</h1>
+      <div class="desc">Met een herstelcode meld je je aan als je je gsm kwijt bent. Elke code werkt één keer. Je ziet ze maar één keer: schrijf ze op of bewaar ze in een wachtwoordkluis.</div></div>
+      <div class="panel">${recoveryCodesHtml(auth.recovery)}
+        <button class="q-btn" id="recoveryDone" style="width:100%;">Ik heb ze bewaard — verder</button></div></div>`;
+  }
+  if(auth.mfa){
+    const m = auth.mfa;
+    return `<div class="login-wrap"><div class="pagehead"><h1>${m.mode==='setup' ? 'Authenticator-app koppelen' : 'Code uit je authenticator-app'}</h1>
+      <div class="desc">${m.mode==='setup'
+        ? 'Tweestapsverificatie is verplicht. Scan de QR-code met Microsoft Authenticator of Google Authenticator op je gsm en vul de code van 6 cijfers in.'
+        : 'Open de authenticator-app op je gsm en vul de code van 6 cijfers in. Gsm kwijt? Vul een herstelcode in.'}</div></div>
+      <form class="panel" id="mfaForm" autocomplete="off">
+        ${m.mode==='setup' ? `<div style="text-align:center;"><img src="${esc(m.qr)}" alt="QR-code" width="200" height="200" style="image-rendering:pixelated;"></div>
+          <div class="sub" style="margin:6px 0 12px; text-align:center;">Lukt scannen niet? Sleutel handmatig: <span class="mono" style="word-break:break-all;">${esc(m.secret)}</span></div>` : ''}
+        <label>CODE</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required autofocus>
+        ${auth.error ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(auth.error)}</div>` : ''}
+        <button class="q-btn" type="submit" ${auth.busy?'disabled':''} style="width:100%;">${auth.busy ? 'Even geduld…' : 'Bevestigen'}</button>
+        <div style="text-align:center; margin-top:10px;"><button type="button" class="pill-btn" id="mfaBack">Terug</button></div>
+      </form></div>`;
+  }
   return `<div class="login-wrap">
     <div class="pagehead"><h1>${setup ? 'Eerste beheerder aanmaken' : 'Aanmelden'}</h1>
       <div class="desc">${setup ? 'Er bestaat nog geen gebruiker. Vul de installatiecode in die bij de server (Render → Environment → SETUP_CODE) ingesteld is.' : 'Meld je aan om de Ecofinity-cockpit te gebruiken.'}</div></div>
+    ${!setup && st.microsoft ? `<div class="panel" style="margin-bottom:14px;">
+      <button class="q-btn" id="msLoginBtn" type="button" style="width:100%; display:flex; align-items:center; justify-content:center; gap:10px;">
+        <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+        Aanmelden met Microsoft</button>
+      ${auth.msError ? `<div class="warnbox crit" style="margin-top:10px;">${esc(auth.msError)}</div>` : ''}
+      <div class="sub" style="margin-top:8px; text-align:center;">of met je wachtwoord</div></div>` : ''}
     <form class="panel" id="loginForm" autocomplete="on">
       ${setup ? `${st.setupEnabled ? '' : '<div class="warnbox" style="margin-bottom:12px;">Er is nog geen SETUP_CODE ingesteld op de server.</div>'}
         <label>INSTALLATIECODE</label><input name="code" type="password" autocomplete="off" required>
@@ -973,7 +1004,38 @@ function viewLogin(){
       <button class="q-btn" type="submit" ${auth.busy?'disabled':''} style="width:100%;">${auth.busy ? 'Even geduld…' : (setup ? 'Beheerder aanmaken' : 'Aanmelden')}</button>
     </form></div>`;
 }
+/** Sessie ontvangen: (eventueel eerst herstelcodes tonen) en verbinden. */
+async function loginDone(j){
+  setToken(j.token); auth.user = j.user; auth.mfa = null; auth.busy = false; auth.error = null; auth.msError = null;
+  if(j.recoveryCodes && j.recoveryCodes.length){ auth.recovery = j.recoveryCodes; render(); return; }
+  auth.need = false; state.connecting = true; render();
+  await connectToBackend(auth.url);
+}
 function bindLogin(main){
+  const rd = main.querySelector('#recoveryDone');
+  if(rd) rd.addEventListener('click', async ()=>{ auth.recovery = null; auth.need = false; state.connecting = true; render(); await connectToBackend(auth.url); });
+  const ms = main.querySelector('#msLoginBtn');
+  if(ms) ms.addEventListener('click', ()=>{
+    try{ localStorage.setItem(LOCAL_STORAGE_KEY, auth.url); }catch(e){}
+    const back = location.origin + location.pathname;
+    location.href = auth.url + '/api/auth/microsoft/start?return=' + encodeURIComponent(back);
+  });
+  const mf = main.querySelector('#mfaForm');
+  if(mf){
+    main.querySelector('#mfaBack').addEventListener('click', ()=>{ auth.mfa = null; auth.error = null; render(); });
+    mf.addEventListener('submit', async e => {
+      e.preventDefault();
+      const code = String(new FormData(mf).get('code')||'').trim();
+      auth.busy = true; auth.error = null; render();
+      try{
+        const r = await _origFetch(auth.url + '/api/auth/login/mfa', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ticket: auth.mfa.ticket, code})});
+        const j = await r.json().catch(()=>({}));
+        if(!r.ok){ if(/opnieuw aan/.test(j.error||'')) auth.mfa = null; throw new Error(j.error || ('HTTP '+r.status)); }
+        await loginDone(j); return;
+      }catch(err){ auth.error = err.message; }
+      auth.busy = false; render();
+    });
+  }
   const f = main.querySelector('#loginForm'); if(!f) return;
   f.addEventListener('submit', async e => {
     e.preventDefault();
@@ -981,15 +1043,16 @@ function bindLogin(main){
     auth.last = {email:d.email, name:d.name}; // na een fout niet opnieuw laten typen (wachtwoorden niet bewaren)
     const setup = auth.status && auth.status.setupRequired;
     if(setup && d.password !== d.password2){ auth.error = 'De twee wachtwoorden zijn niet gelijk.'; render(); return; }
-    auth.busy = true; auth.error = null; render();
+    auth.busy = true; auth.error = null; auth.msError = null; render();
     try{
       const r = await _origFetch(auth.url + '/api/auth/' + (setup ? 'setup' : 'login'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d)});
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
-      setToken(j.token); auth.user = j.user; auth.need = false; auth.busy = false;
-      state.connecting = true; render();
-      await connectToBackend(auth.url);
-      return;
+      if(j.mfaRequired || j.mfaSetup){
+        auth.mfa = {mode: j.mfaSetup ? 'setup' : 'code', ticket: j.ticket, qr: j.qr, secret: j.secret};
+        auth.busy = false; render(); return;
+      }
+      await loginDone(j); return;
     }catch(err){ auth.error = err.message; }
     auth.busy = false; render();
   });
@@ -8743,14 +8806,21 @@ function usersSection(){
       </form>
       <div class="sub" style="margin-top:6px;">${esc(auth.msg.pw||'')}</div>
     </div>
+    ${mfaPanel(me, st)}
     ${admin ? `<div class="panel mailbox" style="margin-bottom:24px;">
       <h3>Gebruikers beheren</h3>
       ${auth.usersError ? `<div class="warnbox crit">${esc(auth.usersError)}</div>` : ''}
-      ${auth.users ? `<table class="ledger" style="margin-bottom:12px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Rol</th><th>Laatst aangemeld</th><th></th></tr></thead><tbody>
+      <label style="display:flex; gap:8px; align-items:flex-start; font-size:13px; margin:4px 0 12px;">
+        <input type="checkbox" id="mfaPolicy" ${st.mfaRequired?'checked':''} style="margin-top:3px;">
+        <span><b>Tweestapsverificatie verplicht voor iedereen</b><br><span class="sub">Aanmelden kan dan enkel met Microsoft${st.microsoft?'':' (nog niet actief op de server)'} of met wachtwoord + code uit een authenticator-app. Wie nog geen app gekoppeld heeft, moet dat bij de volgende aanmelding doen. Bestaande sessies zonder tweede stap stoppen meteen (ook in de app).</span></span>
+      </label>
+      ${auth.users ? `<table class="ledger" style="margin-bottom:12px;"><thead><tr><th>Naam</th><th>E-mail</th><th>Rol</th><th>Tweestaps</th><th>Laatst aangemeld</th><th></th></tr></thead><tbody>
         ${auth.users.map(u=>`<tr style="${u.active?'':'opacity:.5;'}"><td>${esc(u.name)}${u.id===me.id?' <span class="sub">(jij)</span>':''}</td><td class="mono">${esc(u.email)}</td>
-          <td><select data-urole="${u.id}" ${u.id===me.id?'disabled title="Je eigen rol kan je niet wijzigen"':''} style="font-family:'Open Sans'; font-size:12px; padding:3px; border:1px solid var(--line-strong);">${['user','supervisor','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${ROLE_LABELS[r]}</option>`).join('')}</select></td><td class="sub">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'}) : '—'}</td>
+          <td><select data-urole="${u.id}" ${u.id===me.id?'disabled title="Je eigen rol kan je niet wijzigen"':''} style="font-family:'Open Sans'; font-size:12px; padding:3px; border:1px solid var(--line-strong);">${['user','supervisor','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${ROLE_LABELS[r]}</option>`).join('')}</select></td>
+          <td class="sub">${[u.mfa?'✓ app':'', u.microsoft?'✓ Microsoft':''].filter(Boolean).join(' · ') || '—'}</td><td class="sub">${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('nl-BE',{dateStyle:'short',timeStyle:'short'}) : '—'}</td>
           <td style="white-space:nowrap;">
             <button class="pill-btn" data-uact="pw" data-uid="${u.id}">Nieuw wachtwoord</button>
+            ${u.mfa && u.id!==me.id ? `<button class="pill-btn" data-uact="mfa" data-uid="${u.id}" title="Bv. gsm kwijt: bij de volgende aanmelding koppelt die de app opnieuw">App-koppeling resetten</button>` : ''}
             ${u.id!==me.id ? `<button class="pill-btn" data-uact="active" data-uid="${u.id}">${u.active?'Uitschakelen':'Inschakelen'}</button>` : ''}
           </td></tr>`).join('')}
       </tbody></table>` : '<div class="sub">Laden…</div>'}
@@ -8758,7 +8828,7 @@ function usersSection(){
       <form id="userAddForm" style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto; gap:8px; align-items:end;">
         <div><div class="lbl">NAAM</div><input name="name" required></div>
         <div><div class="lbl">E-MAIL</div><input name="email" type="email" required></div>
-        <div><div class="lbl">TIJDELIJK WACHTWOORD</div><input name="password" type="text" autocomplete="off" required minlength="10"></div>
+        <div><div class="lbl">TIJDELIJK WACHTWOORD</div><input name="password" type="text" autocomplete="off" minlength="10" placeholder="leeg = enkel via Microsoft"></div>
         <div><div class="lbl">ROL</div><select name="role" style="width:100%; padding:6px; font-family:'Open Sans'; border:1px solid var(--line-strong);"><option value="user">Gebruiker</option><option value="supervisor">Supervisor</option><option value="admin">Beheerder</option></select></div>
         <button class="pill-btn" type="submit">Toevoegen</button>
       </form>
@@ -8805,6 +8875,56 @@ function menuSet(id, keys, show){
     if(state.view==='settings') render();
   });
 }
+function mfaPanel(me, st){
+  const m = auth.mfaSetup;
+  const via = {totp:'wachtwoord + app-code', microsoft:'Microsoft', password:'enkel wachtwoord'}[me.sessionMethod] || '';
+  return `<div class="panel mailbox" style="margin-bottom:14px;">
+    <h3>Tweestapsverificatie</h3>
+    <div style="font-size:13px; line-height:1.6;">
+      Authenticator-app: ${me.mfa ? '<b style="color:var(--green,#2e7d32);">✓ gekoppeld</b>' : '<b>niet ingesteld</b>'}
+      · Microsoft: ${me.microsoft ? '✓ gekoppeld' : (st.microsoft ? 'nog niet gebruikt' : 'niet actief')}
+      ${via ? `<br><span class="sub">Deze sessie: aangemeld met ${esc(via)}.${st.mfaRequired ? ' Tweestapsverificatie is verplicht.' : ''}</span>` : ''}
+    </div>
+    ${m && m.codes ? `<div class="warnbox" style="margin-top:10px;">Bewaar deze herstelcodes (elk één keer bruikbaar als je je gsm kwijt bent). Je ziet ze maar één keer.</div>${recoveryCodesHtml(m.codes)}<button class="pill-btn" data-mfa="done">Ik heb ze bewaard</button>`
+    : m ? `<div style="display:flex; gap:16px; align-items:center; margin-top:10px; flex-wrap:wrap;">
+        <img src="${esc(m.qr)}" alt="QR-code" width="170" height="170" style="image-rendering:pixelated;">
+        <div style="flex:1; min-width:220px; font-size:13px;">1. Scan de QR-code met Microsoft Authenticator of Google Authenticator.<br>
+          <span class="sub">Of sleutel handmatig: <span class="mono" style="word-break:break-all;">${esc(m.secret)}</span></span><br>2. Vul de code van 6 cijfers in:
+          <form id="mfaEnableForm" style="display:flex; gap:8px; margin-top:6px;"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required style="width:110px;"><button class="pill-btn" type="submit">Koppelen</button><button class="pill-btn" type="button" data-mfa="cancel">Annuleren</button></form>
+        </div></div>`
+    : `<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+        ${me.mfa ? `<button class="pill-btn" data-mfa="setup">Andere gsm koppelen</button>${st.mfaRequired ? '' : '<button class="pill-btn" data-mfa="disable">Uitzetten</button>'}` : '<button class="pill-btn" data-mfa="setup">Authenticator-app instellen</button>'}
+      </div>`}
+    <div class="sub" style="margin-top:6px;">${esc(auth.msg.mfa||'')}</div>
+  </div>`;
+}
+function bindMfaPanel(main){
+  main.querySelectorAll('[data-mfa]').forEach(b=>b.addEventListener('click', async ()=>{
+    const act = b.getAttribute('data-mfa');
+    auth.msg.mfa = '';
+    try{
+      if(act==='setup'){ auth.mfaSetup = await authPost('mfa/setup'); }
+      if(act==='cancel'){ auth.mfaSetup = null; }
+      if(act==='done'){ auth.mfaSetup = null; auth.msg.mfa = '✓ Tweestapsverificatie staat aan.'; }
+      if(act==='disable'){
+        const pw = prompt('Je wachtwoord:'); if(!pw) return;
+        const code = prompt('Code uit je authenticator-app (of een herstelcode):'); if(!code) return;
+        await authPost('mfa/disable', {password: pw, code});
+        auth.user = Object.assign({}, auth.user, {mfa:false}); auth.msg.mfa = '✓ Authenticator-app ontkoppeld.';
+      }
+    }catch(err){ auth.msg.mfa = '⚠ ' + err.message; }
+    render();
+  }));
+  const ef = main.querySelector('#mfaEnableForm');
+  if(ef) ef.addEventListener('submit', async e=>{
+    e.preventDefault();
+    try{
+      const j = await authPost('mfa/enable', {code: String(new FormData(ef).get('code')||'').trim()});
+      auth.mfaSetup = {codes: j.recoveryCodes}; auth.user = Object.assign({}, auth.user, {mfa:true, sessionMethod:'totp'}); auth.users = null;
+    }catch(err){ auth.msg.mfa = '⚠ ' + err.message; }
+    render();
+  });
+}
 function bindUsers(main){
   if(state.view!=='settings') return;
   main.querySelectorAll('[data-half]').forEach(b=>{ b.indeterminate = true; });
@@ -8818,6 +8938,14 @@ function bindUsers(main){
     if(d.password !== d.password2){ auth.msg.pw = '⚠ De nieuwe wachtwoorden zijn niet gelijk.'; render(); return; }
     try{ await authPost('password', {current:d.current, password:d.password}); auth.msg.pw = '✓ Wachtwoord gewijzigd.'; }
     catch(err){ auth.msg.pw = '⚠ ' + err.message; }
+    render();
+  });
+  bindMfaPanel(main);
+  const mp = main.querySelector('#mfaPolicy');
+  if(mp) mp.addEventListener('change', async ()=>{
+    if(mp.checked && !confirm('Tweestapsverificatie verplicht maken? Iedereen zonder tweede stap wordt afgemeld en moet opnieuw aanmelden.')){ mp.checked = false; return; }
+    try{ const j = await authPost('mfa/policy', {required: mp.checked}); auth.status = Object.assign({}, auth.status, {mfaRequired: j.required}); auth.msg.users = j.required ? '✓ Tweestapsverificatie is nu verplicht.' : '✓ Tweestapsverificatie is niet meer verplicht.'; }
+    catch(err){ auth.msg.users = '⚠ ' + err.message; }
     render();
   });
   const af = main.querySelector('#userAddForm');
@@ -8838,6 +8966,7 @@ function bindUsers(main){
     const act = b.getAttribute('data-uact'); let body = null;
     if(act==='pw'){ const pw = prompt(`Nieuw wachtwoord voor ${u.name} (minstens 10 tekens):`); if(!pw) return; body = {password:pw}; }
     if(act==='role') body = {role: u.role==='admin' ? 'user' : 'admin'};
+    if(act==='mfa'){ if(!confirm(`Authenticator-app van ${u.name} resetten? Die wordt afgemeld en koppelt bij de volgende aanmelding opnieuw een app.`)) return; body = {resetMfa:true}; }
     if(act==='active'){ if(u.active && !confirm(`${u.name} uitschakelen? Die kan zich dan niet meer aanmelden.`)) return; body = {active: !u.active}; }
     try{ await authPost('users/' + id, body); auth.msg.users = '✓ Bijgewerkt.'; auth.users = null; wtypes.list = null; }
     catch(err){ auth.msg.users = '⚠ ' + err.message; }
@@ -13678,6 +13807,14 @@ function search2Focus(){
   }
   if(hm){ state.view = 'manuals'; man.pendingId = hm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
   const belNr = callFromHash(); // oproep via Bubble: #bel=<nummer>
+  // terug van "Aanmelden met Microsoft": ?ms_login=<eenmalige code> of ?ms_error=<melding>
+  const qs = new URLSearchParams(location.search);
+  const msCode = qs.get('ms_login'); const msErr = qs.get('ms_error');
+  if(msCode || msErr){
+    qs.delete('ms_login'); qs.delete('ms_error');
+    try{ history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); }catch(e){}
+    if(msErr) auth.msError = msErr;
+  }
   let saved = null;
   let demoChosen = false;
   try{ saved = localStorage.getItem(LOCAL_STORAGE_KEY); demoChosen = localStorage.getItem(DEMO_CHOSEN_KEY) === '1'; }catch(e){ /* privénavigatie o.i.d. */ }
@@ -13686,6 +13823,15 @@ function search2Focus(){
   // niets onthouden (nieuwe browser, gewiste cache …): meteen met de standaard-backend verbinden,
   // behalve lokaal of als iemand bewust "Verbinding verbreken" koos (demo)
   if(!saved && !demoChosen && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.protocol !== 'file:') saved = DEFAULT_API_BASE;
+  if(msCode){
+    const base = (saved || DEFAULT_API_BASE).replace(/\/+$/,'');
+    try{
+      const r = await _origFetch(base + '/api/auth/microsoft/exchange', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({code: msCode})});
+      const j = await r.json().catch(()=>({}));
+      if(r.ok && j.token){ setToken(j.token); auth.user = j.user; saved = base; }
+      else auth.msError = j.error || 'Aanmelden met Microsoft is mislukt.';
+    }catch(e){ auth.msError = 'Geen verbinding met de server.'; }
+  }
   if(saved){
     state.connecting = true;
     render();

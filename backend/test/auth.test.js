@@ -35,7 +35,7 @@ function fakePool() {
 (async () => {
   const pool = fakePool();
   const auth = new AuthService({ pool, setupCode: 'installatie-1234' });
-  assert.deepEqual(await auth.status(), { setupRequired: true, setupEnabled: true });
+  assert.deepEqual(await auth.status(), { setupRequired: true, setupEnabled: true, microsoft: false, mfaRequired: false });
   await assert.rejects(auth.setup({ code: 'fout', name: 'S', email: 'a@b.be', password: 'x'.repeat(12) }, 'ip1'), /Ongeldige installatiecode/);
   await assert.rejects(auth.setup({ code: 'installatie-1234', name: 'S', email: 'a@b.be', password: 'kort' }, 'ip1'), /minstens 10/);
   const s = await auth.setup({ code: 'installatie-1234', name: 'Steven', email: 'Steven@Ecofinity.eu', password: 'een-goed-wachtwoord' }, 'ip1');
