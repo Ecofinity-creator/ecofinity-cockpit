@@ -4006,8 +4006,18 @@ async function vrSave(){
 }
 async function vrSetType(eventId, type, then){
   if(!state.connected){ alert('Demo-modus: niet bewaard.'); return; }
-  try{ await vrPost('/soort/' + encodeURIComponent(eventId), {type}); vrRefreshAfterChange(); if(then) await then(); else render(); }
+  try{ agPatchType(eventId, await vrPost('/soort/' + encodeURIComponent(eventId), {type})); vrRefreshAfterChange(); if(then) await then(); else render(); }
   catch(err){ alert('Soort wijzigen mislukt: ' + err.message); }
+}
+/** Verslag of werkbon openen; een net gekozen, nog niet opgeslagen soort wordt eerst bewaard. */
+function agOpenReport(id, open){
+  const d = ag.dlg && ag.dlg.id===id ? ag.dlg : null;
+  if(d) agCapture();
+  const type = d && (d.vtChoice||'') !== (d.vtOrig||'') ? (d.vtChoice || null) : undefined;
+  if(d && d.busy) return;
+  ag.dlg = null;
+  if(type===undefined || !state.connected) return open(id);
+  render(); return vrSetType(id, type, ()=>open(id));
 }
 async function vrPdf(id){
   const w = window.open('', '_blank');
@@ -4032,7 +4042,7 @@ function bindVisitReports(main){
     e.preventDefault(); const w = window.open('', '_blank');
     try{ const u = await photoUrl(a.dataset.evph, 'large'); if(w) w.location.href = u; }catch(err){ if(w) w.close(); }
   }));
-  q('[data-agvr]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agvr; ag.dlg = null; vrOpenForEvent(id); }));
+  q('[data-agvr]').forEach(b=>b.addEventListener('click', ()=>{ agOpenReport(b.dataset.agvr, vrOpenForEvent); }));
   q('[data-vropen]').forEach(a=>a.addEventListener('click', e=>{ e.preventDefault(); vrOpen(+a.dataset.vropen); }));
   q('[data-vrpdf]').forEach(b=>b.addEventListener('click', ()=>vrPdf(+b.dataset.vrpdf)));
   q('[data-vrclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; vro.dlg = null; render(); }));
@@ -4126,7 +4136,7 @@ function bindVrTemplates(main){
 
 function bindWorkOrders(main){
   const q = s => main.querySelectorAll(s);
-  q('[data-agwb]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agwb; ag.dlg = null; wbOpenForEvent(id); }));
+  q('[data-agwb]').forEach(b=>b.addEventListener('click', ()=>{ agOpenReport(b.dataset.agwb, wbOpenForEvent); }));
   if(state.view==='workorders'){
     const reload = () => { wbo.items = wbo.items || []; wbLoad(); };
     const s = main.querySelector('#wbQ'); let t = null;
@@ -12541,20 +12551,29 @@ async function agLoad(fresh){
   const key = from+'|'+to;
   if(ag.loadedKey !== key) ag.data = null;
   ag.loading = true; ag.error = null; if(state.view==='agenda') render();
+  const seq = ag.loadSeq = (ag.loadSeq||0) + 1; // enkel het laatst gevraagde antwoord telt (een ouder antwoord zou een wijziging terugdraaien)
   try{
     if(!state.connected){ ag.data = agDemoRange(from, to); }
     else{
       const r = await fetch(`${state.apiBase}/api/agenda?from=${from}&to=${to}${fresh?'&fresh=1':''}`);
       const d = await r.json().catch(()=>({}));
+      if(seq !== ag.loadSeq) return;
       if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
       if(agRange().from !== from || agRange().to !== to) return; // intussen naar een andere periode gegaan
       ag.data = d;
     }
     ag.loadedKey = key;
     ag.msg = `Bijgewerkt ${new Date().toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}`;
-  }catch(err){ ag.error = err.message; }
+  }catch(err){ if(seq !== ag.loadSeq) return; ag.error = err.message; }
   ag.loading = false;
   if(state.view==='agenda') render();
+}
+/** Soort van een afspraak meteen in de geladen Planning zetten (r = antwoord van /soort). */
+function agPatchType(id, r){
+  const e = ((ag.data && ag.data.events) || []).find(x=>x.id===id); if(!e || !r || !r.visitType) return;
+  e.visitType = r.visitType; e.visitTypeSource = r.visitTypeSource; e.visitTypeReason = r.visitTypeReason;
+  const now = new Date(), end = new Date(`${e.endDate||e.date}T${e.end||'23:59'}`);
+  e.reportMissing = e.visitType!=='taak' && !e.report && end <= now;
 }
 setInterval(()=>{ if(state.view==='agenda' && !ag.dlg && !formOpen() && !ag.loading && document.visibilityState==='visible') agLoad(false); }, 2*60*1000);
 
@@ -13195,6 +13214,9 @@ async function agSave(){
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
       noticeOut = j.notice || null;
+      // meteen tonen, niet wachten tot Teamleader herladen is
+      const ev = d.mode==='edit' && ((ag.data && ag.data.events) || []).find(x=>x.id===d.id);
+      if(ev) Object.assign(ev, {id:j.id||ev.id, title:body.title, date:body.date, endDate:body.endDate||body.date, start:body.start, end:body.end, userIds:[...body.userIds], activityTypeId:body.activityTypeId||ev.activityTypeId, customer:d.customer, dealId:body.dealId, description:body.description||''});
       if(reprop){
         // voorstelmail opbouwen uit de klantmailtekst en versturen via het project (afspraak + status "wacht op bevestiging")
         const pr = PROJECTS.find(x=>x.projectId===reprop);
@@ -13223,7 +13245,7 @@ async function agSave(){
       }
       // soort afspraak (verslag) bewaren als die gewijzigd werd
       if(body.kind==='afspraak' && (d.vtChoice||'') !== (d.vtOrig||'') && j.id){
-        try{ await vrPost('/soort/' + encodeURIComponent(j.id), {type: d.vtChoice || null}); vro.missing = null; }
+        try{ agPatchType(j.id, await vrPost('/soort/' + encodeURIComponent(j.id), {type: d.vtChoice || null})); vro.missing = null; }
         catch(err){ setTimeout(()=>alert('De afspraak is bewaard, maar de soort (verslag) niet: ' + err.message), 50); }
       }
     }
@@ -13315,6 +13337,7 @@ function bindAgenda(main){
   q('[data-agxdel]').forEach(b=>b.addEventListener('click', ()=>agRemoveMember(b.dataset.agxdel)));
   // automatische soort (bezoek/werk/taak) meteen herberekenen
   ['ag_title','ag_activityTypeId','ag_dealId'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); ag.dlg.vtDirty = true; render(); }); });
+  q('#ag_vt').forEach(el=>el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); render(); }));
   ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{
     const d = ag.dlg, oldDate = d && d.date, oldEnd = d && (d.endDate || d.date);
     agCapture();
