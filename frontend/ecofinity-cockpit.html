@@ -2073,7 +2073,7 @@ async function tkLoadRefs(){
   try{ const [u, s] = await Promise.all([tkApi('/users'), tkApi('/suppliers')]); tk.users = u; tk.suppliers = s; render(); }catch(e){ tk.users = tk.users||[]; tk.suppliers = tk.suppliers||[]; }
 }
 async function tkOpen(id){
-  tk.detail = null; tk.detailError = null; tk.detailLoading = true; tk.dmsg = null;
+  tk.detail = null; tk.detailError = null; tk.detailLoading = true; tk.dmsg = null; tk.subjEdit = null; tk.custEdit = false;
   tk.compose = {...tk.compose, to:'klant', text:'', texts:{}, wait:false, close:false, partyId:'', supplierId:'', pName:'', pEmail:'', cc:''};
   render(); tkLoadRefs();
   try{ tk.detail = state.connected ? await tkApi('/' + id) : tkDemoDetail(id); }
@@ -2182,9 +2182,12 @@ function tkCustSearch(q){
   }, 300);
 }
 function tkCustChosen(c){
-  // c = gekozen klant (of vrije naam); vult e-mail/telefoon aan als die nog leeg zijn
-  if(tk.newOpen && tk.newForm && !tk.detail){ tkCaptureNew(); const f = tk.newForm; f.customer = c; if(c && !f.email && c.email) f.email = c.email; if(c && !f.phone && c.phone) f.phone = c.phone; }
-  else if(tk.detail && tk.custEdit){ tkCaptureCustEdit(); tk.custPick = c; const e = tk.custEditVals; if(c && !e.email && c.email) e.email = c.email; if(c && !e.phone && c.phone) e.phone = c.phone; }
+  // c = gekozen klant (of vrije naam). E-mail en telefoon volgen de klant uit Teamleader. Heeft die er geen, dan blijft enkel
+  // het adres staan van iemand die zelf mailde en nog niet gekoppeld was — nooit dat van een vorige klant of een collega.
+  if(tk.newOpen && tk.newForm && !tk.detail){ tkCaptureNew(); const f = tk.newForm; const old = f.customer; if(old && f.email===(old.email||'')) f.email = ''; if(old && f.phone===(old.phone||'')) f.phone = ''; f.customer = c; if(c && !f.email && c.email) f.email = c.email; if(c && !f.phone && c.phone) f.phone = c.phone; }
+  else if(tk.detail && tk.custEdit){ tkCaptureCustEdit(); tk.custPick = c; const e = tk.custEditVals;
+    if(c && c.id){ const keep = !tk.detail.customer_id && !/@ecofinity\.eu$/i.test(e.email||'');
+      e.email = c.email || (keep ? e.email : ''); e.phone = c.phone || (keep ? e.phone : ''); } }
   render();
   if(!c) setTimeout(()=>{ const q = document.getElementById('tkCustQ'); if(q) q.focus(); }, 0);
 }
@@ -2289,7 +2292,8 @@ function tkDetailModal(){
   return `<div class="modal-back" data-tkclose><div class="modal" style="max-width:880px; width:95vw; max-height:92vh; overflow:auto;" onclick="event.stopPropagation()">
     <div style="display:flex; gap:10px; align-items:flex-start;">
       <div style="flex:1;"><div class="mono sub">${esc(t.number)} · ${t.source==='telefoon'?'📞 telefoon':t.source==='mail'?'✉ mail':esc(t.source||'')} · ${fmtDateTime(t.created_at)}</div>
-        <h3 style="margin:2px 0 4px;">${esc(t.subject)}</h3>
+        ${tk.subjEdit!=null ? `<div style="display:flex; gap:6px; margin:4px 0 6px;"><input id="tkSubj" maxlength="300" value="${esc(tk.subjEdit)}" aria-label="Onderwerp van het ticket" style="${st} flex:1;"><button class="q-btn" data-tksubjsave ${dis}>Bewaren</button><button class="q-btn ghost" data-tksubjcancel>Annuleren</button></div>`
+        : `<h3 style="margin:2px 0 4px;">${esc(t.subject)} <button class="backlink" data-tksubjedit style="margin:0 0 0 6px; font-family:inherit; font-size:12px; font-weight:400;" ${dis}>wijzig onderwerp</button></h3>`}
         <div><span class="badge ${TK_TONE[t.status]}">${esc(TK_STATUS[t.status]||t.status)}</span>${t.priority==='dringend'?' <span class="badge late">Dringend</span>':''}
           ${t.deadlines ? `<span class="sub" style="margin-left:6px;">${t.deadlines.remindAt?`rappel ${fmtDateTime(t.deadlines.remindAt)} · `:''}sluit automatisch ${fmtDateTime(t.deadlines.closeAt)}</span>` : ''}
           ${t.status==='gesloten' && t.closed_reason ? `<span class="sub" style="margin-left:6px;">${esc(t.closed_reason)}${t.closed_by?' · '+esc(t.closed_by):''}</span>` : ''}</div></div>
@@ -2437,7 +2441,14 @@ function bindTickets(main){
     }catch(e){ tk.busy = false; f.error = e.message; render(); }
   }));
   // detail
-  main.querySelectorAll('[data-tkclose]').forEach(b=>b.addEventListener('click', (e)=>{ if(e.target!==b) return; tk.detail = null; tk.detailError = null; tk.custEdit = false; render(); }));
+  main.querySelectorAll('[data-tkclose]').forEach(b=>b.addEventListener('click', (e)=>{ if(e.target!==b) return; tk.detail = null; tk.detailError = null; tk.custEdit = false; tk.subjEdit = null; render(); }));
+  main.querySelectorAll('[data-tksubjedit]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); if(tk.custEdit) tkCaptureCustEdit(); tk.subjEdit = tk.detail.subject || ''; render(); const i = document.getElementById('tkSubj'); if(i){ i.focus(); i.select(); } }));
+  main.querySelectorAll('[data-tksubjcancel]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); if(tk.custEdit) tkCaptureCustEdit(); tk.subjEdit = null; render(); }));
+  const tkSubjSave = ()=>{ tkCaptureCompose(); if(tk.custEdit) tkCaptureCustEdit(); const v = (tk.subjEdit||'').trim();
+    if(!v){ tk.dmsg = {ok:false, text:'Vul een onderwerp in.'}; render(); return; }
+    tk.subjEdit = null; tkAction(()=>tkApi(`/${tk.detail.id}/subject`, {subject:v, author:quoteAuthor()||null}), 'Onderwerp aangepast.'); };
+  main.querySelectorAll('[data-tksubjsave]').forEach(b=>b.addEventListener('click', tkSubjSave));
+  const sj = main.querySelector('#tkSubj'); if(sj){ sj.addEventListener('input', ()=>{ tk.subjEdit = sj.value; }); sj.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); tkSubjSave(); } }); }
   main.querySelectorAll('[data-tkto]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); const c = tk.compose; c.texts = c.texts || {}; c.texts[c.to] = c.text; c.to = b.dataset.tkto; c.text = c.texts[c.to] || ''; tk.focusText = true; render(); }));
   const ps = main.querySelector('#tkParty'); if(ps) ps.addEventListener('change', ()=>{ tkCaptureCompose(); render(); });
   ['tkText','tkCc','tkPName','tkPEmail'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('input', tkCaptureCompose); });
