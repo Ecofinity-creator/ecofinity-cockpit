@@ -1176,7 +1176,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || document.querySelector('.kcard.dragging');
+    const busy = formOpen() || ag.dlg || state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
   finally{ REFRESH_BUSY = false; }
@@ -3761,7 +3761,7 @@ function wbDialog(){
       ${d.error?`<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>`:''}
       <div class="row"><button class="q-btn ghost" data-wbclose ${d.busy?'disabled':''}>Annuleren</button><button class="q-btn" data-wbsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Werkbon bewaren'}</button></div>`;
   }
-  return `<div class="modal-back" data-wbclose><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
+  return `<div class="modal-back" ${d.mode==='edit'?'':'data-wbclose'}><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
 }
 async function wbOpen(id){
   if(!state.connected){ const w = (wbo.items||wbDemo()).find(x=>x.id===id); if(w){ wbo.dlg = {mode:'view', wo:w}; render(); } return; }
@@ -3797,6 +3797,14 @@ function wbCapture(){
   document.querySelectorAll('[data-wbmq]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmq]; if(m) m.qty = el.value; });
   document.querySelectorAll('[data-wbmd]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmd]; if(m) m.desc = el.value; });
 }
+/** Staat er een invulvenster open (werkbon, bezoeksverslag, bezoek bij offerte)? Dan niet automatisch hertekenen. */
+function formOpen(){
+  return !!((wbo.dlg && wbo.dlg.mode==='edit') || (vro.dlg && vro.dlg.mode==='edit') || vro.tplEdit || quotes.visitDlg || iv.woForm);
+}
+// Getypte tekst bij elke toetsaanslag bewaren: ook als het scherm toch hertekend wordt (foto's, trage verversing) gaat er niets verloren.
+['input','change'].forEach(t=>document.addEventListener(t, ()=>{
+  wbCapture(); if(vro.dlg && vro.dlg.values) vrCapture(); vrTplCapture(); qvCapture(); ivCaptureDetail();
+}, true));
 async function wbSave(){
   wbCapture(); const d = wbo.dlg; const f = d.form;
   if(!f.text.trim()){ d.error = 'Beschrijf wat er gedaan is.'; render(); return; }
@@ -3955,7 +3963,7 @@ function vrDialog(){
       <div class="row" style="justify-content:space-between;"><div>${!wrongType && e.eventId ? `<button class="q-btn ghost" data-vrworked="${esc(e.eventId)}" title="Er werd ter plaatse gewerkt: soort op Werk, met werkbon en LMRA">🔧 Toch gewerkt → werkbon</button>` : ''}</div>
         <div style="display:flex; gap:8px;"><button class="q-btn ghost" data-vrclose ${d.busy?'disabled':''}>Annuleren</button>${wrongType?'':`<button class="q-btn" data-vrsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Verslag bewaren'}</button>`}</div></div>`;
   }
-  return `<div class="modal-back" data-vrclose><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
+  return `<div class="modal-back" ${d.mode==='edit'?'':'data-vrclose'}><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
 }
 async function vrOpen(id){
   if(!state.connected) return;
@@ -12548,7 +12556,7 @@ async function agLoad(fresh){
   ag.loading = false;
   if(state.view==='agenda') render();
 }
-setInterval(()=>{ if(state.view==='agenda' && !ag.dlg && !ag.loading && document.visibilityState==='visible') agLoad(false); }, 2*60*1000);
+setInterval(()=>{ if(state.view==='agenda' && !ag.dlg && !formOpen() && !ag.loading && document.visibilityState==='visible') agLoad(false); }, 2*60*1000);
 
 /** Medewerkers in de gekozen volgorde (nieuwe achteraan) + vaste kleur per medewerker. */
 function agMembers(){
@@ -12976,12 +12984,15 @@ function agAutoVt(d){
   const RE = { taak:/\b(taak|taken|intern|kantoor|administratie|overleg|vergadering|meeting|opleiding|magazijn|telefo\w*|bellen|teams)\b/,
     bezoek:/(plaatsbezoek|bezoek|opmeting|adviesgesprek|kennismaking|offerte|demo\b|nazicht|controlebezoek)/,
     werk:/(install|plaatsing|plaatsen|uitvoering|montage|herstel|onderhoud|interventie|service|werken\b|opstart|inregel|levering|aansluit|vervang)/ };
-  const fromText = x => { const t = fold(x); if(!t) return null; for(const k of ['taak','bezoek','werk']) if(RE[k].test(t)) return k; return null; };
+  // zelfde regels als backend/src/planning/visitTypes.js: met een klant is "meeting", "overleg"… een bezoek
+  const linked = !!(d.customer || d.dealId), reTaak = linked ? /\b(intern|kantoor|administratie|opleiding|magazijn|telefo\w*|bellen|teams)\b/ : RE.taak;
+  const fromText = x => { const t = fold(x); if(!t) return null; if(reTaak.test(t)) return 'taak'; for(const k of ['bezoek','werk']) if(RE[k].test(t)) return k; return null; };
   if(d.interventionId) return {type:'werk', reason:'interventie'};
   const act = (((ag.data && ag.data.activityTypes) || []).find(t=>t.id===d.activityTypeId)||{}).name;
   const a = fromText(act); if(a) return {type:a, reason:`soort afspraak "${act}"`};
   const b = fromText(d.title); if(b) return {type:b, reason:'titel'};
-  if(!d.customer && !d.dealId) return {type:'taak', reason:'geen klant gekoppeld'};
+  if(!linked) return {type:'taak', reason:'geen klant gekoppeld'};
+  if(RE.taak.test(fold(act))) return {type:'bezoek', reason:'klant gekoppeld'};
   if(d.dealId && agProjectFor(d.dealId)) return {type:'werk', reason:'gewonnen deal'};
   if(d.dealId) return {type:'bezoek', reason:'open offerte'};
   return {type:'bezoek', reason:'klant gekoppeld'};

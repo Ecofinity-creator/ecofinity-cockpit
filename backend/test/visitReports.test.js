@@ -23,6 +23,15 @@ assert.equal(d({ title: 'Familie Peeters', customer: cust, dealId: 'd1' }, { dea
 assert.equal(d({ title: 'Familie Peeters', customer: cust, dealId: 'd1' }, { dealWon: false }), 'bezoek', 'open offerte');
 assert.equal(d({ title: 'Familie Peeters', customer: cust }, {}), 'bezoek', 'enkel klant');
 assert.equal(typeFromText(''), null);
+// klant gekoppeld = standaard bezoek, ook bij een algemene soort afspraak in Teamleader
+for (const activityName of ['Meeting', 'Taak', 'Overleg', 'Vergadering']) {
+  assert.equal(d({ title: 'Familie Peeters', customer: cust }, { activityName }), 'bezoek', `${activityName} met klant`);
+  assert.equal(d({ title: 'Vrijhouden' }, { activityName }), 'taak', `${activityName} zonder klant`);
+}
+assert.equal(d({ title: 'Bekijken WP', customer: cust, dealId: 'd1' }, { activityName: 'Meeting', dealWon: true }), 'bezoek', 'meeting bij gewonnen deal');
+assert.equal(d({ title: 'Plaatsing airco', customer: cust }, { activityName: 'Meeting' }), 'werk', 'titel zegt werk');
+assert.equal(d({ title: 'Familie Peeters', customer: cust }, { activityName: 'Telefoongesprek' }), 'taak', 'telefoon blijft taak');
+assert.equal(d({ title: 'Intern overleg dossier', customer: cust }, {}), 'taak', 'intern blijft taak');
 
 // ---------- verplichtingen en ontbrekend ----------
 assert.deepEqual(requirements('werk'), { report: 'werkbon', lmra: true });

@@ -20,11 +20,15 @@ const RE = {
   werk: /(install|plaatsing|plaatsen|uitvoering|montage|herstel|onderhoud|interventie|service|werken\b|opstart|inregel|levering|aansluit|vervang)/,
 };
 
-/** Soort uit een vrije tekst (activiteitstype of titel); null als niets herkend wordt. */
-function typeFromText(text) {
+/** Met een klant gekoppeld is enkel dit nog een taak; "meeting", "overleg", "taak"… is dan gewoon een bezoek. */
+const RE_TAAK_KLANT = /\b(intern|kantoor|administratie|opleiding|magazijn|telefo\w*|bellen|teams)\b/;
+
+/** Soort uit een vrije tekst (activiteitstype of titel); null als niets herkend wordt. linked = klant of deal gekoppeld. */
+function typeFromText(text, { linked = false } = {}) {
   const t = norm(text);
   if (!t) return null;
-  for (const k of ['taak', 'bezoek', 'werk']) if (RE[k].test(t)) return k;
+  if ((linked ? RE_TAAK_KLANT : RE.taak).test(t)) return 'taak';
+  for (const k of ['bezoek', 'werk']) if (RE[k].test(t)) return k;
   return null;
 }
 
@@ -38,11 +42,14 @@ function deriveVisitType(ev, ctx = {}) {
   if (ctx.override && VISIT_TYPES.includes(ctx.override)) return { type: ctx.override, source: 'manual', reason: 'handmatig gekozen' };
   if (ctx.intervention) return { type: 'werk', source: 'auto', reason: 'interventie' };
   if (ctx.projectAppointment) return { type: 'werk', source: 'auto', reason: 'uitvoering van een project' };
-  const byActivity = typeFromText(ctx.activityName);
+  const linked = !!(ev.customer || ev.dealId);
+  const byActivity = typeFromText(ctx.activityName, { linked });
   if (byActivity) return { type: byActivity, source: 'auto', reason: `soort afspraak "${ctx.activityName}"` };
-  const byTitle = typeFromText(ev.title);
+  const byTitle = typeFromText(ev.title, { linked });
   if (byTitle) return { type: byTitle, source: 'auto', reason: 'titel' };
-  if (!ev.customer && !ev.dealId) return { type: 'taak', source: 'auto', reason: 'geen klant gekoppeld' };
+  if (!linked) return { type: 'taak', source: 'auto', reason: 'geen klant gekoppeld' };
+  // "Meeting", "Overleg"… bij een klant: standaard bezoek (beslissing 23/12/2026), ook bij een gewonnen deal
+  if (RE.taak.test(norm(ctx.activityName))) return { type: 'bezoek', source: 'auto', reason: 'klant gekoppeld' };
   if (ev.dealId && ctx.dealWon === true) return { type: 'werk', source: 'auto', reason: 'gewonnen deal' };
   if (ev.dealId) return { type: 'bezoek', source: 'auto', reason: 'open offerte' };
   return { type: 'bezoek', source: 'auto', reason: 'klant gekoppeld' };
