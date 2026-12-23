@@ -284,6 +284,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_login_at TIMESTAMPTZ
 );
+-- menu-items die voor deze gebruiker uit staan (Instellingen → Gebruikers → Menu per gebruiker)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS menu_hidden JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash   TEXT PRIMARY KEY,
   user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

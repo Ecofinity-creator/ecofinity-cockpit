@@ -78,8 +78,8 @@ function buildAuthRouter({ authService }) {
     const actor = await admin(req);
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'Ongeldige gebruiker.' });
-    await authService.updateUser(id, req.body || {}, actor);
-    res.json({ ok: true });
+    const user = await authService.updateUser(id, req.body || {}, actor);
+    res.json({ ok: true, user });
   }));
   return router;
 }

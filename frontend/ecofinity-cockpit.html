@@ -1012,6 +1012,7 @@ async function connectToBackend(rawUrl){
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     await Promise.all([loadMe(url), loadAuthStatus(url)]);
+    navLand();
 
     PROJECTS = (data.projects || []).map(mapLiveProject);
     DURATION_STATS = data.durationStats || FALLBACK_DURATION_STATS;
@@ -1212,8 +1213,10 @@ const NAV = [
     {key:'duration', label:'Doorlooptijd'},
   ]},
   {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
-  {key:'quotes', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>', label:'Offertes'},
-  {key:'mailings', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>', label:'Mailings'},
+  {group:'sales', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>', label:'Commercieel', items:[
+    {key:'quotes', label:'Offertes'},
+    {key:'mailings', label:'Mailings'},
+  ]},
   {group:'service', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>', label:'Service', items:[
     {key:'tickets', label:'Tickets'},
     {key:'interventions', label:'Interventies'},
@@ -1249,6 +1252,18 @@ const navOpen = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecof
 const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecofinity_nav_closed')||'[]')); }catch(e){ return new Set(); } })();
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
+/* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
+const NAV_FIN = ['mailings','finance','margins','nasmove','loose']; // nooit voor de rol Gebruiker (bedragen)
+const APPQR = {key:'appqr', label:'App op je gsm'};
+const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
+const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
+/** Mag dit item in het menu van de aangemelde gebruiker staan? */
+const navSees = key => (roleSees(key, (auth.user||{}).role) || canFin()) && !userHides(key, auth.user);
+const navKeys = () => NAV.flatMap(x=>x.group ? x.items.map(i=>i.key) : [x.key]);
+/** Startscherm staat uit voor deze gebruiker: eerste scherm nemen dat wel aan staat. */
+function navLand(){ if(userHides(state.view, auth.user)) state.view = navKeys().find(navSees) || state.view; }
+function viewHidden(){ return `<div class="pagehead"><h1>Geen toegang</h1><div class="desc">Dit scherm staat uit voor jouw account. Heb je het nodig? Vraag het aan een beheerder (Instellingen → Gebruikers).</div></div>`; }
+
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
   if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReturns(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); }, 0); }
@@ -1256,16 +1271,16 @@ function renderNav(){
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
   const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='returns' ? rtBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
-  const visible = item => !(item.key==='mailings' || item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.key==='loose' || item.group==='fin') || canFin();
+  const visible = item => item.group ? item.items.some(x=>navSees(x.key)) : navSees(item.key);
   nav.innerHTML = NAV.filter(visible).map(item=>{
     if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
     const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
     const open = !navClosed.has(item.group) && (inside || navOpen.has(item.group));
-    const sum = item.items.reduce((a,x)=>a+count(x.key), 0);
+    const sum = item.items.filter(visible).reduce((a,x)=>a+count(x.key), 0);
     return `<button class="navbtn grp ${inside?'inside':''}" data-navgroup="${item.group}"><span class="n">${item.n}</span> ${item.label}
         <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono navcount" style="margin-left:6px;">${sum}</span>` : ''}</button>
       ${open ? item.items.filter(visible).map(x=>`<button class="navbtn sub ${state.view===x.key?'active':''}" data-nav="${x.key}">${x.label}${badge(x.key)}</button>`).join('') : ''}`;
-  }).join('') + `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span> App op je gsm</button>`;
+  }).join('') + (!navSees('appqr') ? '' : `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span> App op je gsm</button>`);
   nav.querySelectorAll('[data-appqr]').forEach(b=>b.addEventListener('click', showAppQr));
   nav.querySelectorAll('[data-nav]').forEach(btn=>{
     btn.addEventListener('click', ()=>{ state.view=btn.dataset.nav; state.filter=null; render(); });
@@ -1281,7 +1296,7 @@ function renderNav(){
         saveNavOpen(); renderNav(); return;
       }
       navClosed.delete(g); navOpen.add(g); saveNavOpen();
-      state.view = grp.items[0].key; state.filter = null; render();
+      state.view = (grp.items.find(x=>navSees(x.key)) || grp.items[0]).key; state.filter = null; render();
     });
   });
 }
@@ -8749,10 +8764,52 @@ function usersSection(){
       </form>
       <div class="sub" style="margin-top:6px;">${esc(auth.msg.users||'Geef het tijdelijke wachtwoord persoonlijk door; de gebruiker wijzigt het daarna zelf hier.')}</div>
       <div class="sub" style="margin-top:8px; line-height:1.5;"><b>Gebruiker</b>: alles behalve financiële gegevens (geen bedragen, kostprijs, marge, facturen of het menu Financieel; facturen kunnen wel aangemaakt worden bij het verschuiven). <b>Supervisor</b>: alles, behalve gebruikers beheren. <b>Beheerder</b>: alles.</div>
-    </div>` : ''}`;
+    </div>${menuMatrix()}` : ''}`;
+}
+/** Tabel: welk menu-item ziet welke gebruiker (tonen én instellen). */
+function menuMatrix(){
+  const users = (auth.users||[]).filter(u=>u.active); if(!users.length) return '';
+  const cell = 'text-align:center; padding:5px 8px;';
+  const box = (u, key) => {
+    const role = roleSees(key, u.role), lock = key==='settings' && u.role==='admin';
+    const why = !role ? 'Bevat bedragen: niet voor de rol Gebruiker' : lock ? 'Een beheerder houdt altijd Instellingen' : `${u.name}: aan of uit`;
+    return `<td style="${cell}" title="${esc(why)}">${!role ? '<span class="sub">—</span>' : `<input type="checkbox" data-umenu="${u.id}|${key}" aria-label="${esc(u.name+': '+key)}" ${userHides(key,u)?'':'checked'} ${lock?'disabled':''}>`}</td>`;
+  };
+  const row = (x, sub) => `<tr><td style="padding:5px 8px ${sub?'5px 26px':''};">${esc(x.label)}</td>${users.map(u=>box(u, x.key)).join('')}</tr>`;
+  const grp = g => `<tr style="background:var(--paper);"><td style="padding:5px 8px;"><b>${esc(g.label)}</b></td>${users.map(u=>{
+      const keys = g.items.map(i=>i.key).filter(k=>roleSees(k, u.role)); if(!keys.length) return `<td style="${cell}"><span class="sub">—</span></td>`;
+      const on = keys.filter(k=>!userHides(k,u)).length;
+      return `<td style="${cell}"><input type="checkbox" data-umenugrp="${u.id}|${g.group}" aria-label="${esc(u.name+': alles onder '+g.label)}" title="Alles onder ${esc(g.label)} aan of uit" ${on===keys.length?'checked':''} ${on && on<keys.length?'data-half':''}></td>`; }).join('')}</tr>` + g.items.map(i=>row(i, true)).join('');
+  return `<div class="panel mailbox" style="margin-bottom:24px;"><h3>Menu per gebruiker</h3>
+    <div class="sub" style="margin-bottom:8px;">Aangevinkt = de gebruiker ziet dit in zijn menu. Een wijziging wordt meteen bewaard en geldt zodra hij de cockpit herlaadt of zich aanmeldt. <b>—</b> = bevat bedragen, niet voor de rol Gebruiker.</div>
+    <div style="overflow-x:auto;"><table class="ledger"><thead><tr><th>Menu</th>${users.map(u=>`<th style="text-align:center;">${esc(u.name)}<div class="sub" style="text-transform:none; letter-spacing:0; font-weight:400;">${ROLE_LABELS[u.role]||''}</div></th>`).join('')}</tr></thead>
+    <tbody>${NAV.map(x=>x.group ? grp(x) : row(x)).join('')}${row(APPQR)}</tbody></table></div>
+    <div class="sub" style="margin-top:6px;" role="status">${esc(auth.msg.menu||'')}</div></div>`;
+}
+let menuQueue = Promise.resolve(); // wijzigingen één voor één bewaren (snel na elkaar klikken)
+function menuSet(id, keys, show){
+  const u = (auth.users||[]).find(x=>x.id===id); if(!u) return;
+  const h = new Set(u.menuHidden||[]); keys.forEach(k=>show ? h.delete(k) : h.add(k));
+  const list = u.menuHidden = [...h];
+  if(auth.user && auth.user.id===id) auth.user.menuHidden = list;
+  auth.msg.menu = 'Bewaren…'; render();
+  menuQueue = menuQueue.then(async ()=>{
+    try{
+      const r = await authPost('users/' + id, {menuHidden:list});
+      if(!r.user || !Array.isArray(r.user.menuHidden)) throw new Error('de server wordt nog bijgewerkt, probeer het over enkele minuten opnieuw');
+      auth.msg.menu = `✓ Menu van ${u.name} bewaard.`;
+    }catch(err){
+      auth.msg.menu = `⚠ Menu van ${u.name} niet bewaard: ${err.message}`;
+      await loadUsers2(); const me = auth.user && (auth.users||[]).find(x=>x.id===auth.user.id); if(me) auth.user.menuHidden = me.menuHidden || [];
+    }
+    if(state.view==='settings') render();
+  });
 }
 function bindUsers(main){
   if(state.view!=='settings') return;
+  main.querySelectorAll('[data-half]').forEach(b=>{ b.indeterminate = true; });
+  main.querySelectorAll('[data-umenu]').forEach(b=>b.addEventListener('change', ()=>{ const [id, key] = b.dataset.umenu.split('|'); menuSet(Number(id), [key], b.checked); }));
+  main.querySelectorAll('[data-umenugrp]').forEach(b=>b.addEventListener('change', ()=>{ const [id, g] = b.dataset.umenugrp.split('|'); const u = (auth.users||[]).find(x=>x.id===Number(id)); if(u) menuSet(u.id, NAV.find(x=>x.group===g).items.map(i=>i.key).filter(k=>roleSees(k, u.role)), b.checked); }));
   const ss = main.querySelector('[data-startsetup]');
   if(ss) ss.addEventListener('click', async ()=>{ await loadAuthStatus(state.apiBase); auth.need = true; auth.url = state.apiBase; render(); });
   const pf = main.querySelector('#pwForm');
@@ -13391,7 +13448,8 @@ function render(){
     if(state.connecting && !state.connected){
       // Tijdens het verbinden géén demodata tonen — die werd vroeger voor echte data aangezien.
       html = `<div class="pagehead"><h1>Verbinden met Teamleader…</h1><div class="desc">De actuele bestellingen en projecten worden geladen.</div></div>`;
-    } else switch(state.view){
+    } else if(userHides(state.view, auth.user)) html = viewHidden();
+    else switch(state.view){
       case 'dashboard': html = viewDashboard(); break;
       case 'queue': html = viewQueue(); break;
       case 'planning': html = viewPlanning(); break;
