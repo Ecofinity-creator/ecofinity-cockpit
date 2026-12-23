@@ -1075,6 +1075,7 @@ async function connectToBackend(rawUrl){
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     await Promise.all([loadMe(url), loadAuthStatus(url)]);
+    navLand();
 
     PROJECTS = (data.projects || []).map(mapLiveProject);
     DURATION_STATS = data.durationStats || FALLBACK_DURATION_STATS;
@@ -1239,7 +1240,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || document.querySelector('.kcard.dragging');
+    const busy = formOpen() || ag.dlg || state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
   finally{ REFRESH_BUSY = false; }
@@ -1272,12 +1273,13 @@ const NAV = [
     {key:'loose', label:'Losse bestellingen'},
     {key:'planning', label:'Planningswachtrij'},
     {key:'inspday', label:'Keuringsdagen'},
-    {key:'deliveries', label:'Leveringsmails'},
     {key:'duration', label:'Doorlooptijd'},
   ]},
   {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
-  {key:'quotes', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>', label:'Offertes'},
-  {key:'mailings', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>', label:'Mailings'},
+  {group:'sales', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>', label:'Commercieel', items:[
+    {key:'quotes', label:'Offertes'},
+    {key:'mailings', label:'Mailings'},
+  ]},
   {group:'service', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>', label:'Service', items:[
     {key:'tickets', label:'Tickets'},
     {key:'interventions', label:'Interventies'},
@@ -1286,9 +1288,13 @@ const NAV = [
     {key:'openpoints', label:'Open punten'},
     {key:'loans', label:'Uitleningen'},
     {key:'repairs', label:'Herstellingen'},
-    {key:'returns', label:'Retours'},
+  ]},
+  {group:'purchase', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12h11l2.4-8.5H6"/></svg>', label:'Aankoop', items:[
     {key:'reorders', label:'Te bestellen'},
+    {key:'deliveries', label:'Leveringsmails'},
     {key:'stock', label:'Voorraad'},
+    {key:'returns', label:'Retours'},
+    {key:'materials', label:'Materiaal & leveranciers'},
   ]},
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
@@ -1297,7 +1303,6 @@ const NAV = [
   {group:'docs', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>', label:'Documenten', items:[
     {key:'documents', label:'Klantdossiers'},
     {key:'manuals', label:'Handleidingen'},
-    {key:'materials', label:'Materiaal & leveranciers'},
     {key:'links', label:'Nuttige links'},
     {key:'nasmove', label:'NAS-verhuis'},
   ]},
@@ -1310,6 +1315,18 @@ const navOpen = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecof
 const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ecofinity_nav_closed')||'[]')); }catch(e){ return new Set(); } })();
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
+/* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
+const NAV_FIN = ['mailings','finance','margins','nasmove','loose']; // nooit voor de rol Gebruiker (bedragen)
+const APPQR = {key:'appqr', label:'App op je gsm'};
+const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
+const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
+/** Mag dit item in het menu van de aangemelde gebruiker staan? */
+const navSees = key => (roleSees(key, (auth.user||{}).role) || canFin()) && !userHides(key, auth.user);
+const navKeys = () => NAV.flatMap(x=>x.group ? x.items.map(i=>i.key) : [x.key]);
+/** Startscherm staat uit voor deze gebruiker: eerste scherm nemen dat wel aan staat. */
+function navLand(){ if(userHides(state.view, auth.user)) state.view = navKeys().find(navSees) || state.view; }
+function viewHidden(){ return `<div class="pagehead"><h1>Geen toegang</h1><div class="desc">Dit scherm staat uit voor jouw account. Heb je het nodig? Vraag het aan een beheerder (Instellingen → Gebruikers).</div></div>`; }
+
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
   if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReturns(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); }, 0); }
@@ -1317,16 +1334,16 @@ function renderNav(){
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
   const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='returns' ? rtBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
-  const visible = item => !(item.key==='mailings' || item.key==='finance' || item.key==='margins' || item.key==='nasmove' || item.key==='loose' || item.group==='fin') || canFin();
+  const visible = item => item.group ? item.items.some(x=>navSees(x.key)) : navSees(item.key);
   nav.innerHTML = NAV.filter(visible).map(item=>{
     if(!item.group) return `<button class="navbtn ${state.view===item.key?'active':''}" data-nav="${item.key}"><span class="n">${item.n}</span> ${item.label}${badge(item.key)}</button>`;
     const inside = item.items.some(x=>x.key===state.view) || NAV_EXTRA[state.view]===item.group;
     const open = !navClosed.has(item.group) && (inside || navOpen.has(item.group));
-    const sum = item.items.reduce((a,x)=>a+count(x.key), 0);
+    const sum = item.items.filter(visible).reduce((a,x)=>a+count(x.key), 0);
     return `<button class="navbtn grp ${inside?'inside':''}" data-navgroup="${item.group}"><span class="n">${item.n}</span> ${item.label}
         <span class="caret" data-navcaret="${item.group}">${open?'▾':'▸'}</span>${!open && sum ? `<span class="mono navcount" style="margin-left:6px;">${sum}</span>` : ''}</button>
       ${open ? item.items.filter(visible).map(x=>`<button class="navbtn sub ${state.view===x.key?'active':''}" data-nav="${x.key}">${x.label}${badge(x.key)}</button>`).join('') : ''}`;
-  }).join('') + `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span> App op je gsm</button>`;
+  }).join('') + (!navSees('appqr') ? '' : `<button class="navbtn" data-appqr style="margin-top:10px;"><span class="n"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span> App op je gsm</button>`);
   nav.querySelectorAll('[data-appqr]').forEach(b=>b.addEventListener('click', showAppQr));
   nav.querySelectorAll('[data-nav]').forEach(btn=>{
     btn.addEventListener('click', ()=>{ state.view=btn.dataset.nav; state.filter=null; render(); });
@@ -1342,7 +1359,7 @@ function renderNav(){
         saveNavOpen(); renderNav(); return;
       }
       navClosed.delete(g); navOpen.add(g); saveNavOpen();
-      state.view = grp.items[0].key; state.filter = null; render();
+      state.view = (grp.items.find(x=>navSees(x.key)) || grp.items[0]).key; state.filter = null; render();
     });
   });
 }
@@ -2105,7 +2122,7 @@ function tkDemoDetail(id){
     {id:4, kind:'mail_out', party:'partij', to_emails:'support@solaredge.be', body:'Beste,\n\nOmvormer SE5000H bij klant De Smet toont sinds 3 dagen geen productie. Foutcode 18xA. Kunnen jullie meekijken?', author:'Isabel', created_at:h(80)},
     {id:5, kind:'mail_out', party:'partij', to_emails:'support@solaredge.be', body:'Beste,\n\nOp 10 december vroegen we jullie een update … We hebben nog geen antwoord ontvangen.', author:'automatisch', created_at:h(8)},
     {id:6, kind:'note', body:'Klant gebeld: begrijpt dat we op SolarEdge wachten.', author:'Isabel', created_at:h(6)});
-  return {...t, salutation:'Beste heer Peeters', messages:msgs, parties:(t.parties||[]).map(p=>({id:p.id, name:p.name, email:'support@solaredge.be', kind:'leverancier', waiting:p.waiting, waiting_since:p.since, reminder_count:p.reminders, gave_up_at:null, nextReminderAt:new Date(Date.now()+64*3600e3).toISOString()})),
+  return {...t, salutation:'Beste heer Peeters', quickMails:t.customer_email?[{key:'ontvangst',label:'Ticket aangemaakt (ontvangstmail)',subject:`[${t.number}] ${t.subject}`,body:`Beste klant,\n\nBedankt voor je bericht. We hebben je vraag goed ontvangen onder ticketnummer **${t.number}**.`},{key:'opgelost',label:'Probleem opgelost, ticket gesloten',close:true,subject:`[${t.number}] Opgelost: ${t.subject}`,body:`Beste klant,\n\nWe hebben de werking opgevolgd en het probleem is opgelost. We sluiten daarom je ticket **${t.number}** (${t.subject}).`}]:[], messages:msgs, parties:(t.parties||[]).map(p=>({id:p.id, name:p.name, email:'support@solaredge.be', kind:'leverancier', waiting:p.waiting, waiting_since:p.since, reminder_count:p.reminders, gave_up_at:null, nextReminderAt:new Date(Date.now()+64*3600e3).toISOString()})),
     interventions:t.intervention_count?[{id:12, description:'Airco lekt water', status:'open'}]:[], deadlines: t.status==='wacht_klant'?{remindAt:null, closeAt:new Date(Date.now()+92*3600e3).toISOString()}:null, mailbox:'service@ecofinity.eu'};
 }
 
@@ -2136,8 +2153,8 @@ async function tkLoadRefs(){
   try{ const [u, s] = await Promise.all([tkApi('/users'), tkApi('/suppliers')]); tk.users = u; tk.suppliers = s; render(); }catch(e){ tk.users = tk.users||[]; tk.suppliers = tk.suppliers||[]; }
 }
 async function tkOpen(id){
-  tk.detail = null; tk.detailError = null; tk.detailLoading = true; tk.dmsg = null;
-  tk.compose = {...tk.compose, to:'klant', text:'', texts:{}, wait:false, close:false, partyId:'', supplierId:'', pName:'', pEmail:'', cc:''};
+  tk.detail = null; tk.detailError = null; tk.detailLoading = true; tk.dmsg = null; tk.subjEdit = null; tk.custEdit = false;
+  tk.compose = {...tk.compose, to:'klant', mail:'', text:'', texts:{}, wait:false, close:false, partyId:'', supplierId:'', pName:'', pEmail:'', cc:''};
   render(); tkLoadRefs();
   try{ tk.detail = state.connected ? await tkApi('/' + id) : tkDemoDetail(id); }
   catch(e){ tk.detailError = e.message; }
@@ -2245,9 +2262,12 @@ function tkCustSearch(q){
   }, 300);
 }
 function tkCustChosen(c){
-  // c = gekozen klant (of vrije naam); vult e-mail/telefoon aan als die nog leeg zijn
-  if(tk.newOpen && tk.newForm && !tk.detail){ tkCaptureNew(); const f = tk.newForm; f.customer = c; if(c && !f.email && c.email) f.email = c.email; if(c && !f.phone && c.phone) f.phone = c.phone; }
-  else if(tk.detail && tk.custEdit){ tkCaptureCustEdit(); tk.custPick = c; const e = tk.custEditVals; if(c && !e.email && c.email) e.email = c.email; if(c && !e.phone && c.phone) e.phone = c.phone; }
+  // c = gekozen klant (of vrije naam). E-mail en telefoon volgen de klant uit Teamleader. Heeft die er geen, dan blijft enkel
+  // het adres staan van iemand die zelf mailde en nog niet gekoppeld was — nooit dat van een vorige klant of een collega.
+  if(tk.newOpen && tk.newForm && !tk.detail){ tkCaptureNew(); const f = tk.newForm; const old = f.customer; if(old && f.email===(old.email||'')) f.email = ''; if(old && f.phone===(old.phone||'')) f.phone = ''; f.customer = c; if(c && !f.email && c.email) f.email = c.email; if(c && !f.phone && c.phone) f.phone = c.phone; }
+  else if(tk.detail && tk.custEdit){ tkCaptureCustEdit(); tk.custPick = c; const e = tk.custEditVals;
+    if(c && c.id){ const keep = !tk.detail.customer_id && !/@ecofinity\.eu$/i.test(e.email||'');
+      e.email = c.email || (keep ? e.email : ''); e.phone = c.phone || (keep ? e.phone : ''); } }
   render();
   if(!c) setTimeout(()=>{ const q = document.getElementById('tkCustQ'); if(q) q.focus(); }, 0);
 }
@@ -2325,8 +2345,9 @@ function tkDetailModal(){
   const tab = (k,l) => `<button class="settings-tab ${c.to===k?'on':''}" data-tkto="${k}" ${dis}>${l}</button>`;
   let composer = '';
   if(c.to==='klant') composer = t.customer_email ? `
-      <div class="sub" style="margin-bottom:4px;">Naar ${esc(t.customer_email)} · vanaf ${esc(t.mailbox||'')} · onderwerp “[${esc(t.number)}] ${esc(t.subject)}”</div>
-      <textarea id="tkText" rows="5" placeholder="Bericht aan de klant… (**vet** wordt vet)" style="${st}">${esc(c.text)}</textarea>
+      ${(t.quickMails||[]).length ? `<div style="display:flex; gap:8px; align-items:center; margin-bottom:6px; font-size:13px; flex-wrap:wrap;"><label for="tkMail"><b>Standaardmail</b></label><select id="tkMail" style="${st} width:auto; min-width:280px;" ${dis}><option value="">— zelf schrijven —</option>${t.quickMails.map(q=>`<option value="${q.key}" ${c.mail===q.key?'selected':''}>${esc(q.label)}</option>`).join('')}</select><span class="sub">Je kan de tekst nog aanpassen voor je verstuurt.</span></div>` : ''}
+      <div class="sub" style="margin-bottom:4px;">Naar ${esc(t.customer_email)} · vanaf ${esc(t.mailbox||'')} · onderwerp “${esc(((t.quickMails||[]).find(q=>q.key===c.mail)||{}).subject || `[${t.number}] ${t.subject}`)}”</div>
+      <textarea id="tkText" rows="${c.mail?10:5}" placeholder="Bericht aan de klant… (**vet** wordt vet)" style="${st}">${esc(c.text)}</textarea>
       <label style="display:flex; gap:6px; align-items:center; margin-top:6px; font-size:13px; cursor:pointer;"><input type="checkbox" id="tkWait" ${c.wait?'checked':''}> Dit is een <b>vraag</b>: wacht op antwoord (rappel na ${cfg.customerReminderDays} d, gesloten na ${cfg.customerCloseDays} d zonder antwoord)</label>
       <label style="display:flex; gap:6px; align-items:center; margin-top:4px; font-size:13px; cursor:pointer;"><input type="checkbox" id="tkClose" ${c.close?'checked':''}> Ticket daarna sluiten (opgelost)</label>`
     : `<div class="warnbox">Dit ticket heeft geen e-mailadres van de klant. Vul het in bij “Klant”.</div>`;
@@ -2348,11 +2369,12 @@ function tkDetailModal(){
       ${!t.customer_email ? '' : t.forwarded_notice_at ? `<div class="sub" style="margin-top:4px;">De klant kreeg op ${fmtDateTime(t.forwarded_notice_at)} al bericht dat zijn vraag doorgegeven is.</div>`
         : `<label style="display:flex; gap:6px; align-items:center; margin-top:4px; font-size:13px; cursor:pointer;"><input type="checkbox" id="tkNotify" ${c.notify?'checked':''}> Klant laten weten dat zijn vraag doorgegeven is (eenmalig)</label>`}`;
   } else composer = `<textarea id="tkText" rows="4" placeholder="Interne notitie (de klant ziet dit niet)…" style="${st}">${esc(c.text)}</textarea>`;
-  const sendLabel = c.to==='note' ? 'Notitie bewaren' : c.to==='partij' ? '✉ Versturen naar leverancier' : (c.wait ? '✉ Vraag versturen' : '✉ Versturen naar klant');
+  const sendLabel = c.to==='note' ? 'Notitie bewaren' : c.to==='partij' ? '✉ Versturen naar leverancier' : (c.wait ? '✉ Vraag versturen' : c.close ? '✉ Versturen en ticket sluiten' : '✉ Versturen naar klant');
   return `<div class="modal-back" data-tkclose><div class="modal" style="max-width:880px; width:95vw; max-height:92vh; overflow:auto;" onclick="event.stopPropagation()">
     <div style="display:flex; gap:10px; align-items:flex-start;">
       <div style="flex:1;"><div class="mono sub">${esc(t.number)} · ${t.source==='telefoon'?'📞 telefoon':t.source==='mail'?'✉ mail':esc(t.source||'')} · ${fmtDateTime(t.created_at)}</div>
-        <h3 style="margin:2px 0 4px;">${esc(t.subject)}</h3>
+        ${tk.subjEdit!=null ? `<div style="display:flex; gap:6px; margin:4px 0 6px;"><input id="tkSubj" maxlength="300" value="${esc(tk.subjEdit)}" aria-label="Onderwerp van het ticket" style="${st} flex:1;"><button class="q-btn" data-tksubjsave ${dis}>Bewaren</button><button class="q-btn ghost" data-tksubjcancel>Annuleren</button></div>`
+        : `<h3 style="margin:2px 0 4px;">${esc(t.subject)} <button class="backlink" data-tksubjedit style="margin:0 0 0 6px; font-family:inherit; font-size:12px; font-weight:400;" ${dis}>wijzig onderwerp</button></h3>`}
         <div><span class="badge ${TK_TONE[t.status]}">${esc(TK_STATUS[t.status]||t.status)}</span>${t.priority==='dringend'?' <span class="badge late">Dringend</span>':''}
           ${t.deadlines ? `<span class="sub" style="margin-left:6px;">${t.deadlines.remindAt?`rappel ${fmtDateTime(t.deadlines.remindAt)} · `:''}sluit automatisch ${fmtDateTime(t.deadlines.closeAt)}</span>` : ''}
           ${t.status==='gesloten' && t.closed_reason ? `<span class="sub" style="margin-left:6px;">${esc(t.closed_reason)}${t.closed_by?' · '+esc(t.closed_by):''}</span>` : ''}</div></div>
@@ -2442,13 +2464,23 @@ function tkCaptureCompose(){
   if(g('tkPWait')) c.pWait = g('tkPWait').checked;
   if(g('tkNotify')) c.notify = g('tkNotify').checked;
 }
+/** Standaardmail in het tekstvak zetten; vraagt eerst bevestiging als er al een eigen tekst staat. */
+function tkPickMail(key){
+  tkCaptureCompose();
+  const c = tk.compose, mails = tk.detail.quickMails || [];
+  const old = mails.find(x=>x.key===c.mail), q = mails.find(x=>x.key===key);
+  const typed = c.text.trim() && c.text.trim()!==String(c.tpl||'').trim() && !(old && c.text.trim()===old.body.trim());
+  if(typed && !confirm('Je hebt al een tekst geschreven of aangepast. Die vervangen?')){ render(); return; }
+  c.mail = q ? key : ''; c.text = q ? q.body : ''; c.close = !!(q && q.close); if(q) c.wait = false;
+  tk.dmsg = null; render();
+}
 async function tkSend(){
   tkCaptureCompose();
   const t = tk.detail; const c = tk.compose;
   if(!c.text.trim() || c.text.trim()===c.tpl.trim()){ tk.dmsg = {ok:false, text:'Schrijf eerst een bericht.'}; render(); return; }
   if(c.to==='note') return tkAction(()=>tkApi(`/${t.id}/note`, {text:c.text, author:quoteAuthor()||null}), ()=>{ c.text=''; return 'Notitie bewaard.'; });
-  if(c.to==='klant') return tkAction(()=>tkApi(`/${t.id}/reply`, {to:'klant', text:c.text, waitForAnswer:c.wait, close:c.close && !c.wait, author:quoteAuthor()||null}),
-    ()=>{ const w = c.wait; c.text=''; c.wait=false; c.close=false; return w ? 'Vraag verstuurd. De cockpit rappelleert en sluit het ticket als de klant niet antwoordt.' : 'Verstuurd naar de klant.'; });
+  if(c.to==='klant') return tkAction(()=>tkApi(`/${t.id}/reply`, {to:'klant', text:c.text, waitForAnswer:c.wait, close:c.close && !c.wait, template:c.mail||null, author:quoteAuthor()||null}),
+    ()=>{ const w = c.wait, cl = c.close && !w; c.text=''; c.mail=''; c.wait=false; c.close=false; return cl ? 'Verstuurd naar de klant en ticket gesloten. Antwoordt de klant nog, dan gaat het vanzelf terug open.' : w ? 'Vraag verstuurd. De cockpit rappelleert en sluit het ticket als de klant niet antwoordt.' : 'Verstuurd naar de klant.'; });
   let body = {to:'partij', text:c.text, cc:c.cc, waitForAnswer:c.pWait, notifyCustomer:c.notify, author:quoteAuthor()||null};
   const pid = c.partyId || ((t.parties||[])[0] ? String(t.parties[0].id) : ((tk.suppliers||[])[0] ? 's'+tk.suppliers[0].id : 'new'));
   if(pid==='new') body.newParty = {name:c.pName, email:c.pEmail, kind:c.pKind};
@@ -2495,17 +2527,26 @@ function bindTickets(main){
     try{
       const t = await tkApi('/', {subject:f.subject, text:f.text, customer:{type:f.customer.type||null, id:f.customer.id||null, name:f.customer.name||null, phone:f.phone||null}, customerEmail:f.email||null, priority:f.priority, source:'telefoon', sendAck:f.ack, assigneeId:f.assigneeId?Number(f.assigneeId):null, author:quoteAuthor()||null});
       tk.newOpen = false; tk.busy = false;
-      tk.msg = {ok:true, text:`Ticket ${t.number} aangemaakt${t.ack && t.ack.sent ? ' en ontvangstmail verstuurd' : t.ack && t.ack.error ? ' (ontvangstmail mislukt: '+t.ack.error+')' : ''}.`};
-      await tkLoad(); tkOpen(t.id);
+      tk.msg = {ok:true, text:`Ticket ${t.number} aangemaakt${t.ack && t.ack.sent ? ' en ontvangstmail verstuurd' : t.ack && t.ack.error ? ' (ontvangstmail mislukt: '+t.ack.error+')' : f.ack && !f.email ? ', maar zonder ontvangstmail: er is geen e-mailadres' : ', zonder ontvangstmail'}.`};
+      const made = tk.msg; await tkLoad(); await tkOpen(t.id); if(tk.detail && tk.detail.id===t.id){ tk.dmsg = made; render(); }
     }catch(e){ tk.busy = false; f.error = e.message; render(); }
   }));
   // detail
-  main.querySelectorAll('[data-tkclose]').forEach(b=>b.addEventListener('click', (e)=>{ if(e.target!==b) return; tk.detail = null; tk.detailError = null; tk.custEdit = false; render(); }));
+  main.querySelectorAll('[data-tkclose]').forEach(b=>b.addEventListener('click', (e)=>{ if(e.target!==b) return; tk.detail = null; tk.detailError = null; tk.custEdit = false; tk.subjEdit = null; render(); }));
+  main.querySelectorAll('[data-tksubjedit]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); if(tk.custEdit) tkCaptureCustEdit(); tk.subjEdit = tk.detail.subject || ''; render(); const i = document.getElementById('tkSubj'); if(i){ i.focus(); i.select(); } }));
+  main.querySelectorAll('[data-tksubjcancel]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); if(tk.custEdit) tkCaptureCustEdit(); tk.subjEdit = null; render(); }));
+  const tkSubjSave = ()=>{ tkCaptureCompose(); if(tk.custEdit) tkCaptureCustEdit(); const v = (tk.subjEdit||'').trim();
+    if(!v){ tk.dmsg = {ok:false, text:'Vul een onderwerp in.'}; render(); return; }
+    tk.subjEdit = null; tkAction(()=>tkApi(`/${tk.detail.id}/subject`, {subject:v, author:quoteAuthor()||null}), 'Onderwerp aangepast.'); };
+  main.querySelectorAll('[data-tksubjsave]').forEach(b=>b.addEventListener('click', tkSubjSave));
+  const sj = main.querySelector('#tkSubj'); if(sj){ sj.addEventListener('input', ()=>{ tk.subjEdit = sj.value; }); sj.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); tkSubjSave(); } }); }
   main.querySelectorAll('[data-tkto]').forEach(b=>b.addEventListener('click', ()=>{ tkCaptureCompose(); const c = tk.compose; c.texts = c.texts || {}; c.texts[c.to] = c.text; c.to = b.dataset.tkto; c.text = c.texts[c.to] || ''; tk.focusText = true; render(); }));
   const ps = main.querySelector('#tkParty'); if(ps) ps.addEventListener('change', ()=>{ tkCaptureCompose(); render(); });
   ['tkText','tkCc','tkPName','tkPEmail'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('input', tkCaptureCompose); });
   ['tkWait','tkClose','tkPWait','tkPKind'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ tkCaptureCompose(); if(id==='tkWait'||id==='tkClose') render(); }); });
   main.querySelectorAll('[data-tksend]').forEach(b=>b.addEventListener('click', tkSend));
+  const qm = main.querySelector('#tkMail'); if(qm) qm.addEventListener('change', ()=>tkPickMail(qm.value));
+  ['tkWait','tkClose'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ tkCaptureCompose(); if(el.checked) tk.compose[id==='tkWait'?'close':'wait'] = false; render(); }); });
   const ta = main.querySelector('#tkText');
   if(ta && tk.compose.tpl && ta.value===tk.compose.tpl && tk.focusText){ tk.focusText = false; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
   const as = main.querySelector('#tkAssign');
@@ -2536,12 +2577,12 @@ function bindTickets(main){
 
 /* ---------- instellingen ---------- */
 async function tkLoadSettings(){
-  if(!state.connected){ tk.settings = {settings:{mailbox:'tickets@ecofinity.eu', autoReply:true, notifyAssignee:true, customerReminderDays:3, customerCloseDays:7, partyReminderDays:3, partyMaxReminders:3, templates:{ontvangst:{subject:'[{nummer}] {onderwerp}', body:'{aanspreking},\n\nBedankt voor je bericht. …'}, rappelKlant:{subject:'[{nummer}] Herinnering: we wachten nog op je antwoord', body:'…'}, sluitingKlant:{subject:'[{nummer}] Je ticket werd gesloten', body:'…'}, doorgestuurd:{subject:'[{nummer}] Update over je vraag', body:'…'}, rappelPartij:{subject:'[{nummer}] Herinnering: graag een update', body:'…'}}}, placeholders:{ontvangst:['aanspreking','nummer','onderwerp'], rappelKlant:['aanspreking','nummer','onderwerp','vraag','dagen'], sluitingKlant:['aanspreking','nummer','onderwerp','vraag'], doorgestuurd:['aanspreking','nummer','onderwerp','partij'], rappelPartij:['nummer','onderwerp','klant','vraag','datum']}, configured:false, lastRun:null};
+  if(!state.connected){ tk.settings = {settings:{mailbox:'tickets@ecofinity.eu', autoReply:true, notifyAssignee:true, customerReminderDays:3, customerCloseDays:7, partyReminderDays:3, partyMaxReminders:3, templates:{ontvangst:{subject:'[{nummer}] {onderwerp}', body:'{aanspreking},\n\nBedankt voor je bericht. …'}, rappelKlant:{subject:'[{nummer}] Herinnering: we wachten nog op je antwoord', body:'…'}, sluitingKlant:{subject:'[{nummer}] Je ticket werd gesloten', body:'…'}, doorgestuurd:{subject:'[{nummer}] Update over je vraag', body:'…'}, inBehandeling:{subject:'[{nummer}] We zijn ermee bezig', body:'…'}, nietBereikt:{subject:'[{nummer}] We probeerden je te bereiken', body:'…'}, opgelost:{subject:'[{nummer}] Opgelost: {onderwerp}', body:'…'}, rappelPartij:{subject:'[{nummer}] Herinnering: graag een update', body:'…'}}}, placeholders:{inBehandeling:['aanspreking','nummer','onderwerp'], nietBereikt:['aanspreking','nummer','onderwerp'], opgelost:['aanspreking','nummer','onderwerp'], ontvangst:['aanspreking','nummer','onderwerp'], rappelKlant:['aanspreking','nummer','onderwerp','vraag','dagen'], sluitingKlant:['aanspreking','nummer','onderwerp','vraag'], doorgestuurd:['aanspreking','nummer','onderwerp','partij'], rappelPartij:['nummer','onderwerp','klant','vraag','datum']}, configured:false, lastRun:null};
   } else { try{ tk.settings = await tkApi('/settings'); }catch(e){ tk.settings = {error:e.message}; } }
   if(tk.settings.settings) tk.settingsForm = JSON.parse(JSON.stringify(tk.settings.settings));
   render();
 }
-const TK_TPL = [['ontvangst','Ontvangstmail','meteen bij een nieuw ticket, met het ticketnummer'],['rappelKlant','Rappel aan de klant','als de klant niet antwoordt op een vraag'],['sluitingKlant','Ticket gesloten','als de klant ook na de rappel niet antwoordt'],['doorgestuurd','Doorgegeven aan leverancier','eenmalig aan de klant, de eerste keer dat je een leverancier of groothandel mailt'],['rappelPartij','Rappel aan leverancier/groothandel','zolang zij geen update sturen']];
+const TK_TPL = [['ontvangst','Ontvangstmail','meteen bij een nieuw ticket, met het ticketnummer; ook te kiezen als standaardmail in het ticket'],['rappelKlant','Rappel aan de klant','als de klant niet antwoordt op een vraag'],['sluitingKlant','Ticket gesloten','als de klant ook na de rappel niet antwoordt'],['doorgestuurd','Doorgegeven aan leverancier','eenmalig aan de klant, de eerste keer dat je een leverancier of groothandel mailt'],['inBehandeling','We zijn ermee bezig','te kiezen als standaardmail in het ticket'],['nietBereikt','Telefonisch niet bereikt','te kiezen als standaardmail in het ticket'],['opgelost','Probleem opgelost','te kiezen als standaardmail in het ticket; sluit het ticket'],['rappelPartij','Rappel aan leverancier/groothandel','zolang zij geen update sturen']];
 function tkSettingsPanel(){
   if(!tk.settings){ setTimeout(tkLoadSettings, 0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
   if(tk.settings.error) return `<div class="panel"><div class="warnbox crit">${esc(tk.settings.error)}</div></div>`;
@@ -2564,7 +2605,7 @@ function tkSettingsPanel(){
         <span>Leverancier/groothandel: rappel om de ${n('partyReminderDays')} dagen, max. ${n('partyMaxReminders')} keer</span>
       </div>
       <div class="sub" style="margin-top:4px;">Rappels en sluitingen vertrekken op werkdagen tussen 8 en 18 u. De klant kan altijd antwoorden: het ticket gaat dan vanzelf terug open.</div>
-      ${TK_TPL.map(([k,title,help])=>`<div class="mailbox" style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
+      ${TK_TPL.filter(([k])=>f.templates[k]).map(([k,title,help])=>`<div class="mailbox" style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
         <b>${title}</b> <span class="sub">${help}</span>
         <div class="lbl">ONDERWERP</div><input type="text" data-tkt="${k}" data-f="subject" value="${esc(f.templates[k].subject)}" ${dis}>
         <div class="lbl">TEKST</div><textarea data-tkt="${k}" data-f="body" style="min-height:140px;" ${dis}>${esc(f.templates[k].body)}</textarea>
@@ -3266,7 +3307,7 @@ function viewReturns(){
 function rtSupplierSelect(id, selected, disabled){
   const list = rtn.suppliers || [];
   return `<select id="${id}" ${disabled?'disabled':''} style="${repBox}"><option value="">— kies leverancier —</option>${list.map(x=>`<option value="${x.id}" ${+selected===x.id?'selected':''}>${esc(x.name)}${x.reminder_email||x.email?'':' (geen e-mail)'}</option>`).join('')}</select>
-    ${!list.length ? '<div class="sub">Nog geen leveranciers — voeg ze toe bij Documenten → Materiaal & leveranciers.</div>' : ''}`;
+    ${!list.length ? '<div class="sub">Nog geen leveranciers — voeg ze toe bij Aankoop → Materiaal & leveranciers.</div>' : ''}`;
 }
 const rtSelect = (id, map, sel) => `<select id="${id}" style="${repBox}">${Object.entries(map).map(([k,v])=>`<option value="${k}" ${k===sel?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
 function rtForm(){
@@ -3541,7 +3582,7 @@ function rtSettingsPanel(){
   const box = "font-family:'Open Sans'; font-size:13px; padding:5px 7px; border:1px solid var(--line-strong);";
   const num = (id, v, min, max) => `<input type="number" id="${id}" value="${esc(v)}" min="${min}" max="${max}" style="${box} width:70px;">`;
   return `<div>${head}<div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; max-width:980px;">
-    <div class="sub" style="margin-bottom:10px;">Leveranciers en hun e-mailadres beheer je bij Documenten → Materiaal & leveranciers. Mails gaan naar het rappel-adres van de leverancier, anders naar het gewone e-mailadres.</div>
+    <div class="sub" style="margin-bottom:10px;">Leveranciers en hun e-mailadres beheer je bij Aankoop → Materiaal & leveranciers. Mails gaan naar het rappel-adres van de leverancier, anders naar het gewone e-mailadres.</div>
     ${rtn.cfg && rtn.cfg.configured===false && state.connected ? '<div class="warnbox crit" style="margin-bottom:10px;">Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).</div>' : ''}
     <div class="k" style="margin:0 0 6px;">RAPPEL NAAR DE LEVERANCIER</div>
     <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="rtcEnabled" ${c.reminderEnabled?'checked':''}> <b>Automatisch rappelleren</b> als er na de ophaling geen creditnota of vervangtoestel komt</label>
@@ -3798,7 +3839,7 @@ function wbDialog(){
       ${d.error?`<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>`:''}
       <div class="row"><button class="q-btn ghost" data-wbclose ${d.busy?'disabled':''}>Annuleren</button><button class="q-btn" data-wbsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Werkbon bewaren'}</button></div>`;
   }
-  return `<div class="modal-back" data-wbclose><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
+  return `<div class="modal-back" ${d.mode==='edit'?'':'data-wbclose'}><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
 }
 async function wbOpen(id){
   if(!state.connected){ const w = (wbo.items||wbDemo()).find(x=>x.id===id); if(w){ wbo.dlg = {mode:'view', wo:w}; render(); } return; }
@@ -3834,6 +3875,14 @@ function wbCapture(){
   document.querySelectorAll('[data-wbmq]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmq]; if(m) m.qty = el.value; });
   document.querySelectorAll('[data-wbmd]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmd]; if(m) m.desc = el.value; });
 }
+/** Staat er een invulvenster open (werkbon, bezoeksverslag, bezoek bij offerte)? Dan niet automatisch hertekenen. */
+function formOpen(){
+  return !!((wbo.dlg && wbo.dlg.mode==='edit') || (vro.dlg && vro.dlg.mode==='edit') || vro.tplEdit || quotes.visitDlg || iv.woForm);
+}
+// Getypte tekst bij elke toetsaanslag bewaren: ook als het scherm toch hertekend wordt (foto's, trage verversing) gaat er niets verloren.
+['input','change'].forEach(t=>document.addEventListener(t, ()=>{
+  wbCapture(); if(vro.dlg && vro.dlg.values) vrCapture(); vrTplCapture(); qvCapture(); ivCaptureDetail();
+}, true));
 async function wbSave(){
   wbCapture(); const d = wbo.dlg; const f = d.form;
   if(!f.text.trim()){ d.error = 'Beschrijf wat er gedaan is.'; render(); return; }
@@ -3992,7 +4041,7 @@ function vrDialog(){
       <div class="row" style="justify-content:space-between;"><div>${!wrongType && e.eventId ? `<button class="q-btn ghost" data-vrworked="${esc(e.eventId)}" title="Er werd ter plaatse gewerkt: soort op Werk, met werkbon en LMRA">🔧 Toch gewerkt → werkbon</button>` : ''}</div>
         <div style="display:flex; gap:8px;"><button class="q-btn ghost" data-vrclose ${d.busy?'disabled':''}>Annuleren</button>${wrongType?'':`<button class="q-btn" data-vrsave ${d.busy?'disabled':''}>${d.busy?'Bezig…':'Verslag bewaren'}</button>`}</div></div>`;
   }
-  return `<div class="modal-back" data-vrclose><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
+  return `<div class="modal-back" ${d.mode==='edit'?'':'data-vrclose'}><div class="modal" role="dialog" aria-modal="true" style="max-width:680px; width:94vw; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">${body}</div></div>`;
 }
 async function vrOpen(id){
   if(!state.connected) return;
@@ -4035,8 +4084,18 @@ async function vrSave(){
 }
 async function vrSetType(eventId, type, then){
   if(!state.connected){ alert('Demo-modus: niet bewaard.'); return; }
-  try{ await vrPost('/soort/' + encodeURIComponent(eventId), {type}); vrRefreshAfterChange(); if(then) await then(); else render(); }
+  try{ agPatchType(eventId, await vrPost('/soort/' + encodeURIComponent(eventId), {type})); vrRefreshAfterChange(); if(then) await then(); else render(); }
   catch(err){ alert('Soort wijzigen mislukt: ' + err.message); }
+}
+/** Verslag of werkbon openen; een net gekozen, nog niet opgeslagen soort wordt eerst bewaard. */
+function agOpenReport(id, open){
+  const d = ag.dlg && ag.dlg.id===id ? ag.dlg : null;
+  if(d) agCapture();
+  const type = d && (d.vtChoice||'') !== (d.vtOrig||'') ? (d.vtChoice || null) : undefined;
+  if(d && d.busy) return;
+  ag.dlg = null;
+  if(type===undefined || !state.connected) return open(id);
+  render(); return vrSetType(id, type, ()=>open(id));
 }
 async function vrPdf(id){
   const w = window.open('', '_blank');
@@ -4061,7 +4120,7 @@ function bindVisitReports(main){
     e.preventDefault(); const w = window.open('', '_blank');
     try{ const u = await photoUrl(a.dataset.evph, 'large'); if(w) w.location.href = u; }catch(err){ if(w) w.close(); }
   }));
-  q('[data-agvr]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agvr; ag.dlg = null; vrOpenForEvent(id); }));
+  q('[data-agvr]').forEach(b=>b.addEventListener('click', ()=>{ agOpenReport(b.dataset.agvr, vrOpenForEvent); }));
   q('[data-vropen]').forEach(a=>a.addEventListener('click', e=>{ e.preventDefault(); vrOpen(+a.dataset.vropen); }));
   q('[data-vrpdf]').forEach(b=>b.addEventListener('click', ()=>vrPdf(+b.dataset.vrpdf)));
   q('[data-vrclose]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b) return; vro.dlg = null; render(); }));
@@ -4155,7 +4214,7 @@ function bindVrTemplates(main){
 
 function bindWorkOrders(main){
   const q = s => main.querySelectorAll(s);
-  q('[data-agwb]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agwb; ag.dlg = null; wbOpenForEvent(id); }));
+  q('[data-agwb]').forEach(b=>b.addEventListener('click', ()=>{ agOpenReport(b.dataset.agwb, wbOpenForEvent); }));
   if(state.view==='workorders'){
     const reload = () => { wbo.items = wbo.items || []; wbLoad(); };
     const s = main.querySelector('#wbQ'); let t = null;
@@ -5587,10 +5646,47 @@ function kanbanToast(msg){
   clearTimeout(kanbanToast._t); kanbanToast._t = setTimeout(()=>{ state.kToast = null; if(state.view==='kanban') render(); }, 5000);
 }
 
-// Moet overeenkomen met DEAL_PHASE_ON_CLOSE in backend/src/api/phaseAdvanceRoutes.js
-const DEAL_PHASE_ON_CLOSE = {'02':'Materialen besteld', '03':'Materialen geleverd'};
 
 const eur2 = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'}).format(v);
+
+/* ---------- Leveradres op de factuur (per project) ---------- */
+/** Invulblok-status uit het antwoord van de backend. */
+function daFrom(info){
+  const i = info || {}, c = i.choice || {}, x = c.address || {};
+  return {same: c.same===true, line1: x.line_1||'', postalCode: x.postal_code||'', city: x.city||'', country: x.country||'BE',
+    customerAddress: i.customerAddress||null, otherProject: i.otherProject||null, fromCustomer: !!i.fromCustomer, error: i.error||null};
+}
+const DA_DEMO = {customerAddress:'Stationsstraat 12, 9660 Brakel', choice:{same:true}};
+function daMissing(d){ return !!d && !d.same && !(d.line1.trim() && d.postalCode.trim() && d.city.trim()); }
+function daPayload(d){ return !d ? undefined : d.same ? {same:true} : {line1:d.line1, postalCode:d.postalCode, city:d.city, country:d.country}; }
+function deliveryAddressBlock(d, busy){
+  if(!d) return '';
+  const dis = busy ? 'disabled' : '', st = 'padding:5px 8px; border:1px solid var(--line-strong); box-sizing:border-box;';
+  const lands = ['BE','NL','FR','LU','DE']; if(!lands.includes(d.country)) lands.push(d.country);
+  return `<div style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:13px;">
+    <b>📍 Leveradres op de factuur</b>
+    <label style="display:flex; gap:8px; align-items:flex-start; margin-top:6px; cursor:pointer;"><input type="checkbox" data-dasame ${d.same?'checked':''} ${dis} style="margin-top:2px;">
+      <span>Leveradres = facturatieadres (klantadres)${d.customerAddress ? `<br><span class="sub">${esc(d.customerAddress)}</span>` : ''}</span></label>
+    ${d.same ? '' : `
+    ${d.otherProject ? `<div class="sub" style="margin-top:6px; color:#b5502b;">Op de klantfiche staat nu het leveradres van een ander project (${esc(d.otherProject)}). Vul het adres van dit project in of vink het klantadres aan.</div>` : ''}
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+      <input type="text" data-da="line1" maxlength="200" placeholder="Straat en nummer" aria-label="Straat en nummer" value="${esc(d.line1)}" ${dis} style="flex:1 1 100%; ${st}">
+      <input type="text" data-da="postalCode" maxlength="20" placeholder="Postcode" aria-label="Postcode" value="${esc(d.postalCode)}" ${dis} style="width:90px; ${st}">
+      <input type="text" data-da="city" maxlength="100" placeholder="Gemeente" aria-label="Gemeente" value="${esc(d.city)}" ${dis} style="flex:1; min-width:120px; ${st}">
+      <select data-da="country" aria-label="Land" ${dis} style="${st}">${lands.map(l=>`<option ${l===d.country?'selected':''}>${esc(l)}</option>`).join('')}</select>
+    </div>
+    ${d.fromCustomer ? '<div class="sub" style="margin-top:4px;">Overgenomen van de klantfiche in Teamleader.</div>' : ''}`}
+    ${d.error ? `<div class="sub" style="margin-top:6px;">⚠ Klantadres kon niet opgehaald worden: ${esc(d.error)}</div>` : ''}
+    <div class="sub" style="margin-top:6px;">De cockpit zet dit adres als leveradres op de klantfiche in Teamleader, vlak voor de conceptfactuur gemaakt wordt.</div>
+  </div>`;
+}
+function bindDeliveryAddress(main, d){
+  if(!d) return;
+  main.querySelectorAll('[data-dasame]').forEach(el=>el.addEventListener('change', ()=>{ d.same = el.checked; render(); }));
+  main.querySelectorAll('[data-da]').forEach(el=>['input','change'].forEach(ev=>el.addEventListener(ev, ()=>{ d[el.getAttribute('data-da')] = el.value; })));
+}
+/** Leveradres tonen zodra er een schijf is: ook als het schema nog gekozen moet worden. */
+function kNeedsAddress(a){ const pv = a && a.preview; return !!(a && a.da && pv && pv.installment && (!pv.blocked || !pv.scheme)); }
 
 /** Conceptfactuur die bij deze fasewijziging hoort (vinkje staat standaard aan). */
 async function loadInvoicePreview(a){
@@ -5606,6 +5702,8 @@ async function loadInvoicePreview(a){
       a.preview = data;
     }
     a.invoiceOn = !!(a.preview && a.preview.installment && !a.preview.blocked);
+    // één keer invullen: wat al ingetikt is blijft staan als het schema gekozen wordt
+    if(!a.da && a.preview && a.preview.installment) a.da = daFrom(state.connected ? a.preview.deliveryAddress : DA_DEMO);
     const ihp = PROJECTS.find(x=>x.projectId===a.projectId);
     if(ihp && ihp.invoiceHold && !ihp.invoiceHold.expired) a.invoiceOn = false; // facturatie uitgesteld
   }catch(err){ a.preview = {installment:null, error:err.message}; a.invoiceOn = false; }
@@ -5620,7 +5718,7 @@ function invoiceHoldNote(a){
   return `<div class="warnbox" style="margin-top:10px;">🧾 ${h.expired ? 'Uitstel facturatie verlopen sinds' : 'Facturatie uitgesteld tot'} <b>${fmt(h.until)}</b>: ${esc(h.reason||'')}.
     ${h.expired ? '' : 'Het vinkje staat daarom uit; vink aan om toch nu te factureren. De factuur maak je later vanop de projectpagina.'}</div>`;
 }
-function invoicePreviewBlock(a){ return invoiceHoldNote(a) + invoicePreviewBlockInner(a); }
+function invoicePreviewBlock(a){ return invoiceHoldNote(a) + invoicePreviewBlockInner(a) + (kNeedsAddress(a) && !a.previewLoading ? deliveryAddressBlock(a.da, a.busy) : ''); }
 function invoicePreviewBlockInner(a){
   if(!canFin()){
     const pv = a.preview;
@@ -5787,10 +5885,13 @@ function openApDlg(projectId){
 async function loadApMail(d){
   const code = d.mode==='confirm' || d.mode==='phone' ? '05' : d.mode==='propose' ? '05v' : null;
   const withDate = d.mode==='phone';
-  d.mail = null; d.mailOn = false;
-  if(!code) return;
-  if((code==='05v' || withDate) && !d.ap.date){ d.mailWait = true; render(); return; }
-  d.mailWait = false; d.mailLoading = true; render();
+  // zelfde mailsoort: huidige mail en keuze laten staan tijdens het herladen (geen verspringend scherm)
+  const prev = d.mail && d.mail.applicable && !d.mail.error && d.mailCode===code ? d.mail : null;
+  if(!prev){ d.mail = null; d.mailEdited = null; if(d.mailCode!==code) d.mailChoice = undefined; }
+  if(!code){ d.mailOn = false; return; }
+  if((code==='05v' || withDate) && !d.ap.date){ d.mail = null; d.mailOn = false; d.mailWait = true; render(); return; }
+  const seq = d.mailSeq = (d.mailSeq||0) + 1;
+  d.mailWait = false; if(!prev){ d.mailLoading = true; render(); }
   const p = PROJECTS.find(x=>x.projectId===d.projectId);
   try{
     let m;
@@ -5799,10 +5900,13 @@ async function loadApMail(d){
       const r = await fetch(apMailUrl(d.projectId, code, d.ap, p, withDate));
       m = await r.json().catch(()=>({})); if(!r.ok) throw new Error(m.error || ('HTTP '+r.status));
     }
+    if(seq !== d.mailSeq) return;
     if(m && m.applicable) m.toText = (m.to||[]).join(', ');
+    if(m && m.applicable && prev && d.mailEdited) for(const f of Object.keys(d.mailEdited)) m[f] = prev[f];
     d.mail = m; d.mailCode = code;
-    d.mailOn = !!(m && m.applicable && m.enabled && (m.to||[]).length && (m.configured || m.demo));
-  }catch(err){ d.mail = {applicable:true, error:err.message}; }
+    const can = !!(m && m.applicable && (m.configured || m.demo));
+    d.mailOn = typeof d.mailChoice === 'boolean' ? (d.mailChoice && can) : !!(can && m.enabled && (m.to||[]).length);
+  }catch(err){ if(seq !== d.mailSeq) return; d.mail = {applicable:true, error:err.message}; d.mailOn = false; }
   d.mailLoading = false;
   if(state.apDlg===d) render();
 }
@@ -5964,14 +6068,118 @@ function bindAppointment(main){
     if(d.mode==='propose' || d.mode==='phone' || d.mode==='team') loadApOptions(d);
     loadApMail(d); render();
   }));
-  main.querySelectorAll('[data-apmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.apDlg){ state.apDlg.mailOn = el.checked; render(); } }));
+  main.querySelectorAll('[data-apmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.apDlg){ state.apDlg.mailOn = state.apDlg.mailChoice = el.checked; render(); } }));
   main.querySelectorAll('[data-apmf]').forEach(el=>el.addEventListener('input', ()=>{
     const d = state.apDlg; if(!d || !d.mail) return;
     d.mail[el.getAttribute('data-apmf')] = el.value;
+    (d.mailEdited = d.mailEdited || {})[el.getAttribute('data-apmf')] = true;
     const info = main.querySelector('[data-apmissing]');
     if(info){ const miss = mailMissing(d.mail); info.innerHTML = miss.length ? `<span class="missing">Vul nog aan: ${miss.map(esc).join(', ')}</span>` : ''; }
   }));
   main.querySelectorAll('[data-apsave]').forEach(el=>el.addEventListener('click', saveApDlg));
+}
+
+/* ---------- Contactformulieren website (info@) -> nieuwe klant in Teamleader ---------- */
+const contactForms = {loaded:false, loading:false, error:null, data:null, busy:false, msg:null};
+async function loadContactForms(){
+  if(contactForms.loading) return;
+  contactForms.loading = true;
+  try{
+    if(!state.connected){ contactForms.data = {mailbox:'info@ecofinity.eu', configured:false, mode:'preview', folder:'Verwerkt', items:[], demo:true}; }
+    else{ const r = await fetch(state.apiBase + '/api/mail/contactforms'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); contactForms.data = d; }
+    contactForms.error = null;
+  }catch(err){ contactForms.error = err.message; }
+  contactForms.loading = false; contactForms.loaded = true; render();
+}
+async function contactFormsPost(path, body){
+  const r = await fetch(state.apiBase + '/api/mail/contactforms' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+}
+const CF_STATUS = {
+  preview:['Wordt aangemaakt','unknown','Nieuwe klant — wordt aangemaakt zodra de verwerking op "Aan" staat.'],
+  'preview-existing':['Bestaande klant','warn','Bestaat al in Teamleader — wordt niet aangemaakt.'],
+  created:['Aangemaakt','ok',''], existing:['Bestaande klant','warn','Mail blijft in Postvak IN.'],
+  unreadable:['Niet leesbaar','late',''], error:['Mislukt','late',''], force:['Wordt aangemaakt','unknown',''],
+};
+const CF_LABELS = [['name','Naam'],['firstName','Voornaam'],['lastName','Familienaam'],['phone','Telefoon'],['email','E-mail'],['street','Straat'],['number','Nummer'],['box','Bus'],['postal','Postcode'],['city','Gemeente'],
+  ['sameAddress','Werfadres'],['siteStreet','Werf straat'],['siteNumber','Werf nummer'],['sitePostal','Werf postcode'],['siteCity','Werf gemeente'],['techniques','Technieken'],['referrer','Pagina']];
+function contactFormsPanel(){
+  if(!contactForms.loaded && !contactForms.loading) setTimeout(loadContactForms, 0);
+  const d = contactForms.data;
+  if(!d) return `<div class="panel" style="font-size:13px;">${contactForms.error ? `<span style="color:#b5502b;">${esc(contactForms.error)}</span>` : 'Laden…'}</div>`;
+  const r = d.lastRun, open = contactForms.open || (contactForms.open = {});
+  const dis = contactForms.busy||d.demo ? 'disabled' : '';
+  const filt = contactForms.filter || 'all';
+  const groups = {all:()=>true, todo:i=>['existing','unreadable','error','preview-existing'].includes(i.status), created:i=>i.status==='created', preview:i=>['preview','force'].includes(i.status)};
+  const all = d.items || [];
+  const list = all.filter(groups[filt] || groups.all);
+  const cnt = k => all.filter(groups[k]).length;
+  const actions = i => i.status==='existing' ? `<button class="pill-btn" data-cfres="create" data-key="${esc(i.message_key)}" ${dis} title="Bv. een ander gezinslid">Toch nieuwe klant</button> <button class="pill-btn" data-cfres="skip" data-key="${esc(i.message_key)}" ${dis}>Afgehandeld</button>`
+    : ['unreadable','error'].includes(i.status) ? `<button class="pill-btn" data-cfres="retry" data-key="${esc(i.message_key)}" ${dis}>Opnieuw</button> <button class="pill-btn" data-cfres="skip" data-key="${esc(i.message_key)}" ${dis}>Afgehandeld</button>` : '';
+  const detail = i => {
+    const f = i.fields || {};
+    const rows = CF_LABELS.filter(([k])=>f[k]).map(([k,l])=>`<tr><td class="sub" style="width:120px; vertical-align:top;">${l}</td><td>${esc(f[k])}</td></tr>`).join('');
+    const st = CF_STATUS[i.status] || [i.status,'',''];
+    return `<div style="padding:8px 4px 14px 28px;">
+      ${i.detail || st[2] ? `<div class="sub" style="margin-bottom:6px;">${esc(i.detail || st[2])}</div>` : ''}
+      ${rows ? `<table style="font-size:13px; border-collapse:collapse;">${rows}</table>` : '<div class="sub">Geen formuliergegevens bewaard.</div>'}
+      ${f.message ? `<div class="sub" style="margin-top:8px;">Bericht</div><div style="white-space:pre-wrap; background:var(--paper-raised, #fafafa); border:1px solid var(--line, #e5e5e5); border-radius:6px; padding:8px 10px; margin-top:2px;">${esc(f.message)}</div>` : ''}
+      ${actions(i) ? `<div style="margin-top:10px;">${actions(i)}</div>` : ''}
+    </div>`;
+  };
+  const row = i => { const st = CF_STATUS[i.status] || [i.status,'']; const o = !!open[i.message_key];
+    return `<div style="border-top:1px solid var(--line, #eee);">
+      <div data-cfopen="${esc(i.message_key)}" style="display:flex; gap:12px; align-items:center; padding:9px 4px; cursor:pointer;">
+        <span style="width:14px; color:var(--slate);">${o?'▾':'▸'}</span>
+        <span class="sub" style="width:120px; white-space:nowrap;">${i.received_at ? fmtDateTime(i.received_at) : ''}</span>
+        <b style="min-width:180px;">${esc(i.name||'(geen naam)')}</b>
+        <span class="sub" style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc([(i.fields&&i.fields.techniques), (i.fields&&i.fields.city), i.email].filter(Boolean).join(' · '))}</span>
+        <span class="badge ${st[1]}">${esc(st[0])}</span>
+      </div>${o ? detail(i) : ''}</div>`; };
+  const chip = (k,l) => `<button class="pill-btn" data-cffilter="${k}" style="${filt===k?'font-weight:700; border-color:var(--moss);':''}">${l} (${cnt(k)})</button>`;
+  return `<div class="panel" style="font-size:13px;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <b>Contactformulieren website</b> <span class="sub">${esc(d.mailbox||'')} · nieuwe klant → Teamleader · mail → Postvak IN/${esc(d.folder)}</span>
+      <select data-cfmode style="margin-left:auto;" ${dis}>
+        <option value="preview" ${d.mode==='preview'?'selected':''}>Voorbeeld — niets aanmaken</option>
+        <option value="on" ${d.mode==='on'?'selected':''}>Aan — automatisch aanmaken</option>
+        <option value="off" ${d.mode==='off'?'selected':''}>Uit</option>
+      </select>
+      <button class="pill-btn" data-cfrun ${dis}>${contactForms.busy?'Bezig…':'Nu controleren'}</button>
+    </div>
+    <details style="margin-top:6px;"><summary class="sub" style="cursor:pointer;">Hoe werkt het?</summary><div class="sub" style="margin-top:4px;">Mails van het websiteformulier (${esc((d.senders||[]).join(', '))}) in Postvak IN, laatste 30 dagen. Bestaat de klant nog niet in Teamleader (zelfde e-mailadres of telefoonnummer — nooit op naam), dan wordt het contact aangemaakt met naam, e-mail, telefoon, adres, technieken en bericht (tag "Website lead") en gaat de mail naar ${esc(d.folder)}. Bestaat de klant al, dan blijft de mail in Postvak IN.</div></details>
+    ${d.demo ? '<div class="sub" style="margin-top:4px;">Demo-modus: geen verbinding met de mailbox.</div>' : !d.configured ? '<div class="warnbox" style="margin-top:6px;">De koppeling met Microsoft 365 is niet ingesteld.</div>' : ''}
+    ${r && !r.skipped ? `<div class="sub" style="margin-top:4px;">Laatste controle ${fmtDateTime(r.at)}: ${r.mails} formulier${r.mails===1?'':'en'} in Postvak IN · ${r.created} aangemaakt · ${r.moved} naar ${esc(d.folder)}.</div>` : ''}
+    ${r && r.errors && r.errors.length ? `<div class="warnbox" style="margin-top:6px;">${r.errors.slice(0,3).map(esc).join('<br>')}${r.errors.some(e=>/403|Access|toegang|denied/i.test(e)) ? '<br><b>Waarschijnlijk ontbreekt nog het recht Mail.ReadWrite op deze mailbox (zie README).</b>' : ''}</div>` : ''}
+    ${contactForms.msg ? `<div class="q-msg ${contactForms.msg.ok?'ok':'err'}" style="margin-top:6px;">${esc(contactForms.msg.text)}</div>` : ''}
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin:12px 0 6px;">${chip('all','Alle')}${chip('todo','Na te kijken')}${chip('preview','Wordt aangemaakt')}${chip('created','Aangemaakt')}</div>
+    ${list.length ? `<div>${list.map(row).join('')}</div>` : `<div class="sub" style="padding:10px 4px;">${all.length ? 'Niets in deze selectie.' : 'Nog geen contactformulieren gevonden. Klik "Nu controleren".'}</div>`}
+  </div>`;
+}
+function bindContactForms(main){
+  main.querySelectorAll('[data-cfopen]').forEach(el=>el.addEventListener('click', ()=>{ const k = el.getAttribute('data-cfopen'); const o = contactForms.open || (contactForms.open = {}); o[k] = !o[k]; render(); }));
+  main.querySelectorAll('[data-cffilter]').forEach(el=>el.addEventListener('click', ()=>{ contactForms.filter = el.getAttribute('data-cffilter'); render(); }));
+  main.querySelectorAll('[data-cfmode]').forEach(el=>el.addEventListener('change', async ()=>{
+    if(el.value==='on' && !confirm('Nieuwe klanten uit het contactformulier voortaan automatisch aanmaken in Teamleader en de mail naar "Verwerkt" verplaatsen?')){ render(); return; }
+    contactForms.busy = true; render();
+    try{ await contactFormsPost('/settings', {mode: el.value}); const st = await contactFormsPost('/run'); contactForms.msg = {ok:true, text: el.value==='on' ? `Staat aan.${st && st.created ? ` ${st.created} klant(en) aangemaakt.` : ''}` : el.value==='off' ? 'Uitgeschakeld.' : 'Voorbeeldmodus: er wordt niets aangemaakt.'}; }
+    catch(err){ contactForms.msg = {ok:false, text: err.message}; }
+    contactForms.busy = false; contactForms.loaded = false; loadContactForms();
+  }));
+  main.querySelectorAll('[data-cfrun]').forEach(el=>el.addEventListener('click', async ()=>{
+    contactForms.busy = true; render();
+    try{ const st = await contactFormsPost('/run'); contactForms.msg = st.skipped ? {ok:false, text:'Niet uitgevoerd: '+st.reason} : st.errors && st.errors.length ? {ok:false, text:'Controle met fouten — zie de melding hierboven.'} : {ok:true, text:'Controle klaar.'}; }
+    catch(err){ contactForms.msg = {ok:false, text: err.message}; }
+    contactForms.busy = false; contactForms.loaded = false; loadContactForms();
+  }));
+  main.querySelectorAll('[data-cfres]').forEach(el=>el.addEventListener('click', async ()=>{
+    const action = el.getAttribute('data-cfres');
+    if(action==='create' && !confirm('Toch een nieuwe klant aanmaken in Teamleader voor dit formulier?')) return;
+    contactForms.busy = true; render();
+    try{ await contactFormsPost('/resolve', {key: el.getAttribute('data-key'), action}); contactForms.msg = {ok:true, text: action==='skip' ? 'Uit de lijst gehaald.' : action==='create' ? 'Klant aangemaakt.' : 'Opnieuw geprobeerd.'}; }
+    catch(err){ contactForms.msg = {ok:false, text: err.message}; }
+    contactForms.busy = false; contactForms.loaded = false; loadContactForms();
+  }));
 }
 
 /* ---------- Klantmappen in de gedeelde mailbox: Offertes -> Lopende projecten ---------- */
@@ -7362,9 +7570,17 @@ function delFields(a){
       <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:160px;">Leverancier<select data-kdel="supplierId" ${a.busy?'disabled':''} style="${st}">
         <option value="">— kies —</option>
         ${sups.map(x=>`<option value="${x.id}" ${String(d.supplierId||'')===String(x.id)?'selected':''}>${esc(x.name)}${x.reminder_email?'':' (geen rappeladres)'}</option>`).join('')}
+        <option value="__new" ${d.supplierId==='__new'?'selected':''}>+ nieuwe leverancier…</option>
       </select></label>
       <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:120px;">Bestelreferentie<input type="text" data-kdel="ref" maxlength="80" value="${esc(d.ref||'')}" ${a.busy?'disabled':''} style="${st}"></label>
     </div>
+    ${d.supplierId==='__new' ? `<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; align-items:flex-end; padding:8px 10px; background:var(--green-tint); border-radius:8px;">
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:160px;">Naam nieuwe leverancier<input type="text" data-kdelnew="name" maxlength="120" value="${esc(d.newName||'')}" ${d.adding?'disabled':''} style="${st}"></label>
+      <label class="sub" style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:180px;">Rappeladres (optioneel)<input type="email" data-kdelnew="email" maxlength="200" placeholder="levertermijnen@…" value="${esc(d.newEmail||'')}" ${d.adding?'disabled':''} style="${st}"></label>
+      <button type="button" class="q-btn" data-kdeladd ${d.adding?'disabled':''}>${d.adding?'Bezig…':'Toevoegen'}</button>
+    </div>
+    ${d.addError ? `<div class="sub" style="margin-top:4px; color:var(--brick);">${esc(d.addError)}</div>` : ''}` : ''}
+    ${d.addedName ? `<div class="sub" style="margin-top:4px;">✓ ${esc(d.addedName)} toegevoegd. Webshop en klantnummer kan je aanvullen in Materiaal &amp; leveranciers.</div>` : ''}
     ${state.connected && !mat.data ? `<div class="sub" style="margin-top:4px;">${mat.error ? 'Leveranciers konden niet geladen worden: '+esc(mat.error) : 'Leveranciers laden…'}</div>` : ''}
     ${d.date ? '<div class="sub" style="margin-top:6px;">De klantmail hieronder vermeldt nu de voorziene leverdatum.</div>' : ''}
   </div>`;
@@ -7386,7 +7602,10 @@ async function loadMailPreview(a){
     if(!a.ap.date){ a.mail = null; a.mailOn = false; a.mailWait = true; render(); return; }
     a.mailWait = false;
   }
-  a.mailLoading = true; render();
+  // bestaande mail blijft staan tijdens het herladen (geen verspringend scherm); antwoorden van een oudere aanvraag negeren
+  const prev = a.mail && a.mail.applicable && !a.mail.error ? a.mail : null;
+  const seq = a.mailSeq = (a.mailSeq||0) + 1;
+  if(!prev){ a.mailLoading = true; render(); }
   try{
     if(isPlanStep(a)){
       a.mail = !state.connected ? demoApMail('05v', a.ap, p) : await (async()=>{ const r = await fetch(apMailUrl(a.projectId, '05v', a.ap, p) + (a.alsoIds && a.alsoIds.length ? '&also=' + encodeURIComponent(a.alsoIds.join(',')) : '')); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; })();
@@ -7401,10 +7620,17 @@ async function loadMailPreview(a){
       if(!res.ok) throw new Error(data.error || ('HTTP '+res.status));
       a.mail = data;
     }
+    if(seq !== a.mailSeq) return;
     const m = a.mail;
     if(m && m.applicable) m.toText = (m.to||[]).join(', ');
-    a.mailOn = !!(m && m.applicable && m.enabled && (m.to||[]).length && (m.configured || m.demo) && !m.alreadySent);
-  }catch(err){ a.mail = {applicable:true, error:err.message}; a.mailOn = false; }
+    // wat de gebruiker zelf aanpaste (adres, onderwerp, tekst) blijft behouden
+    if(m && m.applicable && prev && a.mailEdited) for(const f of Object.keys(a.mailEdited)) m[f] = prev[f];
+    const can = !!(m && m.applicable && (m.configured || m.demo));
+    // vinkje: keuze van de gebruiker blijft staan; anders de standaard
+    a.mailOn = typeof a.mailChoice === 'boolean' ? (a.mailChoice && can)
+      : !!(can && m.enabled && (m.to||[]).length && !m.alreadySent);
+    a.mailStale = !!(m && a.mailEdited && a.mailEdited.body);
+  }catch(err){ if(seq !== a.mailSeq) return; a.mail = {applicable:true, error:err.message}; a.mailOn = false; }
   a.mailLoading = false;
   if(state.kAdvance===a) render();
 }
@@ -7435,6 +7661,7 @@ function mailBlock(a){
       <div class="lbl">AAN</div><input type="text" data-kmailf="toText" value="${esc(m.toText||'')}" placeholder="naam@voorbeeld.be">
       <div class="lbl">ONDERWERP</div><input type="text" data-kmailf="subject" value="${esc(m.subject||'')}">
       <div class="lbl">TEKST</div><textarea data-kmailf="body">${esc(m.body||'')}</textarea>
+      ${a.mailStale ? '<div class="sub" style="margin-top:4px; color:#b5502b;">Je paste de tekst zelf aan; die blijft staan. Controleer of de datum in de tekst nog klopt.</div>' : ''}
       <div class="sub" style="margin-top:4px;">De Ecofinity-handtekening met logo komt er automatisch onder.</div>
       <div class="sub" data-kmailmissing style="margin-top:4px;">${missing.length ? `<span class="missing">Vul nog aan in de tekst: ${missing.map(esc).join(', ')}</span> (vervang <span class="mono">[… invullen]</span>).` : 'Je kan de tekst hier nog aanpassen; dit verandert de standaardtekst niet.'}</div>
     ` : ''}
@@ -7455,7 +7682,6 @@ function kanbanModal(){
         : a.mode==='overlay-clear' ? `Het project gaat in de cockpit terug naar <b>"${esc(toL)}"</b> en komt weer in de planningswachtrij.<br>In Teamleader verandert er <b>niets</b>.`
         : p && (p.cockpitManaged || p.localOnly) ? `Fase <b>"${esc(fromL)}"</b> wordt in de cockpit op <b>klaar</b> gezet en het project schuift naar <b>"${esc(toL)}"</b>.<br>Dit project heeft in Teamleader enkel facturatieschijven: daar verandert er <b>niets</b>.`
         : `Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>Het project schuift daarmee naar <b>"${esc(toL)}"</b>${a.mode==='advance+overlay' ? ' (enkel in de cockpit; in Teamleader wordt dat "Uitvoering in te plannen")' : ''}.`}
-        ${DEAL_PHASE_ON_CLOSE[a.from] && !(p && (p.cockpitManaged || p.localOnly)) && a.mode!=='overlay-set' && a.mode!=='overlay-clear' ? `<br>De deal gaat mee naar <b>"${esc(DEAL_PHASE_ON_CLOSE[a.from])}"</b> (als hij daar nog niet voorbij is).` : ''}
         ${state.connected ? '' : '<div class="sub" style="margin-top:6px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
       </div>
       ${a.mode==='advance' && a.from==='05' && a.to==='06' ? `
@@ -7495,6 +7721,8 @@ async function confirmKanbanAdvance(){
     if(!to.length){ a.error = 'Geef een e-mailadres voor de klant in (of zet het vinkje uit).'; render(); return; }
     mailPayload = {send:true, phaseCode: mailPhaseFor(a), to, subject:a.mail.subject, body:a.mail.body};
   }
+  const makesInvoice = !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked);
+  if(makesInvoice && daMissing(a.da)){ a.error = 'Vul het leveradres voor de factuur volledig in, of vink "Leveradres = facturatieadres" aan.'; render(); return; }
   if(opNeedsAck(a)){ a.error = 'Er staan nog punten open bij deze klant: vink aan dat je toch wil afwerken.'; render(); return; }
   if(isPlanStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies de voorgestelde uitvoeringsdatum.'; render(); return; }
   if(isFollowStep(a) && a.ap && !a.ap.none && !a.ap.date){ a.error = 'Kies wanneer jullie verder werken (vervolgafspraak).'; render(); return; }
@@ -7546,7 +7774,7 @@ async function confirmKanbanAdvance(){
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: !!(a.invoiceOn && a.preview && a.preview.installment && !a.preview.blocked), mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: makesInvoice, deliveryAddress: kNeedsAddress(a) && !daMissing(a.da) ? daPayload(a.da) : undefined, mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){
@@ -7558,7 +7786,7 @@ async function confirmKanbanAdvance(){
       a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
-      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}${canFin() ? ', '+eur2(data.invoice.totalExcl) : ''}).`
+      a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}${canFin() ? ', '+eur2(data.invoice.totalExcl) : ''}).${data.invoice.deliveryAddress ? ` 📍 Leveradres: ${data.invoice.deliveryAddress}.` : ''}${(data.invoice.deliveryWarnings||[]).map(w=>' ⚠ '+w).join('')}`
         : ` ⚠ Geen factuur: ${data.invoice.error || data.invoice.reason || 'onbekende reden'}.`;
       if(state.fin) delete state.fin[a.projectId];
       a.mailInfo = mailInfo(data.mail);
@@ -7596,7 +7824,7 @@ async function confirmKanbanAdvance(){
     }
     // "Materiaal bestellen" klaar + verwachte leverdatum ingevuld -> bewaren als 📦-leverdatum (enkel cockpit)
     if(isDelStep(a) && a.del && (a.del.date || a.del.supplierId || a.del.ref)){
-      const db = {deliveryDate:a.del.date||null, deliverySupplierId:a.del.supplierId||null, deliveryRef:(a.del.ref||'').trim()||null};
+      const db = {deliveryDate:a.del.date||null, deliverySupplierId:(a.del.supplierId && a.del.supplierId!=='__new') ? a.del.supplierId : null, deliveryRef:(a.del.ref||'').trim()||null};
       try{
         if(state.connected){
           const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/followup', {
@@ -7742,7 +7970,7 @@ async function openProjectClose(projectId){
   const c = state.pClose = {projectId, loading:true, busy:false, error:null, pv:null};
   render();
   try{
-    if(!state.connected) c.pv = {deal:{current:'Materialen geleverd', target:'Afgewerkt', willMove:true}};
+    if(!state.connected) c.pv = {deal:{current:'Aanvaard', target:'Afgewerkt', willMove:true}};
     else{
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/close-preview');
       const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
@@ -7760,7 +7988,7 @@ function stockModal(){
     <h3>Materiaal op voorraad?</h3>
     <div style="font-size:13px; line-height:1.5;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle || p.type || '')}
       <ul style="margin:8px 0 0 18px; padding:0;"><li>Er moet niets besteld worden: het project gaat meteen naar <b>"Uitvoering in te plannen"</b> en komt in de planningswachtrij op bestelpositie #${String(p.priority).padStart(3,'0')}.</li>
-        <li>In Teamleader worden "Materiaal bestellen" en "Materialen in afwachting van levering" op klaar gezet; de deal gaat naar "Materialen geleverd".</li></ul></div>
+        <li>In Teamleader worden "Materiaal bestellen" en "Materialen in afwachting van levering" op klaar gezet.</li></ul></div>
     <label style="display:flex; gap:8px; align-items:flex-start; margin:12px 0 4px; font-size:13px; cursor:pointer;">
       <input type="checkbox" data-skfiche ${c.ficheOn!==false?'checked':''} ${c.busy?'disabled':''} style="margin-top:2px;">
       <span><b>Materiaalfiche afdrukken</b><br><span class="sub">Om het voorraadmateriaal voor deze klant apart te zetten.</span></span></label>
@@ -7920,6 +8148,7 @@ function bindKanban(main){
   }));
   main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
   main.querySelectorAll('[data-fintodo]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); fin.open.todo = true; state.view='finance'; render(); setTimeout(()=>{ const t=document.getElementById('finTodo'); if(t) t.scrollIntoView({behavior:'smooth'}); }, 300); }));
+  if(state.kAdvance) bindDeliveryAddress(main, state.kAdvance.da);
   main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
   // facturatieschema meteen in de popup bevestigen (cockpit-project zonder schema)
   main.querySelectorAll('[data-kscheme]').forEach(el=>el.addEventListener('click', async ()=>{
@@ -7934,20 +8163,45 @@ function bindKanban(main){
     }catch(err){ a.schemeBusy = false; a.schemeError = err.message; render(); }
   }));
   main.querySelectorAll('[data-kfiche]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(a) a.ficheOn = el.checked; }));
-  main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; loadMailPreview(a); }));
+  main.querySelectorAll('[data-kkeuring]').forEach(el=>el.addEventListener('change', ()=>{ const a = state.kAdvance; if(!a) return; a.keuring = el.checked; a.mail = null; a.mailEdited = null; a.mailStale = false; loadMailPreview(a); }));
   main.querySelectorAll('[data-kdel]').forEach(el=>el.addEventListener('change', ()=>{
     const a = state.kAdvance; if(!a || !a.del) return;
     const k = el.getAttribute('data-kdel'), before = mailPhaseFor(a), prevDate = a.del.date;
     a.del[k] = el.value;
     // andere leverdatum -> mailtekst opnieuw voorbereiden (met of zonder datum)
-    if(k==='date' && (a.del.date !== prevDate) && (before==='lev' || mailPhaseFor(a)==='lev')){ a.mail = null; loadMailPreview(a); }
+    if(k==='date' && (a.del.date !== prevDate) && (before==='lev' || mailPhaseFor(a)==='lev')){ if(before !== mailPhaseFor(a)){ a.mail = null; a.mailEdited = null; a.mailStale = false; } loadMailPreview(a); }
     else if(k==='date') render();
+    else if(k==='supplierId'){ a.del.addError = null; a.del.addedName = null; render(); if(el.value==='__new'){ const i = main.querySelector('[data-kdelnew="name"]'); if(i) i.focus(); } }
+  }));
+  main.querySelectorAll('[data-kdelnew]').forEach(el=>el.addEventListener('input', ()=>{
+    const a = state.kAdvance; if(!a || !a.del) return;
+    a.del[el.getAttribute('data-kdelnew')==='name' ? 'newName' : 'newEmail'] = el.value;
+  }));
+  main.querySelectorAll('[data-kdeladd]').forEach(b=>b.addEventListener('click', async ()=>{
+    const a = state.kAdvance; if(!a || !a.del) return;
+    const d = a.del, name = String(d.newName||'').trim(), email = String(d.newEmail||'').trim();
+    if(!name){ d.addError = 'Vul een naam in.'; render(); return; }
+    if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ d.addError = 'Ongeldig e-mailadres.'; render(); return; }
+    if(!mat.data) mat.data = {suppliers:[], items:[]};
+    // bestaat er al een leverancier met die naam? dan die gebruiken
+    const ex = (mat.data.suppliers||[]).find(x=>String(x.name||'').toLowerCase()===name.toLowerCase());
+    if(ex){ d.supplierId = String(ex.id); d.addedName = null; d.addError = null; d.newName = ''; d.newEmail = ''; render(); return; }
+    d.adding = true; d.addError = null; render();
+    try{
+      let sup;
+      if(!state.connected) sup = {id: Date.now(), name, kind:'leverancier', reminder_email: email||null};
+      else sup = (await matPost('/suppliers', {name, kind:'leverancier', reminder_email: email||null})).supplier;
+      mat.data.suppliers.push(sup);
+      d.supplierId = String(sup.id); d.addedName = name; d.newName = ''; d.newEmail = '';
+    }catch(err){ d.addError = err.message; }
+    d.adding = false; render();
   }));
   main.querySelectorAll('[data-kdel="ref"]').forEach(el=>el.addEventListener('input', ()=>{ const a = state.kAdvance; if(a && a.del) a.del.ref = el.value; }));
-  main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = el.checked; render(); } }));
+  main.querySelectorAll('[data-kmail]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance){ state.kAdvance.mailOn = state.kAdvance.mailChoice = el.checked; render(); } }));
   main.querySelectorAll('[data-kmailf]').forEach(el=>el.addEventListener('input', ()=>{
     const a = state.kAdvance; if(!a || !a.mail) return;
     a.mail[el.getAttribute('data-kmailf')] = el.value;
+    (a.mailEdited = a.mailEdited || {})[el.getAttribute('data-kmailf')] = true;
     const info = main.querySelector('[data-kmailmissing]');
     if(info){ const miss = mailMissing(a.mail); info.innerHTML = miss.length ? `<span class="missing">Vul nog aan in de tekst: ${miss.map(esc).join(', ')}</span>` : 'Alles ingevuld.'; }
   }));
@@ -8280,6 +8534,8 @@ async function ihLoadPending(p){
       st.pending = d;
     }
   }catch(err){ st.pending = {items:[], error: err.message}; }
+  const daInfo = state.connected ? st.pending.deliveryAddress : (p.closed ? null : DA_DEMO);
+  st.da = daInfo ? daFrom(daInfo) : null;
   st.pendingLoading = false; if(state.view==='detail') render();
 }
 function ihSiblings(p){ return PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId && x.customer===p.customer && !x.closed); }
@@ -8304,7 +8560,8 @@ function invoiceHoldBlock(p){
         <button class="q-btn ${h?'ghost':''}" data-ihopen>${h ? 'Uitstel wijzigen / verlengen' : 'Facturatie uitstellen…'}</button>
         ${h ? `<button class="q-btn ghost" data-ihclear ${st.busy?'disabled':''}>Uitstel opheffen</button>` : ''}</div>` : form}
     ${st.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>` : ''}
-    ${st.pendingLoading ? '<div class="sub" style="margin-top:10px;">Openstaande facturen controleren…</div>'
+    ${st.da && !st.pendingLoading ? `${deliveryAddressBlock(st.da, st.busy)}<button class="q-btn" data-dasave ${st.busy?'disabled':''} style="margin-top:8px;">Leveradres bewaren</button>` : ''}
+    ${st.pendingLoading ? '<div class="sub" style="margin-top:10px;">Leveradres en openstaande facturen ophalen…</div>'
       : items.length ? `<div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
           <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
           ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
@@ -8346,13 +8603,26 @@ function bindInvoiceHold(main){
     try{ if(state.connected) await ihPost(p, '/clear', {}); p.invoiceHold = null; st.msg = 'Uitstel opgeheven.'; }catch(err){ st.error = err.message; }
     st.busy = false; render();
   }));
+  bindDeliveryAddress(main, st.da);
+  q('[data-dasave]').forEach(b=>b.addEventListener('click', async ()=>{
+    st.msg = null; st.error = null;
+    if(daMissing(st.da)){ st.error = 'Vul het leveradres volledig in, of vink "Leveradres = facturatieadres" aan.'; return render(); }
+    st.busy = true; render();
+    try{
+      if(state.connected) await ihPost(p, '/delivery-address', {deliveryAddress: daPayload(st.da)});
+      st.da.otherProject = null; st.da.fromCustomer = false;
+      st.msg = 'Leveradres bewaard. Het komt automatisch op elke conceptfactuur van dit project.';
+    }catch(err){ st.error = 'Leveradres bewaren mislukt: ' + err.message; }
+    st.busy = false; render();
+  }));
   q('[data-ihinvoice]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(daMissing(st.da)){ st.error = 'Vul het leveradres voor de factuur volledig in, of vink "Leveradres = facturatieadres" aan.'; return render(); }
     const it = ((st.pending||{}).items||[]).find(i=>i.phase===b.dataset.ihinvoice);
     if(!confirm(`Conceptfactuur maken in Teamleader: ${it ? it.label : ''}?`)) return;
     st.busy = true; st.error = null; render();
     try{
-      if(state.connected) await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice});
-      st.msg = `Conceptfactuur gemaakt: ${it ? it.label : ''}.`; st.pending = null;
+      const r = state.connected ? await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice, deliveryAddress: daPayload(st.da)}) : {};
+      st.msg = `Conceptfactuur gemaakt: ${it ? it.label : ''}.${r.deliveryAddress ? ` Leveradres: ${r.deliveryAddress}.` : ''}${(r.deliveryWarnings||[]).map(w=>' ⚠ '+w).join('')}`; st.pending = null;
     }catch(err){ st.error = 'Factuur maken mislukt: ' + err.message; }
     st.busy = false; render();
   }));
@@ -8564,7 +8834,46 @@ function usersSection(){
       </form>
       <div class="sub" style="margin-top:6px;">${esc(auth.msg.users||'Geef het tijdelijke wachtwoord persoonlijk door; de gebruiker wijzigt het daarna zelf hier.')}</div>
       <div class="sub" style="margin-top:8px; line-height:1.5;"><b>Gebruiker</b>: alles behalve financiële gegevens (geen bedragen, kostprijs, marge, facturen of het menu Financieel; facturen kunnen wel aangemaakt worden bij het verschuiven). <b>Supervisor</b>: alles, behalve gebruikers beheren. <b>Beheerder</b>: alles.</div>
-    </div>` : ''}`;
+    </div>${menuMatrix()}` : ''}`;
+}
+/** Tabel: welk menu-item ziet welke gebruiker (tonen én instellen). */
+function menuMatrix(){
+  const users = (auth.users||[]).filter(u=>u.active); if(!users.length) return '';
+  const cell = 'text-align:center; padding:5px 8px;';
+  const box = (u, key) => {
+    const role = roleSees(key, u.role), lock = key==='settings' && u.role==='admin';
+    const why = !role ? 'Bevat bedragen: niet voor de rol Gebruiker' : lock ? 'Een beheerder houdt altijd Instellingen' : `${u.name}: aan of uit`;
+    return `<td style="${cell}" title="${esc(why)}">${!role ? '<span class="sub">—</span>' : `<input type="checkbox" data-umenu="${u.id}|${key}" aria-label="${esc(u.name+': '+key)}" ${userHides(key,u)?'':'checked'} ${lock?'disabled':''}>`}</td>`;
+  };
+  const row = (x, sub) => `<tr><td style="padding:5px 8px ${sub?'5px 26px':''};">${esc(x.label)}</td>${users.map(u=>box(u, x.key)).join('')}</tr>`;
+  const grp = g => `<tr style="background:var(--paper);"><td style="padding:5px 8px;"><b>${esc(g.label)}</b></td>${users.map(u=>{
+      const keys = g.items.map(i=>i.key).filter(k=>roleSees(k, u.role)); if(!keys.length) return `<td style="${cell}"><span class="sub">—</span></td>`;
+      const on = keys.filter(k=>!userHides(k,u)).length;
+      return `<td style="${cell}"><input type="checkbox" data-umenugrp="${u.id}|${g.group}" aria-label="${esc(u.name+': alles onder '+g.label)}" title="Alles onder ${esc(g.label)} aan of uit" ${on===keys.length?'checked':''} ${on && on<keys.length?'data-half':''}></td>`; }).join('')}</tr>` + g.items.map(i=>row(i, true)).join('');
+  return `<div class="panel mailbox" style="margin-bottom:24px;"><h3>Menu per gebruiker</h3>
+    <div class="sub" style="margin-bottom:8px;">Aangevinkt = de gebruiker ziet dit in zijn menu. Een wijziging wordt meteen bewaard en geldt zodra hij de cockpit herlaadt of zich aanmeldt. <b>—</b> = bevat bedragen, niet voor de rol Gebruiker.</div>
+    <div style="overflow-x:auto;"><table class="ledger"><thead><tr><th>Menu</th>${users.map(u=>`<th style="text-align:center;">${esc(u.name)}<div class="sub" style="text-transform:none; letter-spacing:0; font-weight:400;">${ROLE_LABELS[u.role]||''}</div></th>`).join('')}</tr></thead>
+    <tbody>${NAV.map(x=>x.group ? grp(x) : row(x)).join('')}${row(APPQR)}</tbody></table></div>
+    <div class="sub" style="margin-top:6px;" role="status">${esc(auth.msg.menu||'')}</div></div>`;
+}
+let menuQueue = Promise.resolve(); // wijzigingen één voor één bewaren (snel na elkaar klikken)
+function menuSet(id, keys, show){
+  const u = (auth.users||[]).find(x=>x.id===id); if(!u) return;
+  const h = new Set(u.menuHidden||[]); keys.forEach(k=>show ? h.delete(k) : h.add(k));
+  const list = u.menuHidden = [...h];
+  if(auth.user && auth.user.id===id) auth.user.menuHidden = list;
+  auth.msg.menu = 'Bewaren…'; render();
+  menuQueue = menuQueue.then(async ()=>{
+    try{
+      const r = await authPost('users/' + id, {menuHidden:list});
+      if(!r.user || !Array.isArray(r.user.menuHidden)) throw new Error('de server wordt nog bijgewerkt, probeer het over enkele minuten opnieuw');
+      auth.msg.menu = `✓ Menu van ${u.name} bewaard.`;
+    }catch(err){
+      auth.msg.menu = `⚠ Menu van ${u.name} niet bewaard: ${err.message}`;
+      await loadUsers2(); const me = auth.user && (auth.users||[]).find(x=>x.id===auth.user.id); if(me) auth.user.menuHidden = me.menuHidden || [];
+    }
+    if(state.view==='settings') render();
+  });
 }
 function mfaPanel(me, st){
   const m = auth.mfaSetup;
@@ -8618,6 +8927,9 @@ function bindMfaPanel(main){
 }
 function bindUsers(main){
   if(state.view!=='settings') return;
+  main.querySelectorAll('[data-half]').forEach(b=>{ b.indeterminate = true; });
+  main.querySelectorAll('[data-umenu]').forEach(b=>b.addEventListener('change', ()=>{ const [id, key] = b.dataset.umenu.split('|'); menuSet(Number(id), [key], b.checked); }));
+  main.querySelectorAll('[data-umenugrp]').forEach(b=>b.addEventListener('change', ()=>{ const [id, g] = b.dataset.umenugrp.split('|'); const u = (auth.users||[]).find(x=>x.id===Number(id)); if(u) menuSet(u.id, NAV.find(x=>x.group===g).items.map(i=>i.key).filter(k=>roleSees(k, u.role)), b.checked); }));
   const ss = main.querySelector('[data-startsetup]');
   if(ss) ss.addEventListener('click', async ()=>{ await loadAuthStatus(state.apiBase); auth.need = true; auth.url = state.apiBase; render(); });
   const pf = main.querySelector('#pwForm');
@@ -9778,7 +10090,7 @@ function supSelect(name, value, label){
 function viewMaterials(){
   if(!mat.data && !mat.error) setTimeout(loadMaterials, 0);
   const D = mat.data;
-  const head = `<div class="eyebrow">Documenten</div><h1>Materiaal & leveranciers</h1>
+  const head = `<div class="eyebrow">Aankoop</div><h1>Materiaal & leveranciers</h1>
     <div class="sub" style="margin:-6px 0 16px;">Waar bestellen we wat? Per materiaal de leverancier (★ = voorkeur), eventueel de groothandel en de webshoplink.</div>
     <div style="display:flex; gap:6px; margin-bottom:14px;">
       <button class="pill-btn" data-mattab="items" style="${mat.tab==='items'?'background:var(--steel);color:#fff;':''}">Materiaal${D?` (${D.items.length})`:''}</button>
@@ -10935,7 +11247,7 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['verslagen','Bezoeksverslagen'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'], ['sluitingen','Sluitingsperiodes'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['contactformulieren','Contactformulieren'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['verslagen','Bezoeksverslagen'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'], ['sluitingen','Sluitingsperiodes'],
 ];
 /** Instellingen → Sluitingsperiodes: melding in cockpitmails, sluitingstekst als autoreply, mailregel voor Outlook. */
 const cl = {data:null, loading:false, error:null, msg:'', busy:false, edit:null, removed:null, copied:null};
@@ -11149,6 +11461,7 @@ function viewSettings(){
   if(tab==='gebruikers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${usersSection()}`;
   if(tab==='mails') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${mailSettingsSection()}`;
   if(tab==='mailbox') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${mailboxSection()}`;
+  if(tab==='contactformulieren') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${contactFormsPanel()}`;
   if(tab==='documenten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${docsSettingsSection()}`;
   if(tab==='tickets') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${tkSettingsPanel()}`;
   if(tab==='interventies') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${ivSettingsPanel()}`;
@@ -12424,22 +12737,31 @@ async function agLoad(fresh){
   const key = from+'|'+to;
   if(ag.loadedKey !== key) ag.data = null;
   ag.loading = true; ag.error = null; if(state.view==='agenda') render();
+  const seq = ag.loadSeq = (ag.loadSeq||0) + 1; // enkel het laatst gevraagde antwoord telt (een ouder antwoord zou een wijziging terugdraaien)
   try{
     if(!state.connected){ ag.data = agDemoRange(from, to); }
     else{
       const r = await fetch(`${state.apiBase}/api/agenda?from=${from}&to=${to}${fresh?'&fresh=1':''}`);
       const d = await r.json().catch(()=>({}));
+      if(seq !== ag.loadSeq) return;
       if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
       if(agRange().from !== from || agRange().to !== to) return; // intussen naar een andere periode gegaan
       ag.data = d;
     }
     ag.loadedKey = key;
     ag.msg = `Bijgewerkt ${new Date().toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}`;
-  }catch(err){ ag.error = err.message; }
+  }catch(err){ if(seq !== ag.loadSeq) return; ag.error = err.message; }
   ag.loading = false;
   if(state.view==='agenda') render();
 }
-setInterval(()=>{ if(state.view==='agenda' && !ag.dlg && !ag.loading && document.visibilityState==='visible') agLoad(false); }, 2*60*1000);
+/** Soort van een afspraak meteen in de geladen Planning zetten (r = antwoord van /soort). */
+function agPatchType(id, r){
+  const e = ((ag.data && ag.data.events) || []).find(x=>x.id===id); if(!e || !r || !r.visitType) return;
+  e.visitType = r.visitType; e.visitTypeSource = r.visitTypeSource; e.visitTypeReason = r.visitTypeReason;
+  const now = new Date(), end = new Date(`${e.endDate||e.date}T${e.end||'23:59'}`);
+  e.reportMissing = e.visitType!=='taak' && !e.report && end <= now;
+}
+setInterval(()=>{ if(state.view==='agenda' && !ag.dlg && !formOpen() && !ag.loading && document.visibilityState==='visible') agLoad(false); }, 2*60*1000);
 
 /** Medewerkers in de gekozen volgorde (nieuwe achteraan) + vaste kleur per medewerker. */
 function agMembers(){
@@ -12867,12 +13189,15 @@ function agAutoVt(d){
   const RE = { taak:/\b(taak|taken|intern|kantoor|administratie|overleg|vergadering|meeting|opleiding|magazijn|telefo\w*|bellen|teams)\b/,
     bezoek:/(plaatsbezoek|bezoek|opmeting|adviesgesprek|kennismaking|offerte|demo\b|nazicht|controlebezoek)/,
     werk:/(install|plaatsing|plaatsen|uitvoering|montage|herstel|onderhoud|interventie|service|werken\b|opstart|inregel|levering|aansluit|vervang)/ };
-  const fromText = x => { const t = fold(x); if(!t) return null; for(const k of ['taak','bezoek','werk']) if(RE[k].test(t)) return k; return null; };
+  // zelfde regels als backend/src/planning/visitTypes.js: met een klant is "meeting", "overleg"… een bezoek
+  const linked = !!(d.customer || d.dealId), reTaak = linked ? /\b(intern|kantoor|administratie|opleiding|magazijn|telefo\w*|bellen|teams)\b/ : RE.taak;
+  const fromText = x => { const t = fold(x); if(!t) return null; if(reTaak.test(t)) return 'taak'; for(const k of ['bezoek','werk']) if(RE[k].test(t)) return k; return null; };
   if(d.interventionId) return {type:'werk', reason:'interventie'};
   const act = (((ag.data && ag.data.activityTypes) || []).find(t=>t.id===d.activityTypeId)||{}).name;
   const a = fromText(act); if(a) return {type:a, reason:`soort afspraak "${act}"`};
   const b = fromText(d.title); if(b) return {type:b, reason:'titel'};
-  if(!d.customer && !d.dealId) return {type:'taak', reason:'geen klant gekoppeld'};
+  if(!linked) return {type:'taak', reason:'geen klant gekoppeld'};
+  if(RE.taak.test(fold(act))) return {type:'bezoek', reason:'klant gekoppeld'};
   if(d.dealId && agProjectFor(d.dealId)) return {type:'werk', reason:'gewonnen deal'};
   if(d.dealId) return {type:'bezoek', reason:'open offerte'};
   return {type:'bezoek', reason:'klant gekoppeld'};
@@ -13075,6 +13400,9 @@ async function agSave(){
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
       noticeOut = j.notice || null;
+      // meteen tonen, niet wachten tot Teamleader herladen is
+      const ev = d.mode==='edit' && ((ag.data && ag.data.events) || []).find(x=>x.id===d.id);
+      if(ev) Object.assign(ev, {id:j.id||ev.id, title:body.title, date:body.date, endDate:body.endDate||body.date, start:body.start, end:body.end, userIds:[...body.userIds], activityTypeId:body.activityTypeId||ev.activityTypeId, customer:d.customer, dealId:body.dealId, description:body.description||''});
       if(reprop){
         // voorstelmail opbouwen uit de klantmailtekst en versturen via het project (afspraak + status "wacht op bevestiging")
         const pr = PROJECTS.find(x=>x.projectId===reprop);
@@ -13103,7 +13431,7 @@ async function agSave(){
       }
       // soort afspraak (verslag) bewaren als die gewijzigd werd
       if(body.kind==='afspraak' && (d.vtChoice||'') !== (d.vtOrig||'') && j.id){
-        try{ await vrPost('/soort/' + encodeURIComponent(j.id), {type: d.vtChoice || null}); vro.missing = null; }
+        try{ agPatchType(j.id, await vrPost('/soort/' + encodeURIComponent(j.id), {type: d.vtChoice || null})); vro.missing = null; }
         catch(err){ setTimeout(()=>alert('De afspraak is bewaard, maar de soort (verslag) niet: ' + err.message), 50); }
       }
     }
@@ -13195,6 +13523,7 @@ function bindAgenda(main){
   q('[data-agxdel]').forEach(b=>b.addEventListener('click', ()=>agRemoveMember(b.dataset.agxdel)));
   // automatische soort (bezoek/werk/taak) meteen herberekenen
   ['ag_title','ag_activityTypeId','ag_dealId'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); ag.dlg.vtDirty = true; render(); }); });
+  q('#ag_vt').forEach(el=>el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); render(); }));
   ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{
     const d = ag.dlg, oldDate = d && d.date, oldEnd = d && (d.endDate || d.date);
     agCapture();
@@ -13248,7 +13577,8 @@ function render(){
     if(state.connecting && !state.connected){
       // Tijdens het verbinden géén demodata tonen — die werd vroeger voor echte data aangezien.
       html = `<div class="pagehead"><h1>Verbinden met Teamleader…</h1><div class="desc">De actuele bestellingen en projecten worden geladen.</div></div>`;
-    } else switch(state.view){
+    } else if(userHides(state.view, auth.user)) html = viewHidden();
+    else switch(state.view){
       case 'dashboard': html = viewDashboard(); break;
       case 'queue': html = viewQueue(); break;
       case 'planning': html = viewPlanning(); break;
@@ -13335,6 +13665,7 @@ function render(){
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
   bindAgPriv(); bindOoo(); bindCl(); if(state.view==='deliveries') bindDeliveries(); bindNas();
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
+  bindContactForms(main);
   bindMailFolders(main);
   bindMailArchive(main);
   bindLocalProject(main);

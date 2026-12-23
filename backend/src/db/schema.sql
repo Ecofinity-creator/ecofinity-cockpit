@@ -284,6 +284,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_login_at TIMESTAMPTZ
 );
+-- menu-items die voor deze gebruiker uit staan (Instellingen → Gebruikers → Menu per gebruiker)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS menu_hidden JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash   TEXT PRIMARY KEY,
   user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -423,6 +425,22 @@ CREATE TABLE IF NOT EXISTS mail_address_lookup (
   company_ids TEXT[] NOT NULL DEFAULT '{}',
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Contactformulieren van de website in info@ -> nieuwe klant in Teamleader (zie mail/contactFormService.js)
+CREATE TABLE IF NOT EXISTS contact_form_mails (
+  message_key TEXT PRIMARY KEY,
+  received_at TIMESTAMPTZ,
+  name TEXT,
+  email TEXT,
+  phone TEXT,
+  status TEXT NOT NULL,          -- preview | preview-existing | created | existing | unreadable | error | force | skipped
+  detail TEXT,
+  contact_id TEXT,
+  moved_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- ingelezen formuliervelden (naam, adres, technieken, bericht …) om in de cockpit open te klappen
+ALTER TABLE contact_form_mails ADD COLUMN IF NOT EXISTS fields JSONB;
 
 -- "Offerte online bekeken" (uit de Teamleader-meldingsmails, CloudSign). Per deal + offertetitel:
 -- aantal keer bekeken (teller uit de mail) en eerste/laatste keer.
@@ -1483,3 +1501,19 @@ CREATE TABLE IF NOT EXISTS mailing_auto_tagged (
   note     TEXT,
   at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Leveradres per project (dec 2026). Teamleader kent per klant maar één leveradres en neemt dat over op de
+-- factuur; de cockpit zet het juiste adres op de klantfiche vlak voor ze een conceptfactuur maakt.
+CREATE TABLE IF NOT EXISTS project_delivery_addresses (
+  project_id    TEXT PRIMARY KEY,
+  same_as_customer BOOLEAN NOT NULL DEFAULT FALSE,  -- leveradres = facturatieadres (klantadres)
+  line_1        TEXT,
+  postal_code   TEXT,
+  city          TEXT,
+  country       TEXT,
+  customer_type TEXT,                               -- ingevuld zodra het adres op de klantfiche gezet werd
+  customer_id   TEXT,
+  applied_at    TIMESTAMPTZ,
+  updated_by    TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_project_delivery_customer ON project_delivery_addresses(customer_id);

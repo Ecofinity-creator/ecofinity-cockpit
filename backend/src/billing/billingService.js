@@ -1,4 +1,5 @@
 const { addCost, getExtraCost } = require('./extraCost');
+const { DeliveryAddressService, parseChoice } = require('./deliveryAddress');
 const plan = require('./billingPlan');
 
 const CACHE_MS = 60 * 60 * 1000;
@@ -16,6 +17,24 @@ class BillingService {
     this.projectsRepo = projectsRepo;
     this.pool = pool;
     this._cache = {};
+    this.delivery = new DeliveryAddressService({ client, pool });
+  }
+
+  /** Leveradres voor het invulblok (popup faseovergang, projectpagina). Een fout blokkeert niets. */
+  async deliveryInfo(projectId) {
+    try {
+      const row = await this.projectsRepo.getProjectRow(projectId);
+      if (!row || !row.deal_id) return { error: 'Deal niet gevonden.' };
+      const deal = (await this.client.call('deals.info', { id: row.deal_id })).data;
+      return await this.delivery.info(projectId, deal && deal.lead && deal.lead.customer);
+    } catch (err) { return { error: err.message }; }
+  }
+
+  /** Keuze uit de cockpit bewaren (ongeldig -> 400, niets bewaard). */
+  async saveDeliveryChoice(projectId, input, author) {
+    const choice = parseChoice(input);
+    if (choice) await this.delivery.save(projectId, choice, author);
+    return choice;
   }
 
   async _cached(key, fn) {
@@ -28,6 +47,25 @@ class BillingService {
 
   _taxRates() {
     return this._cached('taxRates', async () => (await this.client.listAll('taxRates')).map((t) => ({ id: t.id, rate: Number(t.rate), department: t.department })));
+  }
+
+  /**
+   * Productcategorie met de standaard grootboekrekening (700000 Omzet) voor deze afdeling; null als die niet bestaat.
+   * Wordt op elke lijn van een conceptfactuur gezet, anders faalt de sync naar Yuki.
+   */
+  async _ledgerCategoryId(departmentId) {
+    try {
+      const cats = await this._cached('productCategories', async () => {
+        const r = await this.client.call('productCategories.list', {});
+        return (r && r.data) || [];
+      });
+      const id = plan.pickLedgerCategory(cats, departmentId);
+      if (!id) console.warn(`[facturatie] geen productcategorie met grootboekrekening ${plan.DEFAULT_LEDGER_ACCOUNT} gevonden in Teamleader`);
+      return id;
+    } catch (err) {
+      console.warn('[facturatie] productcategorieën niet opgehaald:', err.message);
+      return null;
+    }
   }
 
   _products() {
@@ -248,7 +286,10 @@ class BillingService {
   async _deliveryDate(deal) {
     const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
     const today = fmt.format(new Date());
-    const closedAt = deal.closed_at ? fmt.format(new Date(deal.closed_at)) : null;
+    // vaste besteldatum uit de cockpit; de windatum in Teamleader kan wijzigen als de deal verzet wordt
+    const own = await this.pool.query('SELECT deal_closed_at::text AS deal_closed_at FROM deals WHERE deal_id = $1', [deal.id]).catch(() => null);
+    const ordered = (own && own.rows && own.rows[0] && own.rows[0].deal_closed_at) || deal.closed_at;
+    const closedAt = ordered ? fmt.format(new Date(ordered)) : null;
     const customer = deal.lead && deal.lead.customer;
     const fetchAll = async (filter) => {
       const all = [];
@@ -294,29 +335,35 @@ class BillingService {
       [projectId, row.deal_id, pv.installment.key, pv.installment.label, pv.installment.pct, pv.totalExcl, author]);
     if (!ins.rows.length) return { created: false, reason: 'Deze schijf werd al gefactureerd via de cockpit.', installment: pv.installment };
     try {
+      const productCategoryId = await this._ledgerCategoryId(departmentId);
+      if (!productCategoryId) pv.warnings = [...(pv.warnings || []), `Geen productcategorie met grootboekrekening ${plan.DEFAULT_LEDGER_ACCOUNT} gevonden in Teamleader: vul de rekening manueel in op het concept.`];
       const body = plan.toDraftBody({
         customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: deal.title || 'Project',
-        lines: pv.lines, paymentTerm, deliveryDate: pv.deliveryDate,
+        lines: pv.lines, paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
-      let res;
-      try {
-        res = await this.client.call('invoices.draft', body);
-      } catch (err) {
-        // leverdatum geweigerd door Teamleader? dan toch het concept maken, zonder leverdatum
-        if (!body.delivery_date || !(err && err.status >= 400 && err.status < 500)) throw err;
-        delete body.delivery_date;
-        res = await this.client.call('invoices.draft', body);
-        pv.warnings = [...(pv.warnings || []), `Teamleader weigerde de leverdatum (${err.message}): vul ze manueel in op het concept.`];
-      }
-      const invoiceId = res.data && res.data.id;
+      const drafted = await this.delivery.draftWith({ customer, projectId }, async () => {
+        let res;
+        try {
+          res = await this.client.call('invoices.draft', body);
+        } catch (err) {
+          // leverdatum geweigerd door Teamleader? dan toch het concept maken, zonder leverdatum
+          if (!body.delivery_date || !(err && err.status >= 400 && err.status < 500)) throw err;
+          delete body.delivery_date;
+          res = await this.client.call('invoices.draft', body);
+          pv.warnings = [...(pv.warnings || []), `Teamleader weigerde de leverdatum (${err.message}): vul ze manueel in op het concept.`];
+        }
+        return res;
+      });
+      const deliveryWarnings = drafted.warnings;
+      const invoiceId = drafted.result.data && drafted.result.data.id;
       await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [ins.rows[0].id, invoiceId]);
       // financieel overzicht: facturen van dit project opnieuw ophalen
       if (this.financeService) {
         this.financeService.refreshProject(projectId, row.legacy_project_id, row.local_only ? row.deal_id : null)
           .catch(() => this.financeService.invalidateProject(projectId).catch(() => {}));
       }
-      return { created: true, invoiceId, installment: pv.installment, totalExcl: pv.totalExcl, warnings: pv.warnings };
+      return { created: true, invoiceId, installment: pv.installment, totalExcl: pv.totalExcl, warnings: [...(pv.warnings || []), ...deliveryWarnings], deliveryAddress: drafted.deliveryAddress, deliveryWarnings };
     } catch (err) {
       await this.pool.query('DELETE FROM cockpit_invoices WHERE id = $1', [ins.rows[0].id]); // reservering vrijgeven
       throw err;

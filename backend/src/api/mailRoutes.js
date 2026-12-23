@@ -11,7 +11,7 @@ const signaturePreview = (settings) => Sig.signatureHtml(settings.signature, `da
  * Alles enkel vanuit de cockpit-origins (zelfde regel als de andere schrijfacties).
  * Versturen zelf gebeurt samen met de faseovergang (phaseAdvanceRoutes).
  */
-function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null, getReplyWatcher = () => null, getInspections = () => null }) {
+function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null, getReplyWatcher = () => null, getInspections = () => null, getContactForms = () => null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -127,6 +127,18 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     const b = req.body || {};
     if (!idOk(String(b.dealId || ''))) return res.status(400).json({ error: 'Ongeldige aanvraag.' });
     res.json(await mover().skip(b.dealId));
+  }));
+
+  /* ---- contactformulieren website (info@) -> nieuwe klant in Teamleader ---- */
+  const forms = () => { const f = getContactForms(); if (!f) throw Object.assign(new Error('Contactformulieren verwerken is niet ingesteld.'), { status: 503 }); return f; };
+  router.get('/contactforms', wrap(async (req, res) => { res.json(await forms().overview()); }));
+  router.post('/contactforms/settings', wrap(async (req, res) => { adminOnly(req); res.json(await forms().saveSettings(req.body || {})); }));
+  router.post('/contactforms/run', wrap(async (req, res) => { adminOnly(req); res.json(await forms().run()); }));
+  router.post('/contactforms/resolve', wrap(async (req, res) => {
+    adminOnly(req);
+    const b = req.body || {};
+    if (typeof b.key !== 'string' || !b.key || b.key.length > 500 || !['skip', 'create', 'retry'].includes(b.action)) return res.status(400).json({ error: 'Ongeldige aanvraag.' });
+    res.json(await forms().resolve(b.key, b.action));
   }));
 
   /* ---- eenmalig archiveren: Lopende projecten -> Projectarchief A-M / N-Z (plan, dan uitvoeren) ---- */

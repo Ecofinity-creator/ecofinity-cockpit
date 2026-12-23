@@ -315,8 +315,11 @@ class LooseOrderService {
         sectionTitle: o.title,
         lines: o.lines.map((l) => ({ description: l.description, quantity: l.quantity, amount: l.unitPrice, taxRateId: tax.id, productId: l.productId || undefined })),
         paymentTerm, invoiceDate: today, deliveryDate: FMT_DAY.format(new Date(o.ready_at || Date.now())),
+        productCategoryId: this.billing._ledgerCategoryId ? await this.billing._ledgerCategoryId(tax.department && tax.department.id) : null,
       });
-      const r = await this.client.call('invoices.draft', body);
+      const draft = () => this.client.call('invoices.draft', body);
+      // leveradres van een ander project op de klantfiche? dan eerst terug naar het klantadres
+      const r = this.billing.delivery ? (await this.billing.delivery.draftWith({ customer: { type: o.customer_type, id: o.customer_id }, strict: false }, draft)).result : await draft();
       const invoiceId = r.data && r.data.id;
       await this.pool.query(`UPDATE loose_orders SET status = 'gefactureerd', invoice_id = $2, invoice_state = 'gemaakt', invoice_error = NULL,
         invoiced_at = now(), invoiced_by = $3, updated_at = now(), updated_by = $3 WHERE id = $1`, [o.id, invoiceId, author || null]);

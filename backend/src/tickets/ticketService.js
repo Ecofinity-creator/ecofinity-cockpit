@@ -2,6 +2,8 @@
  * Tickets (vervangt de tickets in Teamleader): klantvragen via service@/support@ (gedeelde mailbox).
  *
  *  - Nieuwe mail zonder ticketnummer -> nieuw ticket T-JJJJ-NNNN + ontvangstmail aan de klant met het nummer.
+ *  - Doorgestuurd door een collega (FW:/Doorst:) -> ticket op naam van de oorspronkelijke afzender, die ook de
+ *    ontvangstmail krijgt. Niet te bepalen (of leverancier/automatisch) -> "Klant nog koppelen", geen mail.
  *  - Mail met [T-JJJJ-NNNN] in het onderwerp -> bij dat ticket. Antwoord van de klant heropent een gesloten ticket
  *    en haalt het uit "wacht op klant". Antwoord van een leverancier/groothandel -> die partij wacht niet meer.
  *  - Een supervisor wijst toe; de behandelaar krijgt een mail (en bij elk nieuw antwoord van klant of partij).
@@ -59,6 +61,21 @@ const DEFAULTS = {
       body: '{aanspreking},\n\nEven een update over je ticket **{nummer}** ({onderwerp}): we hebben je vraag doorgegeven aan {partij}. '
         + 'Zodra we van hen antwoord krijgen, laten we je iets weten.\n\nHeb je intussen nog een vraag? Antwoord gewoon op deze mail.',
     },
+    inBehandeling: {
+      subject: '[{nummer}] We zijn ermee bezig',
+      body: '{aanspreking},\n\nEven een update over je ticket **{nummer}** ({onderwerp}): we zijn ermee bezig. '
+        + 'Zodra we meer weten, laten we je iets weten.\n\nWil je intussen nog iets toevoegen? Antwoord dan gewoon op deze mail.',
+    },
+    nietBereikt: {
+      subject: '[{nummer}] We probeerden je te bereiken',
+      body: '{aanspreking},\n\nWe probeerden je telefonisch te bereiken over je ticket **{nummer}** ({onderwerp}), maar dat lukte niet.\n\n'
+        + 'Wanneer kunnen we je best terugbellen? Antwoord gewoon op deze mail, of bel ons op 055 49 58 65.',
+    },
+    opgelost: {
+      subject: '[{nummer}] Opgelost: {onderwerp}',
+      body: '{aanspreking},\n\nWe hebben de werking opgevolgd en het probleem is opgelost. We sluiten daarom je ticket **{nummer}** ({onderwerp}).\n\n'
+        + 'Merk je toch nog iets? Antwoord dan gewoon op deze mail: het ticket gaat dan automatisch terug open.',
+    },
     rappelPartij: {
       subject: '[{nummer}] Herinnering: graag een update',
       body: 'Beste,\n\nOp {datum} vroegen we jullie een update over het volgende (ons ticket **{nummer}**, klant {klant}):\n\n"{vraag}"\n\n'
@@ -73,8 +90,24 @@ const PLACEHOLDERS = {
   rappelKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag', 'dagen'],
   sluitingKlant: ['aanspreking', 'nummer', 'onderwerp', 'vraag'],
   doorgestuurd: ['aanspreking', 'nummer', 'onderwerp', 'partij'],
+  inBehandeling: ['aanspreking', 'nummer', 'onderwerp'],
+  nietBereikt: ['aanspreking', 'nummer', 'onderwerp'],
+  opgelost: ['aanspreking', 'nummer', 'onderwerp'],
   rappelPartij: ['nummer', 'onderwerp', 'klant', 'vraag', 'datum'],
 };
+
+/** Standaardmails die je in het ticket zelf kan kiezen (tekst uit Instellingen -> Tickets). */
+const QUICK_MAILS = [
+  { key: 'ontvangst', label: 'Ticket aangemaakt (ontvangstmail)' },
+  { key: 'inBehandeling', label: 'We zijn ermee bezig' },
+  { key: 'nietBereikt', label: 'We konden je telefonisch niet bereiken' },
+  { key: 'opgelost', label: 'Probleem opgelost, ticket gesloten', close: true },
+];
+/** Standaardmails ingevuld voor één ticket (pure functie, getest). */
+function quickMailsFor(t, templates, aanspreking) {
+  const vars = { aanspreking, nummer: t.number, onderwerp: t.subject };
+  return QUICK_MAILS.map((q) => ({ key: q.key, label: q.label, close: !!q.close, subject: render(templates[q.key].subject, vars), body: render(templates[q.key].body, vars) }));
+}
 
 /** Ticketnummer uit een onderwerp (pure functie, getest). */
 function numberFromSubject(subject) {
@@ -91,6 +124,38 @@ const FORWARD_PREFIX = /^\s*((re|antw|aw)\s*:\s*)*(fw|fwd|tr|wg|doorst)\s*:/i;
 /** Door een collega doorgestuurd (afzender op het eigen domein, onderwerp begint met FW:/Doorst:)? */
 function isInternalForward(fromEmail, subject, ownDomain) {
   return !!ownDomain && String(fromEmail || '').toLowerCase().endsWith(`@${ownDomain}`) && FORWARD_PREFIX.test(String(subject || ''));
+}
+
+const FWD_FROM = /^[\s>*_]*(?:van|from|de|von)\s*:[\s*_]*(.*)$/i;
+const FWD_OTHER = /^[\s>*_]*(?:verzonden|datum|aan|onderwerp|sent|date|to|subject|envoyé|à|objet|gesendet|an|betreff)\s*:/i;
+const ADDRESS_RE = /[^\s@<>,;:"'()[\]]+@[^\s@<>,;:"'()[\]]+\.[a-z]{2,}/i;
+/**
+ * Oorspronkelijke afzender van een doorgestuurde mail (pure functie, getest): { email, name } of null.
+ * Bovenste kop "Van: …" telt; koppen van eigen collega's worden overgeslagen (mail die intern al doorging).
+ * Staat er een kop zonder e-mailadres, dan stoppen we: niet gokken op een oudere mail in de draad.
+ */
+function originalSender(text, ownDomain) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = FWD_FROM.exec(lines[i]);
+    // een echte mailkop heeft vlak eronder ook Verzonden/Aan/Onderwerp
+    if (!m || !lines.slice(i + 1, i + 7).some((l) => FWD_OTHER.test(l))) continue;
+    // lang adres kan op de volgende regel staan
+    const next = lines[i + 1] && !FWD_OTHER.test(lines[i + 1]) ? ` ${lines[i + 1]}` : '';
+    const line = ADDRESS_RE.test(m[1]) ? m[1] : m[1] + next;
+    const a = ADDRESS_RE.exec(line);
+    if (!a) return null;
+    const email = norm(a[0]);
+    if (ownDomain && email.endsWith(`@${ownDomain}`)) continue;
+    const name = line.slice(0, a.index).replace(/mailto:/gi, '').replace(/[<>[\]("*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'|'$/g, '');
+    return { email, name: name || null };
+  }
+  return null;
+}
+/** Volledige tekst van een doorgestuurde mail: de draad niet afknippen, want daar staat de vraag van de klant. */
+function forwardText(text) {
+  const t = String(text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > 8000 ? `${t.slice(0, 8000)}…` : t;
 }
 
 function cleanSubject(subject) {
@@ -280,7 +345,7 @@ class TicketService {
       this.pool.query('SELECT id, number, subject, created_at, merged_at, merged_by FROM tickets WHERE merged_into_id = $1 ORDER BY id', [t.id]).then((r) => r.rows).catch(() => []),
       t.merged_into_id ? this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [t.merged_into_id]).then((r) => r.rows[0] || null).catch(() => null) : null,
     ]);
-    return { ...t, salutation, duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
+    return { ...t, salutation, quickMails: t.customer_email ? quickMailsFor(t, s.templates, salutation) : [], duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
   }
 
   async _log(ticketId, m) {
@@ -379,7 +444,7 @@ class TicketService {
     try {
       const j = await watcher._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(s.mailbox)}/messages/${encodeURIComponent(m.id)}?$select=uniqueBody,body,hasAttachments`);
       const src = forward && j.body && j.body.content ? j.body : j.uniqueBody;
-      if (src && src.content) body = cleanText(src.content);
+      if (src && src.content) body = forward ? forwardText(src.content) : cleanText(src.content);
       if (j.hasAttachments) {
         const a = await watcher._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(s.mailbox)}/messages/${encodeURIComponent(m.id)}/attachments?$select=name,size,isInline`);
         attachments = (a.value || []).filter((x) => !x.isInline).map((x) => ({ name: x.name, size: x.size }));
@@ -388,13 +453,20 @@ class TicketService {
     } catch (e) { /* voorbeeldtekst volstaat */ }
     const base = { kind: 'mail_in', fromEmail, fromName, subject: m.subject, body, attachments, graphId: m.id, internetMessageId: m.internetMessageId || `graph:${m.id}`, at: m.receivedDateTime };
 
+    // doorgestuurd door een collega: de klant is de oorspronkelijke afzender, niet de collega
+    let original = forward ? originalSender(body, norm(s.mailbox).split('@')[1]) : null;
+    let noCustomer = forward && !original ? 'geen oorspronkelijke afzender gevonden' : null;
+    if (original && isAutomatic({ from: { emailAddress: { address: original.email } } })) { noCustomer = `${original.email} is een automatische afzender`; original = null; }
+    if (original && (await this.suppliers()).some((x) => norm(x.email) === original.email)) { noCustomer = `${original.email} is een leverancier`; original = null; }
+    const senderEmail = forward ? original && original.email : fromEmail;
+
     // 1. bij een bestaand ticket?
     let t = null;
     const nr = numberFromSubject(m.subject) || numberFromText(body);
     if (nr) t = (await this.pool.query('SELECT * FROM tickets WHERE number = $1', [nr])).rows[0] || null;
-    if (!t && REPLY_PREFIX.test(String(m.subject || ''))) {
+    if (!t && senderEmail && REPLY_PREFIX.test(String(m.subject || ''))) {
       t = (await this.pool.query(`SELECT * FROM tickets WHERE lower(customer_email) = $1 AND lower(subject) = lower($2) AND created_at > now() - interval '60 days' ORDER BY id DESC LIMIT 1`,
-        [fromEmail, cleanSubject(m.subject)])).rows[0] || null;
+        [senderEmail, cleanSubject(m.subject)])).rows[0] || null;
     }
     t = await this._followMerge(t);
     if (t && forward) {
@@ -435,15 +507,21 @@ class TicketService {
 
     // 2. nieuw ticket (geen automatische mails of eigen collega's die doorsturen zonder klant)
     if (auto) return 'automatisch';
-    const customer = await this._findCustomer(fromEmail);
+    const customer = await this._findCustomer(senderEmail);
+    const senderName = forward ? original && (original.name || original.email) : fromName || fromEmail;
     const number = await this._nextNumber(new Date(m.receivedDateTime || Date.now()));
     const ins = await this.pool.query(
       `INSERT INTO tickets (number, subject, status, source, customer_type, customer_id, customer_name, customer_email, customer_phone, last_in_at, created_by)
        VALUES ($1,$2,'open','mail',$3,$4,$5,$6,$7, now(), $8) RETURNING *`,
       [number, cleanSubject(m.subject).slice(0, 300), customer ? customer.type : null, customer ? customer.id : null,
-        (customer && customer.name) || fromName || fromEmail, fromEmail, customer ? customer.phone : null, 'mail']);
+        (customer && customer.name) || senderName || 'Klant nog koppelen', senderEmail, customer ? customer.phone : null, 'mail']);
     t = ins.rows[0];
     await this._log(t.id, { ...base, party: 'klant' });
+    if (forward) {
+      await this._system(t.id, original
+        ? `Doorgestuurd door ${fromName || fromEmail}. Klant uit de doorgestuurde mail: ${original.name ? `${original.name} (${original.email})` : original.email}.`
+        : `Doorgestuurd door ${fromName || fromEmail}, maar ${noCustomer}. Koppel de klant nog zelf; er vertrok geen ontvangstmail.`);
+    }
     try { await this._ack(t); } catch (e) { await this._system(t.id, `Ontvangstmail niet verstuurd: ${e.message}`); }
     return 'nieuw';
   }
@@ -590,7 +668,11 @@ class TicketService {
     }
     // klant
     if (!t.customer_email) throw fail(400, 'Dit ticket heeft geen e-mailadres van de klant.');
-    const out = await this._send(t, { to: [t.customer_email], cc, subject: t.subject, body: text, author });
+    let subject = t.subject;
+    if (QUICK_MAILS.some((q) => q.key === b.template)) {
+      subject = render((await this.getSettings()).templates[b.template].subject, { nummer: t.number, onderwerp: t.subject, aanspreking: '' });
+    }
+    const out = await this._send(t, { to: [t.customer_email], cc, subject, body: text, author });
     if (b.waitForAnswer) {
       await this.pool.query(`UPDATE tickets SET status = 'wacht_klant', waiting_since = now(), customer_reminded_at = NULL, closed_at = NULL, closed_reason = NULL WHERE id = $1`, [t.id]);
     } else if (b.close) {
@@ -643,6 +725,17 @@ class TicketService {
     return { ok: true };
   }
 
+  /** Onderwerp aanpassen (bv. bij een doorgestuurde mail). Volgende mails vertrekken met het nieuwe onderwerp. */
+  async setSubject(id, subject, author) {
+    const t = await this._ticket(id);
+    const next = String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!next) throw fail(400, 'Vul een onderwerp in.');
+    if (next === t.subject) return { ok: true };
+    await this.pool.query('UPDATE tickets SET subject = $2, updated_at = now() WHERE id = $1', [t.id, next]);
+    await this._system(t.id, `Onderwerp gewijzigd van "${t.subject}" naar "${next}"${author ? ` (${author})` : ''}.`, author);
+    return { ok: true };
+  }
+
   async stopParty(id, partyId, author) {
     const t = await this._ticket(id);
     const r = await this.pool.query('UPDATE ticket_parties SET waiting = FALSE WHERE id = $1 AND ticket_id = $2 RETURNING name', [Number(partyId), t.id]);
@@ -658,8 +751,8 @@ class TicketService {
     const email = c.email === undefined ? t.customer_email : norm(c.email) || null;
     if (email && !EMAIL_RE.test(email)) throw fail(400, 'Ongeldig e-mailadres.');
     await this.pool.query(
-      `UPDATE tickets SET customer_type = $2, customer_id = $3, customer_name = COALESCE($4, customer_name), customer_email = $5, customer_phone = COALESCE($6, customer_phone), updated_at = now() WHERE id = $1`,
-      [t.id, ['contact', 'company'].includes(c.type) ? c.type : null, c.id || null, c.name || null, email, c.phone || null]);
+      `UPDATE tickets SET customer_type = $2, customer_id = $3, customer_name = COALESCE($4, customer_name), customer_email = $5, customer_phone = $6, updated_at = now() WHERE id = $1`,
+      [t.id, ['contact', 'company'].includes(c.type) ? c.type : null, c.id || null, c.name || null, email, c.phone === undefined ? t.customer_phone : String(c.phone || '').trim() || null]);
     await this._system(t.id, `Klant gekoppeld: ${c.name || email || '—'}${author ? ` (${author})` : ''}.`, author);
     return { ok: true };
   }
@@ -784,4 +877,4 @@ class TicketService {
   }
 }
 
-module.exports = { TicketService, numberFromSubject, numberFromText, isInternalForward, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render, DEFAULTS };
+module.exports = { TicketService, numberFromSubject, numberFromText, isInternalForward, originalSender, forwardText, quickMailsFor, cleanSubject, customerWaitAction, partyWaitAction, inOfficeHours, render, DEFAULTS };

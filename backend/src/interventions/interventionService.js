@@ -338,8 +338,11 @@ class InterventionService {
         departmentId: tax.department && tax.department.id,
         sectionTitle: `Interventie ${dateLabel}${iv.device_brand ? ` – ${[iv.device_brand, iv.device_model].filter(Boolean).join(' ')}` : ''}`,
         lines, paymentTerm, invoiceDate: today, deliveryDate: FMT_DAY.format(new Date(iv.workorder.at || Date.now())),
+        productCategoryId: this.billing._ledgerCategoryId ? await this.billing._ledgerCategoryId(tax.department && tax.department.id) : null,
       });
-      const r = await this.client.call('invoices.draft', body);
+      const draft = () => this.client.call('invoices.draft', body);
+      // leveradres van het gekoppelde project; zonder project nooit dat van een ander project
+      const r = this.billing.delivery ? (await this.billing.delivery.draftWith({ customer: { type: iv.customer_type, id: iv.customer_id }, projectId: iv.project_id ? String(iv.project_id) : null, strict: false }, draft)).result : await draft();
       const invoiceId = r.data && r.data.id;
       await this.pool.query(`UPDATE interventions SET invoice_id = $2, invoice_state = 'gemaakt', invoice_error = NULL, invoice_by = $3, invoice_at = now() WHERE id = $1`, [iv.id, invoiceId, author || null]);
       if (loose.ids.length) {

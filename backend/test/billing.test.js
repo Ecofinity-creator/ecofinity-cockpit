@@ -148,3 +148,21 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   assert.ok(!('delivery_date' in plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', sectionTitle: 'WP', lines: [], invoiceDate: '2026-12-11' })));
   console.log('ok leverdatum');
 }
+
+// grootboekrekening: standaard 700000 via de productcategorie op elke lijn (anders faalt de Yuki-sync)
+{
+  const cats = [
+    { id: 'cat-andere', ledgers: [{ department: { type: 'department', id: 'dep' }, ledger_account_number: '70100' }] },
+    { id: 'cat-700000-ander', ledgers: [{ department: { type: 'department', id: 'dep2' }, ledger_account_number: '700000' }] },
+    { id: 'cat-700000', ledgers: [{ department: { type: 'department', id: 'dep' }, ledger_account_number: '700000' }] },
+  ];
+  assert.strictEqual(plan.pickLedgerCategory(cats, 'dep'), 'cat-700000', 'categorie van de juiste afdeling');
+  assert.strictEqual(plan.pickLedgerCategory(cats, 'dep3'), 'cat-700000-ander', 'geen match op afdeling -> eerste met 700000');
+  assert.strictEqual(plan.pickLedgerCategory([], 'dep'), null);
+  const b = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', sectionTitle: 'WP', invoiceDate: '2026-12-21', productCategoryId: 'cat-700000',
+    lines: [{ description: 'A', quantity: 1, amount: 10, taxRateId: 't' }, { description: 'Onderhoud', quantity: 1, amount: 0, taxRateId: 't', productId: 'p' }] });
+  assert.ok(b.grouped_lines[0].line_items.every((l) => l.product_category_id === 'cat-700000'), 'elke lijn krijgt rekening 700000');
+  const b2 = plan.toDraftBody({ customer: { type: 'contact', id: 'c1' }, departmentId: 'dep', sectionTitle: 'WP', invoiceDate: '2026-12-21', lines: [{ description: 'A', quantity: 1, amount: 10, taxRateId: 't' }] });
+  assert.ok(!('product_category_id' in b2.grouped_lines[0].line_items[0]));
+  console.log('ok grootboekrekening 700000');
+}

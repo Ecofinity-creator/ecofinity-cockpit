@@ -46,6 +46,14 @@ function checkPassword(pw) {
   if (pw.length > 200) throw err(400, 'Het wachtwoord is te lang.');
 }
 
+/** Lijst met verborgen menu-items nakijken (sleutels van het cockpitmenu). */
+function cleanMenuHidden(v) {
+  if (!Array.isArray(v) || v.length > 80 || v.some((k) => typeof k !== 'string' || !/^[a-z]{2,24}$/.test(k))) throw err(400, 'Ongeldige menukeuze.');
+  return [...new Set(v)];
+}
+/** Een beheerder houdt altijd Instellingen: anders kan niemand het menu nog aanpassen. */
+const effectiveHidden = (list, role) => (Array.isArray(list) ? list : []).filter((k) => !(role === 'admin' && k === 'settings'));
+
 class AuthService {
   constructor({ pool, setupCode = '', microsoftEnabled = false }) {
     this.pool = pool;
@@ -105,7 +113,7 @@ class AuthService {
 
   static publicUser(u) {
     return u ? { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active, lastLoginAt: u.last_login_at || null,
-      mfa: !!u.totp_enabled_at, microsoft: !!u.ms_oid } : null;
+      mfa: !!u.totp_enabled_at, microsoft: !!u.ms_oid, menuHidden: effectiveHidden(u.menu_hidden, u.role) } : null;
   }
 
   async _newSession(userId, method = 'password') {
@@ -310,7 +318,7 @@ class AuthService {
   }
 
   /** Beheer: naam, rol, actief, nieuw wachtwoord. Laatste actieve beheerder blijft altijd beheerder. */
-  async updateUser(id, { name, role, active, password, resetMfa }, actor) {
+  async updateUser(id, { name, role, active, password, resetMfa, menuHidden }, actor) {
     const u = (await this.pool.query('SELECT * FROM users WHERE id = $1', [id])).rows[0];
     if (!u) throw err(404, 'Gebruiker niet gevonden.');
     const next = {
@@ -324,16 +332,18 @@ class AuthService {
       if (admins <= 1) throw err(400, 'Er moet minstens één actieve beheerder blijven.');
     }
     if (actor && actor.id === u.id && !next.active) throw err(400, 'Je kan jezelf niet uitschakelen.');
+    const hidden = menuHidden != null ? cleanMenuHidden(menuHidden) : (u.menu_hidden || []);
     let hash = u.password_hash;
     if (password != null && password !== '') { checkPassword(password); hash = hashPassword(password); }
-    await this.pool.query('UPDATE users SET name = $2, role = $3, active = $4, password_hash = $5 WHERE id = $1',
-      [id, next.name, next.role, next.active, hash]);
+    const saved = (await this.pool.query('UPDATE users SET name = $2, role = $3, active = $4, password_hash = $5, menu_hidden = $6::jsonb WHERE id = $1 RETURNING *',
+      [id, next.name, next.role, next.active, hash, JSON.stringify(hidden)])).rows[0];
     // uitgeschakeld of nieuw wachtwoord: bestaande sessies van die gebruiker beëindigen
     if (resetMfa) {
       if ((await this.mfaPolicy()).required && actor && actor.id === u.id) throw err(400, 'Je eigen tweestapsverificatie kan je niet resetten terwijl ze verplicht is.');
       await this._clearTotp(id);
     }
     if (!next.active || hash !== u.password_hash || resetMfa) await this.pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+    return AuthService.publicUser(resetMfa ? (await this.pool.query('SELECT * FROM users WHERE id = $1', [id])).rows[0] : saved);
   }
 
   async changeOwnPassword(user, { current, password }) {

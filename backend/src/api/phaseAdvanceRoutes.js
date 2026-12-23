@@ -2,36 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const { PHASES, COCKPIT_PHASES, phaseByCode, resolvePhaseCode } = require('../phases/phaseModel');
 
-/**
- * Projectfase op klaar -> deal mee verzetten naar deze dealfase (naam zoals in Teamleader).
- * Enkel VOORUIT: staat de deal al verder, dan blijft hij staan.
- */
-const DEAL_PHASE_ON_CLOSE = {
-  '02': 'Materialen besteld', // "Materiaal bestellen" klaar
-  '03': 'Materialen geleverd', // "Materialen in afwachting van levering" klaar
-};
-const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-
-/**
- * Verzet de deal naar de dealfase die bij de afgewerkte projectfase hoort. Fouten hier
- * maken de projectfase-wijziging niet ongedaan; ze worden teruggemeld.
- */
-async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
-  const targetName = DEAL_PHASE_ON_CLOSE[closedPhaseCode];
-  if (!targetName || !dealId) return null;
-  const deal = await dealsApi.getDeal(dealId);
-  const pipelineId = deal.pipeline && deal.pipeline.id;
-  const all = await client.listAll('dealPhases', pipelineId ? { filter: { pipeline_id: pipelineId } } : {});
-  // Teamleader negeert onbekende filters stil: daarom zelf nog eens op pipeline filteren als dat veld er is
-  const phases = all.filter((ph) => !pipelineId || !ph.pipeline || ph.pipeline.id === pipelineId);
-  const targetIdx = phases.findIndex((ph) => norm(ph.name) === norm(targetName));
-  if (targetIdx < 0) return { moved: false, reason: `dealfase "${targetName}" niet gevonden in de pijplijn van deze deal` };
-  const currentId = deal.current_phase && deal.current_phase.id;
-  const currentIdx = phases.findIndex((ph) => ph.id === currentId);
-  if (currentIdx >= targetIdx) return { moved: false, reason: `deal staat al op "${phases[currentIdx].name}"` };
-  await client.call('deals.move', { id: dealId, phase_id: phases[targetIdx].id });
-  return { moved: true, from: currentIdx >= 0 ? phases[currentIdx].name : null, to: phases[targetIdx].name };
-}
+// De deal wordt bij faseovergangen NIET meer verzet (dec 2026): deals dienen enkel nog voor de offertefase,
+// de projectopvolging zit in de cockpit. Enkel bij het afsluiten gaat de deal naar "Afgewerkt" (projectCloser.js).
 
 /**
  * Kanban -> Teamleader: de huidige fase van een project op "klaar" zetten, zodat het naar de
@@ -45,7 +17,7 @@ async function moveDealAlong({ client, dealsApi, dealId, closedPhaseCode }) {
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, client, dealsApi, billing, mailService, appointments = null, inspections = null, closer = null }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, billing, mailService, appointments = null, inspections = null, closer = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -122,6 +94,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       const pv = await billing.preview(projectId, from);
       if (!pv) return res.json({ installment: null });
       const { _ctx, ...out } = pv;
+      out.deliveryAddress = await billing.deliveryInfo(projectId);
       res.json(out);
     } catch (err) { sendErr(res, err); }
   });
@@ -394,7 +367,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
   /**
    * Materiaal op voorraad: vanuit "Materiaal bestellen" meteen naar "Uitvoering in te plannen".
    * Zet "Materiaal bestellen", "Materialen in afwachting van levering" (en een eventuele fase
-   * "Geleverd, wachten op OK" in het Teamleader-sjabloon) op klaar en de deal op "Materialen geleverd".
+   * "Geleverd, wachten op OK" in het Teamleader-sjabloon) op klaar. De deal blijft staan.
    * Enkel na bevestiging en enkel als het project nog in "Materiaal bestellen" staat.
    */
   const STOCK_SKIP = ['02', '03', '03b'];
@@ -442,16 +415,12 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         }
       }
       console.log(`[fase] ${projectId}: materiaal op voorraad, fasen ${closed.join(', ')} op klaar (${author || 'onbekend'})`);
-      let deal = null;
-      try {
-        deal = await moveDealAlong({ client, dealsApi, dealId: row.deal_id, closedPhaseCode: '03' });
-      } catch (err) { deal = { moved: false, error: err.message }; console.error('[fase] deal verzetten mislukt:', err.message); }
       try {
         const legacy = await projectsRepo.getLegacyProjectId(projectId);
         if (legacy) await syncEngine.syncByLegacyProjectId(legacy); else await syncEngine.syncOneDeal(row.deal_id);
       } catch (err) { console.error('[fase] herberekenen mislukt:', err.message); }
       const after = await projectsRepo.getProjectRow(projectId);
-      return res.json({ ok: true, closed, currentPhaseCode: after ? after.current_phase_code : '04', deal });
+      return res.json({ ok: true, closed, currentPhaseCode: after ? after.current_phase_code : '04', deal: null });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       if (status >= 500) console.error('[fase] op voorraad mislukt:', err.message);
@@ -480,6 +449,9 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         const { validateSlot } = require('../planning/appointmentService');
         await appointments._assertNotClosed(validateSlot(body.appointment), body.appointment.allowClosed === true);
       }
+
+      // leveradres van dit project (bij de facturatie): bewaren vóór de fase op klaar gaat
+      if (body.deliveryAddress && billing) await billing.saveDeliveryChoice(projectId, body.deliveryAddress, author);
 
       // Project met cockpit-beheerde fasen (in Teamleader enkel facturatieschijven): fase in de cockpit
       // op klaar zetten, niets naar de projectmodule van Teamleader.
@@ -530,16 +502,6 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         [projectId, current.ph.id, current.code, author]);
       console.log(`[fase] ${projectId}: fase ${current.code} op klaar gezet in Teamleader (${author || 'onbekend'})`);
 
-      let deal = null;
-      try {
-        const dealId = await projectsRepo.findDealIdByProjectId(projectId);
-        deal = await moveDealAlong({ client, dealsApi, dealId, closedPhaseCode: current.code });
-        if (deal && deal.moved) console.log(`[fase] deal ${dealId}: "${deal.from}" -> "${deal.to}"`);
-      } catch (err) {
-        deal = { moved: false, error: err.message };
-        console.error('[fase] deal verzetten mislukt:', err.message);
-      }
-
       // Conceptfactuur (enkel als het vinkje aan stond). Een fout hier draait de fasewijziging niet terug.
       let invoice = null;
       if (body.invoice === true && billing) {
@@ -558,7 +520,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       await markKeuringSent(projectId, keuring, mail);
 
       const derived = await syncEngine.syncByLegacyProjectId(legacyId);
-      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: keuring && keuring.ok ? '06a' : (derived ? derived.currentPhaseCode : null), closed: derived ? derived.closed : null, deal, invoice, mail, appointment, keuring });
+      res.json({ ok: true, closedPhaseCode: current.code, currentPhaseCode: keuring && keuring.ok ? '06a' : (derived ? derived.currentPhaseCode : null), closed: derived ? derived.closed : null, deal: null, invoice, mail, appointment, keuring });
     } catch (err) {
       const status = err.status && err.status < 500 ? err.status : 502;
       console.error('[fase]', err.message);
@@ -569,4 +531,3 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
 }
 
 module.exports = buildPhaseAdvanceRouter;
-module.exports.DEAL_PHASE_ON_CLOSE = DEAL_PHASE_ON_CLOSE;

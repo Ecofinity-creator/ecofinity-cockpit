@@ -37,6 +37,9 @@ const config = {
     // gedeelde mailbox met de klantmappen (Offertes -> Lopende projecten); 'off' = niet gebruiken
     // infobox waarin klanten antwoorden op het voorstel van uitvoeringsdatum ('off' = niet lezen)
     replyMailbox: process.env.MAIL_REPLY_MAILBOX === 'off' ? '' : (process.env.MAIL_REPLY_MAILBOX || process.env.MAIL_FROM || 'info@ecofinity.eu'),
+    // contactformulieren van de website (afzender MAIL_CONTACTFORM_SENDERS) -> nieuwe klant in Teamleader ('off' = uit)
+    contactFormMailbox: process.env.MAIL_CONTACTFORM_MAILBOX === 'off' ? '' : (process.env.MAIL_CONTACTFORM_MAILBOX || process.env.MAIL_REPLY_MAILBOX || process.env.MAIL_FROM || 'info@ecofinity.eu'),
+    contactFormSenders: (process.env.MAIL_CONTACTFORM_SENDERS || 'noreply@ecofinity.eu').split(',').map((s) => s.trim()).filter(Boolean),
     foldersMailbox: process.env.MAIL_FOLDERS_MAILBOX === 'off' ? '' : (process.env.MAIL_FOLDERS_MAILBOX || 'shared@ecofinity.eu'),
   },
 

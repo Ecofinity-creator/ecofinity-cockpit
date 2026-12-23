@@ -26,7 +26,7 @@ function fakePool() {
     }
     if (/DELETE FROM sessions WHERE token_hash/.test(sql)) { db.sessions = db.sessions.filter((x) => x.token_hash !== p[0]); return { rows: [] }; }
     if (/DELETE FROM sessions WHERE user_id/.test(sql)) { db.sessions = db.sessions.filter((x) => x.user_id !== p[0]); return { rows: [] }; }
-    if (/UPDATE users SET name/.test(sql)) { const u = db.users.find((x) => x.id === p[0]); Object.assign(u, { name: p[1], role: p[2], active: p[3], password_hash: p[4] }); return { rows: [] }; }
+    if (/UPDATE users SET name/.test(sql)) { const u = db.users.find((x) => x.id === p[0]); Object.assign(u, { name: p[1], role: p[2], active: p[3], password_hash: p[4], menu_hidden: JSON.parse(p[5]) }); return { rows: [u] }; }
     if (/UPDATE users SET password_hash/.test(sql)) { db.users.find((x) => x.id === p[0]).password_hash = p[1]; return { rows: [] }; }
     return { rows: [] };
   } };
@@ -80,6 +80,14 @@ function fakePool() {
   assert.equal((await run({ originalUrl: '/api/cockpit-data', auth: `Bearer ${ls.token}` })).next, true);
   assert.equal((await run({ originalUrl: '/admin/phase-writes', auth: `Bearer ${s.token}` })).next, true, 'beheerder mag');
   await assert.rejects(auth.createUser({ name: 'X', email: 'x2@e.be', password: 'x'.repeat(12), role: 'baas' }), /Ongeldige rol/);
+  // menu per gebruiker
+  assert.deepEqual(sup.menuHidden, [], 'standaard alles zichtbaar');
+  assert.deepEqual((await auth.updateUser(sup.id, { menuHidden: ['quotes', 'settings', 'quotes'] }, { id: 1 })).menuHidden, ['quotes', 'settings']);
+  assert.deepEqual((await auth.updateUser(sup.id, { name: 'Sup 2' }, { id: 1 })).menuHidden, ['quotes', 'settings'], 'andere wijziging laat menu staan');
+  assert.deepEqual((await auth.verify(ls.token)).menuHidden, ['quotes', 'settings'], 'blijft aangemeld en krijgt nieuw menu');
+  assert.deepEqual((await auth.updateUser(1, { menuHidden: ['settings', 'finance'] }, { id: 1 })).menuHidden, ['finance'], 'beheerder houdt Instellingen');
+  await assert.rejects(auth.updateUser(sup.id, { menuHidden: 'quotes' }, { id: 1 }), /Ongeldige menukeuze/);
+  await assert.rejects(auth.updateUser(sup.id, { menuHidden: ['<b>'] }, { id: 1 }), /Ongeldige menukeuze/);
   // geen gebruikers -> nog open (overgang)
   const open = buildRequireLogin(new AuthService({ pool: fakePool() }), []);
   assert.equal(await new Promise((res) => open({ method: 'GET', originalUrl: '/api/x', get: () => undefined }, {}, () => res(true))), true);

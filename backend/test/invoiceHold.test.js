@@ -40,6 +40,16 @@ assert.throws(() => validateHold({ reason: 'lening' }), /tot wanneer/);
   await holds.createNow('p1', '01', { name: 'Steven dG' });
   assert.deepStrictEqual(created, [['p1', '01', 'Steven dG']]);
   await assert.rejects(() => holds.createNow('p1', '06', {}), /niet \(meer\) open/);
+  // leveradres: ook zonder openstaande schijf op de projectpagina, en vooraf te bewaren
+  rows.p3 = { project_id: 'p3', deal_id: 'd3', local_only: true, billing_scheme: '30/70', cockpit_phase_code: '01', closed: false };
+  const savedAddr = [];
+  holds.billing.deliveryInfo = async () => ({ choice: { same: true } });
+  holds.billing.saveDeliveryChoice = async (id, input, a) => { savedAddr.push([id, input, a]); };
+  const p3 = await holds.pendingWithAddress('p3');
+  assert.deepStrictEqual(p3.items, []); assert.deepStrictEqual(p3.deliveryAddress, { choice: { same: true } });
+  await holds.saveAddress('p3', { same: true }, { name: 'Steven dG' });
+  assert.deepStrictEqual(savedAddr, [['p3', { same: true }, 'Steven dG']]);
+  await assert.rejects(() => holds.saveAddress('nope', { same: true }, {}), /niet gevonden/);
   // herinnering: één mail per ingever, met beide projecten
   const due = await holds.runDue();
   assert.strictEqual(due.sent, 1);

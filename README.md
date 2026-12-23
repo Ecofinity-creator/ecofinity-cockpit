@@ -164,6 +164,31 @@ New-ManagementScope -Name "Cockpit - infobox" -RecipientRestrictionFilter "Prima
 New-ManagementRoleAssignment -App <client-ID> -Role "Application Mail.Read" -CustomResourceScope "Cockpit - infobox"
 ```
 
+## Contactformulieren van de website → nieuwe klant in Teamleader
+
+Mails van het websiteformulier (afzender `noreply@ecofinity.eu`, instelbaar met `MAIL_CONTACTFORM_SENDERS`)
+in Postvak IN van `info@ecofinity.eu` (instelbaar met `MAIL_CONTACTFORM_MAILBOX`, `off` = uit) worden elke
+ronde (5 min) gelezen:
+- klant nog niet in Teamleader (geen contact/bedrijf met hetzelfde e-mailadres of telefoonnummer — **nooit**
+  op naam) → contact aanmaken met naam, e-mail, telefoon, adres (+ werfadres als leveradres als dat anders is),
+  technieken en bericht in de opmerkingen, tag "Website lead"; daarna gaat de mail naar **Postvak IN/Verwerkt**
+  (map wordt aangemaakt als ze ontbreekt);
+- klant bestaat al → niets aanmaken, mail blijft in Postvak IN; in Instellingen → Klantmails kan je
+  "Toch nieuwe klant" (bv. ander gezinslid) of "Afgehandeld" kiezen;
+- formulier niet leesbaar → blijft staan, met "Opnieuw".
+
+Standaard staat dit op **Voorbeeld** (niets aanmaken); zet het in Instellingen → Klantmails op **Aan**.
+
+**Recht nodig: Mail.ReadWrite op info@** (het bestaande Mail.Read-recht volstaat niet om mails te verplaatsen):
+
+```powershell
+Connect-ExchangeOnline
+New-ManagementRoleAssignment -App <client-ID> -Role "Application Mail.ReadWrite" -CustomResourceScope "Cockpit - infobox"
+Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource info@ecofinity.eu   # Application Mail.ReadWrite: InScope = True
+```
+
+De Teamleader-integratie moet contacten kunnen aanmaken (scope `contacts`).
+
 ## Keuringen: voorstel keuringsdag + rijksregisternummer en EAN
 
 1. **Instellingen → Keuringen**: voeg de keuringsdagen toe (datum + max. aantal klanten).

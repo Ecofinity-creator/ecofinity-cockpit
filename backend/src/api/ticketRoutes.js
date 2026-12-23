@@ -33,6 +33,7 @@ function buildTicketRouter({ tickets, allowedOrigins }) {
   router.post('/:id/note', wrap((req) => tickets.note(req.params.id, (req.body || {}).text, who(req))));
   router.post('/:id/assign', wrap((req) => { manager(req); return tickets.assign(req.params.id, (req.body || {}).userId || null, who(req)); }));
   router.post('/:id/status', wrap((req) => tickets.setStatus(req.params.id, req.body || {}, who(req))));
+  router.post('/:id/subject', wrap((req) => tickets.setSubject(req.params.id, (req.body || {}).subject, who(req))));
   router.post('/:id/customer', wrap((req) => tickets.setCustomer(req.params.id, req.body || {}, who(req))));
   router.post('/:id/merge', wrap((req) => tickets.merge(req.params.id, { source: (req.body || {}).source }, who(req))));
   router.post('/:id/parties/:pid/stop', wrap((req) => tickets.stopParty(req.params.id, req.params.pid, who(req))));

@@ -51,6 +51,7 @@ async function main() {
   let quoteService;
   let mailboxWatcher = null;
   let folderMover = null;
+  let contactForms = null;
   let replyWatcher = null;
   let lmraService = null;
   let visitReports = null;
@@ -346,7 +347,12 @@ async function main() {
       graph, pool, mailbox: config.mail.foldersMailbox,
       getOpenCustomers: async () => { const { deals, included } = await quoteService._getOpenDeals(false); return deals.map((d) => customerNameOf(d, included)); },
     });
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections }));
+    // contactformulieren van de website in info@ -> nieuwe klant in Teamleader, mail naar Postvak IN/Verwerkt
+    if (config.mail.contactFormMailbox) {
+      const { ContactFormService } = require('./mail/contactFormService');
+      contactForms = new ContactFormService({ graph, client, pool, mailbox: config.mail.contactFormMailbox, senders: config.mail.contactFormSenders });
+    }
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections, getContactForms: () => contactForms }));
     // Materiaalfiche (A5 op het geleverde materiaal) bij "Geleverd, wachten op OK"
     const { MaterialFicheService } = require('./projects/materialFicheService');
     app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins, documents }), allowedOrigins: config.allowedOrigins }));
@@ -664,6 +670,7 @@ async function main() {
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (closures) closures.refreshNotice().catch(() => {});
       if (outOfOffice) outOfOffice.runDue().catch((err) => console.warn(`[${source}] afwezigheidsmeldingen mislukt:`, err.message));
+      if (contactForms) contactForms.run().catch((err) => console.warn(`[${source}] contactformulieren verwerken mislukt:`, err.message));
       if (folderMover) folderMover.run().catch((err) => console.warn(`[${source}] mailmappen verplaatsen mislukt:`, err.message));
       const doneAg = require('./memlog').track('agenda');
       installations.run().catch((err) => console.warn(`[${source}] agenda-afspraken ophalen mislukt:`, err.message))
