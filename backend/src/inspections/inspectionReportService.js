@@ -6,7 +6,7 @@
  * Mijn Fluvius (itsme/eID). De cockpit zet alle velden klaar en houdt bij wat nog moet gebeuren.
  * Het rijksregisternummer wordt hier NOOIT bewaard: het wordt enkel op vraag uit Teamleader gelezen.
  */
-const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, sameAddress, kindOf } = require('./reportParser');
+const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, searchFamily, sameAddress, kindOf } = require('./reportParser');
 const { validEan, validRrn, longDate } = require('./inspectionService');
 
 const MAX_MAIL_BYTES = 2.7 * 1024 * 1024; // Microsoft Graph sendMail: max. 4 MB per aanvraag, base64 maakt 1/3 groter
@@ -130,26 +130,29 @@ class InspectionReportService {
     return out;
   }
 
-  /** Voorstel + keuzelijst; afgesloten projecten enkel als de naam van de eigenaar erin staat. */
+  /** Voorstel + keuzelijst; afgesloten projecten enkel als de (achter)naam van de eigenaar erin staat. Zelfde achternaam gaat voor op enkel dezelfde voornaam. */
   _match(parsed, all) {
     const m = matchProjects(parsed, all);
-    const list = m.candidates.filter((c) => !c.closed || c.nameFull);
+    const list = m.candidates.filter((c) => !c.closed || c.nameFull || c.sameFamily);
+    const family = list.some((c) => c.nameFull || c.sameFamily);
+    if (family) list.sort((a, b) => Number(b.nameFull || b.sameFamily) - Number(a.nameFull || a.sameFamily) || b.score - a.score);
     return { suggested: m.sure ? m.candidates[0].projectId : null,
-      candidates: list.map(({ projectId, title, customer, score, closed }) => ({ projectId, title: closed ? `${title} (afgesloten)` : title, customer, likely: score > 0 })) };
+      candidates: list.map(({ projectId, title, customer, score, closed, nameFull, sameFamily }) => ({ projectId, title: closed ? `${title} (afgesloten)` : title, customer, likely: family ? !!(nameFull || sameFamily) : score > 0 })) };
   }
 
   /** Klant zoeken op naam: alle projecten (ook afgesloten) + klanten in Teamleader (ook zonder project). */
   async search(q) {
     const term = String(q || '').trim().slice(0, 80);
     if (term.length < 2) return { projects: [], customers: [], error: null };
-    const projects = searchProjects(term, await this._candidates()).map((c) => ({ projectId: c.projectId, customer: c.customer, title: c.title, closed: c.closed }));
+    const all = await this._candidates(); const hits = searchProjects(term, all);
+    const projects = (hits.length ? hits : searchFamily(term, all)).map((c) => ({ projectId: c.projectId, customer: c.customer, title: c.title, closed: c.closed }));
     let customers = []; let error = null;
     if (this.client) {
       const { results, errors } = await require('../teamleader/customerSearch').searchCustomers(this.client, term);
       customers = results.map((r) => ({ projectId: `${r.type}:${r.id}`, customer: r.name, company: r.type === 'company', address: r.address, suggested: !!r.suggested }));
       if (!results.length && errors.length >= 2) error = 'Zoeken in Teamleader lukte niet. Probeer zo dadelijk opnieuw.';
     }
-    return { projects, customers, error };
+    return { projects, near: !hits.length && projects.length > 0, customers, error };
   }
 
   /** Leest de pdf en stelt een project voor. Bewaart niets. */
@@ -225,10 +228,10 @@ class InspectionReportService {
          valid_until = COALESCE($7, valid_until), result = COALESCE($8, result), ean = $9, serial = COALESCE($10, serial), created_at = now() WHERE id = $1 RETURNING id`,
       [old.id, item.name, item.id, item.webUrl, schema ? schema.id : null, p.inspectionDate, p.validUntil, p.result, p.ean, p.serial]) : await this.pool.query(
       `INSERT INTO inspection_reports (project_id, file_name, item_id, web_url, schema_item_id, report_number, inspection_date, valid_until, result, organism, organism_vat,
-         ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by, commissioning_date)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+         ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by, commissioning_date, power_kva)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
       [projectId, item.name, item.id, item.webUrl, schema ? schema.id : null, p.reportNumber, p.inspectionDate, p.validUntil, p.result, p.organism, p.organismVat,
-        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author, p.inspectionDate]);
+        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author, p.inspectionDate, kind === 'laad' ? p.plateKw : null]); // laadpunt: vermogen van het toestel zelf, los van de zekering
     if (p.eanInvalid) warnings.push('De EAN op het verslag klopt niet (controlecijfer). Vraag de keurder om een verbeterd verslag.');
     await this._ensureCustomer(projectId).catch((e) => warnings.push(`Klant niet gevonden in Teamleader: ${e.message}`));
     if (p.result === 'conform' && this.inspections) await this.inspections.ensureInspected(projectId, p.inspectionDate).catch((e) => warnings.push(`Keuringsaanvraag: ${e.message}`));

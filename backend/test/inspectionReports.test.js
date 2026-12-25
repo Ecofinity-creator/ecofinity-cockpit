@@ -106,7 +106,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const out = await svc.save('a', buffer, { author: 'Test' });
   assert.deepStrictEqual(uploads.map((u) => u[1]), ['Keuringsverslag 2026-12-16 ECTRL2026-00001.pdf', 'Eendraadschema 2026-12-16 ECTRL2026-00001.pdf']);
   assert.ok(uploads[0][0].endsWith('04 Keuring & AREI')); assert.strictEqual(tl.ean, ean, 'EAN ontbrak in Teamleader: ingevuld'); assert.strictEqual(out.report.eanCheck, 'ok'); assert.deepStrictEqual(inspected, [['a', '2026-12-16']]); assert.strictEqual(out.report.fluvius, 'todo'); assert.strictEqual(out.report.commissioningDate, '2026-12-16', 'indienstname = keuringsdag');
-  assert.strictEqual(out.report.powerKva, null, 'vermogen van het typeplaatje niet zomaar overnemen');
+  assert.strictEqual(out.report.powerKva, 22, 'laadpunt: vermogen van het toestel');
   await assert.rejects(() => svc.save('a', buffer), (e) => e.status === 409, 'zelfde verslag niet dubbel');
   assert.strictEqual((await svc.update(1, { powerKva: '3,7' })).powerKva, 3.7);
   await assert.rejects(() => svc.update(1, { ean: '123' }), (e) => e.status === 400);
@@ -185,6 +185,12 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const P = [{ projectId: 'x', customer: 'Tom Van der Aa', title: 'Batterij', closed: true }, { projectId: 'y', customer: 'Tom Van der Aa', title: 'Laadpunt', closed: false }, { projectId: 'z', customer: 'Tomas Peeters', title: 'PV', closed: false }];
   assert.deepStrictEqual(searchProjects('van der aa tom', P).map((c) => c.projectId), ['y', 'x'], 'volgorde van de naam maakt niet uit; lopend eerst'); assert.deepStrictEqual(searchProjects('de', P), []);
   assert.strictEqual(parseReport('Eigenaar\nPropriétaire:\nx').owner, null);
+  // voornaam fout op het verslag: projecten met dezelfde achternaam tonen, niet iedereen met die voornaam
+  const F = [{ projectId: 'j', customer: 'Jolan De Vlaming', title: 'Zonnepanelen', closed: true }, { projectId: 'o', customer: 'Johan Peeters', title: 'Zonnepanelen', closed: false }];
+  const fam = new InspectionReportService({ documents, pool: {} }); fam._candidates = async () => F;
+  const fm = fam._match({ owner: 'De Vlaming Johan', kind: 'pv' }, F); assert.strictEqual(fm.suggested, null, 'niet zelf kiezen'); assert.deepStrictEqual(fm.candidates.filter((c) => c.likely).map((c) => c.projectId), ['j']); assert.strictEqual(fm.candidates[0].projectId, 'j');
+  assert.deepStrictEqual(fam._match({ owner: 'Onbekend Johan', kind: 'pv' }, F).candidates.filter((c) => c.likely).map((c) => c.projectId), ['o']);
+  const fs2 = await fam.search('De Vlaming Johan'); assert.ok(fs2.near); assert.deepStrictEqual(fs2.projects.map((c) => c.projectId), ['j']); assert.ok(!(await fam.search('De Vlaming Jolan')).near);
   const mk = []; const del = [];
   const los = new InspectionReportService({ documents, readPdf: async () => text, inspections: { createInspected: async (o) => { mk.push(o); return 'los-1'; } }, pool: { query: async (sql) => { if (/^DELETE/.test(sql)) del.push(sql); return { rows: [] }; } } });
   los._save = async () => { throw new Error('SharePoint weg'); };

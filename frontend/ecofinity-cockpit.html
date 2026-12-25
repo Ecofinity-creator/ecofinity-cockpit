@@ -7387,7 +7387,22 @@ async function kvrDo(fn, ok){
   kvr.busy = false; render();
 }
 const kvrPut = r => { const i = (kvr.data||[]).findIndex(x=>x.id===r.id); if(i>=0) kvr.data[i] = r; else (kvr.data = kvr.data||[]).unshift(r);
-  const p = PROJECTS.find(x=>x.projectId===r.projectId); if(p) p.inspectionReport = {result:r.result, fluvius:r.fluvius}; };
+  const p = PROJECTS.find(x=>x.projectId===r.projectId); if(p){ const old = (p.inspectionReport||{}).all||[], all = [r, ...old.filter(x=>x.id!==r.id)].sort((a,b)=>String(b.inspectionDate||'').localeCompare(String(a.inspectionDate||''))||b.id-a.id); p.inspectionReport = {result:all[0].result, fluvius:all[0].fluvius, all}; } };
+/** Projectpagina: gegevens van de keuring(en) en het gekeurde toestel. */
+function kvrBlock(p){
+  const all = (p.inspectionReport && p.inspectionReport.all) || []; if(!all.length) return '';
+  const cell = (k,v)=>`<div><div class="k">${k}</div><div class="v" style="font-size:13px;">${v||'—'}</div></div>`;
+  return `<div class="panel" style="margin-bottom:18px;"><h3>Keuring &amp; installatiegegevens</h3>${all.map((r,i)=>`<div class="detail-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); border:none; margin:0; padding:${i?'14px 0 0':'0'};">
+    ${cell('NR. KEURINGSVERSLAG', `${esc(r.reportNumber||'—')} ${r.result==='conform'?'<span class="ap-badge ap-ok">conform</span>':`<span class="ap-badge ap-reply">${r.result?'niet conform':'nakijken'}</span>`}`)}
+    ${cell('DATUM INDIENSTNAME', r.commissioningDate ? fmt(r.commissioningDate) : '')}
+    ${cell('INSTALLATIE', esc((KVR_KINDS.find(k=>k[0]===r.kind)||['',''])[1]))}
+    ${r.brand||r.model||r.kind==='laad' ? cell('MERK EN TYPE', esc([r.brand,r.model].filter(Boolean).join(' '))) : ''}
+    ${r.serial||r.kind==='laad' ? cell('SERIENUMMER', esc(r.serial||'')) : ''}
+    ${r.powerKva!=null && r.kind!=='ander' ? cell('VERMOGEN', String(r.powerKva).replace('.',',')+' kVA') : ''}
+    ${cell('EAN-CODE', esc(r.ean||''))}
+    ${cell('FLUVIUS', r.fluvius==='done' ? `✓ aangemeld${r.fluviusAt?' '+esc(new Date(r.fluviusAt).toLocaleDateString('nl-BE')):''}${r.fluviusRef?' · '+esc(r.fluviusRef):''}` : r.fluvius==='nvt' ? 'niet nodig' : '<span class="ap-badge ap-wait">te doen</span>')}
+  </div>`).join('')}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"><button class="pill-btn" data-kvrgo="${esc(p.projectId)}">📄 Naar Verslagen &amp; Fluvius</button>${all[0].webUrl?`<a class="pill-btn" href="${esc(all[0].webUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">Verslag openen ↗</a>`:''}</div></div>`;
+}
 function inspTabs(){
   const todo = (kvr.data||[]).filter(r=>r.fluvius==='todo').length + ((kvr.mails||{}).mails||[]).length;
   return `<div style="display:flex; gap:8px; margin-bottom:14px;">${[['dagen','Dagfiches'],['verslagen','Verslagen & Fluvius'+(todo?` (${todo})`:'')]].map(([k,l])=>`<button class="q-btn ${kvr.tab===k?'':'ghost'}" data-kvrtab="${k}">${l}</button>`).join('')}</div>`;
@@ -7416,8 +7431,7 @@ function kvrDetail(r){
           <span>Rijksregister-/ondernemingsnr. klant</span>${kvr.nr && kvr.nr.id===r.id ? `<b>${esc(kvr.nr.value)}</b><button class="pill-btn" data-kvrcopy="${esc(kvr.nr.value)}" aria-label="Nummer klant kopiëren">⧉</button>` : !r.rrnOk ? `<span><span class="ap-badge ap-reply">nog niet gekend</span> <button class="q-btn" data-kvrask ${kvr.busy||r.result!=='conform'?'disabled':''}>✉ ${r.askedAt?'Opnieuw vragen':'Vragen aan klant'}</button>${r.askedAt?`<div class="sub">gevraagd ${esc(fmtDateTime(r.askedAt))}</div>`:''}${r.rrnIssue?`<div class="sub" style="color:#b5502b;">⚠ ${esc(r.rrnIssue)}</div>`:''} <button class="backlink" data-kvrnr style="font-family:inherit; margin:0;">Teamleader opnieuw nakijken</button></span><span></span>` : `<button class="q-btn ghost" data-kvrnr ${kvr.busy?'disabled':''}>Ophalen uit Teamleader</button><span></span>`}
         </div>
         ${r.eanCheck==='diff' ? `<div class="warnbox crit" style="margin-top:8px;">In Teamleader staat een andere EAN: <b>${esc(r.eanTl)}</b>${r.ean?`, op het verslag <b>${esc(r.ean)}</b>`:' (op het verslag geen geldige)'}. Welke is juist?<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">${r.ean?'<button class="q-btn ghost" data-kvrean="verslag">Verslag → Teamleader aanpassen</button>':''}<button class="q-btn ghost" data-kvrean="teamleader">Teamleader → hier overnemen</button>${r.mailId?'<button class="q-btn ghost" data-kvrfixr>✉ Keurder: verslag laten verbeteren</button>':''}</div></div>` : r.eanCheck==='ok' ? '<div class="sub" style="margin-top:8px; color:#2f6417;">✓ EAN gecontroleerd en gelijk aan Teamleader</div>' : ''}
-        ${r.kind==='laad' && r.powerKva==null ? `<div class="warnbox" style="margin-top:8px;">Vul het werkelijke maximale vermogen in${r.plateKw ? `. Het typeplaatje zegt ${String(r.plateKw).replace('.',',')} kW, maar de zekering of een 1-fasige aansluiting kan het lager leggen` : ''}. Kijk na op het eendraadschema.</div>` : ''}
-        ${r.kind==='laad' && r.powerKva!=null && r.powerKva<5 ? '<div class="warnbox" style="margin-top:8px;">Onder 5 kVA is aanmelden bij Fluvius niet verplicht. Zet op "Niet nodig" als je niet aanmeldt.</div>' : ''}
+        ${r.kind==='laad' && r.powerKva==null ? '<div class="warnbox" style="margin-top:8px;">Vul het maximale vermogen van de laadpaal in (typeplaatje).</div>' : ''}
       </div>
       <div style="flex:1 1 280px; font-size:13px;">
         <b>Stappen</b>
@@ -7495,7 +7509,7 @@ function kvrFindResults(){
   if(f.loading) return '<div class="sub">Zoeken…</div>';
   if(f.error) return `<div class="warnbox">${esc(f.error)}</div>`;
   const d = f.data; if(!d) return '';
-  return `${d.projects.length ? `<div class="k" style="margin:8px 0 3px;">Projecten</div>${d.projects.map((c,i)=>`<button class="w-res" data-kvrres="p${i}">${esc(c.customer||'')} · <b>${esc(c.title||'')}</b>${c.closed?' <span class="sub">afgesloten</span>':''}</button>`).join('')}` : ''}
+  return `${d.projects.length ? `<div class="k" style="margin:8px 0 3px;">Projecten${d.near?" — zelfde achternaam, andere voornaam":""}</div>${d.projects.map((c,i)=>`<button class="w-res" data-kvrres="p${i}">${esc(c.customer||'')} · <b>${esc(c.title||'')}</b>${c.closed?' <span class="sub">afgesloten</span>':''}</button>`).join('')}` : ''}
     ${d.customers.length ? `<div class="k" style="margin:10px 0 3px;">Klanten in Teamleader — bewaren zonder project</div>${d.customers.map((c,i)=>`<button class="w-res" data-kvrres="c${i}">${c.suggested?'<span class="sub">Bedoelde je</span> ':''}${esc(c.customer)} <span class="sub">${esc([c.company?'bedrijf':'', c.address||''].filter(Boolean).join(' · '))}</span></button>`).join('')}` : ''}
     ${d.error ? `<div class="warnbox">${esc(d.error)}</div>` : ''}
     ${!d.projects.length && !d.customers.length && !d.error ? '<div class="sub">Niets gevonden. Staat de klant nog niet in Teamleader, maak hem daar dan eerst aan.</div>' : ''}`;
@@ -11991,6 +12005,7 @@ function viewDetail(){
           <button class="pill-btn" data-apopen="${esc(p.projectId)}" data-apopenmode="team">👷 Team aanpassen</button>
           <button class="pill-btn" data-apopen="${esc(p.projectId)}" data-apopenmode="propose">📅 Andere datum</button></div>` : ''}
       </div>` : ''}
+    ${kvrBlock(p)}
     ${stockBlock(p)}
     ${followupBlock(p)}
     ${opBlock(p)}
