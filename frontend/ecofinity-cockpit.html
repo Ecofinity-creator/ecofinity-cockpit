@@ -5715,6 +5715,8 @@ async function loadInvoicePreview(a){
     // één keer invullen: wat al ingetikt is blijft staan als het schema gekozen wordt
     if(!a.da && a.preview && a.preview.installment) a.da = daFrom(state.connected ? a.preview.deliveryAddress : DA_DEMO);
     const ihp = PROJECTS.find(x=>x.projectId===a.projectId);
+    // actuele stand van de server: de lijst in dit scherm kan verouderd zijn
+    if(ihp && a.preview && a.preview.invoiceHold!==undefined) ihp.invoiceHold = a.preview.invoiceHold;
     if(ihp && ihp.invoiceHold && !ihp.invoiceHold.expired) a.invoiceOn = false; // facturatie uitgesteld
   }catch(err){ a.preview = {installment:null, error:err.message}; a.invoiceOn = false; }
   a.previewLoading = false;
@@ -7784,7 +7786,7 @@ async function confirmKanbanAdvance(){
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: makesInvoice, deliveryAddress: kNeedsAddress(a) && !daMissing(a.da) ? daPayload(a.da) : undefined, mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: makesInvoice, invoiceDespiteHold: makesInvoice && !!(a.preview && a.preview.invoiceHold), deliveryAddress: kNeedsAddress(a) && !daMissing(a.da) ? daPayload(a.da) : undefined, mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){

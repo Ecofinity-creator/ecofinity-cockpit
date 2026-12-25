@@ -34,6 +34,19 @@ function validateHold(body) {
   return { until, reason };
 }
 
+/** Uitstel van een projectrij; expired = de datum is bereikt. Zonder uitstel: null. */
+function holdOf(row) {
+  const until = dstr(row && row.invoice_hold_until);
+  return until ? { until, reason: row.invoice_hold_reason || null, by: row.invoice_hold_by || null, expired: until <= todayBe() } : null;
+}
+
+/** Reden om GEEN factuur te maken bij het doorschuiven (lopend uitstel, niet bewust genegeerd), of null. */
+function holdBlocks(row, despiteHold) {
+  const h = holdOf(row);
+  if (!h || h.expired || despiteHold === true) return null;
+  return `facturatie uitgesteld tot ${fmtBe(h.until)}${h.reason ? ` (${h.reason})` : ''}`;
+}
+
 class InvoiceHoldService {
   constructor({ pool, billing, projectsRepo, mailService, cockpitUrl }) {
     this.pool = pool; this.billing = billing; this.projectsRepo = projectsRepo; this.mailService = mailService;
@@ -134,4 +147,4 @@ class InvoiceHoldService {
   }
 }
 
-module.exports = { InvoiceHoldService, passedInstallments, validateHold, rank };
+module.exports = { InvoiceHoldService, holdOf, holdBlocks, passedInstallments, validateHold, rank };
