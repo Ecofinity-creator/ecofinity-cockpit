@@ -29,7 +29,8 @@ function parseReport(raw) {
   const reportNumber = line(/(?:Verslagnummer|Verslag\s*n(?:r|°)\.?|Attestnummer)\s*:?\s*([A-Z0-9][A-Z0-9./-]{3,40})/i);
   // eigenaar + adres: de regels na "Eigenaar"
   const oi = lines.findIndex((l) => /^eigenaar\s*:?$/i.test(l));
-  const owner = oi >= 0 ? clean(lines[oi + 1]) : null;
+  const ownerRaw = oi >= 0 ? clean(lines[oi + 1]) : null;
+  const owner = ownerRaw && !/:$/.test(ownerRaw) ? ownerRaw : null; // een volgend label is geen naam
   const ai = lines.findIndex((l) => /^adres keuring\s*:?$/i.test(l));
   const address = ai >= 0 && /\d/.test(lines[ai + 1] || '') ? clean(`${lines[ai + 1]}, ${lines[ai + 2] || ''}`) : null;
   // organisme: bovenste gegevens; btw-nummer van de keurder (niet dat van de installateur op het schema)
@@ -57,6 +58,7 @@ function parseReport(raw) {
     organismVat: vat ? vat[1].replace(/\D/g, '') : null,
     owner, address,
     ean: eanRaw ? validEan(eanRaw[1]) : null,
+    eanOnReport: eanRaw ? eanRaw[1].replace(/\D/g, '') : null, // zoals het er staat, ook als het fout is
     eanInvalid: !!(eanRaw && !validEan(eanRaw[1])), // staat er wel, maar het controlecijfer klopt niet
     kind,
     brand: clean((/^Merk\s+(.+)$/im.exec(block) || [])[1]),
@@ -115,4 +117,11 @@ function matchProjects(parsed, candidates, kindForTitle = kindOf) {
   return { sure, candidates: list };
 }
 
-module.exports = { parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
+/** Alle woorden van de zoekterm moeten (als begin van een woord) in de klantnaam of projecttitel staan. */
+function searchProjects(q, all, max = 30) {
+  const want = words(q); if (!want.length) return [];
+  return all.filter((c) => { const have = words(`${c.customer} ${c.title}`); return want.every((w) => have.some((h) => h.startsWith(w))); })
+    .sort((a, b) => Number(a.closed) - Number(b.closed) || String(a.customer).localeCompare(String(b.customer), 'nl')).slice(0, max);
+}
+
+module.exports = { searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };

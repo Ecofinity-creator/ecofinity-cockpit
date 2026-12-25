@@ -275,7 +275,8 @@ class InspectionService {
     const ids = (await this._fieldIds())[t];
     const info = (await this.client.call(t === 'company' ? 'companies.info' : 'contacts.info', { id })).data || {};
     const val = (fid) => { const f = fid && (info.custom_fields || []).find((x) => x && x.definition && x.definition.id === fid); return f && f.value != null && String(f.value).trim() ? String(f.value).trim() : null; };
-    return { rrn: val(ids.rrn), ean: val(ids.ean), vat: info.vat_number || null, eanField: ids.ean };
+    const name = t === 'company' ? info.name : [info.first_name, info.last_name].filter(Boolean).join(' ');
+    return { name: name || null, rrn: val(ids.rrn), ean: val(ids.ean), vat: info.vat_number || null, eanField: ids.ean };
   }
 
   /** EAN op de klantfiche zetten (na controle op het verslag of een keuze van de gebruiker). */
@@ -400,6 +401,18 @@ class InspectionService {
     let tlError = null;
     if (rrnV || eanV) await this.pushToTeamleader(id).catch((e) => { tlError = e.message; });
     return { ok: true, id, day, tlError };
+  }
+
+  /** Verslag van een klant zonder project in de cockpit: losse, reeds uitgevoerde keuring bij die Teamleader-klant. */
+  async createInspected({ type, id, day, description, author }) {
+    const tl = await this.readCustomer(type, id);
+    if (!tl || !tl.name) throw fail(404, 'Klant niet gevonden in Teamleader.');
+    const pid = `los-${crypto.randomBytes(8).toString('hex')}`;
+    await this.pool.query(
+      `INSERT INTO inspection_requests (project_id, token, proposed_day, chosen_day, status, standalone, customer_name, customer_tl_id, customer_tl_type, description, created_by)
+       VALUES ($1,$2,$3,$3,'confirmed',TRUE,$4,$5,$6,$7,$8)`,
+      [pid, crypto.randomBytes(24).toString('base64url'), day || todayIso(), tl.name.slice(0, 200), id, type, description, author || null]);
+    return pid;
   }
 
   /** Lijst van losse keuringen (vanaf vandaag, of alles). */
