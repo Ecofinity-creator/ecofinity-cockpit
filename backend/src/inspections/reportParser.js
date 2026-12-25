@@ -10,7 +10,7 @@ const clean = (s) => { const v = String(s || '').replace(/\s+/g, ' ').trim(); re
 function kindOf(text) {
   const t = String(text || '').toLowerCase();
   if (/laadpa|laadpunt|laadstation/.test(t)) return 'laad';
-  if (/batterij|opslag/.test(t)) return 'bat';
+  if (/bat+[eo]?rij|opslag/.test(t)) return 'bat';
   if (/zonnepane|fotovolt|photovolt|\bpv\b|productie-?installatie/.test(t)) return 'pv';
   return null;
 }
