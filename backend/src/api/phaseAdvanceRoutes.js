@@ -1,3 +1,4 @@
+const { holdOf, holdBlocks } = require('../billing/invoiceHoldService');
 const express = require('express');
 const cors = require('cors');
 const { PHASES, COCKPIT_PHASES, phaseByCode, resolvePhaseCode } = require('../phases/phaseModel');
@@ -95,6 +96,8 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if (!pv) return res.json({ installment: null });
       const { _ctx, ...out } = pv;
       out.deliveryAddress = await billing.deliveryInfo(projectId);
+      // actuele stand uit de database: de lijst in de browser kan verouderd zijn
+      out.invoiceHold = holdOf(await projectsRepo.getProjectRow(projectId));
       res.json(out);
     } catch (err) { sendErr(res, err); }
   });
@@ -464,8 +467,9 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
           `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
           [projectId, 'cockpit:close', from, author]);
         console.log(`[fase] ${projectId}: fase ${from} op klaar gezet in de cockpit (${author || 'onbekend'})`);
-        let invoice = null;
-        if (body.invoice === true && billing) {
+        const held = holdBlocks(row, body.invoiceDespiteHold);
+        let invoice = held && body.invoice === true ? { created: false, reason: held } : null;
+        if (body.invoice === true && billing && !held) {
           try { invoice = await billing.createDraft(projectId, from, author); } catch (err) { invoice = { created: false, error: err.message }; console.error('[factuur] aanmaken mislukt:', err.message); }
         }
         const appointment = await proposeAfterClose(projectId, from, body.appointment, author);
@@ -503,8 +507,9 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       console.log(`[fase] ${projectId}: fase ${current.code} op klaar gezet in Teamleader (${author || 'onbekend'})`);
 
       // Conceptfactuur (enkel als het vinkje aan stond). Een fout hier draait de fasewijziging niet terug.
-      let invoice = null;
-      if (body.invoice === true && billing) {
+      const held = holdBlocks(row, body.invoiceDespiteHold);
+      let invoice = held && body.invoice === true ? { created: false, reason: held } : null;
+      if (body.invoice === true && billing && !held) {
         try {
           invoice = await billing.createDraft(projectId, current.code, author);
           if (invoice && invoice.created) console.log(`[factuur] ${projectId}: concept ${invoice.invoiceId} (${invoice.installment.label}, € ${invoice.totalExcl})`);

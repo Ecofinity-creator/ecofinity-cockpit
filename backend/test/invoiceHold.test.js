@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { InvoiceHoldService, passedInstallments, validateHold } = require('../src/billing/invoiceHoldService');
+const { InvoiceHoldService, holdOf, holdBlocks, passedInstallments, validateHold } = require('../src/billing/invoiceHoldService');
 
 // schijven waarvan de fase voorbij is
 assert.deepStrictEqual(passedInstallments('30/70', '01', false).map((i) => i.key), []);
@@ -10,6 +10,14 @@ assert.deepStrictEqual(passedInstallments('30/30/30/10', '06a', false).map((i) =
 assert.deepStrictEqual(passedInstallments('30/70', '07', true).map((i) => i.key), ['bestelling', 'afwerking']);
 assert.throws(() => validateHold({ until: '2027-01-15' }), /reden/);
 assert.throws(() => validateHold({ reason: 'lening' }), /tot wanneer/);
+
+// lopend uitstel houdt de factuur tegen, tenzij bewust aangevinkt; verlopen of geen uitstel niet
+const heldRow = { invoice_hold_until: '2999-01-07', invoice_hold_reason: 'nieuw boekjaar', invoice_hold_by: 'Steven' };
+assert.deepStrictEqual(holdOf(heldRow), { until: '2999-01-07', reason: 'nieuw boekjaar', by: 'Steven', expired: false });
+assert.strictEqual(holdBlocks(heldRow), 'facturatie uitgesteld tot 07/01/2999 (nieuw boekjaar)');
+assert.strictEqual(holdBlocks(heldRow, true), null);
+assert.strictEqual(holdBlocks({ invoice_hold_until: new Date(2020, 0, 1) }), null);
+assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null);
 
 (async () => {
   const q = [];
@@ -56,5 +64,28 @@ assert.throws(() => validateHold({ reason: 'lening' }), /tot wanneer/);
   assert.deepStrictEqual(sent[0].to, ['steven@ecofinity.eu']);
   assert.ok(/Mehmet Tozlu/.test(sent[0].subject) && /Batterij/.test(sent[0].html) && /wacht op lening/.test(sent[0].html));
   assert.ok(q.some(([s, p]) => /invoice_hold_reminded_at = now\(\)/.test(s) && p[0].length === 2));
+  // doorschuiven met een verouderd scherm (vinkje aan): fase schuift door, maar geen factuur zolang het uitstel loopt
+  const drafts = []; const phaseDone = [];
+  const held = { ...heldRow, cockpit_managed: true, local_only: true, current_phase_code: '01', closed: false, deal_id: 'd1' };
+  const app = require('express')();
+  app.use('/', require('../src/api/phaseAdvanceRoutes')({
+    allowedOrigins: ['https://cockpit.test'], pool: { query: async () => ({ rows: [] }) }, settingsRepo: {}, projectsApi: {}, dealsApi: {}, client: {},
+    syncEngine: { syncOneDeal: async () => {} },
+    projectsRepo: { getProjectRow: async () => held, getLegacyProjectId: async () => null, setLocalPhaseDone: async (id) => { phaseDone.push(id); } },
+    billing: { createDraft: async (id) => { drafts.push(id); return { created: true, installment: { label: 'Voorschot' } }; }, deliveryInfo: async () => ({}),
+      preview: async () => ({ installment: { key: 'bestelling', label: 'Voorschot' }, blocked: null }) },
+  }));
+  const srv = app.listen(0); const url = `http://127.0.0.1:${srv.address().port}/ck-1`;
+  const move = (extra) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://cockpit.test' },
+    body: JSON.stringify({ fromPhaseCode: '01', confirm: true, invoice: true, ...extra }) }).then((x) => x.json());
+  try {
+    const pv = await fetch(`${url}/invoice-preview?fromPhaseCode=01`, { headers: { Origin: 'https://cockpit.test' } }).then((x) => x.json());
+    assert.strictEqual(pv.invoiceHold.until, '2999-01-07');
+    const stale = await move({});
+    assert.strictEqual(stale.ok, true, JSON.stringify(stale)); assert.strictEqual(stale.invoice.created, false); assert.ok(/uitgesteld tot/.test(stale.invoice.reason));
+    assert.deepStrictEqual([phaseDone.length, drafts.length], [1, 0]);
+    await move({ invoiceDespiteHold: true });
+    assert.strictEqual(drafts.length, 1);
+  } finally { srv.close(); }
   console.log('invoiceHold.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
