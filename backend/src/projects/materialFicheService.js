@@ -190,7 +190,7 @@ class MaterialFicheService {
     if (!w) throw fail(404, 'Geen dossier voor dit project.');
     const r = await this.documents.graph.request('GET', `/drives/${w.driveId}/items/${itemId}?$select=id,name,parentReference,file,@microsoft.graph.downloadUrl`);
     if (!r.file || !w.folders.some((f) => r.parentReference && r.parentReference.id === f.id)) throw fail(403, 'Dit bestand hoort niet bij de werfdocumenten van dit project.');
-    return { url: r['@microsoft.graph.downloadUrl'], name: r.name };
+    return { url: await this.documents.graph.downloadUrl(w.driveId, itemId, r), name: r.name };
   }
 
   async logPrint(projectId, author) {

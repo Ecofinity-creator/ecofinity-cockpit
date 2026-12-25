@@ -93,7 +93,7 @@ assert.throws(() => appLink('https://ecofinity-creator.github.io/x/', 'p-1', ori
   const subs = ['01 Offerte & bestelling', '02 Technisch & plannen', "03 Foto's", '05 Facturen'];
   const kids = { DOSSIER: [{ id: 'F01', name: subs[0], folder: {} }, { id: 'F02', name: subs[1], folder: {} }, { id: 'F03', name: subs[2], folder: {} }, { id: 'F05', name: subs[3], folder: {} }],
     F02: [{ id: 'PDF02', name: 'Ontwerp.pdf', size: 5, file: { mimeType: 'application/pdf' } }], F03: [{ id: 'IMG03', name: 'luchtfoto.jpg', size: 3, file: { mimeType: 'image/jpeg' } }] };
-  const graph = { request: async (m, url) => {
+  const graph = { downloadUrl: async (d, i, it) => it['@microsoft.graph.downloadUrl'], request: async (m, url) => {
     const c = /items\/([^/?]+)\/children/.exec(url); if (c) return { value: kids[c[1]] || [] };
     const i = /items\/([^/?]+)\?/.exec(url)[1];
     const parent = { PDF02: 'F02', IMG03: 'F03', OFFERTE01: 'F01', FACT05: 'F05' }[i];

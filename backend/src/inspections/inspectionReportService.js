@@ -15,6 +15,7 @@ const KIND_LABEL = { laad: 'Laadpaal', pv: 'Zonnepanelen', bat: 'Thuisbatterij' 
 const CUSTOMER_RE = /^(contact|company):([A-Za-z0-9-]{1,64})$/; // bewaren bij een klant zonder project
 const KINDS = ['laad', 'pv', 'bat', 'ander'];
 const FLUVIUS = ['todo', 'done', 'nvt'];
+const ASK = ['naam', 'adres', 'ean', 'anders']; // redenen om de keurder een verbeterd verslag te vragen
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null);
 const isPdf = (b) => Buffer.isBuffer(b) && b.length > 100 && b.subarray(0, 1024).includes('%PDF-');
@@ -26,7 +27,10 @@ const LIST_SQL = `SELECT r.*, COALESCE(p.project_title, q.description, 'Losse ke
     (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = r.project_id AND m.phase_code = 'kr' AND m.status = 'sent') AS asked_at,
     (COALESCE(q.rrn_ok, FALSE) OR q.rrn_pending IS NOT NULL) AS rrn_known, q.rrn_issue,
     (SELECT max(x.id) FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number) AS mail_id,
-    (SELECT max(x.ean_asked_at) FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number) AS ean_asked_at
+    (SELECT max(x.ean_asked_at) FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number) AS ean_asked_at,
+    (SELECT x.ask_reasons FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number AND x.ean_asked_at IS NOT NULL ORDER BY x.ean_asked_at DESC LIMIT 1) AS ask_reasons,
+    EXISTS (SELECT 1 FROM inspection_report_mails x JOIN inspection_report_mails n ON n.parsed->>'reportNumber' = x.parsed->>'reportNumber' AND n.received_at > x.ean_asked_at AND n.state = 'done'
+      WHERE x.parsed->>'reportNumber' = r.report_number) AS ask_answered
   FROM inspection_reports r LEFT JOIN projects p ON p.project_id = r.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id
   LEFT JOIN inspection_requests q ON q.project_id = r.project_id`;
 
@@ -51,6 +55,8 @@ function view(r) {
     rrnOk: !!r.rrn_known || r.customer_tl_type === 'company', rrnIssue: r.rrn_known ? null : r.rrn_issue || null, askedAt: r.asked_at || null, eanCheck: r.ean_check || null, eanTl: r.ean_tl || null,
     noProject: /^los-/.test(r.project_id), invoice: invoiceView(r),
     mailId: r.mail_id ? Number(r.mail_id) : null, eanAskedAt: r.ean_asked_at || null,
+    // vraag aan de keurder nog open? Enkel om de EAN gevraagd en die klopt intussen: niets meer te wachten
+    askOpen: !!r.ean_asked_at && !r.ask_answered && !(r.ean_check === 'ok' && (r.ask_reasons || 'ean') === 'ean'),
     mailedAt: r.mailed_at || null, createdAt: r.created_at, createdBy: r.created_by || null,
   };
 }
@@ -58,6 +64,7 @@ function view(r) {
 class InspectionReportService {
   constructor({ pool, documents, inspections = null, client = null, notes = null, mailbox = null, compose = null, mailer = null, orders = null, readPdf = pdfText, split = extractPages }) {
     Object.assign(this, { pool, documents, inspections, client, notes, mailbox, compose, mailer, orders, readPdf, split });
+    this._nrCache = new Map(); this._nrTodo = new Set(); this._nrBusy = null;
   }
 
   /* ---------- inlezen ---------- */
@@ -212,16 +219,16 @@ class InspectionReportService {
       try { schema = await this.documents.upload(folder.id, `Eendraadschema ${label}.pdf`, await this.split(buffer, pages), user); } catch (e) { warnings.push(`Schema's niet apart bewaard: ${e.message}`); }
     }
     const kind = p.kind || kindOf(known.title) || 'ander';
-    // verbeterd verslag van de keurder: bestand en gegevens vervangen, wat zelf ingevuld werd (vermogen, indienstname, Fluvius) blijft
+    // verbeterd verslag van de keurder: bestand en gegevens vervangen, wat zelf ingevuld werd (vermogen, Fluvius) blijft
     const r = old ? await this.pool.query(
-      `UPDATE inspection_reports SET file_name = $2, item_id = $3, web_url = $4, schema_item_id = COALESCE($5, schema_item_id), inspection_date = COALESCE($6, inspection_date),
+      `UPDATE inspection_reports SET file_name = $2, item_id = $3, web_url = $4, schema_item_id = COALESCE($5, schema_item_id), inspection_date = COALESCE($6, inspection_date), commissioning_date = COALESCE($6, commissioning_date),
          valid_until = COALESCE($7, valid_until), result = COALESCE($8, result), ean = $9, serial = COALESCE($10, serial), created_at = now() WHERE id = $1 RETURNING id`,
       [old.id, item.name, item.id, item.webUrl, schema ? schema.id : null, p.inspectionDate, p.validUntil, p.result, p.ean, p.serial]) : await this.pool.query(
       `INSERT INTO inspection_reports (project_id, file_name, item_id, web_url, schema_item_id, report_number, inspection_date, valid_until, result, organism, organism_vat,
-         ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+         ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by, commissioning_date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
       [projectId, item.name, item.id, item.webUrl, schema ? schema.id : null, p.reportNumber, p.inspectionDate, p.validUntil, p.result, p.organism, p.organismVat,
-        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author]);
+        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author, p.inspectionDate]);
     if (p.eanInvalid) warnings.push('De EAN op het verslag klopt niet (controlecijfer). Vraag de keurder om een verbeterd verslag.');
     await this._ensureCustomer(projectId).catch((e) => warnings.push(`Klant niet gevonden in Teamleader: ${e.message}`));
     if (p.result === 'conform' && this.inspections) await this.inspections.ensureInspected(projectId, p.inspectionDate).catch((e) => warnings.push(`Keuringsaanvraag: ${e.message}`));
@@ -241,8 +248,13 @@ class InspectionReportService {
     if (c && c.id) await this.pool.query('UPDATE deals SET customer_tl_id = $2, customer_tl_type = $3 WHERE deal_id = $1', [d.deal_id, c.id, c.type]);
   }
 
-  /** Geldige EAN op de klantfiche van een project, losse keuring of klant ("contact:…"); null als ze ontbreekt of niet klopt. */
-  async _knownEan(target) {
+  /** Klantfiche (naam, EAN) van een project, losse keuring of klant ("contact:…"); null zonder gekende klant. */
+  async _customerOf(target) {
+    const m = await this._customerRef(target);
+    return m ? this.inspections.readCustomer(m[1], m[2]) : null;
+  }
+
+  async _customerRef(target) {
     if (!target || !this.inspections) return null;
     let m = CUSTOMER_RE.exec(target);
     if (!m) {
@@ -252,51 +264,97 @@ class InspectionReportService {
       if (!r || !r.id) return null;
       m = [null, r.type === 'company' ? 'company' : 'contact', r.id];
     }
-    const tl = await this.inspections.readCustomer(m[1], m[2]);
-    return tl && tl.ean ? validEan(tl.ean) : null;
+    return m;
   }
 
-  /* ---------- keurder vragen om een verbeterd verslag (EAN fout, ontbreekt of wijkt af) ---------- */
-  async correctionPreview(mailId, target = null) {
+  /**
+   * Is het rijksregisternummer (bedrijf: btw-nummer) van deze klanten gekend? Enkel ja/nee, nooit het nummer zelf.
+   * Nakijken in Teamleader gebeurt op de achtergrond: pending = nog bezig, vraag straks opnieuw.
+   */
+  numbersKnown(targets) {
+    const c = this._nrCache; const now = Date.now(); const out = {}; let pending = false;
+    for (const t of new Set(targets)) {
+      const hit = c.get(t);
+      if (hit && now - hit.at < (hit.known ? 6 * 3600e3 : 5 * 60e3)) out[t] = hit.known;
+      else { pending = true; this._nrTodo.add(t); }
+    }
+    if (pending && !this._nrBusy) this._nrBusy = this._checkNumbers().finally(() => { this._nrBusy = null; });
+    return { known: out, pending };
+  }
+
+  async _checkNumbers() {
+    while (this._nrTodo.size) {
+      const [t] = this._nrTodo; let known = null; // null = niet kunnen nakijken
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const q = CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_ok OR rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
+        if (q && q.known) known = true;
+        else {
+          // eslint-disable-next-line no-await-in-loop
+          const m = await this._customerRef(t); const tl = m ? await this.inspections.readCustomer(m[1], m[2]) : null;
+          if (tl) known = !!(tl.rrn || (m[1] === 'company' && tl.vat));
+        }
+      } catch (e) { console.warn('[keuringsverslagen] nummer klant nakijken:', e.message); }
+      this._nrCache.set(t, { known, at: Date.now() }); this._nrTodo.delete(t);
+    }
+  }
+
+  /* ---------- keurder vragen om een verbeterd verslag (EAN, naam, adres of iets anders) ---------- */
+  /** Wat er volgens de cockpit fout is, zonder keuze van de gebruiker. */
+  static askReasons(p, known) { return !p.ean || (known && known !== p.ean) ? ['ean'] : ['naam']; }
+
+  async correctionPreview(mailId, target = null, reasons = null) {
     const row = await this.mailbox.row(mailId);
     let p = row.parsed || {};
     if (row.attachment_name && p.eanOnReport === undefined) { try { p = parseReport(await this.readPdf(await this.mailbox.pdf(mailId))); } catch (e) { /* mail kan verplaatst zijn: verder met wat we weten */ } }
-    let known = null; let note = null;
-    try { known = await this._knownEan(target); } catch (e) { note = `EAN niet opgezocht in Teamleader: ${e.message}`; }
-    if (p.ean && known === p.ean) throw fail(409, 'De EAN op het verslag klopt en is gelijk aan die in Teamleader.');
-    if (p.ean && !known) throw fail(409, 'De EAN op het verslag is geldig en in Teamleader staat er geen om mee te vergelijken.');
+    let tl = null; let failed = false; const notes = [];
+    try { tl = await this._customerOf(target); } catch (e) { failed = true; notes.push(`Klant niet opgezocht in Teamleader: ${e.message}`); }
+    const known = tl && tl.ean ? validEan(tl.ean) : null;
+    const why = Array.isArray(reasons) && reasons.length ? ASK.filter((x) => reasons.includes(x)) : InspectionReportService.askReasons(p, known);
+    if (!why.length) throw fail(400, 'Kies wat er fout is op het verslag.');
     // doorgestuurde mail: niet naar onszelf antwoorden, wel naar de keurder die de andere verslagen stuurt
     const own = (a) => !a || /@ecofinity\.eu$/i.test(a);
     let to = row.from_address;
     if (own(to)) {
       const f = (await this.pool.query("SELECT from_address FROM inspection_report_mails WHERE readable AND from_address !~* '@ecofinity\\.eu$' AND from_address <> '' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")).rows[0];
-      to = f ? f.from_address : ''; if (to) note = [note, 'Deze mail was doorgestuurd: kijk het adres van de keurder na.'].filter(Boolean).join(' ');
+      to = f ? f.from_address : ''; if (to) notes.push('Deze mail was doorgestuurd: kijk het adres van de keurder na.');
     }
-    if (!known && !note) note = target ? 'In Teamleader staat geen geldige EAN voor deze klant: vul ze zelf aan in de tekst als je ze kent.' : 'Kies eerst de klant, dan komt zijn EAN uit Teamleader mee in de mail.';
-    const what = p.ean ? `Op het verslag staat EAN ${p.ean}, maar volgens onze gegevens is dat niet de EAN van deze klant.`
-      : p.eanOnReport ? `De EAN-code op het verslag (${p.eanOnReport}) is niet correct.` : p.eanInvalid ? 'De EAN-code op het verslag is niet correct.' : 'Op het verslag ontbreekt de EAN-code.';
+    const lines = [];
+    if (why.includes('naam')) {
+      if (!target) notes.push('Kies eerst de klant in de lijst, dan komt zijn naam uit Teamleader in de mail.');
+      lines.push(`${p.owner ? `Op het verslag staat als naam van de klant "${p.owner}", maar dat is niet correct.` : 'De naam van de klant op het verslag is niet correct.'} De juiste naam is: **${(tl && tl.name) || '[naam invullen]'}**`);
+    }
+    if (why.includes('adres')) lines.push(`${p.address ? `Op het verslag staat als adres "${p.address}", maar dat is niet correct.` : 'Het adres op het verslag is niet correct.'} Het juiste adres is: **[adres invullen]**`);
+    if (why.includes('ean')) {
+      if (!known && !failed && (target || !why.includes('naam'))) notes.push(target ? 'In Teamleader staat geen geldige EAN voor deze klant: vul ze zelf aan in de tekst als je ze kent.' : 'Kies eerst de klant, dan komt zijn EAN uit Teamleader mee in de mail.');
+      const what = p.ean && known === p.ean ? `De EAN-code op het verslag (${p.ean}) is niet correct.`
+        : p.ean ? (known ? `Op het verslag staat EAN ${p.ean}, maar volgens onze gegevens is dat niet de EAN van deze klant.` : `De EAN-code op het verslag (${p.ean}) is volgens ons niet correct.`)
+          : p.eanOnReport ? `De EAN-code op het verslag (${p.eanOnReport}) is niet correct.` : p.eanInvalid ? 'De EAN-code op het verslag is niet correct.' : 'Op het verslag ontbreekt de EAN-code.';
+      lines.push(`${what} ${known && known !== p.ean ? `De juiste EAN-code is: **${known}**` : 'Kan u de EAN-code nakijken?'} Zonder correcte EAN-code kunnen wij de installatie niet aanmelden bij Fluvius.`);
+    }
+    if (why.includes('anders')) lines.push('[aanpassing invullen]');
     const who = [p.owner, p.address].filter(Boolean).join(', ');
     const subj = String(row.subject || `Keuringsverslag ${p.reportNumber || ''}`).replace(/^\s*((re|fw|fwd|doorst|antw)\s*:\s*)+/i, '').trim();
-    return { to: to ? [to] : [], subject: `RE: ${subj}`.slice(0, 200), note, knownEan: known, askedAt: row.ean_asked_at || null,
-      body: `Beste,\n\nBedankt voor het verslag${p.reportNumber ? ` ${p.reportNumber}` : ''}${who ? ` (${who})` : ''}. ${what}\n\n`
-        + `${known ? `De juiste EAN-code is: **${known}**\n\nKan u het verslag aanpassen` : 'Kan u de EAN-code nakijken, het verslag aanpassen'} en ons de verbeterde versie bezorgen? `
-        + 'Zonder correcte EAN-code kunnen wij de installatie niet aanmelden bij Fluvius.\n\nAlvast bedankt!' };
+    return { to: to ? [to] : [], subject: `RE: ${subj}`.slice(0, 200), note: notes.join(' ') || null, knownEan: known, reasons: why, askedAt: row.ean_asked_at || null,
+      body: `Beste,\n\nBedankt voor het verslag${p.reportNumber ? ` ${p.reportNumber}` : ''}${who ? ` (${who})` : ''}.\n\n${lines.join('\n\n')}\n\n`
+        + 'Kan u het verslag aanpassen en ons de verbeterde versie bezorgen?\n\nAlvast bedankt!' };
   }
 
-  async sendCorrection(mailId, { to, subject, body }, author = null) {
+  async sendCorrection(mailId, { to, subject, body, reasons }, author = null) {
     const row = await this.mailbox.row(mailId);
     if (!this.mailer || !this.mailer.configured || !this.compose) throw fail(503, 'Mailen is nog niet ingesteld.');
     const rcpt = String(to || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
     if (!rcpt.length || rcpt.length > 5 || rcpt.some((a) => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a))) throw fail(400, 'Ongeldig e-mailadres.');
     const s = String(subject || '').trim().slice(0, 200); const b = String(body || '').trim().slice(0, 8000);
     if (!s || !b) throw fail(400, 'Onderwerp en tekst zijn verplicht.');
+    if (/\[(naam|adres|aanpassing) invullen\]/.test(b)) throw fail(400, 'Vul eerst aan wat tussen [haakjes] staat.');
     const mail = await this.compose(b);
     const when = row.received_at ? new Date(row.received_at).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' }) : '';
     const e = (x) => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const quote = `<div style="margin-top:18px;padding:8px 0 0 10px;border-left:2px solid #ccc;color:#666;font-family:Arial,sans-serif;font-size:12px">Antwoord op uw mail${when ? ` van ${e(when)}` : ''}: "${e(row.subject)}"${row.attachment_name ? `<br>Bijlage: ${e(row.attachment_name)}` : ''}</div>`;
     // het verbeterde verslag komt terug in de mailbox waar de verslagen toekomen
     await this.mailer.send({ to: rcpt, subject: s, html: mail.html + quote, attachments: mail.attachments, replyTo: this.mailbox.mailbox, inReplyTo: /^<.+>$/.test(row.message_key) ? row.message_key : null });
-    await this.pool.query('UPDATE inspection_report_mails SET ean_asked_at = now(), ean_asked_by = $2 WHERE message_key = $1', [row.message_key, author]);
+    await this.pool.query('UPDATE inspection_report_mails SET ean_asked_at = now(), ean_asked_by = $2, ask_reasons = $3 WHERE message_key = $1', [row.message_key, author, ASK.filter((x) => Array.isArray(reasons) && reasons.includes(x)).join(',') || 'ean']);
     return { ok: true, to: rcpt };
   }
 
@@ -342,6 +400,9 @@ class InspectionReportService {
     const rows = await this.mailbox.pending();
     const all = rows.length ? await this._candidates() : [];
     const have = new Map((await this.pool.query('SELECT report_number, project_id, ean FROM inspection_reports WHERE report_number IS NOT NULL')).rows.map((x) => [x.report_number, x]));
+    const asked = new Map((await this.pool.query("SELECT parsed->>'reportNumber' AS nr, max(ean_asked_at) AS at FROM inspection_report_mails WHERE ean_asked_at IS NOT NULL GROUP BY 1")).rows.map((x) => [x.nr, x.at]));
+    // verbeterde versie van een bewaard verslag: andere EAN, of toegekomen nadat we de keurder iets lieten aanpassen
+    const better = (m, p) => { const h = p.reportNumber && have.get(p.reportNumber); return h && ((p.ean && h.ean !== p.ean) || (asked.get(p.reportNumber) && new Date(m.received_at) > new Date(asked.get(p.reportNumber)))) ? h.project_id : null; };
     const s = this.mailbox.lastScan;
     return { configured: true, folder: this.mailbox.folder, doneFolder: this.mailbox.doneFolder, moveError: this.mailbox.moveError, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
       mails: rows.map((m) => {
@@ -349,7 +410,7 @@ class InspectionReportService {
         return { id: Number(m.id), subject: m.subject, from: m.from_address, receivedAt: m.received_at, webLink: m.web_link, fileName: m.attachment_name || null, recognised: m.readable,
           parsed: p, suggested: match.suggested, likely: match.candidates.filter((c) => c.likely), duplicate: !!(p.reportNumber && have.has(p.reportNumber)), eanAskedAt: m.ean_asked_at || null,
           // verbeterde versie van een verslag dat al bewaard is
-          replaces: p.reportNumber && have.has(p.reportNumber) && p.ean && have.get(p.reportNumber).ean !== p.ean ? have.get(p.reportNumber).project_id : null,
+          replaces: better(m, p),
           // er staat een nieuwere mail met hetzelfde verslag
           outdated: !!p.reportNumber && rows.some((o) => o !== m && o.message_key !== m.message_key && (o.parsed || {}).reportNumber === p.reportNumber && new Date(o.received_at) > new Date(m.received_at)) };
       }) };
@@ -412,8 +473,12 @@ class InspectionReportService {
     for (const [k, col] of Object.entries({ inspectionDate: 'inspection_date', commissioningDate: 'commissioning_date' })) {
       if (b[k] === undefined) continue;
       if (b[k] && !DATE_RE.test(String(b[k]))) throw fail(400, 'Ongeldige datum.');
-      set(col, b[k] || null);
+      if (k === 'inspectionDate') set(col, b[k] || null);
+      else if (b[k]) set(col, b[k]);
     }
+    // indienstname = dag van de keuring, tenzij hier uitdrukkelijk een andere datum gekozen wordt
+    if (b.inspectionDate && !b.commissioningDate) set('commissioning_date', b.inspectionDate);
+    else if (b.commissioningDate !== undefined && !b.commissioningDate) sets.push('commissioning_date = inspection_date');
     if (b.organismVat !== undefined) {
       const v = String(b.organismVat || '').replace(/\D/g, '');
       if (v && v.length !== 10) throw fail(400, 'Het btw-nummer van de keurder telt 10 cijfers.');
@@ -562,10 +627,7 @@ class InspectionReportService {
 
   async mailAttachments(projectId) {
     const r = await this._mailable(projectId);
-    const { url } = await this.documents.downloadUrl(r.item_id, null);
-    const res = await this.documents.graph.fetch(url);
-    if (!res.ok) throw fail(502, 'Het verslag kon niet uit het dossier gehaald worden; de mail is niet verstuurd.');
-    const buf = Buffer.from(await res.arrayBuffer());
+    const buf = await this.documents.readFile(r.item_id, null).catch((e) => { throw fail(502, `${e.message} De mail is niet verstuurd.`); });
     if (buf.length > MAX_MAIL_BYTES) throw fail(413, `Het verslag is te groot om mee te sturen (${(buf.length / 1048576).toFixed(1)} MB, max. 2,7 MB).`);
     return [{ name: r.file_name, contentType: 'application/pdf', contentBytes: buf.toString('base64') }];
   }

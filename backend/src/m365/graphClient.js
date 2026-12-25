@@ -62,6 +62,32 @@ class GraphClient {
     if (!res.ok) throw graphError(res.status, (j && j.error && j.error.message) || `Microsoft 365 gaf fout ${res.status}`);
     return j;
   }
+
+  /**
+   * Tijdelijke downloadlink van een bestand. Microsoft laat @microsoft.graph.downloadUrl bij app-only toegang soms weg;
+   * dan komt de link uit de doorverwijzing van /content.
+   */
+  async downloadUrl(driveId, itemId, item = {}) {
+    if (item['@microsoft.graph.downloadUrl']) return item['@microsoft.graph.downloadUrl'];
+    const res = await this._content(driveId, itemId, 'manual');
+    const url = res.headers && res.headers.get('location');
+    if (res.body && res.body.cancel) await res.body.cancel().catch(() => {});
+    if (!url) throw graphError(res.status >= 400 ? res.status : 502, 'Microsoft 365 gaf geen downloadlink voor dit bestand. Open het via SharePoint.');
+    return url;
+  }
+
+  /** Inhoud van een bestand (Buffer), rechtstreeks via Graph. */
+  async readFile(driveId, itemId) {
+    const res = await this._content(driveId, itemId, 'follow');
+    if (!res.ok) throw graphError(res.status, `Het bestand kon niet uit SharePoint gehaald worden (fout ${res.status}).`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  async _content(driveId, itemId, redirect) {
+    if (!this.configured) throw graphError(503, 'De koppeling met Microsoft 365 is nog niet ingesteld.');
+    // bij een doorverwijzing naar een ander domein laat fetch de Authorization-header zelf weg
+    return this.fetch(`https://graph.microsoft.com/v1.0/drives/${driveId}/items/${itemId}/content`, { headers: { Authorization: `Bearer ${await this.token()}` }, redirect });
+  }
 }
 
 function graphError(status, message) {
