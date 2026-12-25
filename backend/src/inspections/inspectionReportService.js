@@ -67,6 +67,7 @@ class InspectionReportService {
   constructor({ pool, documents, inspections = null, client = null, notes = null, mailbox = null, compose = null, mailer = null, orders = null, readPdf = pdfText, split = extractPages }) {
     Object.assign(this, { pool, documents, inspections, client, notes, mailbox, compose, mailer, orders, readPdf, split });
     this._nrCache = new Map(); this._nrTodo = new Set(); this._nrBusy = null;
+    if (this.mailbox) this.mailbox.finished = (nrs) => this._finished(nrs);
   }
 
   /* ---------- inlezen ---------- */
@@ -445,6 +446,15 @@ class InspectionReportService {
     }
     if (!(await this.mailbox.moveIfDone(row.message_key, row.graph_id)) && this.mailbox.moveError) out.warnings.push(this.mailbox.moveError);
     return out;
+  }
+
+  /** Zelfde regel als "volledig afgewerkt" in de lijst: Fluvius in orde, gemaild naar de klant, factuur geregeld en geen verbeterd verslag meer te verwachten. */
+  async _finished(numbers) {
+    const nrs = [...new Set(numbers.filter(Boolean))];
+    if (!nrs.length) return true; // verslag zonder leesbaar nummer: niet op te volgen
+    const rows = (await this.pool.query(`${LIST_SQL} WHERE r.report_number = ANY($1)`, [nrs])).rows.map(view);
+    return nrs.every((nr) => rows.some((r) => r.reportNumber === nr))
+      && rows.every((r) => r.fluvius !== 'todo' && !!r.mailedAt && !r.askOpen && !(r.invoice && ['todo', 'fout'].includes(r.invoice.state)));
   }
 
   async ignoreMail(mailId) { await this.mailbox.row(mailId); await this.mailbox.setState(mailId, 'ignored'); return { ok: true }; }

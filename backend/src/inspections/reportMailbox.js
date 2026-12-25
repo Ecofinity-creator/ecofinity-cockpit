@@ -1,6 +1,6 @@
 /**
  * Keuringsverslagen uit de mailmap "Nog te verwerken keuringen" (onder Postvak IN van de meegelezen mailbox).
- * Is het verslag bewaard in het dossier, dan gaat de mail naar "Verwerkte keuringen" (recht Mail.ReadWrite nodig, zie README).
+ * Is het verslag volledig afgewerkt (dossier, Fluvius, mail naar de klant, eventuele factuur), dan gaat de mail naar "Verwerkte keuringen" (recht Mail.ReadWrite nodig, zie README).
  * Een mail die iemand zelf uit de map haalt, verdwijnt ook uit de lijst.
  */
 const { parseReport, pdfText } = require('./reportParser');
@@ -14,7 +14,8 @@ const isPdfAtt = (a) => /pdf/i.test(a.contentType || '') || /\.pdf$/i.test(a.nam
 class ReportMailbox {
   constructor({ pool, mailbox, graph, request = null, folder = FOLDER, doneFolder = DONE_FOLDER, readPdf = pdfText }) {
     this.pool = pool; this.mailbox = String(mailbox || '').toLowerCase(); this.graph = graph; this.folder = folder; this.readPdf = readPdf;
-    this.request = request; this.doneFolder = doneFolder; this._doneId = null; this.moveError = null;
+    this.request = request; this.doneFolder = doneFolder; this._doneId = null; this.finished = null; // finished(rijen) => is alles van deze mail afgewerkt? (InspectionReportService)
+    this.moveError = null;
     this.lastScan = null; this._running = null;
   }
 
@@ -38,15 +39,17 @@ class ReportMailbox {
   }
 
   /**
-   * Mail verplaatsen zodra er een verslag van bewaard is en er niets meer uit te verwerken valt.
+   * Mail verplaatsen zodra elk verslag eruit volledig afgewerkt is; tot dan blijft ze in de map staan.
    * Mislukt het, dan blijft het verslag gewoon bewaard en probeert de volgende ronde opnieuw.
    */
   async moveIfDone(key, graphId) {
     if (!this.request) return false;
-    const st = (await this.pool.query('SELECT state FROM inspection_report_mails WHERE message_key = $1', [key])).rows.map((r) => r.state);
+    const rows = (await this.pool.query("SELECT state, parsed->>'reportNumber' AS nr FROM inspection_report_mails WHERE message_key = $1", [key])).rows; const st = rows.map((r) => r.state);
     if (!st.includes('done') || st.some((s) => s === 'new' || s === 'unknown')) return false;
+    if (this.finished && !(await this.finished(rows.filter((r) => r.state === 'done').map((r) => r.nr)))) return false;
     try {
-      await this.request('POST', this._u(`/messages/${encodeURIComponent(graphId)}/move`), { destinationId: await this._doneFolderId() });
+      const res = await this.request('POST', this._u(`/messages/${encodeURIComponent(graphId)}/move`), { destinationId: await this._doneFolderId() });
+      if (res && res.id) await this.pool.query('UPDATE inspection_report_mails SET graph_id = $2 WHERE message_key = $1', [key, res.id]);
       this.moveError = null;
       return true;
     } catch (e) {
@@ -55,6 +58,31 @@ class ReportMailbox {
       console.warn('[keuringsverslagen]', this.moveError);
       return false;
     }
+  }
+
+  /** Mails die in "Verwerkte keuringen" staan terwijl het verslag nog niet afgewerkt is, één keer terugzetten. */
+  async _bringBack(folderId, present) {
+    if (!this.request || !this.finished) return 0;
+    const rows = (await this.pool.query("SELECT message_key, array_agg(parsed->>'reportNumber') AS nrs FROM inspection_report_mails WHERE state = 'done' AND returned_at IS NULL AND NOT (message_key = ANY($1)) GROUP BY message_key", [present])).rows;
+    const open = [];
+    // eslint-disable-next-line no-await-in-loop
+    for (const r of rows) if (!(await this.finished(r.nrs))) open.push(r.message_key);
+    if (!open.length) return 0;
+    let url = this._u(`/mailFolders/${encodeURIComponent(await this._doneFolderId())}/messages?$select=id,internetMessageId&$top=50`); let n = 0;
+    for (let i = 0; i < 10 && url; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const j = await this.graph(url); url = j['@odata.nextLink'] || null;
+      for (const m of j.value || []) {
+        const key = m.internetMessageId || m.id;
+        if (!open.includes(key)) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const res = await this.request('POST', this._u(`/messages/${encodeURIComponent(m.id)}/move`), { destinationId: folderId });
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query('UPDATE inspection_report_mails SET graph_id = $2, returned_at = now() WHERE message_key = $1', [key, (res && res.id) || m.id]);
+        n += 1;
+      }
+    }
+    return n;
   }
 
   scan() { if (!this._running) this._running = this._scan().finally(() => { this._running = null; }); return this._running; }
@@ -80,6 +108,7 @@ class ReportMailbox {
       }
       // enkel als de volledige map gelezen is
       if (!url) await this.pool.query("UPDATE inspection_report_mails SET state = 'gone' WHERE state IN ('new','unknown') AND NOT (message_key = ANY($1))", [keys]);
+      if (!url) out.returned = await this._bringBack(folder, keys).catch((e) => { console.warn('[keuringsverslagen] mail terugzetten:', e.message); return 0; });
     } catch (e) { out.errors.push(e.message); console.warn('[keuringsverslagen] mailmap lezen mislukt:', e.message); }
     this.lastScan = out;
     return out;
