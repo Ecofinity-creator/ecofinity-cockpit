@@ -5654,9 +5654,12 @@ const eur2 = v => v==null ? '—' : new Intl.NumberFormat('nl-BE',{style:'curren
 function daFrom(info){
   const i = info || {}, c = i.choice || {}, x = c.address || {};
   return {same: c.same===true, line1: x.line_1||'', postalCode: x.postal_code||'', city: x.city||'', country: x.country||'BE',
-    customerAddress: i.customerAddress||null, otherProject: i.otherProject||null, fromCustomer: !!i.fromCustomer, error: i.error||null};
+    customerAddress: i.customerAddress||null, otherProject: i.otherProject||null, fromCustomer: !!i.fromCustomer, error: i.error||null, known: i.knownAddresses||[]};
 }
-const DA_DEMO = {customerAddress:'Stationsstraat 12, 9660 Brakel', choice:{same:true}};
+const DA_DEMO = {customerAddress:'Stationsstraat 12, 9660 Brakel', choice:{same:true},
+  knownAddresses:[{address:{line_1:'Dorpsplein 5', postal_code:'9630', city:'Zwalm', country:'BE'}, source:'Zonnepanelen'}]};
+/** Is dit bekende adres nu gekozen? */
+function daIsKnown(d, k){ const n = v => String(v||'').trim().toLowerCase(), x = k.address; return !d.same && n(d.line1)===n(x.line_1) && n(d.postalCode)===n(x.postal_code) && n(d.city)===n(x.city) && d.country===(x.country||'BE'); }
 function daMissing(d){ return !!d && !d.same && !(d.line1.trim() && d.postalCode.trim() && d.city.trim()); }
 function daPayload(d){ return !d ? undefined : d.same ? {same:true} : {line1:d.line1, postalCode:d.postalCode, city:d.city, country:d.country}; }
 function deliveryAddressBlock(d, busy){
@@ -5667,8 +5670,10 @@ function deliveryAddressBlock(d, busy){
     <b>📍 Leveradres op de factuur</b>
     <label style="display:flex; gap:8px; align-items:flex-start; margin-top:6px; cursor:pointer;"><input type="checkbox" data-dasame ${d.same?'checked':''} ${dis} style="margin-top:2px;">
       <span>Leveradres = facturatieadres (klantadres)${d.customerAddress ? `<br><span class="sub">${esc(d.customerAddress)}</span>` : ''}</span></label>
+    ${d.known.map((k,i)=>`<label style="display:flex; gap:8px; align-items:flex-start; margin-top:6px; cursor:pointer;"><input type="checkbox" data-daknown="${i}" ${daIsKnown(d,k)?'checked':''} ${dis} style="margin-top:2px;">
+      <span>${esc(k.address.line_1)}, ${esc(k.address.postal_code)} ${esc(k.address.city)}${k.address.country && k.address.country!=='BE' ? ', '+esc(k.address.country) : ''}<br><span class="sub">${k.source==='klantfiche' ? 'Leveradres op de klantfiche' : 'Gebruikt bij: '+esc(k.source)}</span></span></label>`).join('')}
     ${d.same ? '' : `
-    ${d.otherProject ? `<div class="sub" style="margin-top:6px; color:#b5502b;">Op de klantfiche staat nu het leveradres van een ander project (${esc(d.otherProject)}). Vul het adres van dit project in of vink het klantadres aan.</div>` : ''}
+    ${d.otherProject && !d.known.some(k=>daIsKnown(d,k)) ? `<div class="sub" style="margin-top:6px; color:#b5502b;">Op de klantfiche staat nu het leveradres van een ander project (${esc(d.otherProject)}). Vink hierboven het juiste adres aan of vul een nieuw adres in.</div>` : ''}
     <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
       <input type="text" data-da="line1" maxlength="200" placeholder="Straat en nummer" aria-label="Straat en nummer" value="${esc(d.line1)}" ${dis} style="flex:1 1 100%; ${st}">
       <input type="text" data-da="postalCode" maxlength="20" placeholder="Postcode" aria-label="Postcode" value="${esc(d.postalCode)}" ${dis} style="width:90px; ${st}">
@@ -5683,6 +5688,11 @@ function deliveryAddressBlock(d, busy){
 function bindDeliveryAddress(main, d){
   if(!d) return;
   main.querySelectorAll('[data-dasame]').forEach(el=>el.addEventListener('change', ()=>{ d.same = el.checked; render(); }));
+  main.querySelectorAll('[data-daknown]').forEach(el=>el.addEventListener('change', ()=>{
+    const x = el.checked ? d.known[Number(el.getAttribute('data-daknown'))].address : {};
+    d.same = false; d.fromCustomer = false;
+    d.line1 = x.line_1||''; d.postalCode = x.postal_code||''; d.city = x.city||''; d.country = x.country||'BE'; render();
+  }));
   main.querySelectorAll('[data-da]').forEach(el=>['input','change'].forEach(ev=>el.addEventListener(ev, ()=>{ d[el.getAttribute('data-da')] = el.value; })));
 }
 /** Leveradres tonen zodra er een schijf is: ook als het schema nog gekozen moet worden. */

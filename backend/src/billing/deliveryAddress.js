@@ -79,6 +79,28 @@ class DeliveryAddressService {
     return rows.some((r) => sameAddress(r, current));
   }
 
+  /**
+   * Bekende adressen van deze klant om uit te kiezen: klantfiche + leveradressen van zijn andere projecten.
+   * Het klantadres zelf zit er niet bij (daarvoor is het vinkje), dubbels ook niet.
+   */
+  async _known(customer, projectId, cust, own) {
+    const rows = (await this.pool.query(
+      `SELECT a.line_1, a.postal_code, a.city, a.country, p.project_title
+         FROM project_delivery_addresses a
+         LEFT JOIN projects p ON p.project_id = a.project_id
+         LEFT JOIN deals d ON d.deal_id = p.deal_id
+        WHERE (a.customer_id = $1 OR d.customer_tl_id = $1 OR d.customer_id = $1) AND NOT a.same_as_customer AND a.project_id <> $2
+        ORDER BY a.updated_at DESC LIMIT 20`, [customer.id, projectId || '']).catch(() => ({ rows: [] }))).rows;
+    const all = [...rows.map((r) => ({ address: r, source: r.project_title || 'ander project' })),
+      ...((cust && cust.addresses) || []).filter((a) => a && a.address).map((a) => ({ address: a.address, source: 'klantfiche' }))];
+    const out = [];
+    for (const { address: x, source } of all) {
+      if (!x.line_1 || !x.postal_code || !x.city || sameAddress(x, own) || out.some((o) => sameAddress(o.address, x))) continue;
+      out.push({ address: { line_1: x.line_1, postal_code: x.postal_code, city: x.city, country: x.country || 'BE' }, source });
+    }
+    return out;
+  }
+
   /** Gegevens voor het invulblok in de cockpit (schrijft niets). */
   async info(projectId, customer) {
     const saved = await this.saved(projectId);
@@ -86,6 +108,8 @@ class DeliveryAddressService {
     const cust = await this._customer(customer);
     const own = customerAddressOf(cust); const current = deliveryOf(cust);
     const base = { customerAddress: text(own) };
+    const known = await this._known(customer, projectId, cust, own);
+    if (known.length) base.knownAddresses = known;
     if (saved) return { ...base, choice: saved };
     if (!current || sameAddress(current, own)) return { ...base, choice: { same: true } };
     if (await this._fromOtherProject(customer, projectId, current)) return { ...base, choice: { same: false, address: null }, otherProject: text(current) };
