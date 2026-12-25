@@ -185,6 +185,15 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   rows.length = 0; const only = await svc.save('a', buffer, { noFluvius: true });
   assert.strictEqual(only.report.fluvius, 'nvt'); assert.deepStrictEqual((await svc.mailExtra('a')).attachmentNames, [only.report.fileName]); assert.strictEqual((await svc.mailExtra('a')).fluviuszin, '', 'niet beweren dat er aangemeld is');
 
+  // klant op adres voorstellen
+  const { sameAddress } = require('../src/inspections/reportParser');
+  assert.ok(sameAddress('Luchthavenlaan 1, 9051 Sint-Denijs-Westrem', 'Luchthavenlaan 1, 9051 Gent Sint-Denijs-Westrem')); assert.ok(sameAddress('Kerkstraat 57 A, 9270 Laarne', 'Kerkstraat 57a, 9270 Laarne'));
+  assert.ok(!sameAddress('Kerkstraat 57 A, 9270 Laarne', 'Kerkstraat 57, 9270 Laarne')); assert.ok(!sameAddress('Kerkstraat 5, 9270 Laarne', 'Kerkstraat 5, 9000 Gent')); assert.ok(!sameAddress('', ''));
+  const cust = { type: 'contact', id: 'K7', name: 'Piet Test' };
+  const wc = (kind, own) => svc._withCustomer({ suggested: null, candidates: [] }, cust, { kind }, own).suggested;
+  assert.strictEqual(wc(null, []), 'contact:K7'); assert.strictEqual(wc(null, [{ projectId: 'c1', customer: 'Piet Test', title: 'Zonnepanelen', closed: true }]), 'contact:K7');
+  assert.strictEqual(wc('pv', [{ projectId: 'c1', customer: 'Piet Test', title: 'Zonnepanelen', closed: true }]), 'c1'); assert.strictEqual(wc(null, [{ projectId: 'c1', customerTlId: 'K7', customer: 'x', title: 'Elektriciteit', closed: false }]), null, 'lopend project: zelf kiezen');
+
   // mailtekst + knoppen
   assert.deepStrictEqual(T.missingFields(T.render(T.DEFAULT_TEMPLATES.kr.body, { aanspreking: 'Beste Jan', projecttype: 'x', keuringslink: 'https://c/k' })), []);
   const vars = { aanspreking: 'Beste Jan', projecttype: 'Laadpunt', keuringsdatum: '16 december 2026', reviewlink: 'https://g.page/r/x_y/review', fluviuszin: '' };

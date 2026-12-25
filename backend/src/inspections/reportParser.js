@@ -117,6 +117,17 @@ function matchProjects(parsed, candidates, kindForTitle = kindOf) {
   return { sure, candidates: list };
 }
 
+/** Straat + huisnummer + postcode uit "Kerkstraat 57 A, 9270 Laarne"; null als er iets ontbreekt. */
+function addressKey(s) {
+  const t = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const m = /^\s*(\D+?)\s*(\d+)\s*([a-z]?)(?![a-z])[^,]*,?.*?\b([1-9]\d{3})\b(?!.*\b[1-9]\d{3}\b)/.exec(t);
+  return m ? { street: m[1].replace(/[^a-z]/g, ''), nr: m[2] + m[3], zip: m[4] } : null;
+}
+function sameAddress(a, b) {
+  const x = addressKey(a); const y = addressKey(b);
+  return !!(x && y && x.zip === y.zip && x.nr === y.nr && x.street === y.street);
+}
+
 /** Alle woorden van de zoekterm moeten (als begin van een woord) in de klantnaam of projecttitel staan. */
 function searchProjects(q, all, max = 30) {
   const want = words(q); if (!want.length) return [];
@@ -124,4 +135,4 @@ function searchProjects(q, all, max = 30) {
     .sort((a, b) => Number(a.closed) - Number(b.closed) || String(a.customer).localeCompare(String(b.customer), 'nl')).slice(0, max);
 }
 
-module.exports = { searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
+module.exports = { addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };

@@ -6,7 +6,7 @@
  * Mijn Fluvius (itsme/eID). De cockpit zet alle velden klaar en houdt bij wat nog moet gebeuren.
  * Het rijksregisternummer wordt hier NOOIT bewaard: het wordt enkel op vraag uit Teamleader gelezen.
  */
-const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, kindOf } = require('./reportParser');
+const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, sameAddress, kindOf } = require('./reportParser');
 const { validEan, validRrn, longDate } = require('./inspectionService');
 
 const MAX_MAIL_BYTES = 2.7 * 1024 * 1024; // Microsoft Graph sendMail: max. 4 MB per aanvraag, base64 maakt 1/3 groter
@@ -21,6 +21,7 @@ const isPdf = (b) => Buffer.isBuffer(b) && b.length > 100 && b.subarray(0, 1024)
 const LIST_SQL = `SELECT r.*, COALESCE(p.project_title, q.description, 'Losse keuring') AS project_title, p.deal_id,
     COALESCE(d.customer, q.customer_name) AS customer, COALESCE(d.customer_tl_id, q.customer_tl_id) AS customer_tl_id,
     COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type,
+    (SELECT row_to_json(o) FROM (SELECT number, status, invoice_id, invoice_state, invoice_error, invoiced_at FROM loose_orders WHERE id = r.loose_order_id) o) AS loose_order,
     (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = r.project_id AND m.phase_code = 'kv' AND m.status = 'sent' AND m.sent_at >= r.created_at) AS mailed_at,
     (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = r.project_id AND m.phase_code = 'kr' AND m.status = 'sent') AS asked_at,
     (COALESCE(q.rrn_ok, FALSE) OR q.rrn_pending IS NOT NULL) AS rrn_known, q.rrn_issue,
@@ -28,6 +29,15 @@ const LIST_SQL = `SELECT r.*, COALESCE(p.project_title, q.description, 'Losse ke
     (SELECT max(x.ean_asked_at) FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number) AS ean_asked_at
   FROM inspection_reports r LEFT JOIN projects p ON p.project_id = r.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id
   LEFT JOIN inspection_requests q ON q.project_id = r.project_id`;
+
+/** Facturatie van een keuring zonder project: todo | nvt | fout | done. Met project loopt de facturatie via het project (null). */
+function invoiceView(r) {
+  if (!/^los-/.test(r.project_id)) return null;
+  const o = r.loose_order;
+  if (o && o.status === 'gefactureerd') return { state: 'done', order: o.number, invoiceId: o.invoice_id || null, at: o.invoiced_at };
+  if (o && o.status !== 'geannuleerd') return { state: 'fout', order: o.number, error: o.invoice_error || null };
+  return { state: r.invoice_state === 'nvt' ? 'nvt' : 'todo' };
+}
 
 function view(r) {
   return {
@@ -39,26 +49,76 @@ function view(r) {
     commissioningDate: iso(r.commissioning_date), powerKva: r.power_kva == null ? null : Number(r.power_kva), plateKw: r.plate_kw == null ? null : Number(r.plate_kw),
     fluvius: r.fluvius_status, fluviusAt: r.fluvius_at || null, fluviusBy: r.fluvius_by || null, fluviusRef: r.fluvius_ref || null,
     rrnOk: !!r.rrn_known || r.customer_tl_type === 'company', rrnIssue: r.rrn_known ? null : r.rrn_issue || null, askedAt: r.asked_at || null, eanCheck: r.ean_check || null, eanTl: r.ean_tl || null,
+    noProject: /^los-/.test(r.project_id), invoice: invoiceView(r),
     mailId: r.mail_id ? Number(r.mail_id) : null, eanAskedAt: r.ean_asked_at || null,
     mailedAt: r.mailed_at || null, createdAt: r.created_at, createdBy: r.created_by || null,
   };
 }
 
 class InspectionReportService {
-  constructor({ pool, documents, inspections = null, client = null, notes = null, mailbox = null, compose = null, mailer = null, readPdf = pdfText, split = extractPages }) {
-    Object.assign(this, { pool, documents, inspections, client, notes, mailbox, compose, mailer, readPdf, split });
+  constructor({ pool, documents, inspections = null, client = null, notes = null, mailbox = null, compose = null, mailer = null, orders = null, readPdf = pdfText, split = extractPages }) {
+    Object.assign(this, { pool, documents, inspections, client, notes, mailbox, compose, mailer, orders, readPdf, split });
   }
 
   /* ---------- inlezen ---------- */
   async _candidates() {
     return (await this.pool.query(
       `SELECT p.project_id, p.project_title AS title, d.customer, COALESCE(p.cockpit_phase_code, p.current_phase_code) AS phase,
-              COALESCE(q.chosen_day, q.proposed_day) AS day, FALSE AS standalone, p.closed
+              COALESCE(q.chosen_day, q.proposed_day) AS day, FALSE AS standalone, p.closed, d.customer_tl_id, FALSE AS has_report
          FROM projects p JOIN deals d ON d.deal_id = p.deal_id LEFT JOIN inspection_requests q ON q.project_id = p.project_id
        UNION ALL
-       SELECT q.project_id, COALESCE(q.description, 'Losse keuring'), q.customer_name, NULL, COALESCE(q.chosen_day, q.proposed_day), TRUE, FALSE
+       SELECT q.project_id, COALESCE(q.description, 'Losse keuring'), q.customer_name, NULL, COALESCE(q.chosen_day, q.proposed_day), TRUE, FALSE, q.customer_tl_id, EXISTS (SELECT 1 FROM inspection_reports r WHERE r.project_id = q.project_id)
          FROM inspection_requests q WHERE q.standalone`)).rows
-      .map((c) => ({ projectId: c.project_id, title: c.title, customer: c.customer, phase: c.phase, day: iso(c.day), standalone: !!c.standalone, closed: !!c.closed }));
+      .map((c) => ({ projectId: c.project_id, title: c.title, customer: c.customer, phase: c.phase, day: iso(c.day), standalone: !!c.standalone, closed: !!c.closed, customerTlId: c.customer_tl_id || null, hasReport: !!c.has_report }))
+      // een al verwerkte losse keuring is geen project om nog een verslag bij te bewaren
+      .filter((c) => !(c.standalone && c.hasReport));
+  }
+
+  /** Klant in Teamleader met hetzelfde adres als op het verslag (naam mag wat afwijken: "Pieter" / "Piet"). */
+  async _findByAddress(parsed) {
+    if (!this.client || !parsed || !parsed.owner || !parsed.address) return null;
+    const { searchCustomers } = require('../teamleader/customerSearch');
+    // achternaam alleen vangt ook roepnamen op; op het verslag staat de voornaam meestal achteraan
+    const w = parsed.owner.split(/\s+/).filter(Boolean);
+    const terms = [...new Set([parsed.owner, w.length > 1 ? w.slice(0, -1).join(' ') : null, w.length > 1 ? w.slice(1).join(' ') : null, ...parsed.owner.split(/\s+-\s+/)].filter((t) => t && t.trim().length > 2))].slice(0, 5);
+    for (const t of terms) {
+      // eslint-disable-next-line no-await-in-loop
+      const { results, errors } = await searchCustomers(this.client, t);
+      const hit = results.filter((c) => sameAddress(c.address, parsed.address));
+      if (hit.length === 1) return { type: hit[0].type, id: hit[0].id, name: hit[0].name };
+      if (hit.length > 1) return null; // meerdere klanten op dat adres: zelf kiezen
+      if (!results.length && errors.length >= 2) throw new Error(errors[0]);
+    }
+    return null;
+  }
+
+  /** Adresvoorstel toevoegen aan de keuzelijst. Loopt er een ander project bij die klant, dan kiest de gebruiker zelf. */
+  _withCustomer(match, tl, parsed, all) {
+    if (!tl || match.suggested) return match;
+    const own = all.filter((c) => (c.customerTlId ? c.customerTlId === tl.id : String(c.customer || '').trim().toLowerCase() === tl.name.trim().toLowerCase()));
+    const item = (c) => ({ projectId: c.projectId, title: c.closed ? `${c.title} (afgesloten)` : c.title, customer: c.customer, likely: true });
+    const self = { projectId: `${tl.type}:${tl.id}`, title: 'zonder project (zelfde adres)', customer: tl.name, likely: true };
+    const sameKind = parsed.kind ? own.filter((c) => kindOf(c.title) === parsed.kind) : [];
+    const suggested = sameKind.length === 1 ? sameKind[0].projectId : !own.some((c) => !c.closed) && !sameKind.length ? self.projectId : null;
+    const first = [...own.map(item), self]; const ids = new Set(first.map((c) => c.projectId));
+    return { suggested, candidates: [...first, ...match.candidates.filter((c) => !ids.has(c.projectId))] };
+  }
+
+  /** Map lezen + voor verslagen zonder duidelijk project de klant op adres zoeken (één keer, zonder resultaat na een dag opnieuw). */
+  async scan() {
+    const out = await this.mailbox.scan();
+    try {
+      const rows = (await this.mailbox.pending()).filter((m) => m.readable && !m.tl_match && (!m.tl_checked_at || Date.now() - new Date(m.tl_checked_at).getTime() > 864e5));
+      const all = rows.length ? await this._candidates() : [];
+      for (const m of rows) {
+        if (this._match(m.parsed || {}, all).suggested) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const tl = await this._findByAddress(m.parsed);
+        // eslint-disable-next-line no-await-in-loop
+        await this.pool.query('UPDATE inspection_report_mails SET tl_match = $2, tl_checked_at = now() WHERE id = $1', [m.id, tl ? JSON.stringify(tl) : null]);
+      }
+    } catch (e) { console.warn('[keuringsverslagen] klant zoeken op adres:', e.message); }
+    return out;
   }
 
   /** Voorstel + keuzelijst; afgesloten projecten enkel als de naam van de eigenaar erin staat. */
@@ -89,7 +149,9 @@ class InspectionReportService {
     let text;
     try { text = await this.readPdf(buffer); } catch (e) { throw fail(422, 'Deze pdf kon niet gelezen worden.'); }
     const parsed = parseReport(text);
-    const m = this._match(parsed, await this._candidates());
+    const all = await this._candidates();
+    let m = this._match(parsed, all);
+    if (!m.suggested) m = this._withCustomer(m, await this._findByAddress(parsed).catch(() => null), parsed, all);
     const dup = parsed.reportNumber ? (await this.pool.query('SELECT project_id FROM inspection_reports WHERE report_number = $1 LIMIT 1', [parsed.reportNumber])).rows[0] : null;
     return { parsed, ...m, duplicateOf: dup ? dup.project_id : null, readable: text.replace(/-- \d+ of \d+ --/g, '').trim().length > 50 };
   }
@@ -273,14 +335,14 @@ class InspectionReportService {
   /* ---------- mailmap "Nog te verwerken keuringen" ---------- */
   async mails({ scan = false } = {}) {
     if (!this.mailbox || !this.mailbox.configured) return { configured: false, mails: [] };
-    if (scan) await this.mailbox.scan();
+    if (scan) await this.scan();
     const rows = await this.mailbox.pending();
     const all = rows.length ? await this._candidates() : [];
     const have = new Map((await this.pool.query('SELECT report_number, project_id, ean FROM inspection_reports WHERE report_number IS NOT NULL')).rows.map((x) => [x.report_number, x]));
     const s = this.mailbox.lastScan;
     return { configured: true, folder: this.mailbox.folder, doneFolder: this.mailbox.doneFolder, moveError: this.mailbox.moveError, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
       mails: rows.map((m) => {
-        const p = m.parsed || {}; const match = this._match(p, all);
+        const p = m.parsed || {}; const match = this._withCustomer(this._match(p, all), m.tl_match, p, all);
         return { id: Number(m.id), subject: m.subject, from: m.from_address, receivedAt: m.received_at, webLink: m.web_link, fileName: m.attachment_name || null, recognised: m.readable,
           parsed: p, suggested: match.suggested, likely: match.candidates.filter((c) => c.likely), duplicate: !!(p.reportNumber && have.has(p.reportNumber)), eanAskedAt: m.ean_asked_at || null,
           // verbeterde versie van een verslag dat al bewaard is
@@ -399,6 +461,71 @@ class InspectionReportService {
     const item = what === 'schema' ? r.schema_item_id : r.item_id;
     if (!item) throw fail(404, 'Geen apart schema bij dit verslag.');
     return this.documents.downloadUrl(item, user);
+  }
+
+  /* ---------- keuring zonder project factureren (conceptfactuur in Teamleader) ---------- */
+  async _prices() {
+    const r = (await this.pool.query("SELECT value FROM settings WHERE key = 'inspection_invoice'")).rows[0];
+    return (r && r.value) || {};
+  }
+
+  /** Voorstel: artikels "keuring" uit Teamleader, laatst gebruikte prijs voor dit type, btw van de laatste factuur van de klant. */
+  async invoicePreview(id) {
+    const r = await this._row(id);
+    if (!/^los-/.test(r.project_id)) throw fail(409, 'Deze keuring hoort bij een project en wordt samen met dat project gefactureerd.');
+    if (!this.orders) throw fail(503, 'Facturatie is niet beschikbaar.');
+    const inv = invoiceView(r);
+    if (inv.state === 'done') throw fail(409, 'Er werd al een conceptfactuur gemaakt.');
+    const last = (await this._prices())[r.kind] || {};
+    const label = KIND_LABEL[r.kind] ? KIND_LABEL[r.kind].toLowerCase() : 'elektrische installatie';
+    const [vat, products] = await Promise.all([this.orders.vatSuggestion(r.customer_tl_type, r.customer_tl_id), this.orders.products('keuring').catch(() => [])]);
+    return { customer: r.customer, order: inv.order || null, error: inv.error || null, products,
+      description: last.description || `Keuring ${label}`, productId: last.productId || null, unitPrice: last.unitPrice != null ? last.unitPrice : null, vatRate: vat.rate, vatSource: vat.source };
+  }
+
+  async createInvoice(id, b, author = null) {
+    const r = await this._row(id);
+    if (!/^los-/.test(r.project_id)) throw fail(409, 'Deze keuring hoort bij een project en wordt samen met dat project gefactureerd.');
+    if (!this.orders) throw fail(503, 'Facturatie is niet beschikbaar.');
+    if (!r.customer_tl_id) throw fail(409, 'De klant is niet gekoppeld aan Teamleader.');
+    const desc = String(b.description || '').trim().slice(0, 500);
+    const price = Number(String(b.unitPrice == null ? '' : b.unitPrice).replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+    if (!desc) throw fail(400, 'Geef een omschrijving.');
+    if (String(b.unitPrice == null ? '' : b.unitPrice).trim() === '' || !(price > 0)) throw fail(400, 'Vul een prijs excl. btw in.');
+    const vatRate = Number(b.vatRate);
+    if (![0, 0.06, 0.12, 0.21].includes(vatRate)) throw fail(400, 'Kies een btw-tarief.');
+    // één bestelling per verslag: eerst reserveren, zodat dubbel klikken nooit twee facturen geeft
+    const claim = await this.pool.query("UPDATE inspection_reports SET invoice_state = 'bezig' WHERE id = $1 AND invoice_state IS DISTINCT FROM 'bezig' RETURNING loose_order_id", [id]);
+    if (!claim.rows.length) throw fail(409, 'Er wordt al een conceptfactuur gemaakt.');
+    try {
+      const line = { kind: 'artikel', description: desc, quantity: 1, unitPrice: price, productId: b.productId || null };
+      let order = null;
+      if (claim.rows[0].loose_order_id) { const o = await this.orders.get(claim.rows[0].loose_order_id); if (o.status === 'gefactureerd') throw fail(409, 'Er werd al een conceptfactuur gemaakt.'); if (o.status !== 'geannuleerd') order = o; }
+      if (order) order = await this.orders.update(order.id, { lines: [line], vatRate }, author);
+      else {
+        const title = [`Keuring ${KIND_LABEL[r.kind] ? KIND_LABEL[r.kind].toLowerCase() : ''}`.trim(), r.report_number, r.inspection_date ? longDate(r.inspection_date) : null].filter(Boolean).join(' – ');
+        order = await this.orders.create({ customer: { type: r.customer_tl_type, id: r.customer_tl_id, name: r.customer }, title, lines: [line], note: 'Automatisch vanuit Verslagen & Fluvius' }, author);
+        await this.pool.query('UPDATE inspection_reports SET loose_order_id = $2 WHERE id = $1', [id, order.id]);
+        if (order.vat_rate !== vatRate) order = await this.orders.update(order.id, { vatRate }, author);
+      }
+      if (order.status === 'open') order = await this.orders.update(order.id, { action: 'ready' }, author);
+      await this.orders.invoice(order.id, author, { deliveryDate: iso(r.inspection_date) });
+      const prices = await this._prices();
+      await this.pool.query("INSERT INTO settings (key, value) VALUES ('inspection_invoice', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        [JSON.stringify({ ...prices, [r.kind]: { description: desc, unitPrice: price, productId: b.productId || null } })]);
+    } finally { await this.pool.query('UPDATE inspection_reports SET invoice_state = NULL WHERE id = $1', [id]); }
+    return this.get(id);
+  }
+
+  /** Niet factureren (of toch wel). */
+  async setInvoice(id, state) {
+    const r = await this._row(id);
+    if (!['nvt', 'todo'].includes(state)) throw fail(400, 'Ongeldige keuze.');
+    const inv = invoiceView(r);
+    if (!inv || inv.state === 'done') throw fail(409, 'Hier valt niets te wijzigen.');
+    if (inv.state === 'fout') throw fail(409, `Bestelling ${inv.order} staat al klaar bij Losse bestellingen. Annuleer ze daar als je niet wil factureren.`);
+    await this.pool.query('UPDATE inspection_reports SET invoice_state = $2 WHERE id = $1', [id, state === 'nvt' ? 'nvt' : null]);
+    return this.get(id);
   }
 
   /* ---------- klantmail 'kv' ---------- */

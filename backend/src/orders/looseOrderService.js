@@ -287,7 +287,7 @@ class LooseOrderService {
   }
 
   /** Conceptfactuur in Teamleader (één keer per bestelling). */
-  async invoice(id, author, { separate = false } = {}) {
+  async invoice(id, author, { separate = false, deliveryDate = null } = {}) {
     const o = await this.get(id);
     if (o.status !== 'klaar') throw fail(409, 'Zet de bestelling eerst op "klaar om te factureren".');
     if (o.withIntervention && !separate) throw fail(409, `Deze bestelling wordt samen met interventie ${o.withIntervention.number} van het ticket gefactureerd. Kies "toch apart factureren" als dat niet de bedoeling is.`);
@@ -314,7 +314,7 @@ class LooseOrderService {
         departmentId: tax.department && tax.department.id,
         sectionTitle: o.title,
         lines: o.lines.map((l) => ({ description: l.description, quantity: l.quantity, amount: l.unitPrice, taxRateId: tax.id, productId: l.productId || undefined })),
-        paymentTerm, invoiceDate: today, deliveryDate: FMT_DAY.format(new Date(o.ready_at || Date.now())),
+        paymentTerm, invoiceDate: today, deliveryDate: deliveryDate || FMT_DAY.format(new Date(o.ready_at || Date.now())),
         productCategoryId: this.billing._ledgerCategoryId ? await this.billing._ledgerCategoryId(tax.department && tax.department.id) : null,
       });
       const draft = () => this.client.call('invoices.draft', body);
