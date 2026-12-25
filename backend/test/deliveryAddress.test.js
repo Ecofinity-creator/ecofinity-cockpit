@@ -31,6 +31,7 @@ function world() {
     if (/INSERT INTO project_delivery/.test(sql)) { w.saved.set(p[0], { ...(w.saved.get(p[0]) || {}), project_id: p[0], same_as_customer: p[1], line_1: p[2], postal_code: p[3], city: p[4], country: p[5] }); return { rows: [] }; }
     if (/^UPDATE project_delivery/.test(sql)) { Object.assign(w.saved.get(p[0]), { customer_id: p[2], applied_at: 1 }); return { rows: [] }; }
     if (/JOIN cockpit_invoices/.test(sql)) return { rows: w.openDrafts };
+    if (/SELECT a\.line_1/.test(sql)) return { rows: [...w.saved.values()].filter((r) => (r.customer_id || 'c1') === p[0] && !r.same_as_customer && r.project_id !== p[1]).map((r) => ({ ...r, project_title: `Project ${r.project_id}` })) };
     if (/SELECT line_1/.test(sql)) return { rows: [...w.saved.values()].filter((r) => r.customer_id === p[0] && r.applied_at && !r.same_as_customer && r.project_id !== p[1]) };
     throw new Error(sql);
   } };
@@ -56,6 +57,9 @@ const customer = { type: 'contact', id: 'c1' };
   await w.svc.draftWith({ customer, projectId: 'p1' }, w.draft);
   const i = await w.svc.info('p9', customer);
   assert.strictEqual(i.choice.address, null); assert.ok(/Dorp 5/.test(i.otherProject));
+  // bekende adressen om uit te kiezen: elk één keer, zonder het klantadres en zonder dat van dit project zelf
+  assert.deepStrictEqual(i.knownAddresses.map((k) => [k.address.line_1, k.source]), [['Dorp 5', 'Project p1'], ['Zeedijk 8', 'Project p2']]);
+  assert.deepStrictEqual((await w.svc.info('p2', customer)).knownAddresses.map((k) => k.address.line_1), ['Dorp 5']);
   const n = w.drafts.length;
   await assert.rejects(() => w.svc.draftWith({ customer, projectId: 'p9' }, w.draft), /ander project/);
   assert.strictEqual(w.drafts.length, n);
@@ -73,6 +77,7 @@ const customer = { type: 'contact', id: 'c1' };
   // manueel leveradres in Teamleader, nooit door de cockpit gezet: voorstellen en ongemoeid laten
   w = world(); w.addresses.push({ type: 'delivery', address: { line_1: 'Eigen 3', postal_code: '1000', city: 'Brussel', country: 'BE' } });
   assert.strictEqual((await w.svc.info('p1', customer)).choice.address.line_1, 'Eigen 3');
+  assert.deepStrictEqual((await w.svc.info('p1', customer)).knownAddresses, [{ address: { line_1: 'Eigen 3', postal_code: '1000', city: 'Brussel', country: 'BE' }, source: 'klantfiche' }]);
   await w.svc.draftWith({ customer, projectId: 'p1' }, w.draft);
   assert.deepStrictEqual(w.drafts, ['Eigen 3']); assert.ok(!w.log.includes('contacts.update'));
   // ongeldige keuze wordt niet bewaard
