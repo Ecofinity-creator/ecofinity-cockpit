@@ -169,6 +169,13 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const na = await remind([{ to_register: true }]); assert.ok(/rijksregister/.test(na[0][2]) && !/EAN/.test(na[0][2]), 'na de keuring enkel het rijksregisternummer');
   assert.strictEqual((await remind([{ customer_tl_type: 'company' }], { missing: { rrn: true, ean: false } })).length, 0, 'bedrijf: geen rijksregisternummer');
 
+  // bevestigingsmail van Fluvius
+  const { parseFluviusMail } = require('../src/inspections/fluviusMail');
+  const fl = `<div><p><b>Installatieadres:</b> TESTSTRAAT 12, 9660 BRAKEL</p><p><b>Installatienummer:</b> L01234567</p><p><b>Installatietype:</b> Laadpaal</p><p><b>Aanvraagnummer:</b> 2001234567</p><p><b>EAN-code:</b> ${ean}</p><p><b>Betreft:</b> Aanmelding</p></div><p>We hebben je aanvraag succesvol verwerkt.</p>`;
+  const want = { installation: 'L01234567', request: '2001234567', ean, type: 'Laadpaal', kind: 'laad', subject: 'Aanmelding', ok: true };
+  assert.deepStrictEqual(parseFluviusMail(fl), want); assert.deepStrictEqual(parseFluviusMail(fl.replace(/<\/p>/g, '\n').replace(/<[^>]+>/g, '')), want, 'ook als gewone tekst');
+  assert.strictEqual(parseFluviusMail(fl.replace('succesvol verwerkt', 'ontvangen maar er ontbreekt iets')).ok, false); assert.strictEqual(parseFluviusMail('Je meterstand'), null);
+
   // verwerkte mails verplaatsen
   const { ReportMailbox } = require('../src/inspections/reportMailbox');
   let states = ['done', 'new']; let deny = false; const calls = [];

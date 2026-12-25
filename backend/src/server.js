@@ -58,6 +58,7 @@ async function main() {
   let inspections = null;
   let inspectionReports = null;
   let dataReminders = null;
+  let fluviusMails = null;
   let loanReminders = null;
   let invoiceHolds = null;
   let stockService = null;
@@ -399,6 +400,8 @@ async function main() {
       // verslagen uit de mailmap "Nog te verwerken keuringen"; na bewaren naar "Verwerkte keuringen"
       mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url),
         request: (method, url, body) => graph.request(method, url, body) }) });
+    // bevestigingsmails van Fluvius in dezelfde mailbox: installatienummer bij het project, mail in het dossier
+    fluviusMails = new (require('./inspections/fluviusMail').FluviusMails)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url), raw: (url) => graph.raw(url), reports: inspectionReports });
     // herinnering aan de klant als rijksregisternummer/EAN na enkele dagen nog ontbreekt
     dataReminders = new (require('./inspections/dataReminders').DataReminders)({ pool, inspections, mailService, ensureCustomer: (id) => inspectionReports._ensureCustomer(id) });
     app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, reports: inspectionReports, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
@@ -678,6 +681,7 @@ async function main() {
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
       if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
+      if (fluviusMails) fluviusMails.run().catch((err) => console.warn(`[${source}] mails van Fluvius lezen mislukt:`, err.message));
       if (dataReminders) dataReminders.run().catch((err) => console.warn(`[${source}] herinneringen keuringsgegevens mislukt:`, err.message));
       if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));

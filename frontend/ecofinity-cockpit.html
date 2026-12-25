@@ -7388,6 +7388,8 @@ async function kvrDo(fn, ok){
 }
 const kvrPut = r => { const i = (kvr.data||[]).findIndex(x=>x.id===r.id); if(i>=0) kvr.data[i] = r; else (kvr.data = kvr.data||[]).unshift(r);
   const p = PROJECTS.find(x=>x.projectId===r.projectId); if(p){ const old = (p.inspectionReport||{}).all||[], all = [r, ...old.filter(x=>x.id!==r.id)].sort((a,b)=>String(b.inspectionDate||'').localeCompare(String(a.inspectionDate||''))||b.id-a.id); p.inspectionReport = {result:all[0].result, fluvius:all[0].fluvius, all}; } };
+/** Links naar de bevestigingsmails van Fluvius in het klantdossier. */
+const kvrFluMails = r => (r.fluviusMails||[]).map(m=>`<div class="sub" style="font-weight:400;">${m.webUrl?`<a href="${esc(m.webUrl)}" target="_blank" rel="noopener">✉ mail Fluvius ${esc(new Date(m.at).toLocaleDateString('nl-BE'))} ↗</a>`:`✉ mail Fluvius ${esc(new Date(m.at).toLocaleDateString('nl-BE'))}`}${m.request?' · aanvraag '+esc(m.request):''}${m.ok?'':' <span style="color:#b5502b;">⚠ nakijken</span>'}</div>`).join('');
 /** Projectpagina: gegevens van de keuring(en) en het gekeurde toestel. */
 function kvrBlock(p){
   const all = (p.inspectionReport && p.inspectionReport.all) || []; if(!all.length) return '';
@@ -7400,7 +7402,7 @@ function kvrBlock(p){
     ${r.serial||r.kind==='laad' ? cell('SERIENUMMER', esc(r.serial||'')) : ''}
     ${r.powerKva!=null && r.kind!=='ander' ? cell('VERMOGEN', String(r.powerKva).replace('.',',')+' kVA') : ''}
     ${cell('EAN-CODE', esc(r.ean||''))}
-    ${cell('FLUVIUS', r.fluvius==='done' ? `✓ aangemeld${r.fluviusAt?' '+esc(new Date(r.fluviusAt).toLocaleDateString('nl-BE')):''}${r.fluviusRef?' · '+esc(r.fluviusRef):''}` : r.fluvius==='nvt' ? 'niet nodig' : '<span class="ap-badge ap-wait">te doen</span>')}
+    ${cell('FLUVIUS', (r.fluvius==='done' ? `✓ aangemeld${r.fluviusAt?' '+esc(new Date(r.fluviusAt).toLocaleDateString('nl-BE')):''}${r.fluviusRef?'<br>installatienr. '+esc(r.fluviusRef):''}` : r.fluvius==='nvt' ? 'niet nodig' : '<span class="ap-badge ap-wait">te doen</span>')+kvrFluMails(r))}
   </div>`).join('')}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"><button class="pill-btn" data-kvrgo="${esc(p.projectId)}">📄 Naar Verslagen &amp; Fluvius</button>${all[0].webUrl?`<a class="pill-btn" href="${esc(all[0].webUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">Verslag openen ↗</a>`:''}</div></div>`;
 }
 function inspTabs(){
@@ -7438,7 +7440,7 @@ function kvrDetail(r){
         <ol class="kvr-steps" style="margin:8px 0 0; padding-left:20px;">
           <li>Download <button class="q-btn ghost" data-kvrdl="verslag">📄 Keuringsverslag</button> ${r.hasSchema ? '<button class="q-btn ghost" data-kvrdl="schema">📐 Eendraadschema</button>' : '<span class="sub">(eendraadschema zat niet apart in de pdf)</span>'}</li>
           <li><a class="q-btn ghost" href="${FLUVIUS_URL}" target="_blank" rel="noopener" style="text-decoration:none;">Mijn Fluvius openen ↗</a> en de velden overnemen</li>
-          <li>${r.fluvius==='done' ? `✓ Aangemeld ${esc(fmtDateTime(r.fluviusAt))}${r.fluviusBy?' door '+esc(r.fluviusBy):''}${r.fluviusRef?' · '+esc(r.fluviusRef):''} <button class="backlink" data-kvrflu="todo" style="font-family:inherit; margin:0;">ongedaan maken</button>`
+          <li>${r.fluvius==='done' ? `✓ Aangemeld ${esc(fmtDateTime(r.fluviusAt))}${r.fluviusBy?' door '+esc(r.fluviusBy):''}${r.fluviusRef?' · '+esc(r.fluviusRef):''} <button class="backlink" data-kvrflu="todo" style="font-family:inherit; margin:0;">ongedaan maken</button>${kvrFluMails(r)}`
             : r.fluvius==='nvt' ? 'Aanmelden bij Fluvius niet nodig <button class="backlink" data-kvrflu="todo" style="font-family:inherit; margin:0;">toch aanmelden</button>'
             : `<input type="text" id="kvrRef" maxlength="100" placeholder="dossiernummer (optioneel)" style="width:170px;"> <button class="q-btn" data-kvrflu="done" ${kvr.busy||!mail?'disabled':''}>✓ Aangemeld</button> <button class="q-btn ghost" data-kvrflu="nvt" ${kvr.busy?'disabled':''}>Niet nodig</button>`}</li>
           <li><button class="q-btn" data-kvrmail ${kvr.busy||!mail?'disabled':''}>✉ ${r.mailedAt?'Opnieuw mailen':'Verslag mailen naar klant'}</button> ${r.mailedAt ? `<span class="sub">gemaild ${esc(fmtDateTime(r.mailedAt))}</span>` : mail ? '<span class="sub">je ziet de mail eerst</span>' : '<span class="sub">enkel bij een conform verslag</span>'}</li>

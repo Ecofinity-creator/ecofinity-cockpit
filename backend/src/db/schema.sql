@@ -1581,6 +1581,21 @@ ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_checked_at TIMES
 -- Keuring zonder project factureren: via een losse bestelling (conceptfactuur in Teamleader), of 'nvt' = niet factureren
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS loose_order_id INTEGER;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS invoice_state TEXT;
+-- Bevestigingsmails van Fluvius: installatienummer bij het verslag, de mail (.eml) in het klantdossier
+CREATE TABLE IF NOT EXISTS fluvius_mails (
+  message_key TEXT PRIMARY KEY,
+  graph_id    TEXT NOT NULL,
+  subject     TEXT,
+  received_at TIMESTAMPTZ NOT NULL,
+  ean         TEXT,
+  kind        TEXT,
+  parsed      JSONB,
+  report_id   BIGINT REFERENCES inspection_reports(id) ON DELETE SET NULL,
+  item_id     TEXT,
+  web_url     TEXT,
+  tries       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_fluvius_mails_report ON fluvius_mails(report_id);
 -- laadpunt: aan te melden vermogen = vermogen van het toestel (typeplaatje), los van de zekering
 UPDATE inspection_reports SET power_kva = plate_kw WHERE kind = 'laad' AND power_kva IS NULL AND plate_kw IS NOT NULL;
 -- datum indienstname is altijd de keuringsdatum
