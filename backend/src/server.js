@@ -57,6 +57,7 @@ async function main() {
   let visitReports = null;
   let inspections = null;
   let inspectionReports = null;
+  let dataReminders = null;
   let loanReminders = null;
   let invoiceHolds = null;
   let stockService = null;
@@ -392,11 +393,14 @@ async function main() {
     inspections.days = new (require('./inspections/inspectionDayService').InspectionDayService)({ pool, client, geo: new (require('./geo/housePhotoService').HousePhotoService)() });
     inspections.days.linkFor = (token) => inspections.link(token);
     inspections.days.checkKnown = (projectId) => inspections.checkKnown(projectId);
+    inspections.days.readCustomer = (type, id) => inspections.readCustomer(type, id);
     // keuringsverslagen: pdf in het dossier + gegevens voor de aanmelding bij Fluvius
     inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client), mailer: mailService.mailer, compose: (b) => mailService._compose(b), orders: looseOrders,
       // verslagen uit de mailmap "Nog te verwerken keuringen"; na bewaren naar "Verwerkte keuringen"
       mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url),
         request: (method, url, body) => graph.request(method, url, body) }) });
+    // herinnering aan de klant als rijksregisternummer/EAN na enkele dagen nog ontbreekt
+    dataReminders = new (require('./inspections/dataReminders').DataReminders)({ pool, inspections, mailService, ensureCustomer: (id) => inspectionReports._ensureCustomer(id) });
     app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, reports: inspectionReports, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
@@ -674,6 +678,7 @@ async function main() {
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
       if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
+      if (dataReminders) dataReminders.run().catch((err) => console.warn(`[${source}] herinneringen keuringsgegevens mislukt:`, err.message));
       if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));

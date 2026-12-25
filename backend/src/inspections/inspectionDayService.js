@@ -12,7 +12,7 @@ const { longDate } = require('./inspectionService');
 
 const SETTINGS_KEY = 'inspection_round';
 // keuringen gaan door van 8.00 tot uiterlijk 14.30 (laatste keuring start ten laatste om lastTime)
-const DEFAULTS = { startTime: '08:00', lastTime: '14:30', slotMinutes: 45, startAddress: 'Riedeplein 15, 9660 Brakel', returnHome: true, roundMinutes: 15 };
+const DEFAULTS = { startTime: '08:00', lastTime: '14:30', slotMinutes: 45, startAddress: 'Riedeplein 15, 9660 Brakel', returnHome: true, roundMinutes: 15, reminderDays: 4 };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -44,6 +44,7 @@ class InspectionDayService {
     if (b.roundMinutes !== undefined) { const n = parseInt(b.roundMinutes, 10); if (![5, 10, 15, 30].includes(n)) throw fail(400, 'Afronden op 5, 10, 15 of 30 minuten.'); next.roundMinutes = n; }
     if (b.startAddress !== undefined) next.startAddress = String(b.startAddress || '').trim().slice(0, 300);
     if (b.returnHome !== undefined) next.returnHome = !!b.returnHome;
+    if (b.reminderDays !== undefined) { const n = Number(b.reminderDays); if (!Number.isInteger(n) || n < 0 || n > 30) throw fail(400, 'Herinnering na 0 (uit) tot 30 dagen.'); next.reminderDays = n; }
     await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [SETTINGS_KEY, JSON.stringify(next)]);
     return next;
   }
@@ -105,7 +106,8 @@ class InspectionDayService {
     const r = await this.pool.query(
       `SELECT q.*, COALESCE(p.project_title, q.description, 'Losse keuring') AS project_title, p.current_phase_code,
               COALESCE(d.customer, q.customer_name) AS customer, d.deal_id,
-              COALESCE(d.customer_tl_id, q.customer_tl_id) AS customer_tl_id, COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type
+              COALESCE(d.customer_tl_id, q.customer_tl_id) AS customer_tl_id, COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type,
+              (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = q.project_id AND m.phase_code = 'kh' AND m.status = 'sent') AS reminded_at
        FROM inspection_requests q LEFT JOIN projects p ON p.project_id = q.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id
        WHERE (p.project_id IS NOT NULL OR q.standalone) AND COALESCE(q.chosen_day, q.proposed_day) = $1 AND q.status IN ('confirmed','sent','review')`, [day]);
     return r.rows;
@@ -146,7 +148,7 @@ class InspectionDayService {
       plannedTime: q.planned_time || null, plannedOrder: q.planned_order, fixedTime: !!q.fixed_time,
       timeMailed: q.time_mailed || null, timeMailedAt: q.time_mailed_at || null,
       mailUpToDate: !!(q.planned_time && q.time_mailed && q.time_mailed === q.planned_time),
-      rrnOk: !!q.rrn_ok, eanOk: !!q.ean_ok, respondedAt: q.responded_at || null,
+      rrnOk: !!q.rrn_ok, eanOk: !!q.ean_ok, remindedAt: q.reminded_at || null, respondedAt: q.responded_at || null,
     };
   }
 
@@ -192,6 +194,20 @@ class InspectionDayService {
       mapsUrl: route.length >= 2 ? `https://www.google.com/maps/dir/${route.map((a) => encodeURIComponent(a)).join('/')}` : null,
       toMail: stops.filter((s) => s.plannedTime && !s.mailUpToDate).length,
     };
+  }
+
+  /** EAN per bevestigde klant van de dag, live uit Teamleader: voor de afdruk die naar de keurder gaat. */
+  async eans(day) {
+    if (!DATE_RE.test(String(day || ''))) throw fail(400, 'Ongeldige datum.');
+    const rows = (await this._rows(day)).filter((q) => q.status === 'confirmed');
+    const out = {}; const failed = [];
+    await Promise.all(rows.map(async (q) => {
+      try {
+        const tl = !q.ean_pending && q.customer_tl_id && this.readCustomer ? await this.readCustomer(q.customer_tl_type, q.customer_tl_id) : null;
+        out[q.project_id] = q.ean_pending || (tl && tl.ean) || null;
+      } catch (e) { failed.push(q.project_id); }
+    }));
+    return { eans: out, failed };
   }
 
   async _ensureDay(day) {

@@ -743,6 +743,7 @@ ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS customer_tl_id TEXT;
 ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS customer_tl_type TEXT;    -- contact | company
 ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS description TEXT;         -- wat wordt er gekeurd
 ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS created_by TEXT;
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS data_reply_at TIMESTAMPTZ; -- laatste antwoord van de klant zonder bruikbaar nummer (stelt de herinnering uit)
 
 -- Leveranciers: rappel bij verstreken leverdatum
 ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS reminder_email TEXT;
@@ -1580,7 +1581,7 @@ ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_checked_at TIMES
 -- Keuring zonder project factureren: via een losse bestelling (conceptfactuur in Teamleader), of 'nvt' = niet factureren
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS loose_order_id INTEGER;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS invoice_state TEXT;
--- datum indienstname is standaard de keuringsdatum
-UPDATE inspection_reports SET commissioning_date = inspection_date WHERE commissioning_date IS NULL AND inspection_date IS NOT NULL;
+-- datum indienstname is altijd de keuringsdatum
+UPDATE inspection_reports SET commissioning_date = inspection_date WHERE commissioning_date IS DISTINCT FROM inspection_date;
 -- onderbroken door een herstart: opnieuw laten proberen
 UPDATE inspection_reports SET invoice_state = NULL WHERE invoice_state = 'bezig';

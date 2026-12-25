@@ -135,16 +135,39 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   assert.deepStrictEqual(findRrn('Bel mij op +32470123456 of 0470/12.34.56, factuur 541448820062726465'), { valid: [], invalid: false });
   assert.deepStrictEqual(findRrn('85.07.30-033.29'), { valid: [], invalid: true });
   assert.strictEqual(redactRrn('mijn nummer is 85.07.30-033.28, groeten'), 'mijn nummer is [rijksregisternummer], groeten');
-  const upd = []; let pend = [{ project_id: 'a', customer_tl_id: 'K1', to_email: 'jan@x.be' }]; let pushes = 0;
+  const upd = []; let pend = [{ project_id: 'a', customer_tl_id: 'K1', to_email: 'jan@x.be', need_rrn: true, need_ean: true }]; let pushes = 0;
   const h = new RrnMailHandler({ inspections: { pushToTeamleader: async () => { pushes += 1; } }, pool: { query: async (sql, v) => {
     if (/FROM inspection_requests q JOIN/.test(sql)) return { rows: pend };
     if (/SELECT 1 FROM mail_followup_seen/.test(sql)) return { rows: [] };
     upd.push([sql, v]); return { rows: [] }; } } });
   assert.strictEqual(await h.handle({ address: 'iemand@y.be', key: '1', getText: () => { throw new Error('niet lezen'); } }), null, 'onbekende afzender: mail niet openen');
   assert.deepStrictEqual((await h.handle({ address: 'jan@x.be', key: '1', getText: async () => 'Hier: 85.07.30-033.28' })).saved, ['a']); assert.strictEqual(pushes, 1);
-  pend = [...pend, { project_id: 'b', customer_tl_id: 'K2', to_email: 'jan@x.be' }];
+  pend = [...pend, { project_id: 'b', customer_tl_id: 'K2', to_email: 'jan@x.be', need_rrn: true, need_ean: true }];
   assert.ok((await h.handle({ address: 'jan@x.be', key: '2', getText: async () => '85.07.30-033.28' })).review, 'zelfde adres bij twee klanten: nakijken'); assert.strictEqual(pushes, 1);
   assert.ok(!upd.filter((x) => /rrn_issue = \$2/.test(x[0])).some((x) => /033/.test(JSON.stringify(x[1]))), 'nummer niet in de melding');
+
+  // EAN in een antwoord; iets anders antwoorden stelt de herinnering uit
+  pend = [{ ...pend[0], need_rrn: false }]; upd.length = 0;
+  assert.deepStrictEqual((await h.handle({ address: 'jan@x.be', key: '3', getText: async () => `Mijn EAN: ${ean.slice(0, 6)} ${ean.slice(6)}` })).saved, ['a']); assert.ok(upd.some(([x, v]) => /ean_pending = \$2/.test(x) && v[1] === ean)); assert.ok(!upd.some(([x]) => /SET rrn/.test(x)));
+  upd.length = 0; assert.strictEqual(await h.handle({ address: 'jan@x.be', key: '4', at: '2026-12-20T10:00:00Z', getText: async () => 'Waar vind ik dat?' }), null); assert.ok(/data_reply_at/.test(upd[0][0]) && upd.length === 1);
+
+  // automatische herinnering
+  const { DataReminders, mailTime, reminderText } = require('../src/inspections/dataReminders');
+  assert.ok(mailTime(new Date('2026-12-28T09:00:00Z'))); assert.ok(!mailTime(new Date('2026-12-25T10:00:00Z')), 'feestdag'); assert.ok(!mailTime(new Date('2026-12-27T10:00:00Z')), 'zondag'); assert.ok(!mailTime(new Date('2026-12-28T07:30:00Z')), 'voor 9 u');
+  assert.ok(/EAN-code/.test(reminderText({ stage: 'voor', status: 'confirmed', day: '2027-01-08', need: { ean: true } }).ontbrekend)); assert.ok(/8 januari 2027/.test(reminderText({ stage: 'voor', status: 'sent', day: '2027-01-08', need: { ean: true } }).herinneringszin));
+  const nowR = new Date('2026-12-28T10:00:00Z'); const ago = (d) => new Date(nowR.getTime() - d * 864e5);
+  const R0 = { project_id: 'r', status: 'confirmed', project_title: 'PV', day: '2027-01-08', customer_tl_id: 'K1', customer_tl_type: 'contact', asked_at: ago(5), tried_at: null, data_reply_at: null, reminders: 0, to_register: false };
+  const remind = async (list, { missing = { rrn: true, ean: true }, days = 4, enabled = true } = {}) => { const mails = [];
+    const d = new DataReminders({ pool: { query: async () => ({ rows: list.map((x) => ({ ...R0, ...x })) }) }, inspections: { days: { defaults: async () => ({ reminderDays: days }) }, _missingChecked: async () => missing, askLink: async () => 'https://c/keuring/tok' },
+      mailService: { configured: true, preview: async (id, code, t, x) => ({ applicable: true, enabled, to: ['k@example.com'], subject: 's', body: x.ontbrekend, missing: [] }), send: async (id, m2) => mails.push([id, m2.phaseCode, m2.body]) } });
+    await d.run(nowR); return mails; };
+  assert.strictEqual((await remind([{}])).length, 1); assert.strictEqual((await remind([{ asked_at: ago(3) }])).length, 0, 'nog geen 4 dagen');
+  assert.strictEqual((await remind([{ data_reply_at: ago(1) }])).length, 0, 'klant antwoordde pas'); assert.strictEqual((await remind([{ tried_at: ago(0) }])).length, 0, 'mislukt: niet elke 5 minuten opnieuw');
+  assert.strictEqual((await remind([{ reminders: 2, asked_at: ago(20) }])).length, 0, 'hoogstens 2'); assert.strictEqual((await remind([{}], { days: 0 })).length, 0, 'uit'); assert.strictEqual((await remind([{}], { enabled: false })).length, 0, 'mail staat uit');
+  assert.strictEqual((await remind([{}], { missing: null })).length, 0, 'Teamleader onbereikbaar: niets sturen'); assert.strictEqual((await remind([{}], { missing: { rrn: false, ean: false } })).length, 0, 'intussen gekend');
+  assert.strictEqual((await remind([{}, { project_id: 'r2' }])).length, 1, 'één mail per klant'); assert.strictEqual((await remind([{}, { project_id: 'r2', asked_at: ago(1) }])).length, 0);
+  const na = await remind([{ to_register: true }]); assert.ok(/rijksregister/.test(na[0][2]) && !/EAN/.test(na[0][2]), 'na de keuring enkel het rijksregisternummer');
+  assert.strictEqual((await remind([{ customer_tl_type: 'company' }], { missing: { rrn: true, ean: false } })).length, 0, 'bedrijf: geen rijksregisternummer');
 
   // verwerkte mails verplaatsen
   const { ReportMailbox } = require('../src/inspections/reportMailbox');

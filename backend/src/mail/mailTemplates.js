@@ -21,6 +21,8 @@ const MAIL_PHASES = [
   { code: 'ku', label: 'Uur van de keuring (dagfiche keuringsdag)' },
   // geen fase: rijksregisternummer ontbreekt nog voor de aanmelding bij Fluvius
   { code: 'kr', label: 'Rijksregisternummer opvragen (Verslagen & Fluvius)' },
+  // geen fase: automatische herinnering als rijksregisternummer/EAN na enkele dagen nog ontbreekt
+  { code: 'kh', label: 'Herinnering rijksregisternummer/EAN (automatisch)' },
   // geen fase: goedgekeurd keuringsverslag naar de klant (pdf in bijlage)
   { code: 'kv', label: 'Keuringsverslag + review (Verslagen & Fluvius)' },
   { code: '07', label: 'Administratie afgewerkt' },
@@ -54,6 +56,8 @@ const PLACEHOLDERS = [
   { key: 'keuringsgegevens', help: 'vraag om het ontbrekende rijksregisternummer en/of EAN met de persoonlijke link (leeg als alles binnen is; staat er niet in, dan wordt hij onderaan toegevoegd)' },
   { key: 'verslagnummer', help: 'nummer van het keuringsverslag (mail "Keuringsverslag")' },
   { key: 'fluviuszin', help: 'zin dat de installatie aangemeld is bij Fluvius (leeg zolang dat niet aangeduid is)' },
+  { key: 'herinneringszin', help: 'in "Herinnering rijksregisternummer/EAN": waarvoor we de gegevens vragen (keuring gepland, dag nog te bevestigen of aanmelding bij Fluvius)' },
+  { key: 'ontbrekend', help: 'in "Herinnering rijksregisternummer/EAN": lijst van wat nog ontbreekt' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'afspraak', help: 'waarvoor we komen: titel van de afspraak zonder klantnaam, anders de titel van de deal, anders "een bezoek ter plaatse" (mails afspraak Planning)' },
@@ -135,6 +139,14 @@ const DEFAULT_TEMPLATES = {
       + 'Daarvoor hebben we enkel nog uw rijksregisternummer nodig. U vindt het op de achterkant van uw identiteitskaart. Geef het veilig door via uw persoonlijke link:\n\n'
       + '[Gegevens doorgeven]({keuringslink})\n\n'
       + 'We gebruiken uw nummer enkel voor deze aanmelding. Zodra we het hebben, brengen wij de rest in orde.' + SIGNATURE,
+  },
+  kh: {
+    subject: 'Kleine herinnering: gegevens voor de keuring van uw installatie',
+    body: '{aanspreking},\n\n{herinneringszin}\n\n'
+      + 'Misschien is het aan uw aandacht ontsnapt, maar hiervoor missen we nog:\n{ontbrekend}\n\n'
+      + 'U kunt dit veilig doorgeven via uw persoonlijke link. Het duurt maar een minuutje:\n\n'
+      + '[Gegevens doorgeven]({keuringslink})\n\n'
+      + 'Lukt het niet of hebt u vragen? Antwoord gerust op deze mail of bel 055 49 58 65. Heeft u de gegevens intussen al bezorgd, dan mag u deze mail als niet verzonden beschouwen.\n\nAlvast bedankt!' + SIGNATURE,
   },
   kv: {
     subject: 'Uw installatie is goedgekeurd – {projecttype}',

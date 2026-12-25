@@ -172,6 +172,8 @@ class CustomerMailService {
         keuringsvraag: extra.keuringsvraag != null ? extra.keuringsvraag : null,
         verslagnummer: extra.verslagnummer || null,
         fluviuszin: extra.fluviuszin || null,
+        herinneringszin: extra.herinneringszin || null,
+        ontbrekend: extra.ontbrekend || null,
         uur,
         wachtenop,
         reviewlink: settings.reviewUrl || null,
