@@ -147,7 +147,7 @@ const DEFAULT_TEMPLATES = {
       + 'Met een korte Google-review helpt u ons en andere mensen die een installatie overwegen. Het duurt maar een minuutje.\n\n'
       + '[Schrijf een review]({reviewlink})\n\n'
       + '**Wist u dat** Ecofinity peter is van een assistentiehond in opleiding bij Hachiko? '
-      + 'Deze vzw leidt honden op voor mensen met een motorische beperking, epilepsie of autisme. [Maak kennis met Hachiko](https://www.hachiko.org/)\n\n'
+      + 'Dankzij klanten zoals u kunnen we die opleiding mee steunen: voor elke 5-sterrenreview schenken we €10 aan Hachiko. [Maak kennis met Hachiko](https://www.hachiko.org/)\n\n'
       + 'Bedankt voor uw vertrouwen, en veel plezier met uw installatie!' + SIGNATURE,
   },
   '05': {

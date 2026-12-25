@@ -151,6 +151,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const vars = { aanspreking: 'Beste Jan', projecttype: 'Laadpunt', keuringsdatum: '16 december 2026', reviewlink: 'https://g.page/r/x_y/review', fluviuszin: '' };
   const body = T.render(T.DEFAULT_TEMPLATES.kv.body, vars); assert.deepStrictEqual(T.missingFields(body), []);
   assert.deepStrictEqual(T.missingFields(T.render('{reviewlink}', {})), ['reviewlink']);
+  assert.ok(/voor elke 5-sterrenreview schenken we €10 aan Hachiko/.test(body));
   const html = T.toHtml(body);
   assert.ok(/<a href="https:\/\/g\.page\/r\/x_y\/review" style="display:inline-block[^>]*>Schrijf een review<\/a>/.test(html)); assert.ok(/<a href="https:\/\/www\.hachiko\.org\/" style="color/.test(html));
   assert.strictEqual(T.toHtml('zie https://a.be/x?b=1&c=2 ok').match(/<a /g).length, 1);
