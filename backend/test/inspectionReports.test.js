@@ -57,7 +57,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const text = TEXT.replace('541448820000000005', ean);
   const p = parseReport(text);
   assert.deepStrictEqual(p, { reportNumber: 'ECTRL2026-00001', inspectionDate: '2026-12-16', validUntil: '2051-12-16', result: 'conform', organism: 'E-Ctrl vzw', organismVat: '1008517611',
-    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'TEST123', plateKw: 22 });
+    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanOnReport: ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'TEST123', plateKw: 22 });
   assert.strictEqual(parseReport(text.replace('voldoet aan', 'voldoet niet aan')).result, 'niet-conform', 'afkeuring nooit als conform');
   assert.strictEqual(parseReport(text.replace(ean, `${base}${(Number(ean[17]) + 1) % 10}`)).ean, null, 'foute EAN niet overnemen');
   assert.ok(parseReport(text.replace(ean, `${base}${(Number(ean[17]) + 1) % 10}`)).eanInvalid);
@@ -167,6 +167,19 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   los._save = async () => { throw new Error('SharePoint weg'); };
   await assert.rejects(() => los.save('company:abc-1', buffer, { author: 'T' }), /SharePoint/); assert.strictEqual(del.length, 1, 'losse keuring opgeruimd als bewaren mislukt');
   assert.deepStrictEqual(mk, [{ type: 'company', id: 'abc-1', day: '2026-12-16', description: 'Laadpaal', author: 'T' }]);
+
+  // keurder om een verbeterd verslag vragen
+  const mailRow = { id: 5, message_key: '<abc@keurder>', from_address: 'keurder@example.com', subject: 'FW: Verslag bat', attachment_name: 'v.pdf', received_at: '2026-11-21T09:00:00Z', parsed: { ...p, ean: null, eanOnReport: '541448800000000001', eanInvalid: true } };
+  const out2 = []; const upd2 = [];
+  const fx = new InspectionReportService({ documents, client: {}, inspections: { readCustomer: async () => ({ ean }) }, mailbox: { mailbox: 'kantoor@example.com', row: async () => mailRow },
+    compose: async (b) => ({ html: T.toHtml(b), attachments: [] }), mailer: { configured: true, send: async (m2) => out2.push(m2) }, pool: { query: async (sql) => { upd2.push(sql); return { rows: /GROUP BY 1/.test(sql) ? [{ from_address: 'admin@keurder.example' }] : [] }; } } });
+  let cp = await fx.correctionPreview(5, 'contact:K1');
+  assert.deepStrictEqual(cp.to, ['keurder@example.com']); assert.strictEqual(cp.subject, 'RE: Verslag bat'); assert.ok(cp.body.includes(ean) && cp.body.includes('541448800000000001') && cp.body.includes('ECTRL2026-00001')); assert.strictEqual(cp.note, null);
+  cp = await fx.correctionPreview(5, null); assert.ok(!cp.body.includes(ean) && /Kies eerst de klant/.test(cp.note), 'zonder klant geen EAN verzinnen');
+  await fx.sendCorrection(5, { to: 'keurder@example.com', subject: 'RE: x', body: cp.body }, 'T');
+  assert.strictEqual(out2[0].inReplyTo, '<abc@keurder>'); assert.strictEqual(out2[0].replyTo, 'kantoor@example.com'); assert.ok(upd2.some((x) => /ean_asked_at = now\(\)/.test(x)));
+  mailRow.from_address = 'iemand@ecofinity.eu'; assert.deepStrictEqual((await fx.correctionPreview(5, null)).to, ['admin@keurder.example'], 'doorgestuurd: niet naar onszelf');
+  mailRow.parsed = { ...p }; await assert.rejects(() => fx.correctionPreview(5, 'contact:K1'), (e) => e.status === 409, 'EAN klopt: niets te vragen');
 
   // mailtekst + knoppen
   assert.deepStrictEqual(T.missingFields(T.render(T.DEFAULT_TEMPLATES.kr.body, { aanspreking: 'Beste Jan', projecttype: 'x', keuringslink: 'https://c/k' })), []);

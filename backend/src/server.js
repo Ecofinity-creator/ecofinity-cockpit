@@ -392,7 +392,7 @@ async function main() {
     inspections.days.linkFor = (token) => inspections.link(token);
     inspections.days.checkKnown = (projectId) => inspections.checkKnown(projectId);
     // keuringsverslagen: pdf in het dossier + gegevens voor de aanmelding bij Fluvius
-    inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client),
+    inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client), mailer: mailService.mailer, compose: (b) => mailService._compose(b),
       // verslagen uit de mailmap "Nog te verwerken keuringen"; na bewaren naar "Verwerkte keuringen"
       mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url),
         request: (method, url, body) => graph.request(method, url, body) }) });

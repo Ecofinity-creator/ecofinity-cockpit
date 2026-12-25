@@ -58,6 +58,7 @@ function parseReport(raw) {
     organismVat: vat ? vat[1].replace(/\D/g, '') : null,
     owner, address,
     ean: eanRaw ? validEan(eanRaw[1]) : null,
+    eanOnReport: eanRaw ? eanRaw[1].replace(/\D/g, '') : null, // zoals het er staat, ook als het fout is
     eanInvalid: !!(eanRaw && !validEan(eanRaw[1])), // staat er wel, maar het controlecijfer klopt niet
     kind,
     brand: clean((/^Merk\s+(.+)$/im.exec(block) || [])[1]),

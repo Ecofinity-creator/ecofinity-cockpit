@@ -1570,3 +1570,6 @@ CREATE TABLE IF NOT EXISTS inspection_report_mails (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (message_key, attachment_name)
 );
+-- Keurder gevraagd om een verbeterd verslag (foute of ontbrekende EAN)
+ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS ean_asked_at TIMESTAMPTZ;
+ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS ean_asked_by TEXT;

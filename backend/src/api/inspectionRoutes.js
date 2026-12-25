@@ -79,7 +79,9 @@ function buildInspectionRouter({ inspections, days = null, reports = null, mailS
   }));
   router.get('/verslagen/mails', wrap(() => needReports().mails()));
   router.post('/verslagen/mails/lees', wrap(() => needReports().mails({ scan: true })));
-  router.post('/verslagen/mails/:id/bewaar', wrap((req) => needReports().saveMail(repId(req.params.id), target((req.body || {}).projectId), { author: who(req), user: req.user })));
+  router.post('/verslagen/mails/:id/bewaar', wrap((req) => needReports().saveMail(repId(req.params.id), target((req.body || {}).projectId), { author: who(req), user: req.user, replace: (req.body || {}).replace === true })));
+  router.post('/verslagen/mails/:id/verbeter/voorbeeld', wrap((req) => needReports().correctionPreview(repId(req.params.id), (req.body || {}).projectId ? target(req.body.projectId) : null)));
+  router.post('/verslagen/mails/:id/verbeter', wrap((req) => needReports().sendCorrection(repId(req.params.id), req.body || {}, who(req))));
   router.post('/verslagen/mails/:id/negeer', wrap((req) => needReports().ignoreMail(repId(req.params.id))));
   router.post('/verslagen/:id/ean', wrap((req) => { manager(req); return needReports().resolveEan(repId(req.params.id), (req.body || {}).use); }));
   router.post('/verslagen/:id', wrap((req) => needReports().update(repId(req.params.id), req.body || {})));

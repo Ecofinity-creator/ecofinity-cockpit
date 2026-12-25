@@ -35,7 +35,8 @@ class GraphMailer {
   }
 
   /** to/bcc: arrays van e-mailadressen. html: inhoud. attachments: [{name, contentType, contentBytes, contentId?, isInline?}] */
-  async send({ to, cc = [], bcc = [], subject, html, attachments = [] }) {
+  /** inReplyTo: Message-ID van de mail waarop dit een antwoord is (zelfde gesprek bij de ontvanger). replyTo: ander antwoordadres. */
+  async send({ to, cc = [], bcc = [], subject, html, attachments = [], inReplyTo = null, replyTo = null }) {
     if (!this.configured) throw new Error('Mailen is nog niet ingesteld (Microsoft 365-koppeling ontbreekt).');
     const token = await this._getToken();
     const addr = (a) => ({ emailAddress: { address: a } });
@@ -49,6 +50,9 @@ class GraphMailer {
           // herkenning in de Exchange-mailregel (sluiting): cockpitmails hebben de melding al in de handtekening
           internetMessageHeaders: [{ name: 'X-Ecofinity-Cockpit', value: '1' }],
           toRecipients: to.map(addr),
+          ...(replyTo ? { replyTo: [addr(replyTo)] } : {}),
+          // Graph laat In-Reply-To/References niet toe als gewone header, wel als MAPI-eigenschap
+          ...(inReplyTo ? { singleValueExtendedProperties: [{ id: 'String 0x1042', value: inReplyTo }, { id: 'String 0x1039', value: inReplyTo }] } : {}),
           ...(cc.length ? { ccRecipients: cc.map(addr) } : {}),
           ...(bcc.length ? { bccRecipients: bcc.map(addr) } : {}),
           ...(attachments.length ? { attachments: attachments.map((a) => ({ '@odata.type': '#microsoft.graph.fileAttachment', ...a })) } : {}),
