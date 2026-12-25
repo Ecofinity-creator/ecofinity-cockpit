@@ -157,6 +157,17 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   assert.deepStrictEqual(calls.slice(1).map((c) => [c[1], c[2]]), [['childFolders', { displayName: 'Verwerkte keuringen' }], ['move', { destinationId: 'DONE' }]]);
   deny = true; assert.strictEqual(await mbx.moveIfDone('k', 'm2'), false); assert.ok(/Mail\.ReadWrite/.test(mbx.moveError), 'geen recht: duidelijke melding, geen fout');
 
+  // zoeken op klantnaam + bewaren bij een klant zonder project
+  const { searchProjects } = require('../src/inspections/reportParser');
+  const P = [{ projectId: 'x', customer: 'Tom Van der Aa', title: 'Batterij', closed: true }, { projectId: 'y', customer: 'Tom Van der Aa', title: 'Laadpunt', closed: false }, { projectId: 'z', customer: 'Tomas Peeters', title: 'PV', closed: false }];
+  assert.deepStrictEqual(searchProjects('van der aa tom', P).map((c) => c.projectId), ['y', 'x'], 'volgorde van de naam maakt niet uit; lopend eerst'); assert.deepStrictEqual(searchProjects('de', P), []);
+  assert.strictEqual(parseReport('Eigenaar\nPropriétaire:\nx').owner, null);
+  const mk = []; const del = [];
+  const los = new InspectionReportService({ documents, readPdf: async () => text, inspections: { createInspected: async (o) => { mk.push(o); return 'los-1'; } }, pool: { query: async (sql) => { if (/^DELETE/.test(sql)) del.push(sql); return { rows: [] }; } } });
+  los._save = async () => { throw new Error('SharePoint weg'); };
+  await assert.rejects(() => los.save('company:abc-1', buffer, { author: 'T' }), /SharePoint/); assert.strictEqual(del.length, 1, 'losse keuring opgeruimd als bewaren mislukt');
+  assert.deepStrictEqual(mk, [{ type: 'company', id: 'abc-1', day: '2026-12-16', description: 'Laadpaal', author: 'T' }]);
+
   // mailtekst + knoppen
   assert.deepStrictEqual(T.missingFields(T.render(T.DEFAULT_TEMPLATES.kr.body, { aanspreking: 'Beste Jan', projecttype: 'x', keuringslink: 'https://c/k' })), []);
   const vars = { aanspreking: 'Beste Jan', projecttype: 'Laadpunt', keuringsdatum: '16 december 2026', reviewlink: 'https://g.page/r/x_y/review', fluviuszin: '' };

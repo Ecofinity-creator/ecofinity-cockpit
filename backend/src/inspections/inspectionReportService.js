@@ -6,11 +6,13 @@
  * Mijn Fluvius (itsme/eID). De cockpit zet alle velden klaar en houdt bij wat nog moet gebeuren.
  * Het rijksregisternummer wordt hier NOOIT bewaard: het wordt enkel op vraag uit Teamleader gelezen.
  */
-const { parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf } = require('./reportParser');
+const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, kindOf } = require('./reportParser');
 const { validEan, validRrn, longDate } = require('./inspectionService');
 
 const MAX_MAIL_BYTES = 2.7 * 1024 * 1024; // Microsoft Graph sendMail: max. 4 MB per aanvraag, base64 maakt 1/3 groter
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const KIND_LABEL = { laad: 'Laadpaal', pv: 'Zonnepanelen', bat: 'Thuisbatterij' };
+const CUSTOMER_RE = /^(contact|company):([A-Za-z0-9-]{1,64})$/; // bewaren bij een klant zonder project
 const KINDS = ['laad', 'pv', 'bat', 'ander'];
 const FLUVIUS = ['todo', 'done', 'nvt'];
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -64,6 +66,20 @@ class InspectionReportService {
       candidates: list.map(({ projectId, title, customer, score, closed }) => ({ projectId, title: closed ? `${title} (afgesloten)` : title, customer, likely: score > 0 })) };
   }
 
+  /** Klant zoeken op naam: alle projecten (ook afgesloten) + klanten in Teamleader (ook zonder project). */
+  async search(q) {
+    const term = String(q || '').trim().slice(0, 80);
+    if (term.length < 2) return { projects: [], customers: [], error: null };
+    const projects = searchProjects(term, await this._candidates()).map((c) => ({ projectId: c.projectId, customer: c.customer, title: c.title, closed: c.closed }));
+    let customers = []; let error = null;
+    if (this.client) {
+      const { results, errors } = await require('../teamleader/customerSearch').searchCustomers(this.client, term);
+      customers = results.map((r) => ({ projectId: `${r.type}:${r.id}`, customer: r.name, company: r.type === 'company', address: r.address, suggested: !!r.suggested }));
+      if (!results.length && errors.length >= 2) error = 'Zoeken in Teamleader lukte niet. Probeer zo dadelijk opnieuw.';
+    }
+    return { projects, customers, error };
+  }
+
   /** Leest de pdf en stelt een project voor. Bewaart niets. */
   async read(buffer) {
     if (!isPdf(buffer)) throw fail(400, 'Dit is geen pdf-bestand.');
@@ -92,7 +108,22 @@ class InspectionReportService {
   }
 
   /** Bewaren in het dossier + gegevens klaarzetten. De pdf wordt hier opnieuw gelezen (niets uit de browser vertrouwd). */
-  async save(projectId, buffer, { author = null, user = null } = {}) {
+  async save(target, buffer, ctx = {}) {
+    const m = CUSTOMER_RE.exec(String(target || ''));
+    if (!m) return this._save(target, buffer, ctx);
+    if (!this.documents || !this.documents.configured) throw fail(503, 'De koppeling met de documenten (SharePoint) is nog niet ingesteld.');
+    if (!isPdf(buffer)) throw fail(400, 'Dit is geen pdf-bestand.');
+    let p;
+    try { p = parseReport(await this.readPdf(buffer)); } catch (e) { throw fail(422, 'Deze pdf kon niet gelezen worden.'); }
+    const pid = await this.inspections.createInspected({ type: m[1], id: m[2], day: p.inspectionDate, description: KIND_LABEL[p.kind] || 'Installatie', author: ctx.author });
+    try { return await this._save(pid, buffer, ctx); } catch (e) {
+      // niets half achterlaten, tenzij het verslag er al bij hoort
+      await this.pool.query('DELETE FROM inspection_requests WHERE project_id = $1 AND standalone AND NOT EXISTS (SELECT 1 FROM inspection_reports r WHERE r.project_id = $1)', [pid]).catch(() => {});
+      throw e;
+    }
+  }
+
+  async _save(projectId, buffer, { author = null, user = null } = {}) {
     if (!this.documents || !this.documents.configured) throw fail(503, 'De koppeling met de documenten (SharePoint) is nog niet ingesteld.');
     if (!isPdf(buffer)) throw fail(400, 'Dit is geen pdf-bestand.');
     const known = (await this._candidates()).find((c) => c.projectId === projectId);
@@ -169,7 +200,6 @@ class InspectionReportService {
     const have = new Map((await this.pool.query('SELECT report_number, project_id FROM inspection_reports WHERE report_number IS NOT NULL')).rows.map((x) => [x.report_number, x.project_id]));
     const s = this.mailbox.lastScan;
     return { configured: true, folder: this.mailbox.folder, doneFolder: this.mailbox.doneFolder, moveError: this.mailbox.moveError, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
-      others: all.filter((c) => !c.closed).map(({ projectId, title, customer }) => ({ projectId, title, customer })).sort((a, b) => String(a.customer).localeCompare(String(b.customer), 'nl')),
       mails: rows.map((m) => {
         const p = m.parsed || {}; const match = this._match(p, all);
         return { id: Number(m.id), subject: m.subject, from: m.from_address, receivedAt: m.received_at, webLink: m.web_link, fileName: m.attachment_name || null, recognised: m.readable,
@@ -180,7 +210,17 @@ class InspectionReportService {
   async saveMail(mailId, projectId, ctx) {
     const row = await this.mailbox.row(mailId);
     if (!['new', 'unknown'].includes(row.state)) throw fail(409, 'Deze mail is al verwerkt.');
-    const out = await this.save(projectId, await this.mailbox.pdf(mailId), ctx);
+    return this._mailDone(row, mailId, await this.save(projectId, await this.mailbox.pdf(mailId), ctx));
+  }
+
+  /** Zelf gekozen pdf bij een mail waar geen (bruikbare) pdf in zit: bewaren en de mail afwerken. */
+  async saveForMail(mailId, target, buffer, ctx) {
+    const row = await this.mailbox.row(mailId);
+    if (!['new', 'unknown'].includes(row.state)) throw fail(409, 'Deze mail is al verwerkt.');
+    return this._mailDone(row, mailId, await this.save(target, buffer, ctx));
+  }
+
+  async _mailDone(row, mailId, out) {
     await this.mailbox.setState(mailId, 'done');
     if (!(await this.mailbox.moveIfDone(row.message_key, row.graph_id)) && this.mailbox.moveError) out.warnings.push(this.mailbox.moveError);
     return out;

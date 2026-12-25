@@ -70,10 +70,16 @@ function buildInspectionRouter({ inspections, days = null, reports = null, mailS
   const who = (req) => (req.user && req.user.name) || null;
   router.get('/verslagen', wrap(() => needReports().list()));
   router.post('/verslagen/lees', pdf, wrap((req) => needReports().read(req.body)));
-  router.post('/verslagen/bewaar/:projectId', pdf, wrap((req) => needReports().save(idOk(req.params.projectId), req.body, { author: who(req), user: req.user })));
+  // doel = project, losse keuring of een klant uit Teamleader zonder project ("contact:<id>" / "company:<id>")
+  const target = (v) => (/^(contact|company):[A-Za-z0-9-]{1,64}$/.test(String(v || '')) ? String(v) : idOk(v));
+  router.post('/verslagen/zoek', wrap((req) => needReports().search((req.body || {}).q)));
+  router.post('/verslagen/bewaar/:projectId', pdf, wrap((req) => {
+    const ctx = { author: who(req), user: req.user }; const t = target(req.params.projectId);
+    return req.query.mail ? needReports().saveForMail(repId(req.query.mail), t, req.body, ctx) : needReports().save(t, req.body, ctx);
+  }));
   router.get('/verslagen/mails', wrap(() => needReports().mails()));
   router.post('/verslagen/mails/lees', wrap(() => needReports().mails({ scan: true })));
-  router.post('/verslagen/mails/:id/bewaar', wrap((req) => needReports().saveMail(repId(req.params.id), idOk((req.body || {}).projectId), { author: who(req), user: req.user })));
+  router.post('/verslagen/mails/:id/bewaar', wrap((req) => needReports().saveMail(repId(req.params.id), target((req.body || {}).projectId), { author: who(req), user: req.user })));
   router.post('/verslagen/mails/:id/negeer', wrap((req) => needReports().ignoreMail(repId(req.params.id))));
   router.post('/verslagen/:id/ean', wrap((req) => { manager(req); return needReports().resolveEan(repId(req.params.id), (req.body || {}).use); }));
   router.post('/verslagen/:id', wrap((req) => needReports().update(repId(req.params.id), req.body || {})));
