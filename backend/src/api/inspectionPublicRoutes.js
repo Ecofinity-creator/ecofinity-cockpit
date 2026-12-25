@@ -63,10 +63,10 @@ function form(d, token, err, v0 = {}) {
 /** Keuringsdag staat al vast: enkel het ontbrekende rijksregisternummer en/of EAN vragen. */
 function completeForm(d, token, err, v = {}) {
   return page('Keuring', `<div class="card">
-  <h1>Gegevens voor de keuring</h1>
-  <p>Beste ${esc(d.customer)},<br>de keuring van uw installatie (${esc(d.project || '')}) staat gepland op:</p>
-  <div class="date">📅 ${esc(d.chosenLabel || d.proposedLabel || '—')}</div>
-  <p>Wij hebben nog niet alle gegevens ontvangen. Vul a.u.b. hieronder aan wat nog ontbreekt.</p>
+  <h1>${d.past ? 'Gegevens voor de aanmelding bij Fluvius' : 'Gegevens voor de keuring'}</h1>
+  ${d.past ? `<p>Beste ${esc(d.customer)},<br>uw installatie (${esc(d.project || '')}) is gekeurd. Om ze in uw naam aan te melden bij netbeheerder Fluvius ontbreekt nog een gegeven.</p>` : `<p>Beste ${esc(d.customer)},<br>de keuring van uw installatie (${esc(d.project || '')}) staat gepland op:</p>
+  <div class="date">📅 ${esc(d.chosenLabel || d.proposedLabel || '—')}</div>`}
+  ${d.past ? '' : '<p>Wij hebben nog niet alle gegevens ontvangen. Vul a.u.b. hieronder aan wat nog ontbreekt.</p>'}
   ${err ? `<div class="err">${esc(err)}</div>` : ''}
   <form method="post" action="/keuring/${esc(token)}" autocomplete="off">
     ${d.rrnOk ? '<p class="muted">✓ Uw rijksregisternummer hebben we al ontvangen.</p>' : `<div class="f"><b>Uw rijksregisternummer</b>
@@ -75,8 +75,8 @@ function completeForm(d, token, err, v = {}) {
     ${d.eanOk ? '<p class="muted">✓ Uw EAN-code hebben we al ontvangen.</p>' : `<div class="f"><b>EAN-code van uw elektriciteitsaansluiting</b>
       <input type="text" name="ean" inputmode="numeric" placeholder="54…  (18 cijfers)" value="${esc(v.ean || '')}" required>
       <small>Op uw energiefactuur (begint met 54). De keurder heeft ze nodig voor het keuringsverslag.</small></div>`}
-    <div class="f"><b>Opmerking voor de keurder</b> <span class="muted">(optioneel)</span><textarea name="note" rows="3" placeholder="bv. bel een half uur op voorhand naar 0470 12 34 56 – of: ik ben enkel thuis vanaf 10 uur">${esc(v.note || '')}</textarea>
-      <small>We houden er zoveel mogelijk rekening mee.</small></div>
+    ${d.past ? '' : `<div class="f"><b>Opmerking voor de keurder</b> <span class="muted">(optioneel)</span><textarea name="note" rows="3" placeholder="bv. bel een half uur op voorhand naar 0470 12 34 56 – of: ik ben enkel thuis vanaf 10 uur">${esc(v.note || '')}</textarea>
+      <small>We houden er zoveel mogelijk rekening mee.</small></div>`}
     <button type="submit">Versturen</button>
     <p class="muted">Uw gegevens worden enkel gebruikt voor de keuring en de aanmelding van uw installatie, en worden veilig bewaard in uw klantdossier bij Ecofinity.</p>
   </form></div>`);
@@ -95,7 +95,7 @@ function buildInspectionPublicRouter({ inspections }) {
       const d = await inspections.formData(req.params.token);
       if (!d) return gone(res);
       if (d.status === 'confirmed' && d.rrnOk && d.eanOk) {
-        return res.send(page('Keuring', `<div class="card"><h1>Bedankt!</h1><div class="ok">De keuring staat genoteerd op <b>${esc(d.chosenLabel || d.proposedLabel)}</b>. Het uur laten we u nog weten.</div></div>`));
+        return res.send(page('Keuring', d.past ? '<div class="card"><h1>Bedankt!</h1><div class="ok">We hebben al uw gegevens goed ontvangen.</div></div>' : `<div class="card"><h1>Bedankt!</h1><div class="ok">De keuring staat genoteerd op <b>${esc(d.chosenLabel || d.proposedLabel)}</b>. Het uur laten we u nog weten.</div></div>`));
       }
       if (d.status === 'confirmed') return res.send(completeForm(d, req.params.token));
       return res.send(form(d, req.params.token));
@@ -107,7 +107,7 @@ function buildInspectionPublicRouter({ inspections }) {
     if (d.status === 'confirmed') {
       try {
         await inspections.complete(req.params.token, req.body || {});
-        return res.send(page('Bedankt', `<div class="card"><h1>Bedankt!</h1><div class="ok">We hebben uw gegevens goed ontvangen. De keuring blijft gepland op <b>${esc(d.chosenLabel || d.proposedLabel)}</b>.</div></div>`));
+        return res.send(page('Bedankt', `<div class="card"><h1>Bedankt!</h1><div class="ok">We hebben uw gegevens goed ontvangen.${d.past ? ' Wij doen de aanmelding bij Fluvius.' : ` De keuring blijft gepland op <b>${esc(d.chosenLabel || d.proposedLabel)}</b>.`}</div></div>`));
       } catch (e) {
         return res.status(e.status && e.status < 500 ? e.status : 500).send(completeForm(d, req.params.token, e.status && e.status < 500 ? e.message : 'Er liep iets mis, probeer opnieuw.', req.body || {}));
       }

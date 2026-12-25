@@ -37,6 +37,8 @@ class LiveDataProvider {
     const d10 = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
     ctx._insByProject = new Map(insRes.rows.map((x) => [x.project_id, { status: x.status, proposedDay: d10(x.proposed_day), chosenDay: d10(x.chosen_day), rrnOk: x.rrn_ok, eanOk: x.ean_ok, respondedAt: x.responded_at, tlError: x.tl_error, note: x.customer_note,
       plannedTime: x.planned_time || null, plannedOrder: x.planned_order != null ? x.planned_order : null, timeMailed: x.time_mailed || null, pref: x.pref_kind ? { kind: x.pref_kind, time: x.pref_time || null } : null }]));
+    const repRes = await this.pool.query('SELECT DISTINCT ON (project_id) project_id, result, fluvius_status FROM inspection_reports ORDER BY project_id, inspection_date DESC NULLS LAST, id DESC').catch(() => ({ rows: [] }));
+    ctx._repByProject = new Map(repRes.rows.map((x) => [x.project_id, { result: x.result, fluvius: x.fluvius_status }]));
     // verkoop/kost uit de aanvaarde offerte (null = nog niet opgehaald; noQuote = geen aanvaarde offerte)
     // rij met enkel een fout (nooit gelukt) = nog niet gekend -> niet opnemen (costPending)
     ctx._finByDeal = new Map(finRes.rows.filter((f) => !(f.error && !f.quotation_id && f.total_excl == null)).map((f) => [f.deal_id, f.quotation_id
@@ -237,6 +239,7 @@ class LiveDataProvider {
       lmra: ctx._lmraByProject ? ctx._lmraByProject.get(project.project_id) || null : null,
       openPoints: ctx._opByProject ? ctx._opByProject.get(project.project_id) || null : null,
       inspection: ctx._insByProject ? ctx._insByProject.get(project.project_id) || null : null,
+      inspectionReport: ctx._repByProject ? ctx._repByProject.get(project.project_id) || null : null,
       hold: project.hold_reason ? { reason: project.hold_reason, note: project.hold_note } : null,
       invoiceHold: project.invoice_hold_until ? (() => { const until = toDateStr(project.invoice_hold_until);
         return { until, reason: project.invoice_hold_reason, by: project.invoice_hold_by || null,

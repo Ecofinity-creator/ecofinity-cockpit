@@ -1,0 +1,118 @@
+/**
+ * Gegevens uit een AREI-keuringsverslag (tekst van de pdf) halen, voor het klantdossier en de aanmelding bij Fluvius.
+ * Getest op verslagen van E-Ctrl; bij andere keuringsorganismen blijven niet-herkende velden leeg (zelf aanvullen).
+ */
+const { validEan } = require('./inspectionService');
+
+const isoDate = (s) => { const m = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/.exec(String(s || '')); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null; };
+const clean = (s) => { const v = String(s || '').replace(/\s+/g, ' ').trim(); return v || null; };
+
+function kindOf(text) {
+  const t = String(text || '').toLowerCase();
+  if (/laadpa|laadpunt|laadstation/.test(t)) return 'laad';
+  if (/batterij|opslag/.test(t)) return 'bat';
+  if (/zonnepane|fotovolt|photovolt|\bpv\b|productie-?installatie/.test(t)) return 'pv';
+  return null;
+}
+
+/** Bladzijden uit "-- 3 of 8 --" (pdf-parse). */
+function pagesOf(text) {
+  const out = []; let last = 0;
+  for (const m of String(text || '').matchAll(/-- (\d+) of (\d+) --/g)) { out.push(text.slice(last, m.index)); last = m.index + m[0].length; }
+  return out.length ? out : [String(text || '')];
+}
+
+function parseReport(raw) {
+  const text = String(raw || '').replace(/\r/g, '');
+  const line = (re) => { const m = re.exec(text); return m ? clean(m[1]) : null; };
+  const lines = text.split('\n').map((l) => l.trim());
+  const reportNumber = line(/(?:Verslagnummer|Verslag\s*n(?:r|°)\.?|Attestnummer)\s*:?\s*([A-Z0-9][A-Z0-9./-]{3,40})/i);
+  // eigenaar + adres: de regels na "Eigenaar"
+  const oi = lines.findIndex((l) => /^eigenaar\s*:?$/i.test(l));
+  const owner = oi >= 0 ? clean(lines[oi + 1]) : null;
+  const ai = lines.findIndex((l) => /^adres keuring\s*:?$/i.test(l));
+  const address = ai >= 0 && /\d/.test(lines[ai + 1] || '') ? clean(`${lines[ai + 1]}, ${lines[ai + 2] || ''}`) : null;
+  // organisme: bovenste gegevens; btw-nummer van de keurder (niet dat van de installateur op het schema)
+  const vat = /BTW\s*\|?\s*:?\s*(BE\s?[01]\d{3}[. ]?\d{3}[. ]?\d{3})/i.exec(text);
+  const org = /^([^|\n]{2,60}?)\s*\|[^\n]*\b\d{4}\b/m.exec(text);
+  const eanRaw = /EAN(?:-?\s?code)?[^\d\n]{0,20}((?:\d[ .]?){18})/i.exec(text);
+  // "voldoet niet" gaat altijd voor op "voldoet"
+  const notOk = /voldoet\s+niet|niet[- ]conform|\bis niet conform/i.test(text);
+  const ok = /installatie\s+voldoet\s+aan/i.test(text) || /^conform$/im.test(text);
+  // datum: laatste volledige datum vóór "GEGEVENS VAN DE CONTROLE" (blad 1), niet de datum van de wetgeving of het formulier
+  const page1 = pagesOf(text)[0].replace(/KB van[^)\n]*/gi, '');
+  const labelled = /datum (?:onderzoek|van (?:het onderzoek|de controle)|keuring)\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})/i.exec(text);
+  const p1 = page1.match(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{4}\b/g) || [];
+  const typeLine = line(/^Type controle\s*:?\s*(.+)$/im);
+  const kind = kindOf(typeLine) || kindOf(page1);
+  const block = (/GEGEVENS VAN DE LAADPAAL([\s\S]{0,400})/i.exec(text) || [])[1] || '';
+  const model = clean((/^Type\s+(.+)$/im.exec(block) || [])[1]);
+  const kw = /(\d+(?:[.,]\d+)?)\s*k(?:W|VA)\b/i.exec(model || '');
+  return {
+    reportNumber,
+    inspectionDate: isoDate(labelled ? labelled[1] : p1[0]),
+    validUntil: isoDate((/uiterlijk\s+v[óo]+r\s+(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})/i.exec(text) || [])[1]),
+    result: notOk ? 'niet-conform' : ok ? 'conform' : null,
+    organism: org ? clean(org[1]) : null,
+    organismVat: vat ? vat[1].replace(/\D/g, '') : null,
+    owner, address,
+    ean: eanRaw ? validEan(eanRaw[1]) : null,
+    eanInvalid: !!(eanRaw && !validEan(eanRaw[1])), // staat er wel, maar het controlecijfer klopt niet
+    kind,
+    brand: clean((/^Merk\s+(.+)$/im.exec(block) || [])[1]),
+    model,
+    serial: clean((/^Serienummer\s+(.+)$/im.exec(block) || [])[1]),
+    plateKw: kw ? Number(kw[1].replace(',', '.')) : null, // typeplaatje: NIET zomaar het aan te melden vermogen
+  };
+}
+
+/** Bladen met schema's: alles na het laatste blad van het verslag zelf (herkenbaar aan het verslagnummer of "Pagina x van y"). */
+function schemaPages(raw, reportNumber) {
+  const pages = pagesOf(raw);
+  let last = -1;
+  pages.forEach((p, i) => { if (/pagina\s+\d+\s+van\s+\d+/i.test(p) || (reportNumber && p.includes(reportNumber))) last = i; });
+  if (last < 0 || last >= pages.length - 1) return [];
+  return pages.map((_, i) => i).slice(last + 1);
+}
+
+async function pdfText(buffer) {
+  const { PDFParse } = require('pdf-parse');
+  const parser = new PDFParse({ data: new Uint8Array(buffer) });
+  try { const r = await parser.getText(); return String(r.text || '').slice(0, 200000); } finally { try { await parser.destroy(); } catch (e) { /* */ } }
+}
+
+/** Nieuwe pdf met enkel de opgegeven bladen (0-gebaseerd). */
+async function extractPages(buffer, idx) {
+  const { PDFDocument } = require('pdf-lib');
+  const src = await PDFDocument.load(buffer, { ignoreEncryption: true });
+  const out = await PDFDocument.create();
+  (await out.copyPages(src, idx.filter((i) => i < src.getPageCount()))).forEach((p) => out.addPage(p));
+  return Buffer.from(await out.save());
+}
+
+/* ---------- bij welk project hoort het verslag? ---------- */
+const STOP = new Set(['en', 'de', 'van', 'der', 'den', 'het', 'familie', 'fam', 'bv', 'nv', 'vzw', 'mr', 'mevr']);
+const words = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w));
+
+/** Score per kandidaat; `sure` enkel als de volledige naam past en er één duidelijke eerste is. */
+function matchProjects(parsed, candidates, kindForTitle = kindOf) {
+  const own = words(parsed.owner);
+  const list = candidates.map((c) => {
+    const cw = new Set(words(c.customer));
+    const hit = own.filter((w) => cw.has(w)).length;
+    const nameFull = own.length > 0 && hit === own.length;
+    let score = hit * 3 + (nameFull ? 3 : 0);
+    if (hit) {
+      if (parsed.kind && kindForTitle(c.title) === parsed.kind) score += 4;
+      if (['06a', '06b'].includes(c.phase) || c.standalone) score += 2;
+      if (c.day && parsed.inspectionDate && Math.abs(Date.parse(c.day) - Date.parse(parsed.inspectionDate)) <= 4 * 864e5) score += 2;
+    }
+    if (c.closed) score -= 2; // afgesloten project: enkel als er geen lopend past
+    return { ...c, score, nameFull };
+  }).sort((a, b) => b.score - a.score || String(a.customer).localeCompare(String(b.customer), 'nl'));
+  const [a, b] = list;
+  const sure = !!(a && a.nameFull && (!b || a.score - b.score >= 2));
+  return { sure, candidates: list };
+}
+
+module.exports = { parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };

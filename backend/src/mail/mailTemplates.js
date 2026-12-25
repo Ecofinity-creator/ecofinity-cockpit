@@ -19,6 +19,10 @@ const MAIL_PHASES = [
   { code: 'kp', label: 'Voorstel keuringsdatum (Keuring in te plannen)' },
   // geen fase: uur van de keuring, vanaf de dagfiche van de keuringsdag
   { code: 'ku', label: 'Uur van de keuring (dagfiche keuringsdag)' },
+  // geen fase: rijksregisternummer ontbreekt nog voor de aanmelding bij Fluvius
+  { code: 'kr', label: 'Rijksregisternummer opvragen (Verslagen & Fluvius)' },
+  // geen fase: goedgekeurd keuringsverslag naar de klant (pdf in bijlage)
+  { code: 'kv', label: 'Keuringsverslag + review (Verslagen & Fluvius)' },
   { code: '07', label: 'Administratie afgewerkt' },
   // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
   { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
@@ -48,6 +52,8 @@ const PLACEHOLDERS = [
   { key: 'keuringsuur', help: 'gepland uur van de keuring, bv. "9:30" (dagfiche keuringsdag)' },
   { key: 'keuringsvraag', help: 'in "Voorstel keuringsdatum": vraag naar rijksregisternummer en/of EAN, enkel wat nog niet in Teamleader staat (leeg als alles gekend is)' },
   { key: 'keuringsgegevens', help: 'vraag om het ontbrekende rijksregisternummer en/of EAN met de persoonlijke link (leeg als alles binnen is; staat er niet in, dan wordt hij onderaan toegevoegd)' },
+  { key: 'verslagnummer', help: 'nummer van het keuringsverslag (mail "Keuringsverslag")' },
+  { key: 'fluviuszin', help: 'zin dat de installatie aangemeld is bij Fluvius (leeg zolang dat niet aangeduid is)' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'afspraak', help: 'waarvoor we komen: titel van de afspraak zonder klantnaam, anders de titel van de deal, anders "een bezoek ter plaatse" (mails afspraak Planning)' },
@@ -123,6 +129,27 @@ const DEFAULT_TEMPLATES = {
       + '{keuringsgegevens}\n\n'
       + 'Past dit uur echt niet? Laat het ons dan zo snel mogelijk weten door op deze mail te antwoorden of te bellen naar 055 49 58 65.' + SIGNATURE,
   },
+  kr: {
+    subject: 'Nog één gegeven nodig om uw installatie aan te melden bij Fluvius',
+    body: '{aanspreking},\n\nUw installatie ({projecttype}) is gekeurd en in orde. Wij melden ze graag in uw naam aan bij netbeheerder Fluvius, zodat u daar zelf niets voor hoeft te doen.\n\n'
+      + 'Daarvoor hebben we enkel nog uw rijksregisternummer nodig. U vindt het op de achterkant van uw identiteitskaart. Geef het veilig door via uw persoonlijke link:\n\n'
+      + '[Gegevens doorgeven]({keuringslink})\n\n'
+      + 'We gebruiken uw nummer enkel voor deze aanmelding. Zodra we het hebben, brengen wij de rest in orde.' + SIGNATURE,
+  },
+  kv: {
+    subject: 'Uw installatie is goedgekeurd – {projecttype}',
+    body: '{aanspreking},\n\nGoed nieuws: uw installatie ({projecttype}) werd op {keuringsdatum} gekeurd en **goedgekeurd**. '
+      + 'In bijlage vindt u het officiële keuringsverslag. Bewaar het goed bij uw woningdossier: u heeft het nodig bij een latere keuring of bij de verkoop van uw woning.\n\n'
+      + '{fluviuszin}\n\n'
+      + '**Heeft u nog vragen over uw installatie?**\n'
+      + 'Aarzel niet om ons te contacteren: antwoord gewoon op deze mail of bel 055 49 58 65. We helpen u graag verder.\n\n'
+      + '**Hoe heeft u onze samenwerking ervaren?**\n'
+      + 'Met een korte Google-review helpt u ons en andere mensen die een installatie overwegen. Het duurt maar een minuutje.\n\n'
+      + '[Schrijf een review]({reviewlink})\n\n'
+      + '**Wist u dat** Ecofinity peter is van een assistentiehond in opleiding bij Hachiko? '
+      + 'Dankzij klanten zoals u kunnen we die opleiding mee steunen: voor elke 5-sterrenreview schenken we €10 aan Hachiko. [Maak kennis met Hachiko](https://www.hachiko.org/)\n\n'
+      + 'Bedankt voor uw vertrouwen, en veel plezier met uw installatie!' + SIGNATURE,
+  },
   '05': {
     subject: 'Bevestiging uitvoeringsdatum – {projecttype}',
     body: '{aanspreking},\n\nBedankt voor uw bevestiging. De uitvoering van uw project "{projecttype}" is definitief ingepland op {uitvoeringsdatum}{uur}.\n\n'
@@ -194,7 +221,7 @@ function resolveTemplate(templates, phaseCode, typeKeys = []) {
 /** Velden die leeg mogen blijven (dan verdwijnen ze gewoon uit de tekst). */
 /** Vroegere vaste tekst in "Voorstel keuringsdatum" (opgeslagen kopieën): wordt vervangen door {keuringsvraag}. */
 const OLD_KP_ASK = ' Daar vragen we ook:\n- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;\n- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.';
-const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak', 'keuringsvraag'];
+const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak', 'keuringsvraag', 'fluviuszin'];
 
 /** Vul {invulvelden} in. Onbekend of leeg -> "[... invullen]". */
 function render(text, vars) {
@@ -236,7 +263,10 @@ function salutationFor(customer) {
 /** Platte tekst -> eenvoudige HTML (links klikbaar, regels behouden). */
 function toHtml(text, signature = '') {
   const esc = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const linked = esc.replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
+  // [tekst](https://…) alleen op een regel = knop, in een zin = link; losse adressen blijven klikbaar
+  const linked = esc.replace(/^[ \t]*\[([^\]\n]{1,80})\]\((https?:\/\/[^\s<>"')]+)\)[ \t]*$|\[([^\]\n]{1,80})\]\((https?:\/\/[^\s<>"')]+)\)|https?:\/\/[^\s<"]+/gm,
+    (u, bt, bu, lt, lu) => (bu ? `<a href="${bu}" style="display:inline-block;background:#4a8f29;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px">${bt}</a>`
+      : lu ? `<a href="${lu}" style="color:#2f6417">${lt}</a>` : `<a href="${u}">${u}</a>`));
   const bold = linked.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>'); // **vet**
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">${bold.replace(/\n/g, '<br>')}</div>${signature || ''}`;
 }
