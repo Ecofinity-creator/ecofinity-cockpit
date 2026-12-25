@@ -7143,7 +7143,7 @@ function viewInspDay(){
   const head = `<div class="pagehead"><h1>Keuringsdagen</h1><div class="desc">Per keuringsdag de fiche voor de ronde: voorkeur van de klant, volgorde en uur, een routevoorstel met zo weinig mogelijk rijtijd, en de mail met het uur naar de klant. Na de keuring: verslag bewaren, aanmelden bij Fluvius en mailen.</div></div>` + (state.connected ? inspTabs() : '');
   if(!state.connected) return head + '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
   if(!kvr.data && !kvr.loading && !kvr.error) setTimeout(kvrLoad, 0);
-  if(kvr.tab==='verslagen') return head + viewKvr() + kvrFindModal() + fuMailModal();
+  if(kvr.tab==='verslagen') return head + viewKvr() + kvrFindModal() + fuMailModal() + kvrInvModal();
   if(!insp.days && !insp.loading && !insp.error) setTimeout(loadInspDays, 0);
   const days = insp.days || [];
   if(!kd.day && days.length){ const first = days.find(d=>d.booked) || days[0]; kd.day = first.day; setTimeout(kdLoad, 0); }
@@ -7340,7 +7340,7 @@ function bindInspDay(main){
 /* ---------- Keuringsverslagen: pdf inlezen, bewaren in het dossier, klaarzetten voor Fluvius, mailen ---------- */
 const FLUVIUS_URL = 'https://mijn.fluvius.be/groenestroom/installaties/nieuwe-installatie/aanmelden';
 const KVR_KINDS = [['laad','Laadpaal'],['pv','Zonnepanelen'],['bat','Thuisbatterij'],['ander','Andere (niet aan te melden)']];
-const kvr = {tab:'dagen', data:null, loading:false, error:null, busy:false, msg:null, file:null, read:null, open:null, nr:null, all:false, mails:null, pick:{}, find:null, mailId:null};
+const kvr = {tab:'dagen', data:null, loading:false, error:null, busy:false, msg:null, file:null, read:null, open:null, nr:null, all:false, mails:null, pick:{}, find:null, mailId:null, inv:null, invNext:null};
 async function kvrFetch(path, opt){ const r = await fetch(state.apiBase + '/api/werk/keuringen/verslagen' + path, opt); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; }
 const kvrPost = (path, body) => kvrFetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
 async function kvrLoad(){
@@ -7400,6 +7400,7 @@ function kvrDetail(r){
             : r.fluvius==='nvt' ? 'Aanmelden bij Fluvius niet nodig <button class="backlink" data-kvrflu="todo" style="font-family:inherit; margin:0;">toch aanmelden</button>'
             : `<input type="text" id="kvrRef" maxlength="100" placeholder="dossiernummer (optioneel)" style="width:170px;"> <button class="q-btn" data-kvrflu="done" ${kvr.busy||!mail?'disabled':''}>✓ Aangemeld</button> <button class="q-btn ghost" data-kvrflu="nvt" ${kvr.busy?'disabled':''}>Niet nodig</button>`}</li>
           <li><button class="q-btn" data-kvrmail ${kvr.busy||!mail?'disabled':''}>✉ ${r.mailedAt?'Opnieuw mailen':'Verslag mailen naar klant'}</button> ${r.mailedAt ? `<span class="sub">gemaild ${esc(fmtDateTime(r.mailedAt))}</span>` : mail ? '<span class="sub">je ziet de mail eerst</span>' : '<span class="sub">enkel bij een conform verslag</span>'}</li>
+          ${r.invoice && canFin() ? `<li>${r.invoice.state==='done' ? `✓ Conceptfactuur gemaakt in Teamleader <span class="sub">${esc(r.invoice.order||'')} · ${esc(fmtDateTime(r.invoice.at))}</span>` : r.invoice.state==='nvt' ? 'Niet factureren <button class="backlink" data-kvrinvyes style="font-family:inherit; margin:0;">toch factureren</button>' : `<button class="q-btn" data-kvrinvopen ${kvr.busy?'disabled':''}>€ Keuring factureren</button>${r.invoice.state==='fout'?`<div class="sub" style="color:#b5502b;">Vorige poging mislukt${r.invoice.error?': '+esc(r.invoice.error):''}. Staat ook bij Losse bestellingen (${esc(r.invoice.order)}).</div>`:''}`}</li>` : ''}
         </ol>
         ${r.webUrl ? `<div style="margin-top:8px;"><a href="${esc(r.webUrl)}" target="_blank" rel="noopener">Openen in het klantdossier ↗</a></div>` : ''}
       </div>
@@ -7408,7 +7409,37 @@ function kvrDetail(r){
 /** Na het bewaren: ontbreekt het rijksregisternummer, dan meteen de vraag aan de klant klaarzetten (je ziet de mail eerst). */
 const KVR_ONLYMAIL = 'Niet aan te melden bij Fluvius: bewaart het verslag in het klantdossier en opent de mail met het verslag naar de klant';
 function kvrMailReport(r){ state.fuMail = {projectId:r.projectId, customer:r.customer, title:r.projectTitle, phase:'kv', loading:true}; loadDeliveryMail(state.fuMail); }
+/* Keuring zonder project: factureren als concept in Teamleader (via Losse bestellingen). */
+const kvrNum = x => Number(String(x||'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.'));
+const kvrTot = v => { const n = kvrNum(v.unitPrice); return n>0 ? `Totaal incl. btw: € ${(n*(1+Number(v.vatRate))).toFixed(2).replace('.',',')}` : ''; };
+async function kvrInvOpen(id){
+  const v = kvr.inv = {id, loading:true}; render();
+  try{ Object.assign(v, await kvrPost('/'+id+'/factuur/voorbeeld')); v.unitPrice = v.unitPrice!=null ? String(v.unitPrice).replace('.',',') : ''; }catch(err){ v.fatal = err.message; }
+  v.loading = false; if(kvr.inv===v) render();
+}
+function kvrInvModal(){
+  const v = kvr.inv; if(!v) return '';
+  const pr = v.products||[];
+  return `<div class="modal-back"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Keuring factureren"><h3>Keuring factureren?</h3>
+    ${v.loading ? '<div class="sub">Gegevens ophalen uit Teamleader…</div>' : v.fatal ? `<div class="warnbox">${esc(v.fatal)}</div>` : `
+      <div style="font-size:13px; margin-bottom:10px;"><b>${esc(v.customer)}</b> · geen project, dus deze keuring wordt nergens anders gefactureerd.</div>
+      <div class="mailbox">
+      ${pr.length ? `<div class="lbl">ARTIKEL UIT TEAMLEADER</div><select data-kvrinv="productId" style="width:100%;"><option value="">— vrije omschrijving —</option>${pr.map(p=>`<option value="${esc(p.id)}" ${v.productId===p.id?'selected':''}>${esc(p.name)}${p.price!=null?' · € '+p.price.toFixed(2).replace('.',','):''}</option>`).join('')}</select>` : ''}
+      <div class="lbl">OMSCHRIJVING OP DE FACTUUR</div><input type="text" data-kvrinv="description" value="${esc(v.description||'')}">
+      <div class="lbl">PRIJS EXCL. BTW (€)</div><input type="text" inputmode="decimal" data-kvrinv="unitPrice" value="${esc(v.unitPrice||'')}" placeholder="bv. 150,00">
+      <div class="lbl">BTW</div><select data-kvrinv="vatRate">${[0.06,0.21,0.12,0].map(x=>`<option value="${x}" ${Number(v.vatRate)===x?'selected':''}>${Math.round(x*100)}%</option>`).join('')}</select> <span class="sub">voorstel: ${esc(v.vatSource||'')}</span>
+      <div style="margin-top:8px; font-size:13px; font-weight:600;" data-kvrinvtot>${kvrTot(v)}</div></div>
+      <div class="sub" style="margin-top:6px;">Er komt een concept in Teamleader. De boekhouding kijkt het na en verstuurt het.</div>`}
+    ${v.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(v.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-kvrinvx ${v.busy?'disabled':''}>Later</button>${v.loading||v.fatal?'':`<button class="q-btn ghost" data-kvrinvno ${v.busy||v.order?'disabled':''}>Niet factureren</button><button class="q-btn" data-kvrinvgo ${v.busy?'disabled':''}>${v.busy?'Bezig…':'Conceptfactuur maken'}</button>`}</div></div></div>`;
+}
+function kvrInvBadge(r){
+  const i = r.invoice; if(!i || !canFin()) return '';
+  return i.state==='done' ? '<div><span class="ap-badge ap-ok">✓ conceptfactuur</span></div>' : i.state==='nvt' ? '' : `<div><span class="ap-badge ${i.state==='fout'?'ap-reply':'ap-wait'}">${i.state==='fout'?'factuur mislukt':'te factureren'}</span></div>`;
+}
+const kvrInvOpenState = r => canFin() && r.invoice && ['todo','fout'].includes(r.invoice.state);
 function kvrSaved(out, mailNow){
+  if(kvrInvOpenState(out.report)) kvr.invNext = out.report.id; // na een eventuele mail
   kvrPut(out.report); kvr.open = out.report.id; kvr.nr = null;
   if(mailNow){ if(out.report.result==='conform') kvrMailReport(out.report); return; }
   if(out.report.fluvius==='todo' && out.report.result==='conform' && !out.report.rrnOk) kvrAsk(out.report);
@@ -7475,19 +7506,20 @@ function kvrMails(){
     <div style="display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;"><h3 style="margin:0; font-size:15px;">Uit de mailmap "${esc(d.folder)}" (${d.mails.length})</h3>
       <span class="sub">${esc(d.mailbox)}${d.lastScan?` · gelezen ${esc(fmtDateTime(d.lastScan.at))}`:''}</span><button class="q-btn ghost" data-kvrscan ${kvr.busy?'disabled':''}>↻ Map nu lezen</button></div>
     ${errs.length ? `<div class="warnbox" style="margin-top:8px;">${errs.slice(0,3).map(esc).join('<br>')}</div>` : ''}
-    ${d.mails.length ? `<table class="ledger" style="margin-top:10px;"><thead><tr><th>Verslag</th><th>Eigenaar</th><th>Bewaren bij project</th><th></th></tr></thead><tbody>${d.mails.map(m=>{ const p = m.parsed||{}, sel = kvrChosen(m.id, m.suggested);
+    ${d.mails.length ? `<table class="ledger" style="margin-top:10px;"><thead><tr><th>Verslag</th><th>Eigenaar</th><th>Bewaren bij project</th><th></th></tr></thead><tbody>${d.mails.map(m=>{ const p = m.parsed||{};
       return `<tr><td style="white-space:normal;">${m.recognised ? `<b>${esc(p.reportNumber)}</b> ${p.result==='conform'?'<span class="ap-badge ap-ok">conform</span>':p.result?'<span class="ap-badge ap-reply">niet conform</span>':'<span class="ap-badge ap-wait">nakijken</span>'}<div class="sub">${p.inspectionDate?fmt(p.inspectionDate):''}${p.kind?' · '+esc((KVR_KINDS.find(k=>k[0]===p.kind)||['',''])[1]):''}${p.eanInvalid?' · <span style="color:#b5502b;">EAN klopt niet</span>': m.recognised && !p.ean && p.kind ? ' · <span style="color:#b5502b;">EAN ontbreekt</span>' : ''}</div>${m.eanAskedAt?`<div><span class="ap-badge ap-wait">wacht op verbeterd verslag · gevraagd ${esc(fmt(String(m.eanAskedAt).slice(0,10)))}</span></div>`:''}` : `<span class="ap-badge ap-wait">niet herkend</span><div class="sub">${esc(m.fileName||'geen pdf in de mail')}</div>`}
           <div class="sub">${m.webLink?`<a href="${esc(m.webLink)}" target="_blank" rel="noopener" title="Onderwerp van de mail, zoals de afzender het schreef. Het type hierboven komt uit het verslag zelf.">✉ Onderwerp mail: "${esc(m.subject||'(leeg)')}"</a>`:esc(m.subject||'')}</div></td>
         <td style="white-space:normal;">${esc(p.owner||'—')}<div class="sub">${esc(p.address||'')}</div></td>
         <td>${m.replaces ? '<span class="ap-badge ap-ok">verbeterde versie</span><div class="sub">van een verslag dat al bewaard is</div>' : m.outdated ? '<span class="sub">er is een nieuwere mail met dit verslag: bewaar die</span>' : m.duplicate ? '<span class="sub">zit al in de cockpit</span>' : m.fileName ? kvrChoice(m.id, m.likely, m.suggested) : '<span class="sub">Geen pdf gevonden in deze mail. Is het een verslag, kies dan zelf de pdf.</span>'}</td>
-        <td style="white-space:nowrap;">${m.recognised && !p.ean && (p.kind || p.eanInvalid) && !m.duplicate && !m.outdated ? `<button class="q-btn" data-kvrfix="${m.id}" ${kvr.busy?'disabled':''} title="Antwoord op de mail van de keurder: juiste EAN en vraag om een verbeterd verslag">✉ ${m.eanAskedAt?'Keurder opnieuw vragen':'Keurder: EAN verbeteren'}</button><br>` : ''}${m.replaces ? `<button class="q-btn" data-kvrrepl="${m.id}" ${kvr.busy?'disabled':''}>Vervangen</button> ` : m.duplicate || m.outdated ? '' : !m.fileName ? `<button class="q-btn ghost" data-kvrmpdf="${m.id}" ${kvr.busy?'disabled':''}>📎 Pdf kiezen</button> ` : `<button class="q-btn" data-kvrmsave="${m.id}" ${kvr.busy||!sel?'disabled':''}>Bewaren</button>${p.result==='conform' ? ` <button class="q-btn ghost" data-kvrmsave="${m.id}" data-only="1" ${kvr.busy||!sel?'disabled':''} title="${KVR_ONLYMAIL}">✉ Enkel mailen</button>` : ''} `}<button class="q-btn ghost" data-kvrmskip="${m.id}" ${kvr.busy?'disabled':''} title="Uit deze lijst halen; de mail zelf blijft staan">Negeren</button></td></tr>`; }).join('')}</tbody></table>
+        <td style="white-space:nowrap;">${m.recognised && !p.ean && (p.kind || p.eanInvalid) && !m.duplicate && !m.outdated ? `<button class="q-btn" data-kvrfix="${m.id}" ${kvr.busy?'disabled':''} title="Antwoord op de mail van de keurder: juiste EAN en vraag om een verbeterd verslag">✉ ${m.eanAskedAt?'Keurder opnieuw vragen':'Keurder: EAN verbeteren'}</button><br>` : ''}${m.replaces ? `<button class="q-btn" data-kvrrepl="${m.id}" ${kvr.busy?'disabled':''}>Vervangen</button> ` : m.duplicate || m.outdated ? '' : !m.fileName ? `<button class="q-btn ghost" data-kvrmpdf="${m.id}" ${kvr.busy?'disabled':''}>📎 Pdf kiezen</button> ` : `<button class="q-btn" data-kvrmsave="${m.id}" ${kvr.busy?'disabled':''}>Bewaren</button>${p.result==='conform' ? ` <button class="q-btn ghost" data-kvrmsave="${m.id}" data-only="1" ${kvr.busy?'disabled':''} title="${KVR_ONLYMAIL}">✉ Enkel mailen</button>` : ''} `}<button class="q-btn ghost" data-kvrmskip="${m.id}" ${kvr.busy?'disabled':''} title="Uit deze lijst halen; de mail zelf blijft staan">Negeren</button></td></tr>`; }).join('')}</tbody></table>
     <div class="sub" style="margin-top:6px;"><b>Bewaren</b>: aan te melden bij Fluvius. <b>Enkel mailen</b>: niet aan te melden, wel naar de klant en in het dossier. Daarna gaat de mail vanzelf naar "${esc(d.doneFolder||'')}". Genegeerde mails blijven staan.</div>` : '<div class="sub" style="margin-top:8px;">Geen verslagen te verwerken.</div>'}
   </div>`;
 }
 function viewKvr(){
+  if(kvr.invNext && !state.fuMail && !kvr.busy && !kvr.inv){ const id = kvr.invNext; kvr.invNext = null; setTimeout(()=>kvrInvOpen(id), 0); }
   if(!kvr.data && !kvr.loading && !kvr.error) setTimeout(kvrLoad, 0);
   const rd = kvr.read, p = rd && rd.parsed;
-  const list = (kvr.data||[]).filter(r=>kvr.all || r.fluvius==='todo' || !r.mailedAt || r.id===kvr.open);
+  const list = (kvr.data||[]).filter(r=>kvr.all || r.fluvius==='todo' || !r.mailedAt || kvrInvOpenState(r) || r.id===kvr.open);
   const days = d => d ? Math.max(0, Math.round((Date.parse(todayIso())-Date.parse(d))/864e5)) : null;
   return `${kvr.msg ? `<div class="q-msg ${kvr.msg.ok?'ok':'err'}" style="margin-bottom:14px; white-space:pre-line;">${esc(kvr.msg.text)}</div>` : ''}${kvrMails()}<div class="panel" style="margin-bottom:14px;">
     <h3 style="margin:0 0 4px; font-size:15px;">Zelf een pdf toevoegen</h3>
@@ -7498,14 +7530,14 @@ function viewKvr(){
       ${!rd.readable ? '<div class="warnbox">Deze pdf bevat geen leesbare tekst (scan). Je kan ze bewaren, maar vult de gegevens zelf in.</div>' : ''}
       <div><b>${esc(p.owner||'Eigenaar niet herkend')}</b>${p.address?' · '+esc(p.address):''}<br>${esc(p.reportNumber||'geen nummer')} · ${p.inspectionDate?fmt(p.inspectionDate):'geen datum'} · ${p.result==='conform'?'<span class="ap-badge ap-ok">conform</span>':p.result?'<span class="ap-badge ap-reply">niet conform</span>':'<span class="ap-badge ap-wait">resultaat niet herkend</span>'}</div>
       <div style="margin-top:10px;">Bewaren bij project<br>${kvrChoice('pdf', rd.candidates.filter(c=>c.likely), rd.suggested)}</div>
-      <div style="margin-top:10px; display:flex; gap:8px;"><button class="q-btn" data-kvrsave ${kvr.busy||!kvrChosen('pdf', rd.suggested)||rd.duplicateOf?'disabled':''}>${kvr.busy?'Bezig…':'Bewaren in dossier'}</button>${p.result==='conform' ? `<button class="q-btn ghost" data-kvrsave data-only="1" ${kvr.busy||!kvrChosen('pdf', rd.suggested)||rd.duplicateOf?'disabled':''} title="${KVR_ONLYMAIL}">✉ Enkel mailen</button>` : ''}<button class="q-btn ghost" data-kvrcancel ${kvr.busy?'disabled':''}>Annuleren</button></div></div>` : ''}
+      <div style="margin-top:10px; display:flex; gap:8px;"><button class="q-btn" data-kvrsave ${kvr.busy||rd.duplicateOf?'disabled':''}>${kvr.busy?'Bezig…':'Bewaren in dossier'}</button>${p.result==='conform' ? `<button class="q-btn ghost" data-kvrsave data-only="1" ${kvr.busy||rd.duplicateOf?'disabled':''} title="${KVR_ONLYMAIL}">✉ Enkel mailen</button>` : ''}<button class="q-btn ghost" data-kvrcancel ${kvr.busy?'disabled':''}>Annuleren</button></div></div>` : ''}
     ${kvr.busy && !rd ? '<div class="sub" style="margin-top:8px;">Bezig…</div>' : ''}
   </div>
   <div class="panel" style="overflow-x:auto;">
     <label class="sub" style="display:block; margin-bottom:8px;"><input type="checkbox" data-kvrall ${kvr.all?'checked':''}> ook volledig afgewerkte verslagen tonen</label>
     ${kvr.error ? `<div class="warnbox">${esc(kvr.error)}</div>` : ''}
     <table class="ledger"><thead><tr><th>Klant</th><th>Verslag</th><th>Keuring</th><th>Fluvius</th><th>Mail klant</th><th></th></tr></thead><tbody>
-    ${list.map(r=>`<tr><td style="white-space:normal;"><b>${esc(r.customer)}</b><div class="sub">${esc(r.projectTitle||'')}</div></td>
+    ${list.map(r=>`<tr><td style="white-space:normal;"><b>${esc(r.customer)}</b><div class="sub">${esc(r.projectTitle||'')}${r.noProject?' · zonder project':''}</div>${kvrInvBadge(r)}</td>
       <td>${esc(r.reportNumber||'—')}<div>${r.result==='conform'?'<span class="ap-badge ap-ok">conform</span>':r.result?'<span class="ap-badge ap-reply">niet conform</span>':'<span class="ap-badge ap-wait">nakijken</span>'}</div></td>
       <td>${r.inspectionDate?fmt(r.inspectionDate):'—'}</td>
       <td>${r.fluvius==='done'?'<span class="ap-badge ap-ok">✓ aangemeld</span>':r.fluvius==='nvt'?'<span class="sub">niet nodig</span>':(!r.rrnOk ? `<span class="ap-badge ap-reply">${r.askedAt?'wacht op rijksregisternr.':'rijksregisternr. ontbreekt'}</span><br>` : '')+`<span class="ap-badge ap-wait">te doen${days(r.inspectionDate)!=null?' · '+days(r.inspectionDate)+' d':''}</span>`}</td>
@@ -7525,7 +7557,7 @@ function bindKvr(main){
     kvrDo(async ()=>{ kvr.read = await kvrFetch('/lees', {method:'POST', headers:{'Content-Type':'application/pdf'}, body:f}); });
   });
   main.querySelectorAll('[data-kvrcancel]').forEach(b=>b.addEventListener('click', ()=>{ Object.assign(kvr, {file:null, read:null, mailId:null, msg:null}); render(); }));
-  main.querySelectorAll('[data-kvrsave]').forEach(b=>b.addEventListener('click', ()=>kvrDo(async ()=>{ const only = !!b.dataset.only;
+  main.querySelectorAll('[data-kvrsave]').forEach(b=>b.addEventListener('click', ()=>!kvrChosen('pdf', kvr.read.suggested) ? openFind('pdf', b.dataset.only ? 'Enkel mailen' : 'Bewaren in dossier') : kvrDo(async ()=>{ const only = !!b.dataset.only;
     const out = await kvrFetch('/bewaar/' + encodeURIComponent(kvrChosen('pdf', kvr.read.suggested)) + '?fluvius='+(only?'nee':'ja') + (kvr.mailId ? '&mail='+kvr.mailId : ''), {method:'POST', headers:{'Content-Type':'application/pdf'}, body:kvr.file});
     if(kvr.mailId) dropMail(kvr.mailId);
     Object.assign(kvr, {file:null, read:null, mailId:null}); kvrSaved(out, only); return out;
@@ -7534,14 +7566,15 @@ function bindKvr(main){
   main.querySelectorAll('[data-kvrpick]').forEach(el=>el.addEventListener('change', ()=>{ const o = el.selectedOptions[0], k = el.dataset.kvrpick, prev = kvr.pick[k];
     const src = k==='pdf' ? kvr.read.candidates : (kvr.mails.mails.find(x=>x.id===Number(k))||{likely:[]}).likely;
     kvr.pick[k] = src.find(c=>c.projectId===el.value) || (prev && prev.projectId===el.value ? prev : {projectId:'', customer:o.textContent, title:''}); if(!el.value) kvr.pick[k] = {projectId:'', customer:'', title:''}; render(); }));
-  main.querySelectorAll('[data-kvrfind]').forEach(b=>b.addEventListener('click', ()=>{
-    const key = b.dataset.kvrfind, p = key==='pdf' ? kvr.read.parsed : ((kvr.mails.mails.find(x=>x.id===Number(key))||{}).parsed||{});
-    kvr.find = {key, q:p.owner||'', hint:[p.owner, p.address].filter(Boolean).join(' · '), data:null}; render(); if(kvr.find.q) kvrSearch(kvr.find.q);
-    const q = document.getElementById('kvrFindQ'); if(q){ q.focus(); q.select(); } }));
+  const openFind = (key, act) => { const p = key==='pdf' ? kvr.read.parsed : ((kvr.mails.mails.find(x=>x.id===Number(key))||{}).parsed||{});
+    kvr.find = {key, q:p.owner||'', hint:[[p.owner, p.address].filter(Boolean).join(' · '), act ? 'Kies de klant en klik daarna opnieuw op '+act+'.' : ''].filter(Boolean).join(' — '), data:null}; render(); if(kvr.find.q) kvrSearch(kvr.find.q);
+    const q = document.getElementById('kvrFindQ'); if(q){ q.focus(); q.select(); } };
+  main.querySelectorAll('[data-kvrfind]').forEach(b=>b.addEventListener('click', ()=>openFind(b.dataset.kvrfind)));
   main.querySelectorAll('[data-kvrfindx]').forEach(b=>b.addEventListener('click', ()=>{ kvr.find = null; render(); }));
   const fq = main.querySelector('#kvrFindQ'); if(fq){ fq.addEventListener('input', ()=>kvrSearch(fq.value)); fq.addEventListener('keydown', e=>{ if(e.key==='Escape'){ kvr.find = null; render(); } }); kvrFindDraw(); }
   main.querySelectorAll('[data-kvrmpdf]').forEach(b=>b.addEventListener('click', ()=>{ kvr.mailId = Number(b.dataset.kvrmpdf); const f = main.querySelector('#kvrFile'); if(f){ f.scrollIntoView({block:'center'}); f.click(); } }));
   main.querySelectorAll('[data-kvrmsave]').forEach(b=>b.addEventListener('click', ()=>{ const only = !!b.dataset.only, mid = Number(b.dataset.kvrmsave), pid = kvrChosen(mid, (kvr.mails.mails.find(x=>x.id===mid)||{}).suggested);
+    if(!pid) return openFind(String(mid), only ? 'Enkel mailen' : 'Bewaren');
     kvrDo(async ()=>{ const out = await kvrPost('/mails/'+mid+'/bewaar', {projectId:pid, noFluvius:only}); dropMail(mid); kvrSaved(out, only); return out; }, kvrSavedText); }));
   main.querySelectorAll('[data-kvrfix]').forEach(b=>b.addEventListener('click', ()=>{ const mid = Number(b.dataset.kvrfix), ml = kvr.mails.mails.find(x=>x.id===mid)||{};
     kvrFix(mid, kvrChosen(mid, ml.suggested)||null, (ml.parsed||{}).owner||''); }));
@@ -7549,6 +7582,16 @@ function bindKvr(main){
   main.querySelectorAll('[data-kvrrepl]').forEach(b=>b.addEventListener('click', ()=>{ const mid = Number(b.dataset.kvrrepl), pid = (kvr.mails.mails.find(x=>x.id===mid)||{}).replaces;
     kvrDo(async ()=>{ const out = await kvrPost('/mails/'+mid+'/bewaar', {projectId:pid, replace:true}); dropMail(mid); kvrSaved(out); return out; }, kvrSavedText); }));
   main.querySelectorAll('[data-kvrmskip]').forEach(b=>b.addEventListener('click', ()=>{ const mid = Number(b.dataset.kvrmskip); kvrDo(async ()=>{ await kvrPost('/mails/'+mid+'/negeer'); dropMail(mid); }); }));
+  main.querySelectorAll('[data-kvrinvopen]').forEach(b=>b.addEventListener('click', ()=>kvrInvOpen(kvr.open)));
+  main.querySelectorAll('[data-kvrinvyes]').forEach(b=>b.addEventListener('click', ()=>kvrDo(async ()=>kvrPut(await kvrPost('/'+kvr.open+'/factuur/status', {status:'todo'})))));
+  main.querySelectorAll('[data-kvrinvx]').forEach(b=>b.addEventListener('click', ()=>{ kvr.inv = null; render(); }));
+  main.querySelectorAll('[data-kvrinv]').forEach(el=>el.addEventListener(el.tagName==='SELECT'?'change':'input', ()=>{ const v = kvr.inv, k = el.dataset.kvrinv; v[k] = k==='vatRate' ? Number(el.value) : el.value;
+    if(k==='productId'){ const p = (v.products||[]).find(x=>x.id===el.value); if(p){ v.description = p.name; if(p.price!=null) v.unitPrice = p.price.toFixed(2).replace('.',','); } }
+    if(el.tagName==='SELECT') render(); else { const t = main.querySelector('[data-kvrinvtot]'); if(t) t.textContent = kvrTot(v); } }));
+  const invDo = async (path, body, text) => { const v = kvr.inv; if(v.busy) return; v.busy = true; v.error = null; render();
+    try{ kvrPut(await kvrPost('/'+v.id+path, body)); kvr.inv = null; kvr.msg = {ok:true, text}; }catch(err){ v.busy = false; v.error = err.message; kvrLoad(); } render(); };
+  main.querySelectorAll('[data-kvrinvno]').forEach(b=>b.addEventListener('click', ()=>invDo('/factuur/status', {status:'nvt'}, 'Deze keuring wordt niet gefactureerd.')));
+  main.querySelectorAll('[data-kvrinvgo]').forEach(b=>b.addEventListener('click', ()=>{ const v = kvr.inv; invDo('/factuur', {description:v.description, unitPrice:v.unitPrice, vatRate:v.vatRate, productId:v.productId||null}, 'Conceptfactuur gemaakt in Teamleader. De boekhouding kijkt ze na.'); }));
   main.querySelectorAll('[data-kvrean]').forEach(b=>b.addEventListener('click', ()=>kvrDo(async ()=>kvrPut(await kvrPost('/'+kvr.open+'/ean', {use:b.dataset.kvrean})), 'EAN aangepast.')));
   main.querySelectorAll('[data-kvrask]').forEach(b=>b.addEventListener('click', ()=>{ kvrAsk(kvr.data.find(x=>x.id===kvr.open)); render(); }));
   main.querySelectorAll('[data-kvrall]').forEach(el=>el.addEventListener('change', ()=>{ kvr.all = el.checked; render(); }));

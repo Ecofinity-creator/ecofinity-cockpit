@@ -83,6 +83,10 @@ function buildInspectionRouter({ inspections, days = null, reports = null, mailS
   router.post('/verslagen/mails/:id/verbeter/voorbeeld', wrap((req) => needReports().correctionPreview(repId(req.params.id), (req.body || {}).projectId ? target(req.body.projectId) : null)));
   router.post('/verslagen/mails/:id/verbeter', wrap((req) => needReports().sendCorrection(repId(req.params.id), req.body || {}, who(req))));
   router.post('/verslagen/mails/:id/negeer', wrap((req) => needReports().ignoreMail(repId(req.params.id))));
+  const office = (req) => { if (!require('../auth/roles').canSeeFinance(req.user)) throw Object.assign(new Error('Factureren kan enkel door kantoor (supervisor of beheerder).'), { status: 403 }); };
+  router.post('/verslagen/:id/factuur/voorbeeld', wrap((req) => { office(req); return needReports().invoicePreview(repId(req.params.id)); }));
+  router.post('/verslagen/:id/factuur', wrap((req) => { office(req); return needReports().createInvoice(repId(req.params.id), req.body || {}, who(req)); }));
+  router.post('/verslagen/:id/factuur/status', wrap((req) => { office(req); return needReports().setInvoice(repId(req.params.id), (req.body || {}).status); }));
   router.post('/verslagen/:id/ean', wrap((req) => { manager(req); return needReports().resolveEan(repId(req.params.id), (req.body || {}).use); }));
   router.post('/verslagen/:id', wrap((req) => needReports().update(repId(req.params.id), req.body || {})));
   router.post('/verslagen/:id/fluvius', wrap((req) => needReports().setFluvius(repId(req.params.id), req.body || {}, who(req))));

@@ -328,7 +328,8 @@ async function main() {
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
     // losse klantbestellingen (zonder deal/offerte), facturatie als concept in Teamleader
     const { LooseOrderService } = require('./orders/looseOrderService');
-    app.use('/api/bestellingen', require('./api/looseOrderRoutes')({ orders: new LooseOrderService({ pool, client, billing }), allowedOrigins: config.allowedOrigins }));
+    const looseOrders = new LooseOrderService({ pool, client, billing });
+    app.use('/api/bestellingen', require('./api/looseOrderRoutes')({ orders: looseOrders, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
     tickets = new (require('./tickets/ticketService').TicketService)({ pool, client, mailService, mailConfig: config.mail, defaultMailbox: process.env.TICKET_MAILBOX || 'tickets@ecofinity.eu' });
@@ -392,7 +393,7 @@ async function main() {
     inspections.days.linkFor = (token) => inspections.link(token);
     inspections.days.checkKnown = (projectId) => inspections.checkKnown(projectId);
     // keuringsverslagen: pdf in het dossier + gegevens voor de aanmelding bij Fluvius
-    inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client), mailer: mailService.mailer, compose: (b) => mailService._compose(b),
+    inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client), mailer: mailService.mailer, compose: (b) => mailService._compose(b), orders: looseOrders,
       // verslagen uit de mailmap "Nog te verwerken keuringen"; na bewaren naar "Verwerkte keuringen"
       mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url),
         request: (method, url, body) => graph.request(method, url, body) }) });
@@ -673,7 +674,7 @@ async function main() {
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
       if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
-      if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.mailbox.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
+      if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (closures) closures.refreshNotice().catch(() => {});
