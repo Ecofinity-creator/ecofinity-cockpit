@@ -3,6 +3,7 @@ const { appointmentView } = require('../planning/appointmentService');
 
 const { addCost } = require('../billing/extraCost');
 
+const { MAILS_SQL } = require('../inspections/fluviusMail');
 /**
  * Leest exact hetzelfde "ProjectView"-contract als MockDataProvider, maar dan vanuit de
  * Postgres-tabellen die de sync-engine vult (zie src/sync/syncEngine.js + db/schema.sql).
@@ -37,12 +38,12 @@ class LiveDataProvider {
     const d10 = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
     ctx._insByProject = new Map(insRes.rows.map((x) => [x.project_id, { status: x.status, proposedDay: d10(x.proposed_day), chosenDay: d10(x.chosen_day), rrnOk: x.rrn_ok, eanOk: x.ean_ok, respondedAt: x.responded_at, tlError: x.tl_error, note: x.customer_note,
       plannedTime: x.planned_time || null, plannedOrder: x.planned_order != null ? x.planned_order : null, timeMailed: x.time_mailed || null, pref: x.pref_kind ? { kind: x.pref_kind, time: x.pref_time || null } : null }]));
-    const repRes = await this.pool.query(`SELECT id, project_id, result, fluvius_status, fluvius_at, fluvius_ref, report_number, to_char(inspection_date, 'YYYY-MM-DD') AS day, kind, brand, model, serial, power_kva, ean, organism, web_url FROM inspection_reports ORDER BY project_id, inspection_date DESC NULLS LAST, id DESC`).catch(() => ({ rows: [] }));
+    const repRes = await this.pool.query(`SELECT id, project_id, result, fluvius_status, fluvius_at, fluvius_ref, report_number, to_char(inspection_date, 'YYYY-MM-DD') AS day, kind, brand, model, serial, power_kva, ean, organism, web_url, ${MAILS_SQL} FROM inspection_reports r ORDER BY project_id, inspection_date DESC NULLS LAST, id DESC`).catch(() => ({ rows: [] }));
     // nieuwste verslag bovenaan; de technische gegevens staan op de projectpagina
     ctx._repByProject = new Map();
     for (const x of repRes.rows) {
       const one = { id: Number(x.id), reportNumber: x.report_number, inspectionDate: x.day, commissioningDate: x.day, result: x.result, organism: x.organism, kind: x.kind,
-        brand: x.brand, model: x.model, serial: x.serial, powerKva: x.power_kva == null ? null : Number(x.power_kva), ean: x.ean, webUrl: x.web_url || null, fluvius: x.fluvius_status, fluviusAt: x.fluvius_at || null, fluviusRef: x.fluvius_ref || null };
+        brand: x.brand, model: x.model, serial: x.serial, powerKva: x.power_kva == null ? null : Number(x.power_kva), ean: x.ean, webUrl: x.web_url || null, fluvius: x.fluvius_status, fluviusAt: x.fluvius_at || null, fluviusRef: x.fluvius_ref || null, fluviusMails: x.fluvius_mails || [] };
       const cur = ctx._repByProject.get(x.project_id);
       if (cur) cur.all.push(one); else ctx._repByProject.set(x.project_id, { result: x.result, fluvius: x.fluvius_status, all: [one] });
     }

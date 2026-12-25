@@ -83,6 +83,14 @@ class GraphClient {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  /** Ruwe inhoud (Buffer) van een Graph-adres, bv. een mail als .eml. */
+  async raw(url) {
+    if (!this.configured) throw graphError(503, 'De koppeling met Microsoft 365 is nog niet ingesteld.');
+    const res = await this.fetch(url, { headers: { Authorization: `Bearer ${await this.token()}` } });
+    if (!res.ok) throw graphError(res.status, `Microsoft 365 gaf fout ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
   async _content(driveId, itemId, redirect) {
     if (!this.configured) throw graphError(503, 'De koppeling met Microsoft 365 is nog niet ingesteld.');
     // bij een doorverwijzing naar een ander domein laat fetch de Authorization-header zelf weg

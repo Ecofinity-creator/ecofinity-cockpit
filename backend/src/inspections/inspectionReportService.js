@@ -19,7 +19,9 @@ const ASK = ['naam', 'adres', 'ean', 'anders']; // redenen om de keurder een ver
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null);
 const isPdf = (b) => Buffer.isBuffer(b) && b.length > 100 && b.subarray(0, 1024).includes('%PDF-');
-const LIST_SQL = `SELECT r.*, COALESCE(p.project_title, q.description, 'Losse keuring') AS project_title, p.deal_id,
+const { MAILS_SQL } = require('./fluviusMail');
+
+const LIST_SQL = `SELECT r.*, ${MAILS_SQL}, COALESCE(p.project_title, q.description, 'Losse keuring') AS project_title, p.deal_id,
     COALESCE(d.customer, q.customer_name) AS customer, COALESCE(d.customer_tl_id, q.customer_tl_id) AS customer_tl_id,
     COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type,
     (SELECT row_to_json(o) FROM (SELECT number, status, invoice_id, invoice_state, invoice_error, invoiced_at FROM loose_orders WHERE id = r.loose_order_id) o) AS loose_order,
@@ -51,7 +53,7 @@ function view(r) {
     reportNumber: r.report_number, inspectionDate: iso(r.inspection_date), validUntil: iso(r.valid_until), result: r.result,
     organism: r.organism, organismVat: r.organism_vat, ean: r.ean, kind: r.kind, brand: r.brand, model: r.model, serial: r.serial,
     commissioningDate: iso(r.inspection_date), powerKva: r.power_kva == null ? null : Number(r.power_kva), plateKw: r.plate_kw == null ? null : Number(r.plate_kw),
-    fluvius: r.fluvius_status, fluviusAt: r.fluvius_at || null, fluviusBy: r.fluvius_by || null, fluviusRef: r.fluvius_ref || null,
+    fluvius: r.fluvius_status, fluviusAt: r.fluvius_at || null, fluviusBy: r.fluvius_by || null, fluviusRef: r.fluvius_ref || null, fluviusMails: r.fluvius_mails || [],
     rrnOk: !!r.rrn_known || r.customer_tl_type === 'company', rrnIssue: r.rrn_known ? null : r.rrn_issue || null, askedAt: r.asked_at || null, eanCheck: r.ean_check || null, eanTl: r.ean_tl || null,
     noProject: /^los-/.test(r.project_id), invoice: invoiceView(r),
     mailId: r.mail_id ? Number(r.mail_id) : null, eanAskedAt: r.ean_asked_at || null,
@@ -505,7 +507,7 @@ class InspectionReportService {
     const r = await this._row(id);
     if (status === 'done' && r.result !== 'conform') throw fail(409, 'Enkel een conform verslag kan aangemeld worden. Zet eerst het resultaat juist.');
     await this.pool.query(
-      `UPDATE inspection_reports SET fluvius_status = $2, fluvius_ref = $3, fluvius_by = $4, fluvius_at = CASE WHEN $2 = 'todo' THEN NULL ELSE now() END WHERE id = $1`,
+      `UPDATE inspection_reports SET fluvius_status = $2, fluvius_ref = CASE WHEN $2 = 'done' THEN COALESCE($3, fluvius_ref) END, fluvius_by = $4, fluvius_at = CASE WHEN $2 = 'todo' THEN NULL ELSE now() END WHERE id = $1`,
       [id, status, status === 'done' ? String(ref || '').trim().slice(0, 100) || null : null, status === 'todo' ? null : author]);
     if (status === 'done' && r.fluvius_status !== 'done') await this._note(r.project_id, `⚡ Installatie aangemeld bij Fluvius${ref ? ` (${String(ref).trim().slice(0, 100)})` : ''}${author ? ` door ${author}` : ''}.`);
     return this.get(id);
