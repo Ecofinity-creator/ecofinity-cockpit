@@ -126,7 +126,7 @@ class InspectionReportService {
     }
   }
 
-  async _save(projectId, buffer, { author = null, user = null, replace = false } = {}) {
+  async _save(projectId, buffer, { author = null, user = null, replace = false, noFluvius = false } = {}) {
     if (!this.documents || !this.documents.configured) throw fail(503, 'De koppeling met de documenten (SharePoint) is nog niet ingesteld.');
     if (!isPdf(buffer)) throw fail(400, 'Dit is geen pdf-bestand.');
     const known = (await this._candidates()).find((c) => c.projectId === projectId);
@@ -157,7 +157,7 @@ class InspectionReportService {
          ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
       [projectId, item.name, item.id, item.webUrl, schema ? schema.id : null, p.reportNumber, p.inspectionDate, p.validUntil, p.result, p.organism, p.organismVat,
-        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' ? 'nvt' : 'todo', author]);
+        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author]);
     if (p.eanInvalid) warnings.push('De EAN op het verslag klopt niet (controlecijfer). Vraag de keurder om een verbeterd verslag.');
     await this._ensureCustomer(projectId).catch((e) => warnings.push(`Klant niet gevonden in Teamleader: ${e.message}`));
     if (p.result === 'conform' && this.inspections) await this.inspections.ensureInspected(projectId, p.inspectionDate).catch((e) => warnings.push(`Keuringsaanvraag: ${e.message}`));

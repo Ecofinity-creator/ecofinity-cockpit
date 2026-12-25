@@ -181,6 +181,10 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   mailRow.from_address = 'iemand@ecofinity.eu'; assert.deepStrictEqual((await fx.correctionPreview(5, null)).to, ['admin@keurder.example'], 'doorgestuurd: niet naar onszelf');
   mailRow.parsed = { ...p }; await assert.rejects(() => fx.correctionPreview(5, 'contact:K1'), (e) => e.status === 409, 'EAN klopt: niets te vragen');
 
+  // enkel mailen: bewaard, maar niet aan te melden
+  rows.length = 0; const only = await svc.save('a', buffer, { noFluvius: true });
+  assert.strictEqual(only.report.fluvius, 'nvt'); assert.deepStrictEqual((await svc.mailExtra('a')).attachmentNames, [only.report.fileName]); assert.strictEqual((await svc.mailExtra('a')).fluviuszin, '', 'niet beweren dat er aangemeld is');
+
   // mailtekst + knoppen
   assert.deepStrictEqual(T.missingFields(T.render(T.DEFAULT_TEMPLATES.kr.body, { aanspreking: 'Beste Jan', projecttype: 'x', keuringslink: 'https://c/k' })), []);
   const vars = { aanspreking: 'Beste Jan', projecttype: 'Laadpunt', keuringsdatum: '16 december 2026', reviewlink: 'https://g.page/r/x_y/review', fluviuszin: '' };
