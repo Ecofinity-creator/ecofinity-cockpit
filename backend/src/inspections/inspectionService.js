@@ -162,6 +162,7 @@ class InspectionService {
     return {
       customer: q.customer, project: q.project_title, proposed, proposedLabel: proposed ? longDate(proposed) : null,
       chosen: iso(q.chosen_day), chosenLabel: q.chosen_day ? longDate(q.chosen_day) : null,
+      past: !!(q.chosen_day && iso(q.chosen_day) < todayIso()),
       status: q.status, rrnOk: !!(q.rrn_ok || q.rrn_pending), eanOk: !!(q.ean_ok || q.ean_pending),
       pref: q.pref_kind ? { kind: q.pref_kind, time: q.pref_time || null } : null,
       otherDays: other.map((d) => ({ day: d.day, label: longDate(d.day) })),
@@ -265,6 +266,41 @@ class InspectionService {
     } catch (e) {
       return null;
     }
+  }
+
+  /** Waarden op de klantfiche in Teamleader (enkel lezen; niets wordt bewaard of gelogd). */
+  async readCustomer(type, id) {
+    if (!this.client || !id) return null;
+    const t = type === 'company' ? 'company' : 'contact';
+    const ids = (await this._fieldIds())[t];
+    const info = (await this.client.call(t === 'company' ? 'companies.info' : 'contacts.info', { id })).data || {};
+    const val = (fid) => { const f = fid && (info.custom_fields || []).find((x) => x && x.definition && x.definition.id === fid); return f && f.value != null && String(f.value).trim() ? String(f.value).trim() : null; };
+    return { rrn: val(ids.rrn), ean: val(ids.ean), vat: info.vat_number || null, eanField: ids.ean };
+  }
+
+  /** EAN op de klantfiche zetten (na controle op het verslag of een keuze van de gebruiker). */
+  async writeEan(type, id, ean) {
+    const t = type === 'company' ? 'company' : 'contact';
+    const fid = (await this._fieldIds())[t].ean;
+    if (!fid) throw fail(409, `veld "EAN" niet gevonden bij ${t === 'company' ? 'bedrijven' : 'contacten'}`);
+    await this.client.call(t === 'company' ? 'companies.update' : 'contacts.update', { id, custom_fields: [{ id: fid, value: ean }] });
+  }
+
+  /** De keuring is gebeurd (conform verslag): aanvraag bestaat en staat op bevestigd, zodat het formulier enkel nog gegevens vraagt. */
+  async ensureInspected(projectId, day) {
+    const token = crypto.randomBytes(24).toString('base64url');
+    await this.pool.query(
+      `INSERT INTO inspection_requests (project_id, token, proposed_day, chosen_day, status) VALUES ($1,$2,$3,$3,'confirmed') ON CONFLICT (project_id) DO UPDATE
+         SET chosen_day = CASE WHEN inspection_requests.status = 'confirmed' THEN inspection_requests.chosen_day ELSE COALESCE($3, inspection_requests.chosen_day, inspection_requests.proposed_day) END, status = 'confirmed'`,
+      [projectId, token, day]);
+  }
+
+  /** Persoonlijke link om gegevens na te vragen; een oude link krijgt opnieuw 4 maanden. */
+  async askLink(projectId) {
+    const q = await this.get(projectId);
+    if (!q) throw fail(404, 'Geen keuringsaanvraag bij dit project.');
+    await this.pool.query("UPDATE inspection_requests SET created_at = now() WHERE project_id = $1 AND created_at < now() - interval '60 days'", [projectId]);
+    return this.link(q.token);
   }
 
   /** Wat moet de klant nog doorgeven (voor de uitnodigingsmail)? */

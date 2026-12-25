@@ -1,0 +1,163 @@
+const assert = require('assert');
+const { PDFDocument } = require('pdf-lib');
+const { parseReport, schemaPages, matchProjects, extractPages, pdfText } = require('../src/inspections/reportParser');
+const { InspectionReportService } = require('../src/inspections/inspectionReportService');
+const T = require('../src/mail/mailTemplates');
+const CustomerMailService = require('../src/mail/customerMailService');
+
+// Zelfde opbouw als een echt E-Ctrl-verslag, met verzonnen klantgegevens.
+const TEXT = `Volgens de voorschriften van het AREI Boek 1 (KB van 08/09/2019) inzake de elektrische installaties op
+Huishoudelijke installatie
+Laadpaal
+Adres Keuring
+Teststraat 12
+9660 Brakel
+Keurder Test
+16/12/2026
+Ecofinity BV
+Eigenaar
+Voorbeeld Jan
+Teststraat 12
+9660 Brakel
+Verslagnummer: ECTRL2026-00001
+Conform
+E-Ctrl vzw | Vredestraat 29b | 8790 Waregem
+BTW | BE1008.517.611
+
+-- 1 of 4 --
+
+Verslagnummer: ECTRL2026-00001
+datum: 12/06/2025
+Pagina 2 van 8
+Type controle: Laadpaal
+EAN-code: 541448820000000005
+Type van aardelektrode Aardingslus
+GEGEVENS VAN DE LAADPAAL
+Merk EASEE
+Type CHARGE UP 22 kW
+Serienummer TEST123
+
+-- 2 of 4 --
+
+Verslagnummer: ECTRL2026-00001
+Pagina 3 van 8
+R De elektrische installatie voldoet aan de voorschriften van het Boek 1. Het volgend controlebezoek moet
+worden uitgevoerd uiterlijk vóór 16/12/2051
+
+-- 3 of 4 --
+
+
+
+-- 4 of 4 --
+`;
+(async () => {
+  // geldige test-EAN (controlecijfer berekenen)
+  const base = '54144882000000000'; let s = 0; for (let i = 0; i < 17; i += 1) s += Number(base[i]) * (i % 2 ? 1 : 3);
+  const ean = base + ((10 - (s % 10)) % 10);
+  const text = TEXT.replace('541448820000000005', ean);
+  const p = parseReport(text);
+  assert.deepStrictEqual(p, { reportNumber: 'ECTRL2026-00001', inspectionDate: '2026-12-16', validUntil: '2051-12-16', result: 'conform', organism: 'E-Ctrl vzw', organismVat: '1008517611',
+    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'TEST123', plateKw: 22 });
+  assert.strictEqual(parseReport(text.replace('voldoet aan', 'voldoet niet aan')).result, 'niet-conform', 'afkeuring nooit als conform');
+  assert.strictEqual(parseReport(text.replace(ean, `${base}${(Number(ean[17]) + 1) % 10}`)).ean, null, 'foute EAN niet overnemen');
+  assert.ok(parseReport(text.replace(ean, `${base}${(Number(ean[17]) + 1) % 10}`)).eanInvalid);
+  assert.deepStrictEqual(schemaPages(text, p.reportNumber), [3]);
+  assert.strictEqual(parseReport('').result, null);
+
+  // project voorstellen
+  const C = [{ projectId: 'a', customer: 'Jan en Mia Voorbeeld', title: 'Laadpunt', phase: '06b', day: '2026-12-18' }, { projectId: 'b', customer: 'Jan en Mia Voorbeeld', title: 'Uitbreiding zonnepanelen', phase: '04' }, { projectId: 'c', customer: 'Jan Anders', title: 'Laadpaal', phase: '06b' }];
+  let m = matchProjects(p, C); assert.ok(m.sure); assert.strictEqual(m.candidates[0].projectId, 'a');
+  m = matchProjects(p, [C[2]]); assert.ok(!m.sure, 'enkel voornaam: niet zeker');
+  m = matchProjects(p, [C[0], { ...C[0], projectId: 'a2' }]); assert.ok(!m.sure, 'twee gelijke: zelf kiezen');
+
+  // bladen splitsen
+  const doc = await PDFDocument.create(); for (let i = 0; i < 4; i += 1) doc.addPage([200 + i, 300]);
+  const buffer = Buffer.from(await doc.save());
+  const cut = await PDFDocument.load(await extractPages(buffer, [3])); assert.strictEqual(cut.getPageCount(), 1); assert.strictEqual(cut.getPage(0).getWidth(), 203);
+  await pdfText(buffer); assert.ok(buffer.length > 100 && buffer.subarray(0, 5).toString() === '%PDF-', 'buffer blijft bruikbaar na het lezen');
+
+  // service: bewaren, dubbel weigeren, Fluvius, mail
+  const rows = []; const q = [];
+  const pool = { async query(sql, v = []) {
+    q.push(sql);
+    if (/UNION ALL/.test(sql)) return { rows: C.map((c) => ({ project_id: c.projectId, title: c.title, customer: c.customer, phase: c.phase, day: c.day })) };
+    if (/WHERE report_number = \$1/.test(sql)) return { rows: rows.filter((r) => r.report_number === v[0]) };
+    if (/INSERT INTO inspection_reports/.test(sql)) {
+      const cols = /\(([\s\S]*?)\)\s*VALUES/.exec(sql)[1].split(',').map((c) => c.trim()); assert.strictEqual(cols.length, v.length);
+      rows.push(Object.fromEntries([['id', 1], ['customer_tl_id', 'K1'], ['customer_tl_type', 'contact'], ['created_at', new Date()], ...cols.map((c, i) => [c, v[i]])])); return { rows: [{ id: 1 }] };
+    }
+    if (/UPDATE inspection_reports SET fluvius_status/.test(sql)) { Object.assign(rows[0], { fluvius_status: v[1], fluvius_ref: v[2] }); return { rows: [] }; }
+    if (/UPDATE inspection_reports SET/.test(sql)) { [...sql.matchAll(/(\w+) = \$(\d+)/g)].filter((x) => x[1] !== 'id').forEach((x) => { rows[0][x[1]] = v[x[2] - 1]; }); return { rows: [] }; }
+    if (/UPDATE inspection_requests/.test(sql)) return { rows: [] };
+    if (/FROM inspection_reports/.test(sql)) return { rows };
+    if (/SELECT deal_id FROM projects/.test(sql)) return { rows: [{ deal_id: 'D1' }] };
+    throw new Error(`onverwachte query: ${sql}`);
+  } };
+  const uploads = []; const notes = []; const tl = { rrn: null, ean: null }; const inspected = [];
+  const documents = { configured: true, drive: async () => ({ driveId: 'd' }), getSettings: async () => ({ subfolders: ['04 Keuring & AREI'] }), ensureProjectFolder: async (id) => ({ id: `map-${id}` }),
+    _ensureChild: async (d, parent, name) => ({ id: `${parent}/${name}` }), upload: async (folder, name, buf) => { uploads.push([folder, name, buf.length]); return { id: `i${uploads.length}`, name, webUrl: 'https://x' }; },
+    downloadUrl: async () => ({ url: 'https://dl' }), graph: { fetch: async () => ({ ok: true, arrayBuffer: async () => buffer }) } };
+  const svc = new InspectionReportService({ pool, documents, notes: { addDealNote: async (d, t) => notes.push(t) }, readPdf: async () => text,
+    client: {}, inspections: { missing: async () => ({ rrn: !tl.rrn }), checkKnown: async () => {}, ensureInspected: async (id, d) => inspected.push([id, d]), readCustomer: async () => tl, writeEan: async (t, id, e) => { tl.ean = e; }, askLink: async () => 'https://c/keuring/tok' } });
+  await assert.rejects(() => svc.read(Buffer.from('geen pdf'.repeat(30))), (e) => e.status === 400);
+  const rd = await svc.read(buffer); assert.strictEqual(rd.suggested, 'a'); assert.strictEqual(uploads.length, 0, 'inlezen bewaart niets');
+  await assert.rejects(() => svc.mailExtra('a'), (e) => e.status === 409, 'geen verslag, geen mail');
+  await assert.rejects(() => svc.save('onbekend', buffer), (e) => e.status === 404);
+  const out = await svc.save('a', buffer, { author: 'Test' });
+  assert.deepStrictEqual(uploads.map((u) => u[1]), ['Keuringsverslag 2026-12-16 ECTRL2026-00001.pdf', 'Eendraadschema 2026-12-16 ECTRL2026-00001.pdf']);
+  assert.ok(uploads[0][0].endsWith('04 Keuring & AREI')); assert.strictEqual(tl.ean, ean, 'EAN ontbrak in Teamleader: ingevuld'); assert.strictEqual(out.report.eanCheck, 'ok'); assert.deepStrictEqual(inspected, [['a', '2026-12-16']]); assert.strictEqual(out.report.fluvius, 'todo');
+  assert.strictEqual(out.report.powerKva, null, 'vermogen van het typeplaatje niet zomaar overnemen');
+  await assert.rejects(() => svc.save('a', buffer), (e) => e.status === 409, 'zelfde verslag niet dubbel');
+  assert.strictEqual((await svc.update(1, { powerKva: '3,7' })).powerKva, 3.7);
+  await assert.rejects(() => svc.update(1, { ean: '123' }), (e) => e.status === 400);
+  // andere EAN in Teamleader: nooit stil overschrijven
+  tl.ean = '541448899999999999'; await svc.checkEan(1);
+  assert.strictEqual(tl.ean, '541448899999999999'); assert.strictEqual((await svc.get(1)).eanCheck, 'diff'); assert.strictEqual((await svc.get(1)).eanTl, tl.ean);
+  await assert.rejects(() => svc.resolveEan(1, 'teamleader'), (e) => e.status === 409, 'ongeldige EAN uit Teamleader niet overnemen');
+  assert.strictEqual((await svc.resolveEan(1, 'verslag')).eanCheck, 'ok'); assert.strictEqual(tl.ean, ean);
+  // rijksregisternummer: ontbreekt → vragen; gekend → niets te vragen
+  await assert.rejects(() => svc.customerNumber(1), (e) => e.status === 404);
+  assert.strictEqual((await svc.askExtra('a')).keuringslink, 'https://c/keuring/tok');
+  tl.rrn = '85.07.30-033.28'; assert.strictEqual((await svc.customerNumber(1)).value, '85073003328');
+  await assert.rejects(() => svc.askExtra('a'), (e) => e.status === 409);
+  assert.strictEqual((await svc.mailExtra('a')).fluviuszin, '');
+  assert.strictEqual((await svc.setFluvius(1, { status: 'done', ref: 'F1' }, 'Test')).fluvius, 'done');
+  assert.ok(/aangemeld/.test((await svc.mailExtra('a')).fluviuszin));
+  assert.strictEqual((await svc.mailAttachments('a'))[0].contentBytes, buffer.toString('base64'));
+  rows[0].result = 'niet-conform';
+  await assert.rejects(() => svc.mailAttachments('a'), (e) => e.status === 409, 'afgekeurd: geen "goedgekeurd"-mail');
+  await assert.rejects(() => svc.setFluvius(1, { status: 'done' }), (e) => e.status === 409);
+  assert.ok(!JSON.stringify(rows).includes('85073003328') && !JSON.stringify(rows).includes('85.07.30'), 'rijksregisternummer niet bij het verslag bewaard');
+
+  // rijksregisternummer uit een antwoord
+  const { findRrn, redactRrn, RrnMailHandler } = require('../src/inspections/rrnMail');
+  for (const t of ['85.07.30-033.28', '85073003328', 'nr: 85 07 30 033 28.', 'RRN 850730-033-28 mvg']) assert.deepStrictEqual(findRrn(t).valid, ['85.07.30-033.28'], t);
+  assert.deepStrictEqual(findRrn('Bel mij op +32470123456 of 0470/12.34.56, factuur 541448820062726465'), { valid: [], invalid: false });
+  assert.deepStrictEqual(findRrn('85.07.30-033.29'), { valid: [], invalid: true });
+  assert.strictEqual(redactRrn('mijn nummer is 85.07.30-033.28, groeten'), 'mijn nummer is [rijksregisternummer], groeten');
+  const upd = []; let pend = [{ project_id: 'a', customer_tl_id: 'K1', to_email: 'jan@x.be' }]; let pushes = 0;
+  const h = new RrnMailHandler({ inspections: { pushToTeamleader: async () => { pushes += 1; } }, pool: { query: async (sql, v) => {
+    if (/FROM inspection_requests q JOIN/.test(sql)) return { rows: pend };
+    if (/SELECT 1 FROM mail_followup_seen/.test(sql)) return { rows: [] };
+    upd.push([sql, v]); return { rows: [] }; } } });
+  assert.strictEqual(await h.handle({ address: 'iemand@y.be', key: '1', getText: () => { throw new Error('niet lezen'); } }), null, 'onbekende afzender: mail niet openen');
+  assert.deepStrictEqual((await h.handle({ address: 'jan@x.be', key: '1', getText: async () => 'Hier: 85.07.30-033.28' })).saved, ['a']); assert.strictEqual(pushes, 1);
+  pend = [...pend, { project_id: 'b', customer_tl_id: 'K2', to_email: 'jan@x.be' }];
+  assert.ok((await h.handle({ address: 'jan@x.be', key: '2', getText: async () => '85.07.30-033.28' })).review, 'zelfde adres bij twee klanten: nakijken'); assert.strictEqual(pushes, 1);
+  assert.ok(!upd.filter((x) => /rrn_issue = \$2/.test(x[0])).some((x) => /033/.test(JSON.stringify(x[1]))), 'nummer niet in de melding');
+
+  // mailtekst + knoppen
+  assert.deepStrictEqual(T.missingFields(T.render(T.DEFAULT_TEMPLATES.kr.body, { aanspreking: 'Beste Jan', projecttype: 'x', keuringslink: 'https://c/k' })), []);
+  const vars = { aanspreking: 'Beste Jan', projecttype: 'Laadpunt', keuringsdatum: '16 december 2026', reviewlink: 'https://g.page/r/x_y/review', fluviuszin: '' };
+  const body = T.render(T.DEFAULT_TEMPLATES.kv.body, vars); assert.deepStrictEqual(T.missingFields(body), []);
+  assert.deepStrictEqual(T.missingFields(T.render('{reviewlink}', {})), ['reviewlink']);
+  const html = T.toHtml(body);
+  assert.ok(/<a href="https:\/\/g\.page\/r\/x_y\/review" style="display:inline-block[^>]*>Schrijf een review<\/a>/.test(html)); assert.ok(/<a href="https:\/\/www\.hachiko\.org\/" style="color/.test(html));
+  assert.strictEqual(T.toHtml('zie https://a.be/x?b=1&c=2 ok').match(/<a /g).length, 1);
+  assert.ok(!/<a /.test(T.toHtml('[x](javascript:alert(1))')));
+  // bijlage gaat mee met de handtekening
+  const sent = []; const ms = new CustomerMailService({ pool: { query: async () => ({ rows: [] }) }, projectsRepo: { getProjectRow: async () => ({ deal_id: 'D1' }) }, mailer: { configured: true, send: async (x) => sent.push(x) } });
+  await ms.send('a', { phaseCode: 'kv', to: 'a@b.be', subject: 'x', body: 'y', attachments: [{ name: 'v.pdf' }] });
+  assert.strictEqual(sent[0].attachments.length, 2); assert.ok(sent[0].html);
+  console.log('INSPECTION REPORTS OK');
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -56,6 +56,7 @@ async function main() {
   let lmraService = null;
   let visitReports = null;
   let inspections = null;
+  let inspectionReports = null;
   let loanReminders = null;
   let invoiceHolds = null;
   let stockService = null;
@@ -352,7 +353,7 @@ async function main() {
       const { ContactFormService } = require('./mail/contactFormService');
       contactForms = new ContactFormService({ graph, client, pool, mailbox: config.mail.contactFormMailbox, senders: config.mail.contactFormSenders });
     }
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections, getContactForms: () => contactForms }));
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections, getReports: () => inspectionReports, getContactForms: () => contactForms }));
     // Materiaalfiche (A5 op het geleverde materiaal) bij "Geleverd, wachten op OK"
     const { MaterialFicheService } = require('./projects/materialFicheService');
     app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins, documents }), allowedOrigins: config.allowedOrigins }));
@@ -390,7 +391,11 @@ async function main() {
     inspections.days = new (require('./inspections/inspectionDayService').InspectionDayService)({ pool, client, geo: new (require('./geo/housePhotoService').HousePhotoService)() });
     inspections.days.linkFor = (token) => inspections.link(token);
     inspections.days.checkKnown = (projectId) => inspections.checkKnown(projectId);
-    app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
+    // keuringsverslagen: pdf in het dossier + gegevens voor de aanmelding bij Fluvius
+    inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client),
+      // verslagen uit de mailmap "Nog te verwerken keuringen" (enkel lezen)
+      mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url) }) });
+    app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, reports: inspectionReports, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService, appointments, inspections,
@@ -417,6 +422,7 @@ async function main() {
       deliveryMails.extraMailboxes.push(config.mail.replyMailbox.toLowerCase());
     }
     replyWatcher.funnel = quoteFunnel;
+    replyWatcher.rrn = new (require('./inspections/rrnMail').RrnMailHandler)({ pool, inspections }); // rijksregisternummer in een antwoord van de klant
     replyWatcher.notices = appointmentNotices; // antwoorden op uitnodigingen uit de Planning
 
     app.post('/admin/repair-inconsistent-deals', async (req, res) => {
@@ -666,6 +672,7 @@ async function main() {
       if (mailboxWatcher) mailboxWatcher.run().catch((err) => console.warn(`[${source}] mailbox meelezen mislukt:`, err.message));
       if (callService) callService.run().catch((err) => console.warn(`[${source}] telefoonnummers inlezen mislukt:`, err.message));
       if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
+      if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.mailbox.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
       if (closures) closures.refreshNotice().catch(() => {});

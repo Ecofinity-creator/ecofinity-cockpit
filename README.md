@@ -189,6 +189,10 @@ Test-ServicePrincipalAuthorization -Identity <client-ID> -Resource info@ecofinit
 
 De Teamleader-integratie moet contacten kunnen aanmaken (scope `contacts`).
 
+## Keuringsverslagen en aanmelding bij Fluvius
+
+**Projecten → Keuringsdagen → Verslagen & Fluvius**: pdf van de keurder kiezen → de cockpit leest de gegevens, stelt het project voor en bewaart het verslag (en het eendraadschema apart) in het klantdossier onder "04 Keuring & AREI". Fluvius heeft geen API voor aanmeldingen: de cockpit zet de velden klaar om over te nemen in Mijn Fluvius en houdt bij wat nog moet. Het rijksregisternummer wordt enkel op vraag uit Teamleader gelezen en niet bewaard. Verslagen uit de mailmap "Nog te verwerken keuringen" (onder Postvak IN van `MAIL_WATCH_MAILBOX`) verschijnen vanzelf in de lijst; de cockpit leest die map enkel. De EAN van het verslag wordt vergeleken met de klantfiche: leeg = ingevuld, verschillend = de gebruiker kiest. Ontbreekt het rijksregisternummer, dan vraagt de klantmail `kr` ernaar (persoonlijke link); een nummer in een antwoord op info@ gaat naar de klantfiche en wordt uit alle notities geweerd. De klantmail (code `kv`, met het verslag in bijlage) is aanpasbaar in Instellingen → Klantmails; `[tekst](https://…)` alleen op een regel wordt een knop.
+
 ## Keuringen: voorstel keuringsdag + rijksregisternummer en EAN
 
 1. **Instellingen → Keuringen**: voeg de keuringsdagen toe (datum + max. aantal klanten).

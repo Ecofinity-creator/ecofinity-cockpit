@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 
 /** /api/werk/keuringen — keuringsdagen en status per project (cockpit, met login). */
-function buildInspectionRouter({ inspections, days = null, mailService = null, allowedOrigins }) {
+function buildInspectionRouter({ inspections, days = null, reports = null, mailService = null, allowedOrigins }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -63,8 +63,26 @@ function buildInspectionRouter({ inspections, days = null, mailService = null, a
     }
     return { sent: results.filter((r) => r.ok).length, results };
   }));
+  /* ---- keuringsverslagen: inlezen, bewaren in het dossier, klaarzetten voor Fluvius ---- */
+  const needReports = () => { if (!reports) throw Object.assign(new Error('Keuringsverslagen zijn niet beschikbaar.'), { status: 503 }); return reports; };
+  const repId = (v) => { if (!/^\d{1,12}$/.test(String(v))) throw Object.assign(new Error('Ongeldig verslag.'), { status: 400 }); return Number(v); };
+  const pdf = express.raw({ type: 'application/pdf', limit: 25 * 1024 * 1024 });
+  const who = (req) => (req.user && req.user.name) || null;
+  router.get('/verslagen', wrap(() => needReports().list()));
+  router.post('/verslagen/lees', pdf, wrap((req) => needReports().read(req.body)));
+  router.post('/verslagen/bewaar/:projectId', pdf, wrap((req) => needReports().save(idOk(req.params.projectId), req.body, { author: who(req), user: req.user })));
+  router.get('/verslagen/mails', wrap(() => needReports().mails()));
+  router.post('/verslagen/mails/lees', wrap(() => needReports().mails({ scan: true })));
+  router.post('/verslagen/mails/:id/bewaar', wrap((req) => needReports().saveMail(repId(req.params.id), idOk((req.body || {}).projectId), { author: who(req), user: req.user })));
+  router.post('/verslagen/mails/:id/negeer', wrap((req) => needReports().ignoreMail(repId(req.params.id))));
+  router.post('/verslagen/:id/ean', wrap((req) => { manager(req); return needReports().resolveEan(repId(req.params.id), (req.body || {}).use); }));
+  router.post('/verslagen/:id', wrap((req) => needReports().update(repId(req.params.id), req.body || {})));
+  router.post('/verslagen/:id/fluvius', wrap((req) => needReports().setFluvius(repId(req.params.id), req.body || {}, who(req))));
+  router.post('/verslagen/:id/klantnummer', wrap((req) => { manager(req); return needReports().customerNumber(repId(req.params.id)); }));
+  router.get('/verslagen/:id/download', wrap((req) => needReports().download(repId(req.params.id), req.query.wat === 'schema' ? 'schema' : 'verslag', req.user)));
   router.post('/:projectId/status', wrap((req) => inspections.setStatus(idOk(req.params.projectId), req.body || {}, (req.user && req.user.name) || null)));
   router.post('/:projectId/retry', wrap((req) => inspections.pushToTeamleader(idOk(req.params.projectId))));
+  router.use((err, req, res, next) => (err && err.type === 'entity.too.large' ? res.status(413).json({ error: 'Bestand te groot (max. 25 MB).' }) : next(err)));
   return router;
 }
 

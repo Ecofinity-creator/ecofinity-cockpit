@@ -170,6 +170,8 @@ class CustomerMailService {
         keuringsuur: extra.keuringsuur || null,
         keuringsgegevens: extra.keuringsgegevens || null,
         keuringsvraag: extra.keuringsvraag != null ? extra.keuringsvraag : null,
+        verslagnummer: extra.verslagnummer || null,
+        fluviuszin: extra.fluviuszin || null,
         uur,
         wachtenop,
         reviewlink: settings.reviewUrl || null,
@@ -192,7 +194,7 @@ class CustomerMailService {
     if (vars.keuringsgegevens && !/\{keuringsgegevens\}/i.test(tpl.body)) rendered = `${T.stripSignature(rendered).trimEnd()}\n\n${vars.keuringsgegevens}`;
     const body = T.stripSignature(rendered).replace(/\n{3,}/g, '\n\n');
     // leverdatum- en voorstelmails mogen meermaals (bij elke wijziging): geen waarschuwing 'al verstuurd'
-    const sent = ['lev', 'levw', '05v', 'kp', 'ku'].includes(phaseCode) ? null : (await this.pool.query(
+    const sent = ['lev', 'levw', '05v', 'kp', 'ku'].includes(phaseCode) /* kr/kv: wel tonen wanneer al verstuurd */ ? null : (await this.pool.query(
       'SELECT sent_at, to_email FROM customer_mails WHERE project_id = $1 AND phase_code = $2 AND status = $3 ORDER BY sent_at DESC LIMIT 1',
       [projectId, phaseCode, 'sent'])).rows[0] || null;
     return {
@@ -203,7 +205,7 @@ class CustomerMailService {
   }
 
   /** Versturen (tekst zoals in de popup goedgekeurd). Fout -> gelogd + doorgegeven. */
-  async send(projectId, { phaseCode, to, subject, body, author }) {
+  async send(projectId, { phaseCode, to, subject, body, author, attachments = [] }) {
     if (!T.MAIL_PHASES.some((p) => p.code === phaseCode)) throw Object.assign(new Error('Voor deze fase is er geen klantmail.'), { status: 400 });
     const recipients = (Array.isArray(to) ? to : String(to || '').split(/[;,]/)).map((s) => String(s).trim()).filter(Boolean);
     if (!recipients.length) throw Object.assign(new Error('Geen e-mailadres voor de klant.'), { status: 400 });
@@ -221,7 +223,8 @@ class CustomerMailService {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [projectId, row.deal_id, phaseCode, recipients.join(', '), s, b, status, error, author || null]);
     try {
-      await this.mailer.send({ to: recipients, bcc: bccs, subject: s, ...(await this._compose(b)) });
+      const mail = await this._compose(b);
+      await this.mailer.send({ to: recipients, bcc: bccs, subject: s, html: mail.html, attachments: [...mail.attachments, ...attachments] });
     } catch (err) {
       await log('failed', String(err.message).slice(0, 500));
       throw err;

@@ -198,7 +198,10 @@ class MailboxWatcher {
     return { dealIds: [...ids], viaDomain };
   }
 
-  async _messageText(msg) {
+  /** Tekst voor notities en opvolging: een rijksregisternummer wordt er altijd uitgehaald. */
+  async _messageText(msg) { return require('../inspections/rrnMail').redactRrn(await this._rawText(msg)); }
+
+  async _rawText(msg) {
     try {
       const j = await this._graph(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(this.mailbox)}/messages/${encodeURIComponent(msg.id)}?$select=uniqueBody`);
       const t = j.uniqueBody && j.uniqueBody.content;

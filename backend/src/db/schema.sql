@@ -1517,3 +1517,56 @@ CREATE TABLE IF NOT EXISTS project_delivery_addresses (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_project_delivery_customer ON project_delivery_addresses(customer_id);
+
+-- Keuringsverslagen: pdf in het klantdossier (SharePoint), gegevens voor de aanmelding bij Fluvius.
+-- Het rijksregisternummer staat hier bewust NIET bij (enkel in Teamleader).
+CREATE TABLE IF NOT EXISTS inspection_reports (
+  id                 BIGSERIAL PRIMARY KEY,
+  project_id         TEXT NOT NULL,                 -- project of losse keuring ('los-…')
+  file_name          TEXT NOT NULL,
+  item_id            TEXT NOT NULL,
+  web_url            TEXT,
+  schema_item_id     TEXT,                          -- eendraadschema apart (Fluvius vraagt het als aparte bijlage)
+  report_number      TEXT,
+  inspection_date    DATE,
+  valid_until        DATE,
+  result             TEXT,                          -- conform | niet-conform | NULL (niet herkend)
+  organism           TEXT,
+  organism_vat       TEXT,
+  ean                TEXT,
+  kind               TEXT NOT NULL DEFAULT 'ander', -- laad | pv | bat | ander
+  brand              TEXT,
+  model              TEXT,
+  serial             TEXT,
+  plate_kw           NUMERIC,                       -- typeplaatje, enkel ter info
+  power_kva          NUMERIC,                       -- werkelijk vermogen voor de aanmelding
+  commissioning_date DATE,
+  fluvius_status     TEXT NOT NULL DEFAULT 'todo',  -- todo | done | nvt
+  fluvius_at         TIMESTAMPTZ,
+  fluvius_by         TEXT,
+  fluvius_ref        TEXT,
+  created_by         TEXT,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_inspection_reports_project ON inspection_reports(project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inspection_reports_number ON inspection_reports(report_number) WHERE report_number IS NOT NULL;
+-- EAN op het verslag vergeleken met de klantfiche: ok | diff | NULL (niet te vergelijken)
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS ean_check TEXT;
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS ean_tl TEXT;            -- afwijkende EAN in Teamleader
+ALTER TABLE inspection_requests ADD COLUMN IF NOT EXISTS rrn_issue TEXT;        -- antwoord van de klant dat nagekeken moet worden (nooit het nummer zelf)
+-- Verslagen uit de mailmap "Nog te verwerken keuringen"
+CREATE TABLE IF NOT EXISTS inspection_report_mails (
+  id              BIGSERIAL PRIMARY KEY,
+  message_key     TEXT NOT NULL,
+  attachment_name TEXT NOT NULL DEFAULT '',
+  graph_id        TEXT NOT NULL,
+  web_link        TEXT,
+  subject         TEXT,
+  from_address    TEXT,
+  received_at     TIMESTAMPTZ,
+  parsed          JSONB,
+  readable        BOOLEAN NOT NULL DEFAULT FALSE,
+  state           TEXT NOT NULL DEFAULT 'new',   -- new | unknown | done | ignored | gone
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (message_key, attachment_name)
+);
