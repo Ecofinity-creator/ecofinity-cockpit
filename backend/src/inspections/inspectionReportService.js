@@ -228,10 +228,10 @@ class InspectionReportService {
          valid_until = COALESCE($7, valid_until), result = COALESCE($8, result), ean = $9, serial = COALESCE($10, serial), created_at = now() WHERE id = $1 RETURNING id`,
       [old.id, item.name, item.id, item.webUrl, schema ? schema.id : null, p.inspectionDate, p.validUntil, p.result, p.ean, p.serial]) : await this.pool.query(
       `INSERT INTO inspection_reports (project_id, file_name, item_id, web_url, schema_item_id, report_number, inspection_date, valid_until, result, organism, organism_vat,
-         ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by, commissioning_date)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+         ean, kind, brand, model, serial, plate_kw, fluvius_status, created_by, commissioning_date, power_kva)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
       [projectId, item.name, item.id, item.webUrl, schema ? schema.id : null, p.reportNumber, p.inspectionDate, p.validUntil, p.result, p.organism, p.organismVat,
-        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author, p.inspectionDate]);
+        p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author, p.inspectionDate, kind === 'laad' ? p.plateKw : null]); // laadpunt: vermogen van het toestel zelf, los van de zekering
     if (p.eanInvalid) warnings.push('De EAN op het verslag klopt niet (controlecijfer). Vraag de keurder om een verbeterd verslag.');
     await this._ensureCustomer(projectId).catch((e) => warnings.push(`Klant niet gevonden in Teamleader: ${e.message}`));
     if (p.result === 'conform' && this.inspections) await this.inspections.ensureInspected(projectId, p.inspectionDate).catch((e) => warnings.push(`Keuringsaanvraag: ${e.message}`));

@@ -106,7 +106,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const out = await svc.save('a', buffer, { author: 'Test' });
   assert.deepStrictEqual(uploads.map((u) => u[1]), ['Keuringsverslag 2026-12-16 ECTRL2026-00001.pdf', 'Eendraadschema 2026-12-16 ECTRL2026-00001.pdf']);
   assert.ok(uploads[0][0].endsWith('04 Keuring & AREI')); assert.strictEqual(tl.ean, ean, 'EAN ontbrak in Teamleader: ingevuld'); assert.strictEqual(out.report.eanCheck, 'ok'); assert.deepStrictEqual(inspected, [['a', '2026-12-16']]); assert.strictEqual(out.report.fluvius, 'todo'); assert.strictEqual(out.report.commissioningDate, '2026-12-16', 'indienstname = keuringsdag');
-  assert.strictEqual(out.report.powerKva, null, 'vermogen van het typeplaatje niet zomaar overnemen');
+  assert.strictEqual(out.report.powerKva, 22, 'laadpunt: vermogen van het toestel');
   await assert.rejects(() => svc.save('a', buffer), (e) => e.status === 409, 'zelfde verslag niet dubbel');
   assert.strictEqual((await svc.update(1, { powerKva: '3,7' })).powerKva, 3.7);
   await assert.rejects(() => svc.update(1, { ean: '123' }), (e) => e.status === 400);

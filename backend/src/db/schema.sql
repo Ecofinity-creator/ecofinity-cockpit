@@ -1581,6 +1581,8 @@ ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_checked_at TIMES
 -- Keuring zonder project factureren: via een losse bestelling (conceptfactuur in Teamleader), of 'nvt' = niet factureren
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS loose_order_id INTEGER;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS invoice_state TEXT;
+-- laadpunt: aan te melden vermogen = vermogen van het toestel (typeplaatje), los van de zekering
+UPDATE inspection_reports SET power_kva = plate_kw WHERE kind = 'laad' AND power_kva IS NULL AND plate_kw IS NOT NULL;
 -- datum indienstname is altijd de keuringsdatum
 UPDATE inspection_reports SET commissioning_date = inspection_date WHERE commissioning_date IS DISTINCT FROM inspection_date;
 -- onderbroken door een herstart: opnieuw laten proberen
