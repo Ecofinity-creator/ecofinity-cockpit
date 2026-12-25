@@ -1581,6 +1581,7 @@ ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_checked_at TIMES
 -- Keuring zonder project factureren: via een losse bestelling (conceptfactuur in Teamleader), of 'nvt' = niet factureren
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS loose_order_id INTEGER;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS invoice_state TEXT;
+ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS returned_at TIMESTAMPTZ; -- te vroeg verplaatste mail teruggezet
 -- Bevestigingsmails van Fluvius: installatienummer bij het verslag, de mail (.eml) in het klantdossier
 CREATE TABLE IF NOT EXISTS fluvius_mails (
   message_key TEXT PRIMARY KEY,

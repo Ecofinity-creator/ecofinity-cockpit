@@ -179,12 +179,22 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   // verwerkte mails verplaatsen
   const { ReportMailbox } = require('../src/inspections/reportMailbox');
   let states = ['done', 'new']; let deny = false; const calls = [];
-  const mbx = new ReportMailbox({ mailbox: 'kantoor@example.com', graph: async () => ({}), pool: { query: async () => ({ rows: states.map((state) => ({ state })) }) },
+  const mbx = new ReportMailbox({ mailbox: 'kantoor@example.com', graph: async () => ({}), pool: { query: async () => ({ rows: states.map((state) => ({ state, nr: 'V1' })) }) },
     request: async (method, url, b) => { if (deny && method === 'POST') throw Object.assign(new Error('Access is denied'), { status: 403 }); calls.push([method, url.split('/').pop(), b]); return method === 'GET' ? { value: [] } : { id: 'DONE' }; } });
   assert.strictEqual(await mbx.moveIfDone('k', 'm1'), false, 'nog een verslag te verwerken in dezelfde mail: laten staan');
   states = ['ignored']; assert.strictEqual(await mbx.moveIfDone('k', 'm1'), false, 'genegeerd: laten staan'); assert.strictEqual(calls.length, 0);
   states = ['done', 'ignored']; assert.strictEqual(await mbx.moveIfDone('k', 'm1'), true);
   assert.deepStrictEqual(calls.slice(1).map((c) => [c[1], c[2]]), [['childFolders', { displayName: 'Verwerkte keuringen' }], ['move', { destinationId: 'DONE' }]]);
+  // enkel volledig afgewerkte verslagen; te vroeg verplaatst = één keer terug
+  mbx.finished = async (nrs) => { assert.deepStrictEqual(nrs, ['V1']); return false; }; const nCalls = calls.length;
+  assert.strictEqual(await mbx.moveIfDone('k', 'm1'), false, 'bewaard maar nog niet afgewerkt: laten staan'); assert.strictEqual(calls.length, nCalls);
+  const back = []; const bb = new ReportMailbox({ mailbox: 'kantoor@example.com', pool: { query: async (x, v) => { if (/^SELECT/.test(x)) return { rows: [{ message_key: '<a>', nrs: ['V1'] }, { message_key: '<b>', nrs: ['V2'] }] }; back.push(v); return { rows: [] }; } },
+    graph: async () => ({ value: [{ id: 'a1', internetMessageId: '<a>' }, { id: 'b1', internetMessageId: '<b>' }, { id: 'c1', internetMessageId: '<c>' }] }), request: async (m2, u, b) => (m2 === 'GET' ? { value: [{ id: 'D', displayName: 'Verwerkte keuringen' }] } : (back.push([u.split('/').slice(-2)[0], b.destinationId]), { id: 'a2' })) });
+  bb.finished = async (nrs) => nrs[0] === 'V2'; assert.strictEqual(await bb._bringBack('IN', []), 1); assert.deepStrictEqual(back, [['a1', 'IN'], ['<a>', 'a2']]);
+  const fin = new InspectionReportService({ pool: { query: async () => ({ rows: finRows }) } }); let finRows = [];
+  const FR = { id: 1, project_id: 'p', report_number: 'V1', kind: 'bat', result: 'conform', fluvius_status: 'done', mailed_at: '2026-12-25' };
+  for (const [ch, ok] of [[{}, true], [{ fluvius_status: 'todo' }, false], [{ fluvius_status: 'nvt' }, true], [{ mailed_at: null }, false], [{ ean_asked_at: '2026-12-25', ean_check: 'afwijkend' }, false], [{ project_id: 'los-1', invoice_state: null }, false]]) { finRows = [{ ...FR, ...ch }]; assert.strictEqual(await fin._finished(['V1']), ok, JSON.stringify(ch)); }
+  finRows = []; assert.strictEqual(await fin._finished(['V1']), false, 'geen verslag gevonden'); mbx.finished = null;
   deny = true; assert.strictEqual(await mbx.moveIfDone('k', 'm2'), false); assert.ok(/Mail\.ReadWrite/.test(mbx.moveError), 'geen recht: duidelijke melding, geen fout');
 
   // zoeken op klantnaam + bewaren bij een klant zonder project
