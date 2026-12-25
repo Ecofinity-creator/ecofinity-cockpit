@@ -82,7 +82,8 @@ class InvoiceHoldService {
       try { const f = await this.billing.getFinancials(row.deal_id); scheme = (f && f.scheme) || plan.DEFAULT_SCHEME; } catch (e) { scheme = plan.DEFAULT_SCHEME; }
     }
     if (!scheme) return { scheme: null, items: [], note: 'Bevestig eerst het facturatieschema van dit project.' };
-    const current = row.local_only ? row.cockpit_phase_code : (row.cockpit_phase_code || row.current_phase_code);
+    // cockpit_phase_code is enkel ingevuld in een cockpitfase (03b, 05b, 06a, 06b), ook bij cockpit-projecten
+    const current = row.cockpit_phase_code || row.current_phase_code;
     const passed = passedInstallments(scheme, current, row.closed);
     const done = new Set((await this.pool.query('SELECT installment FROM cockpit_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.installment));
     const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct }));

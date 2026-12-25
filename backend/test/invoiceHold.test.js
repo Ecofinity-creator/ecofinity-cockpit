@@ -21,7 +21,7 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
 
 (async () => {
   const q = [];
-  const rows = { p1: { project_id: 'p1', deal_id: 'd1', local_only: true, billing_scheme: '30/70', cockpit_phase_code: '02', closed: false } };
+  const rows = { p1: { project_id: 'p1', deal_id: 'd1', local_only: true, billing_scheme: '30/70', current_phase_code: '02', cockpit_phase_code: null, closed: false } };
   const pool = { async query(sql, p) {
     q.push([sql, p]);
     if (/FROM cockpit_invoices/.test(sql)) return { rows: [] };
@@ -49,7 +49,7 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
   assert.deepStrictEqual(created, [['p1', '01', 'Steven dG']]);
   await assert.rejects(() => holds.createNow('p1', '06', {}), /niet \(meer\) open/);
   // leveradres: ook zonder openstaande schijf op de projectpagina, en vooraf te bewaren
-  rows.p3 = { project_id: 'p3', deal_id: 'd3', local_only: true, billing_scheme: '30/70', cockpit_phase_code: '01', closed: false };
+  rows.p3 = { project_id: 'p3', deal_id: 'd3', local_only: true, billing_scheme: '30/70', current_phase_code: '01', cockpit_phase_code: null, closed: false };
   const savedAddr = [];
   holds.billing.deliveryInfo = async () => ({ choice: { same: true } });
   holds.billing.saveDeliveryChoice = async (id, input, a) => { savedAddr.push([id, input, a]); };
