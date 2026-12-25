@@ -409,10 +409,12 @@ class InspectionReportService {
     const asked = new Map((await this.pool.query("SELECT parsed->>'reportNumber' AS nr, max(ean_asked_at) AS at FROM inspection_report_mails WHERE ean_asked_at IS NOT NULL GROUP BY 1")).rows.map((x) => [x.nr, x.at]));
     // verbeterde versie van een bewaard verslag: andere EAN, of toegekomen nadat we de keurder iets lieten aanpassen
     const better = (m, p) => { const h = p.reportNumber && have.get(p.reportNumber); return h && ((p.ean && h.ean !== p.ean) || (asked.get(p.reportNumber) && new Date(m.received_at) > new Date(asked.get(p.reportNumber)))) ? h.project_id : null; };
+    // keuze bij een eerdere mail met hetzelfde verslag geldt ook voor de verbeterde versie
+    const chosen = new Map((await this.pool.query("SELECT parsed->>'reportNumber' AS nr, chosen FROM inspection_report_mails WHERE chosen IS NOT NULL AND parsed->>'reportNumber' IS NOT NULL ORDER BY received_at")).rows.map((x) => [x.nr, x.chosen]));
     const s = this.mailbox.lastScan;
     return { configured: true, folder: this.mailbox.folder, doneFolder: this.mailbox.doneFolder, moveError: this.mailbox.moveError, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
       mails: rows.map((m) => {
-        const p = m.parsed || {}; const match = this._withCustomer(this._match(p, all), m.tl_match, p, all);
+        const p = m.parsed || {}; const match = this._withChoice(this._withCustomer(this._match(p, all), m.tl_match, p, all), m.chosen || (p.reportNumber && chosen.get(p.reportNumber)), all);
         return { id: Number(m.id), subject: m.subject, from: m.from_address, receivedAt: m.received_at, webLink: m.web_link, fileName: m.attachment_name || null, recognised: m.readable,
           parsed: p, suggested: match.suggested, likely: match.candidates.filter((c) => c.likely), duplicate: !!(p.reportNumber && have.has(p.reportNumber)), eanAskedAt: m.ean_asked_at || null,
           // verbeterde versie van een verslag dat al bewaard is
@@ -420,6 +422,24 @@ class InspectionReportService {
           // er staat een nieuwere mail met hetzelfde verslag
           outdated: !!p.reportNumber && rows.some((o) => o !== m && o.message_key !== m.message_key && (o.parsed || {}).reportNumber === p.reportNumber && new Date(o.received_at) > new Date(m.received_at)) };
       }) };
+  }
+
+  /** Zelf gekozen klant/project onthouden (leeg = keuze wissen); geldt ook voor een verbeterde versie van hetzelfde verslag. */
+  async chooseMail(mailId, choice) {
+    const row = await this.mailbox.row(mailId);
+    const c = choice && choice.projectId ? { projectId: choice.projectId, customer: String(choice.customer || '').slice(0, 200), title: String(choice.title || '').slice(0, 200) } : null;
+    const nr = (row.parsed || {}).reportNumber || null;
+    await this.pool.query("UPDATE inspection_report_mails SET chosen = $2 WHERE id = $1 OR ($3::text IS NOT NULL AND parsed->>'reportNumber' = $3)", [mailId, c ? JSON.stringify(c) : null, nr]);
+    return { ok: true };
+  }
+
+  /** Keuze van de gebruiker gaat voor op het voorstel; een project dat niet meer bestaat telt niet. */
+  _withChoice(match, chosen, all) {
+    if (!chosen || !chosen.projectId) return match;
+    const p = all.find((c) => c.projectId === chosen.projectId);
+    if (!p && !CUSTOMER_RE.test(chosen.projectId)) return match;
+    const item = p ? { projectId: p.projectId, title: p.closed ? `${p.title} (afgesloten)` : p.title, customer: p.customer, likely: true } : { ...chosen, title: chosen.title || 'zonder project', likely: true };
+    return { suggested: item.projectId, candidates: [item, ...match.candidates.filter((c) => c.projectId !== item.projectId)] };
   }
 
   async saveMail(mailId, projectId, ctx) {

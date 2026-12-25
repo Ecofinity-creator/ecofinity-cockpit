@@ -169,6 +169,12 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const na = await remind([{ to_register: true }]); assert.ok(/rijksregister/.test(na[0][2]) && !/EAN/.test(na[0][2]), 'na de keuring enkel het rijksregisternummer');
   assert.strictEqual((await remind([{ customer_tl_type: 'company' }], { missing: { rrn: true, ean: false } })).length, 0, 'bedrijf: geen rijksregisternummer');
 
+  // zelf gekozen klant blijft onthouden en gaat voor op het voorstel
+  const wc = new InspectionReportService({ pool: {} }); const baseM = { suggested: 'a', candidates: [{ projectId: 'a', likely: true }] }; const allC = [{ projectId: 'b', customer: 'Karel', title: 'Batterij', closed: true }];
+  assert.strictEqual(wc._withChoice(baseM, null, allC), baseM); assert.strictEqual(wc._withChoice(baseM, { projectId: 'weg' }, allC), baseM, 'project bestaat niet meer');
+  assert.deepStrictEqual(wc._withChoice(baseM, { projectId: 'b' }, allC), { suggested: 'b', candidates: [{ projectId: 'b', title: 'Batterij (afgesloten)', customer: 'Karel', likely: true }, baseM.candidates[0]] });
+  assert.strictEqual(wc._withChoice(baseM, { projectId: 'contact:K1', customer: 'Karel', title: '' }, allC).candidates[0].title, 'zonder project');
+
   // bevestigingsmail van Fluvius
   const { parseFluviusMail } = require('../src/inspections/fluviusMail');
   const fl = `<div><p><b>Installatieadres:</b> TESTSTRAAT 12, 9660 BRAKEL</p><p><b>Installatienummer:</b> L01234567</p><p><b>Installatietype:</b> Laadpaal</p><p><b>Aanvraagnummer:</b> 2001234567</p><p><b>EAN-code:</b> ${ean}</p><p><b>Betreft:</b> Aanmelding</p></div><p>We hebben je aanvraag succesvol verwerkt.</p>`;

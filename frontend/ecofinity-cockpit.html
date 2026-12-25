@@ -7505,6 +7505,9 @@ function kvrChoice(key, likely, suggested){
   return `${list.length ? `<select data-kvrpick="${key}" aria-label="Project" style="max-width:280px;"><option value="">— kies het project —</option>${list.map(c=>`<option value="${esc(c.projectId)}" ${sel===c.projectId?'selected':''}>${esc(c.customer||'')} · ${esc(c.title||'')}</option>`).join('')}</select><br>` : ''}
     <button class="${list.length?'backlink':'q-btn ghost'}" data-kvrfind="${key}" ${kvr.busy?'disabled':''} style="${list.length?'font-family:inherit; margin:3px 0 0;':''}">🔍 ${list.length?'andere klant zoeken':'Klant zoeken'}</button>`;
 }
+/** Gekozen klant bij een mail bewaren op de server, zodat de keuze ook later en op een andere pc blijft staan. */
+function kvrKeep(key){ const id = Number(key), p = kvr.pick[key]; if(!id || !state.connected || !p) return;
+  kvrPost('/mails/'+id+'/keuze', {projectId:p.projectId||null, customer:p.customer||'', title:p.title||''}).catch(e=>{ kvr.error = 'Keuze niet bewaard: '+e.message; render(); }); }
 const kvrChosen = (key, suggested) => { const p = kvr.pick[key]; return p ? p.projectId : (suggested||''); };
 function kvrFindResults(){
   const f = kvr.find; if(f.q.trim().length<2) return '<div class="sub">Typ minstens 2 letters van de naam.</div>';
@@ -7531,6 +7534,7 @@ function kvrFindDraw(){
   box.querySelectorAll('[data-kvrres]').forEach(b=>b.addEventListener('click', ()=>{
     const f = kvr.find, k = b.dataset.kvrres, c = (k[0]==='p' ? f.data.projects : f.data.customers)[Number(k.slice(1))];
     kvr.pick[f.key] = {projectId:c.projectId, customer:c.customer, title: k[0]==='p' ? c.title + (c.closed?' (afgesloten)':'') : 'zonder project'};
+    kvrKeep(f.key);
     kvr.find = null; render(); kvrNumbers();
   }));
 }
@@ -7610,7 +7614,7 @@ function bindKvr(main){
   main.querySelectorAll('[data-kvrscan]').forEach(b=>b.addEventListener('click', ()=>kvrDo(async ()=>{ kvr.mails = await kvrPost('/mails/lees'); })));
   main.querySelectorAll('[data-kvrpick]').forEach(el=>el.addEventListener('change', ()=>{ const o = el.selectedOptions[0], k = el.dataset.kvrpick, prev = kvr.pick[k];
     const src = k==='pdf' ? kvr.read.candidates : (kvr.mails.mails.find(x=>x.id===Number(k))||{likely:[]}).likely;
-    kvr.pick[k] = src.find(c=>c.projectId===el.value) || (prev && prev.projectId===el.value ? prev : {projectId:'', customer:o.textContent, title:''}); if(!el.value) kvr.pick[k] = {projectId:'', customer:'', title:''}; render(); kvrNumbers(); }));
+    kvr.pick[k] = src.find(c=>c.projectId===el.value) || (prev && prev.projectId===el.value ? prev : {projectId:'', customer:o.textContent, title:''}); if(!el.value) kvr.pick[k] = {projectId:'', customer:'', title:''}; kvrKeep(k); render(); kvrNumbers(); }));
   const openFind = (key, act) => { const p = key==='pdf' ? kvr.read.parsed : ((kvr.mails.mails.find(x=>x.id===Number(key))||{}).parsed||{});
     kvr.find = {key, q:p.owner||'', hint:[[p.owner, p.address].filter(Boolean).join(' · '), act ? 'Kies de klant en klik daarna opnieuw op '+act+'.' : ''].filter(Boolean).join(' — '), data:null}; render(); if(kvr.find.q) kvrSearch(kvr.find.q);
     const q = document.getElementById('kvrFindQ'); if(q){ q.focus(); q.select(); } };
