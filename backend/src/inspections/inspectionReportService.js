@@ -278,30 +278,32 @@ class InspectionReportService {
    * Nakijken in Teamleader gebeurt op de achtergrond: pending = nog bezig, vraag straks opnieuw.
    */
   numbersKnown(targets) {
-    const c = this._nrCache; const now = Date.now(); const out = {}; let pending = false;
+    const c = this._nrCache; const now = Date.now(); const out = {}; const companies = []; let pending = false;
     for (const t of new Set(targets)) {
       const hit = c.get(t);
-      if (hit && now - hit.at < (hit.known ? 6 * 3600e3 : 5 * 60e3)) out[t] = hit.known;
+      if (hit && now - hit.at < (hit.known ? 6 * 3600e3 : 5 * 60e3)) { out[t] = hit.known; if (hit.company) companies.push(t); }
       else { pending = true; this._nrTodo.add(t); }
     }
     if (pending && !this._nrBusy) this._nrBusy = this._checkNumbers().finally(() => { this._nrBusy = null; });
-    return { known: out, pending };
+    return { known: out, companies, pending };
   }
 
   async _checkNumbers() {
     while (this._nrTodo.size) {
-      const [t] = this._nrTodo; let known = null; // null = niet kunnen nakijken
+      const [t] = this._nrTodo; let known = null; let company = /^company:/.test(t); // known null = niet kunnen nakijken
       try {
         // eslint-disable-next-line no-await-in-loop
-        const q = CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_ok OR rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
+        const m = await this._customerRef(t); company = !!m && m[1] === 'company';
+        // eslint-disable-next-line no-await-in-loop
+        const q = company || CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_ok OR rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
         if (q && q.known) known = true;
         else {
           // eslint-disable-next-line no-await-in-loop
-          const m = await this._customerRef(t); const tl = m ? await this.inspections.readCustomer(m[1], m[2]) : null;
-          if (tl) known = !!(tl.rrn || (m[1] === 'company' && tl.vat));
+          const tl = m ? await this.inspections.readCustomer(m[1], m[2]) : null;
+          if (tl) known = company ? !!tl.vat : !!tl.rrn; // bedrijf: btw-nummer volstaat, geen rijksregisternummer nodig
         }
       } catch (e) { console.warn('[keuringsverslagen] nummer klant nakijken:', e.message); }
-      this._nrCache.set(t, { known, at: Date.now() }); this._nrTodo.delete(t);
+      this._nrCache.set(t, { known, company, at: Date.now() }); this._nrTodo.delete(t);
     }
   }
 
@@ -409,10 +411,12 @@ class InspectionReportService {
     const asked = new Map((await this.pool.query("SELECT parsed->>'reportNumber' AS nr, max(ean_asked_at) AS at FROM inspection_report_mails WHERE ean_asked_at IS NOT NULL GROUP BY 1")).rows.map((x) => [x.nr, x.at]));
     // verbeterde versie van een bewaard verslag: andere EAN, of toegekomen nadat we de keurder iets lieten aanpassen
     const better = (m, p) => { const h = p.reportNumber && have.get(p.reportNumber); return h && ((p.ean && h.ean !== p.ean) || (asked.get(p.reportNumber) && new Date(m.received_at) > new Date(asked.get(p.reportNumber)))) ? h.project_id : null; };
+    // keuze bij een eerdere mail met hetzelfde verslag geldt ook voor de verbeterde versie
+    const chosen = new Map((await this.pool.query("SELECT parsed->>'reportNumber' AS nr, chosen FROM inspection_report_mails WHERE chosen IS NOT NULL AND parsed->>'reportNumber' IS NOT NULL ORDER BY received_at")).rows.map((x) => [x.nr, x.chosen]));
     const s = this.mailbox.lastScan;
     return { configured: true, folder: this.mailbox.folder, doneFolder: this.mailbox.doneFolder, moveError: this.mailbox.moveError, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
       mails: rows.map((m) => {
-        const p = m.parsed || {}; const match = this._withCustomer(this._match(p, all), m.tl_match, p, all);
+        const p = m.parsed || {}; const match = this._withChoice(this._withCustomer(this._match(p, all), m.tl_match, p, all), m.chosen || (p.reportNumber && chosen.get(p.reportNumber)), all);
         return { id: Number(m.id), subject: m.subject, from: m.from_address, receivedAt: m.received_at, webLink: m.web_link, fileName: m.attachment_name || null, recognised: m.readable,
           parsed: p, suggested: match.suggested, likely: match.candidates.filter((c) => c.likely), duplicate: !!(p.reportNumber && have.has(p.reportNumber)), eanAskedAt: m.ean_asked_at || null,
           // verbeterde versie van een verslag dat al bewaard is
@@ -420,6 +424,24 @@ class InspectionReportService {
           // er staat een nieuwere mail met hetzelfde verslag
           outdated: !!p.reportNumber && rows.some((o) => o !== m && o.message_key !== m.message_key && (o.parsed || {}).reportNumber === p.reportNumber && new Date(o.received_at) > new Date(m.received_at)) };
       }) };
+  }
+
+  /** Zelf gekozen klant/project onthouden (leeg = keuze wissen); geldt ook voor een verbeterde versie van hetzelfde verslag. */
+  async chooseMail(mailId, choice) {
+    const row = await this.mailbox.row(mailId);
+    const c = choice && choice.projectId ? { projectId: choice.projectId, customer: String(choice.customer || '').slice(0, 200), title: String(choice.title || '').slice(0, 200) } : null;
+    const nr = (row.parsed || {}).reportNumber || null;
+    await this.pool.query("UPDATE inspection_report_mails SET chosen = $2 WHERE id = $1 OR ($3::text IS NOT NULL AND parsed->>'reportNumber' = $3)", [mailId, c ? JSON.stringify(c) : null, nr]);
+    return { ok: true };
+  }
+
+  /** Keuze van de gebruiker gaat voor op het voorstel; een project dat niet meer bestaat telt niet. */
+  _withChoice(match, chosen, all) {
+    if (!chosen || !chosen.projectId) return match;
+    const p = all.find((c) => c.projectId === chosen.projectId);
+    if (!p && !CUSTOMER_RE.test(chosen.projectId)) return match;
+    const item = p ? { projectId: p.projectId, title: p.closed ? `${p.title} (afgesloten)` : p.title, customer: p.customer, likely: true } : { ...chosen, title: chosen.title || 'zonder project', likely: true };
+    return { suggested: item.projectId, candidates: [item, ...match.candidates.filter((c) => c.projectId !== item.projectId)] };
   }
 
   async saveMail(mailId, projectId, ctx) {
@@ -529,6 +551,7 @@ class InspectionReportService {
     if (!r.customer_tl_id || !this.client || !this.inspections) throw fail(404, 'Klant is niet gekoppeld aan Teamleader.');
     const tl = await this.inspections.readCustomer(r.customer_tl_type, r.customer_tl_id);
     if (r.customer_tl_type === 'company' && tl && tl.vat) return { kind: 'kbo', value: String(tl.vat).replace(/\D/g, '') };
+    if (r.customer_tl_type === 'company') throw fail(404, 'Geen btw-nummer op de bedrijfsfiche in Teamleader. Vul het daar aan.');
     const value = tl && tl.rrn ? tl.rrn.replace(/\D/g, '') : '';
     if (!value) throw fail(404, 'Geen rijksregisternummer op de klantfiche in Teamleader. Vraag het op bij de klant.');
     await this.pool.query('UPDATE inspection_requests SET rrn_ok = TRUE, rrn_issue = NULL WHERE project_id = $1', [r.project_id]);

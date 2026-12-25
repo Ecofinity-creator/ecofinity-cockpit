@@ -1582,6 +1582,10 @@ ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_checked_at TIMES
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS loose_order_id INTEGER;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS invoice_state TEXT;
 ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS returned_at TIMESTAMPTZ; -- te vroeg verplaatste mail teruggezet
+ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS chosen JSONB; -- zelf gekozen klant/project {projectId, customer, title}
+-- bedrijf: geen rijksregisternummer nodig, dus ook niet vragen of herinneren
+UPDATE inspection_requests q SET rrn_ok = TRUE WHERE NOT q.rrn_ok AND (q.customer_tl_type = 'company'
+  OR EXISTS (SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = q.project_id AND d.customer_tl_type = 'company'));
 -- Bevestigingsmails van Fluvius: installatienummer bij het verslag, de mail (.eml) in het klantdossier
 CREATE TABLE IF NOT EXISTS fluvius_mails (
   message_key TEXT PRIMARY KEY,

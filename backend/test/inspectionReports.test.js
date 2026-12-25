@@ -169,6 +169,12 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const na = await remind([{ to_register: true }]); assert.ok(/rijksregister/.test(na[0][2]) && !/EAN/.test(na[0][2]), 'na de keuring enkel het rijksregisternummer');
   assert.strictEqual((await remind([{ customer_tl_type: 'company' }], { missing: { rrn: true, ean: false } })).length, 0, 'bedrijf: geen rijksregisternummer');
 
+  // zelf gekozen klant blijft onthouden en gaat voor op het voorstel
+  const wCh = new InspectionReportService({ pool: {} }); const baseM = { suggested: 'a', candidates: [{ projectId: 'a', likely: true }] }; const allCh = [{ projectId: 'b', customer: 'Karel', title: 'Batterij', closed: true }];
+  assert.strictEqual(wCh._withChoice(baseM, null, allCh), baseM); assert.strictEqual(wCh._withChoice(baseM, { projectId: 'weg' }, allCh), baseM, 'project bestaat niet meer');
+  assert.deepStrictEqual(wCh._withChoice(baseM, { projectId: 'b' }, allCh), { suggested: 'b', candidates: [{ projectId: 'b', title: 'Batterij (afgesloten)', customer: 'Karel', likely: true }, baseM.candidates[0]] });
+  assert.strictEqual(wCh._withChoice(baseM, { projectId: 'contact:K1', customer: 'Karel', title: '' }, allCh).candidates[0].title, 'zonder project');
+
   // bevestigingsmail van Fluvius
   const { parseFluviusMail } = require('../src/inspections/fluviusMail');
   const fl = `<div><p><b>Installatieadres:</b> TESTSTRAAT 12, 9660 BRAKEL</p><p><b>Installatienummer:</b> L01234567</p><p><b>Installatietype:</b> Laadpaal</p><p><b>Aanvraagnummer:</b> 2001234567</p><p><b>EAN-code:</b> ${ean}</p><p><b>Betreft:</b> Aanmelding</p></div><p>We hebben je aanvraag succesvol verwerkt.</p>`;
@@ -235,8 +241,8 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   // rijksregisternummer gekend? enkel ja/nee, op de achtergrond nagekeken
   const nk = new InspectionReportService({ pool: { query: async () => ({ rows: [] }) }, inspections: { readCustomer: async (t, id) => { if (id === 'weg') throw new Error('TL'); return { rrn: id === 'K1' ? 'x' : null, vat: t === 'company' ? 'BE1' : null }; } } });
   const nt = ['contact:K1', 'contact:K2', 'company:B1', 'contact:weg'];
-  assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, pending: true }); await nk._nrBusy;
-  assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, pending: false });
+  assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, companies: [], pending: true }); await nk._nrBusy;
+  assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, companies: ['company:B1'], pending: false });
 
   // enkel mailen: bewaard, maar niet aan te melden
   rows.length = 0; const only = await svc.save('a', buffer, { noFluvius: true });
