@@ -312,6 +312,14 @@ class InspectionService {
     return { rrn: !(q.rrn_ok || q.rrn_pending || (k && k.rrn)), ean: !(q.ean_ok || q.ean_pending || (k && k.ean)) };
   }
 
+  /** Zoals missing(), maar null als Teamleader niet nagekeken kon worden (voor automatische mails). */
+  async _missingChecked(projectId) {
+    const k = await this.checkKnown(projectId);
+    const q = (await this.pool.query(`SELECT q.rrn_ok, q.ean_ok, q.rrn_pending, q.ean_pending, ${COLS_SQL} FROM inspection_requests q ${JOIN_SQL} WHERE q.project_id = $1`, [projectId])).rows[0];
+    if (!k || !q || !this.client || !q.customer_tl_id) return null;
+    return { rrn: !(q.rrn_ok || q.rrn_pending || k.rrn), ean: !(q.ean_ok || q.ean_pending || k.ean) };
+  }
+
   /** RRN/EAN die nog niet in Teamleader staan, wegschrijven; daarna uit de cockpit-database wissen. */
   async pushToTeamleader(projectId) {
     const q = (await this.pool.query(

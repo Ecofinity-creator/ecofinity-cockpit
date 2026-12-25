@@ -33,6 +33,7 @@ function buildInspectionRouter({ inspections, days = null, reports = null, mailS
   router.get('/round-defaults', wrap(() => needDays().defaults()));
   router.post('/round-defaults', wrap((req) => { manager(req); return needDays().saveDefaults(req.body || {}); }));
   router.get('/days/:day/sheet', wrap((req) => needDays().sheet(dayOk(req.params.day))));
+  router.get('/days/:day/eans', wrap((req) => needDays().eans(dayOk(req.params.day))));
   router.post('/days/:day/config', wrap((req) => needDays().saveDayConfig(dayOk(req.params.day), req.body || {})));
   router.post('/days/:day/propose', wrap((req) => needDays().propose(dayOk(req.params.day))));
   router.post('/days/:day/apply', wrap((req) => needDays().apply(dayOk(req.params.day), req.body || {})));

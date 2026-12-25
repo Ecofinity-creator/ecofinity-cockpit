@@ -60,7 +60,7 @@ class AppointmentReplyWatcher extends MailboxWatcher {
     }
     // rijksregisternummer in een antwoord op een keuringsmail → klantfiche in Teamleader
     if (from && this.rrn) {
-      try { const x = await this.rrn.handle({ address: from, key: m.internetMessageId || m.id, getText: () => this._rawText(m) }); if (x && x.saved) stats.rrn = (stats.rrn || 0) + 1; } catch (e) { stats.errors.push(`rijksregisternummer: ${e.message}`); }
+      try { const x = await this.rrn.handle({ address: from, key: m.internetMessageId || m.id, at: m.receivedDateTime || null, getText: () => this._rawText(m) }); if (x && x.saved) stats.rrn = (stats.rrn || 0) + 1; } catch (e) { stats.errors.push(`rijksregisternummer: ${e.message}`); }
     }
     if (!from || !(/uitvoeringsdatum|afspraak/i.test(subject) || REPLY_SUBJECT.test(subject))) return;
     const pending = /uitvoeringsdatum/i.test(subject) || !/afspraak/i.test(subject) ? await this._pendingFor(from) : [];

@@ -6967,6 +6967,7 @@ function inspSettingsPanel(){
         <label>Uren afronden op <select id="kdDefRound">${[5,10,15,30].map(n=>`<option value="${n}" ${n===kd.defaults.roundMinutes?'selected':''}>${n} min</option>`).join('')}</select></label>
         <label style="flex:1; min-width:240px;">Vertrekpunt keurder <input type="text" id="kdDefAddr" value="${esc(kd.defaults.startAddress||'')}" placeholder="Riedeplein 15, 9660 Brakel" style="width:100%; box-sizing:border-box;"></label>
         <label><input type="checkbox" id="kdDefRet" ${kd.defaults.returnHome?'checked':''}> terugrit meetellen</label>
+        <label title="De klant krijgt dan automatisch een herinnering zolang zijn rijksregisternummer of EAN ontbreekt. Hoogstens 2 keer, op werkdagen. 0 = uit. Tekst: Instellingen → Klantmails.">Herinnering ontbrekend rijksregisternr./EAN na <input type="number" id="kdDefRem" value="${kd.defaults.reminderDays??4}" min="0" max="30" style="width:56px;"> dagen <span class="sub">(0 = uit)</span></label>
         <button class="q-btn" data-kddefsave>Bewaren</button></div>` : '<div class="sub" style="margin-top:8px;">Laden…</div>'}
       ${kd.defMsg ? `<div class="q-msg ${kd.defMsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(kd.defMsg.text)}</div>` : ''}
     </div>`;
@@ -7051,7 +7052,7 @@ function bindInsp(main){
   }));
   main.querySelectorAll('[data-kddefsave]').forEach(b=>b.addEventListener('click', async ()=>{
     const v = sel=>(main.querySelector(sel)||{}).value;
-    try{ kd.defaults = await kdPost('/round-defaults', {startTime:v('#kdDefStart'), lastTime:v('#kdDefLast'), slotMinutes:v('#kdDefSlot'), roundMinutes:v('#kdDefRound'), startAddress:v('#kdDefAddr'), returnHome: !!(main.querySelector('#kdDefRet')||{}).checked}); kd.defMsg = {ok:true, text:'Standaardwaarden bewaard.'}; }
+    try{ kd.defaults = await kdPost('/round-defaults', {startTime:v('#kdDefStart'), lastTime:v('#kdDefLast'), slotMinutes:v('#kdDefSlot'), roundMinutes:v('#kdDefRound'), startAddress:v('#kdDefAddr'), returnHome: !!(main.querySelector('#kdDefRet')||{}).checked, reminderDays:v('#kdDefRem')}); kd.defMsg = {ok:true, text:'Standaardwaarden bewaard.'}; }
     catch(err){ kd.defMsg = {ok:false, text:err.message}; }
     render();
   }));
@@ -7158,7 +7159,7 @@ function viewInspDay(){
     <td style="white-space:nowrap;"><input type="time" data-kdtime="${esc(x.projectId)}" value="${esc(x.plannedTime||'')}" step="300" style="width:92px;">
       <label class="sub" style="display:block;" title="Vast uur: het routevoorstel past dit uur niet aan"><input type="checkbox" data-kdfixed="${esc(x.projectId)}" ${x.fixedTime?'checked':''}> vast</label></td>
     <td style="white-space:normal; min-width:150px;"><b>${esc(x.customer)}</b>${x.standalone?' <span class="ap-badge ap-wait" title="Keuring zonder project">los</span>':''}<div class="sub">${esc(x.projectTitle||'')}</div>
-      <div class="sub">${x.rrnOk?'':'RRN ontbreekt · '}${x.eanOk?'':'EAN ontbreekt'}</div>
+      <div class="sub">${x.rrnOk?'':'RRN ontbreekt · '}${x.eanOk?'':'EAN ontbreekt'}${(!x.rrnOk||!x.eanOk) && x.remindedAt ? `<br>herinnerd op ${esc(fmtDateTime(x.remindedAt))}` : ''}</div>
       ${x.standalone ? `<div style="margin-top:3px;"><select data-kdlosday="${esc(x.projectId)}" title="Naar een andere keuringsdag" style="font-size:12px;">${(insp.days||[]).map(d=>`<option value="${esc(d.day)}" ${d.day===kd.day?'selected':''} ${d.day!==kd.day&&!d.free?'disabled':''}>${esc(new Date(d.day+'T12:00:00').toLocaleDateString('nl-BE',{weekday:'short', day:'2-digit', month:'2-digit'}))}${d.day!==kd.day&&!d.free?' (volzet)':''}</option>`).join('')}</select>
         <button class="backlink" data-kdlosdel="${esc(x.projectId)}" style="font-family:inherit; font-size:12px;">schrappen</button></div>
         <div style="margin-top:3px;"><button class="backlink" data-kdlosinv="${esc(x.projectId)}" style="font-family:inherit; font-size:12px; margin:0;" title="Mail met de keuringsdatum en de link om te bevestigen en het rijksregisternummer/EAN door te geven. Tot de klant bevestigt, staat hij onderaan bij 'wacht op antwoord'.">✉ uitnodiging mailen</button></div>` : ''}
@@ -7226,13 +7227,20 @@ async function kdDo(fn, okText){
   catch(err){ kd.msg = {ok:false, text:err.message}; }
   kd.busy = false; render();
 }
-function kdPrint(){
+async function kdPrint(){
   const s = kd.sheet; if(!s) return;
   const w = window.open('', '_blank'); if(!w) return;
-  const rows = s.stops.map(x=>`<tr><td>${x.plannedOrder||''}</td><td><b>${esc(kdShort(x.plannedTime)||'—')}</b></td><td><b>${esc(x.customer)}</b><br>${esc(x.projectTitle||'')}</td><td>${esc(x.address||'')}</td><td>${esc(x.prefLabel)}${x.customerNote?'<br><i>'+esc(x.customerNote)+'</i>':''}${x.officeNote?'<br>'+esc(x.officeNote):''}</td><td>${x.rrnOk?'✓':'✗'} / ${x.eanOk?'✓':'✗'}</td></tr>`).join('');
+  w.document.write('<p style="font-family:Arial,sans-serif">EAN-codes ophalen uit Teamleader…</p>');
+  // de keurder krijgt de EAN-codes mee; lukt ophalen niet, dan staat dat op de fiche
+  let e = {eans:{}, failed:s.stops.map(x=>x.projectId)};
+  try{ const r = await fetch(state.apiBase + '/api/werk/keuringen/days/' + s.day + '/eans'); if(r.ok) e = await r.json(); }catch(err){ /* fiche toont "niet opgehaald" */ }
+  if(w.closed) return;
+  w.document.open();
+  const eanOf = x => e.eans[x.projectId] ? '<b style="white-space:nowrap">'+esc(e.eans[x.projectId])+'</b>' : e.failed.includes(x.projectId) ? 'niet opgehaald' : 'ontbreekt nog';
+  const rows = s.stops.map(x=>`<tr><td>${x.plannedOrder||''}</td><td><b>${esc(kdShort(x.plannedTime)||'—')}</b></td><td><b>${esc(x.customer)}</b><br>${esc(x.projectTitle||'')}</td><td>${esc(x.address||'')}</td><td>${esc(x.prefLabel)}${x.customerNote?'<br><i>'+esc(x.customerNote)+'</i>':''}${x.officeNote?'<br>'+esc(x.officeNote):''}</td><td>${eanOf(x)}</td></tr>`).join('');
   w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><title>Keuringsronde ${esc(s.day)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;font-size:12px;margin:24px}h1{font-size:18px;margin:0 0 4px;text-transform:capitalize}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}th{background:#eef3ea}</style></head><body>
     <h1>Keuringsronde ${esc(s.label)}</h1><div>Eerste keuring ${esc(kdShort(s.startTime))} · ${s.slotMinutes} min per keuring${s.startAddress?' · vertrek: '+esc(s.startAddress):''}${s.roundKm!=null?` · ${String(s.roundKm).replace('.',',')} km`:''}</div>
-    <table><thead><tr><th>#</th><th>Uur</th><th>Klant</th><th>Adres</th><th>Voorkeur / opmerking</th><th>RRN / EAN</th></tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th>#</th><th>Uur</th><th>Klant</th><th>Adres</th><th>Voorkeur / opmerking</th><th>EAN-code</th></tr></thead><tbody>${rows}</tbody></table>
     <p style="margin-top:14px;color:#666">Ecofinity · Order &amp; Project Cockpit</p><script>window.print()<\/script></body></html>`);
   w.document.close();
 }
@@ -7386,7 +7394,7 @@ function inspTabs(){
 }
 /** Velden in de volgorde van het formulier in Mijn Fluvius. [label, waarde, sleutel om te bewerken, soort] */
 function kvrFields(r){
-  const f = [['EAN-code', r.ean, 'ean'], ['Datum indienstname', r.commissioningDate, 'commissioningDate', 'date'], ['Datum keuring', r.inspectionDate, 'inspectionDate', 'date'],
+  const f = [['EAN-code', r.ean, 'ean'], ['Datum indienstname', r.commissioningDate, null, 'date'], ['Datum keuring', r.inspectionDate, 'inspectionDate', 'date'],
     ['Nummer keuringsverslag', r.reportNumber, 'reportNumber'], ['Keuringsinstantie', r.organism, 'organism'], ['Btw-nummer keurder', r.organismVat, 'organismVat']];
   if(r.kind==='laad') f.push(['Serienummer', r.serial, 'serial'], ['Merk', r.brand, 'brand'], ['Model', r.model, 'model']);
   // omvormer: enkel bij zonnepanelen of batterij; Fluvius vraagt bij een laadpunt het maximale laadvermogen
@@ -7404,7 +7412,7 @@ function kvrDetail(r){
         <div style="display:grid; grid-template-columns:auto 1fr auto; gap:6px 10px; align-items:center; margin-top:8px; font-size:13px;">
           <span>Type installatie</span><select data-kvrset="kind" ${kvr.busy?'disabled':''}>${KVR_KINDS.map(([k,l])=>`<option value="${k}" ${r.kind===k?'selected':''}>${l}</option>`).join('')}</select><span></span>
           <span>Resultaat keuring</span><select data-kvrset="result" ${kvr.busy?'disabled':''}>${r.result?'':'<option value="" selected disabled>niet herkend: kies</option>'}<option value="conform" ${r.result==='conform'?'selected':''}>Conform</option><option value="niet-conform" ${r.result==='niet-conform'?'selected':''}>Niet conform</option></select><span></span>
-          ${kvrFields(r).map(([l,v,k,t])=>`<span>${l}</span>${k ? `<input type="${t||'text'}" data-kvrset="${k}" aria-label="${l}" value="${esc(v||'')}" ${kvr.busy?'disabled':''} style="min-width:0; ${v?'':'border-color:#e08a2e;'}">` : `<b>${esc(v)}</b>`}<button class="pill-btn" data-kvrcopy="${esc(t==='date' && v ? v.split('-').reverse().join('/') : v||'')}" ${v?'':'disabled'} title="Kopiëren" aria-label="${l} kopiëren">⧉</button>`).join('')}
+          ${kvrFields(r).map(([l,v,k,t])=>`<span>${l}</span>${k ? `<input type="${t||'text'}" data-kvrset="${k}" aria-label="${l}" value="${esc(v||'')}" ${kvr.busy?'disabled':''} style="min-width:0; ${v?'':'border-color:#e08a2e;'}">` : `<b>${esc((t==='date' ? fmt(v) : v)||'—')}</b>`}<button class="pill-btn" data-kvrcopy="${esc(t==='date' && v ? v.split('-').reverse().join('/') : v||'')}" ${v?'':'disabled'} title="Kopiëren" aria-label="${l} kopiëren">⧉</button>`).join('')}
           <span>Rijksregister-/ondernemingsnr. klant</span>${kvr.nr && kvr.nr.id===r.id ? `<b>${esc(kvr.nr.value)}</b><button class="pill-btn" data-kvrcopy="${esc(kvr.nr.value)}" aria-label="Nummer klant kopiëren">⧉</button>` : !r.rrnOk ? `<span><span class="ap-badge ap-reply">nog niet gekend</span> <button class="q-btn" data-kvrask ${kvr.busy||r.result!=='conform'?'disabled':''}>✉ ${r.askedAt?'Opnieuw vragen':'Vragen aan klant'}</button>${r.askedAt?`<div class="sub">gevraagd ${esc(fmtDateTime(r.askedAt))}</div>`:''}${r.rrnIssue?`<div class="sub" style="color:#b5502b;">⚠ ${esc(r.rrnIssue)}</div>`:''} <button class="backlink" data-kvrnr style="font-family:inherit; margin:0;">Teamleader opnieuw nakijken</button></span><span></span>` : `<button class="q-btn ghost" data-kvrnr ${kvr.busy?'disabled':''}>Ophalen uit Teamleader</button><span></span>`}
         </div>
         ${r.eanCheck==='diff' ? `<div class="warnbox crit" style="margin-top:8px;">In Teamleader staat een andere EAN: <b>${esc(r.eanTl)}</b>${r.ean?`, op het verslag <b>${esc(r.ean)}</b>`:' (op het verslag geen geldige)'}. Welke is juist?<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">${r.ean?'<button class="q-btn ghost" data-kvrean="verslag">Verslag → Teamleader aanpassen</button>':''}<button class="q-btn ghost" data-kvrean="teamleader">Teamleader → hier overnemen</button>${r.mailId?'<button class="q-btn ghost" data-kvrfixr>✉ Keurder: verslag laten verbeteren</button>':''}</div></div>` : r.eanCheck==='ok' ? '<div class="sub" style="margin-top:8px; color:#2f6417;">✓ EAN gecontroleerd en gelijk aan Teamleader</div>' : ''}

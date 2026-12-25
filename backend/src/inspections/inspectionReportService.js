@@ -24,7 +24,7 @@ const LIST_SQL = `SELECT r.*, COALESCE(p.project_title, q.description, 'Losse ke
     COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type,
     (SELECT row_to_json(o) FROM (SELECT number, status, invoice_id, invoice_state, invoice_error, invoiced_at FROM loose_orders WHERE id = r.loose_order_id) o) AS loose_order,
     (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = r.project_id AND m.phase_code = 'kv' AND m.status = 'sent' AND m.sent_at >= r.created_at) AS mailed_at,
-    (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = r.project_id AND m.phase_code = 'kr' AND m.status = 'sent') AS asked_at,
+    (SELECT max(m.sent_at) FROM customer_mails m WHERE m.project_id = r.project_id AND m.phase_code IN ('kr','kh') AND m.status = 'sent') AS asked_at,
     (COALESCE(q.rrn_ok, FALSE) OR q.rrn_pending IS NOT NULL) AS rrn_known, q.rrn_issue,
     (SELECT max(x.id) FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number) AS mail_id,
     (SELECT max(x.ean_asked_at) FROM inspection_report_mails x WHERE x.parsed->>'reportNumber' = r.report_number) AS ean_asked_at,
@@ -50,7 +50,7 @@ function view(r) {
     fileName: r.file_name, webUrl: r.web_url || null, hasSchema: !!r.schema_item_id,
     reportNumber: r.report_number, inspectionDate: iso(r.inspection_date), validUntil: iso(r.valid_until), result: r.result,
     organism: r.organism, organismVat: r.organism_vat, ean: r.ean, kind: r.kind, brand: r.brand, model: r.model, serial: r.serial,
-    commissioningDate: iso(r.commissioning_date), powerKva: r.power_kva == null ? null : Number(r.power_kva), plateKw: r.plate_kw == null ? null : Number(r.plate_kw),
+    commissioningDate: iso(r.inspection_date), powerKva: r.power_kva == null ? null : Number(r.power_kva), plateKw: r.plate_kw == null ? null : Number(r.plate_kw),
     fluvius: r.fluvius_status, fluviusAt: r.fluvius_at || null, fluviusBy: r.fluvius_by || null, fluviusRef: r.fluvius_ref || null,
     rrnOk: !!r.rrn_known || r.customer_tl_type === 'company', rrnIssue: r.rrn_known ? null : r.rrn_issue || null, askedAt: r.asked_at || null, eanCheck: r.ean_check || null, eanTl: r.ean_tl || null,
     noProject: /^los-/.test(r.project_id), invoice: invoiceView(r),
@@ -470,15 +470,11 @@ class InspectionReportService {
     const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
     const text = { reportNumber: 'report_number', organism: 'organism', brand: 'brand', model: 'model', serial: 'serial' };
     for (const [k, col] of Object.entries(text)) if (b[k] !== undefined) set(col, String(b[k] || '').trim().slice(0, 120) || null);
-    for (const [k, col] of Object.entries({ inspectionDate: 'inspection_date', commissioningDate: 'commissioning_date' })) {
-      if (b[k] === undefined) continue;
-      if (b[k] && !DATE_RE.test(String(b[k]))) throw fail(400, 'Ongeldige datum.');
-      if (k === 'inspectionDate') set(col, b[k] || null);
-      else if (b[k]) set(col, b[k]);
+    if (b.inspectionDate !== undefined) {
+      if (b.inspectionDate && !DATE_RE.test(String(b.inspectionDate))) throw fail(400, 'Ongeldige datum.');
+      // indienstname = altijd de dag van de keuring
+      set('inspection_date', b.inspectionDate || null); set('commissioning_date', b.inspectionDate || null);
     }
-    // indienstname = dag van de keuring, tenzij hier uitdrukkelijk een andere datum gekozen wordt
-    if (b.inspectionDate && !b.commissioningDate) set('commissioning_date', b.inspectionDate);
-    else if (b.commissioningDate !== undefined && !b.commissioningDate) sets.push('commissioning_date = inspection_date');
     if (b.organismVat !== undefined) {
       const v = String(b.organismVat || '').replace(/\D/g, '');
       if (v && v.length !== 10) throw fail(400, 'Het btw-nummer van de keurder telt 10 cijfers.');
