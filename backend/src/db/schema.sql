@@ -1573,11 +1573,14 @@ CREATE TABLE IF NOT EXISTS inspection_report_mails (
 -- Keurder gevraagd om een verbeterd verslag (foute of ontbrekende EAN)
 ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS ean_asked_at TIMESTAMPTZ;
 ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS ean_asked_by TEXT;
+ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS ask_reasons TEXT;   -- waarom: ean, naam, adres, anders (komma's ertussen)
 -- Verslag zonder project: klant voorstellen op basis van het adres in Teamleader
 ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_match JSONB;
 ALTER TABLE inspection_report_mails ADD COLUMN IF NOT EXISTS tl_checked_at TIMESTAMPTZ;
 -- Keuring zonder project factureren: via een losse bestelling (conceptfactuur in Teamleader), of 'nvt' = niet factureren
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS loose_order_id INTEGER;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS invoice_state TEXT;
+-- datum indienstname is standaard de keuringsdatum
+UPDATE inspection_reports SET commissioning_date = inspection_date WHERE commissioning_date IS NULL AND inspection_date IS NOT NULL;
 -- onderbroken door een herstart: opnieuw laten proberen
 UPDATE inspection_reports SET invoice_state = NULL WHERE invoice_state = 'bezig';

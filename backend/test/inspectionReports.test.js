@@ -96,7 +96,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const uploads = []; const notes = []; const tl = { rrn: null, ean: null }; const inspected = [];
   const documents = { configured: true, drive: async () => ({ driveId: 'd' }), getSettings: async () => ({ subfolders: ['04 Keuring & AREI'] }), ensureProjectFolder: async (id) => ({ id: `map-${id}` }),
     _ensureChild: async (d, parent, name) => ({ id: `${parent}/${name}` }), upload: async (folder, name, buf) => { uploads.push([folder, name, buf.length]); return { id: `i${uploads.length}`, name, webUrl: 'https://x' }; },
-    downloadUrl: async () => ({ url: 'https://dl' }), graph: { fetch: async () => ({ ok: true, arrayBuffer: async () => buffer }) } };
+    downloadUrl: async () => ({ url: 'https://dl' }), readFile: async () => buffer };
   const svc = new InspectionReportService({ pool, documents, notes: { addDealNote: async (d, t) => notes.push(t) }, readPdf: async () => text,
     client: {}, inspections: { missing: async () => ({ rrn: !tl.rrn }), checkKnown: async () => {}, ensureInspected: async (id, d) => inspected.push([id, d]), readCustomer: async () => tl, writeEan: async (t, id, e) => { tl.ean = e; }, askLink: async () => 'https://c/keuring/tok' } });
   await assert.rejects(() => svc.read(Buffer.from('geen pdf'.repeat(30))), (e) => e.status === 400);
@@ -105,7 +105,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   await assert.rejects(() => svc.save('onbekend', buffer), (e) => e.status === 404);
   const out = await svc.save('a', buffer, { author: 'Test' });
   assert.deepStrictEqual(uploads.map((u) => u[1]), ['Keuringsverslag 2026-12-16 ECTRL2026-00001.pdf', 'Eendraadschema 2026-12-16 ECTRL2026-00001.pdf']);
-  assert.ok(uploads[0][0].endsWith('04 Keuring & AREI')); assert.strictEqual(tl.ean, ean, 'EAN ontbrak in Teamleader: ingevuld'); assert.strictEqual(out.report.eanCheck, 'ok'); assert.deepStrictEqual(inspected, [['a', '2026-12-16']]); assert.strictEqual(out.report.fluvius, 'todo');
+  assert.ok(uploads[0][0].endsWith('04 Keuring & AREI')); assert.strictEqual(tl.ean, ean, 'EAN ontbrak in Teamleader: ingevuld'); assert.strictEqual(out.report.eanCheck, 'ok'); assert.deepStrictEqual(inspected, [['a', '2026-12-16']]); assert.strictEqual(out.report.fluvius, 'todo'); assert.strictEqual(out.report.commissioningDate, '2026-12-16', 'indienstname = keuringsdag');
   assert.strictEqual(out.report.powerKva, null, 'vermogen van het typeplaatje niet zomaar overnemen');
   await assert.rejects(() => svc.save('a', buffer), (e) => e.status === 409, 'zelfde verslag niet dubbel');
   assert.strictEqual((await svc.update(1, { powerKva: '3,7' })).powerKva, 3.7);
@@ -171,7 +171,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   // keurder om een verbeterd verslag vragen
   const mailRow = { id: 5, message_key: '<abc@keurder>', from_address: 'keurder@example.com', subject: 'FW: Verslag bat', attachment_name: 'v.pdf', received_at: '2026-11-21T09:00:00Z', parsed: { ...p, ean: null, eanOnReport: '541448800000000001', eanInvalid: true } };
   const out2 = []; const upd2 = [];
-  const fx = new InspectionReportService({ documents, client: {}, inspections: { readCustomer: async () => ({ ean }) }, mailbox: { mailbox: 'kantoor@example.com', row: async () => mailRow },
+  const fx = new InspectionReportService({ documents, client: {}, inspections: { readCustomer: async () => ({ ean, name: 'Jan Voorbeeld' }) }, mailbox: { mailbox: 'kantoor@example.com', row: async () => mailRow },
     compose: async (b) => ({ html: T.toHtml(b), attachments: [] }), mailer: { configured: true, send: async (m2) => out2.push(m2) }, pool: { query: async (sql) => { upd2.push(sql); return { rows: /GROUP BY 1/.test(sql) ? [{ from_address: 'admin@keurder.example' }] : [] }; } } });
   let cp = await fx.correctionPreview(5, 'contact:K1');
   assert.deepStrictEqual(cp.to, ['keurder@example.com']); assert.strictEqual(cp.subject, 'RE: Verslag bat'); assert.ok(cp.body.includes(ean) && cp.body.includes('541448800000000001') && cp.body.includes('ECTRL2026-00001')); assert.strictEqual(cp.note, null);
@@ -179,7 +179,18 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   await fx.sendCorrection(5, { to: 'keurder@example.com', subject: 'RE: x', body: cp.body }, 'T');
   assert.strictEqual(out2[0].inReplyTo, '<abc@keurder>'); assert.strictEqual(out2[0].replyTo, 'kantoor@example.com'); assert.ok(upd2.some((x) => /ean_asked_at = now\(\)/.test(x)));
   mailRow.from_address = 'iemand@ecofinity.eu'; assert.deepStrictEqual((await fx.correctionPreview(5, null)).to, ['admin@keurder.example'], 'doorgestuurd: niet naar onszelf');
-  mailRow.parsed = { ...p }; await assert.rejects(() => fx.correctionPreview(5, 'contact:K1'), (e) => e.status === 409, 'EAN klopt: niets te vragen');
+  // foute naam: juiste naam uit Teamleader; zonder klant niet te versturen tot de naam ingevuld is
+  mailRow.parsed = { ...p, owner: 'Piet Fout' }; cp = await fx.correctionPreview(5, 'contact:K1');
+  assert.deepStrictEqual(cp.reasons, ['naam']); assert.ok(cp.body.includes('"Piet Fout"') && cp.body.includes('**Jan Voorbeeld**') && !/EAN/.test(cp.body));
+  cp = await fx.correctionPreview(5, 'contact:K1', ['ean', 'naam', 'x']); assert.deepStrictEqual(cp.reasons, ['naam', 'ean']); assert.ok(/EAN-code/.test(cp.body) && cp.body.includes('Jan Voorbeeld'));
+  cp = await fx.correctionPreview(5, null); assert.ok(cp.body.includes('[naam invullen]') && /Kies eerst de klant/.test(cp.note));
+  const n2 = out2.length; await assert.rejects(() => fx.sendCorrection(5, { to: 'keurder@example.com', subject: 'RE: x', body: cp.body }), (e) => e.status === 400); assert.strictEqual(out2.length, n2);
+
+  // rijksregisternummer gekend? enkel ja/nee, op de achtergrond nagekeken
+  const nk = new InspectionReportService({ pool: { query: async () => ({ rows: [] }) }, inspections: { readCustomer: async (t, id) => { if (id === 'weg') throw new Error('TL'); return { rrn: id === 'K1' ? 'x' : null, vat: t === 'company' ? 'BE1' : null }; } } });
+  const nt = ['contact:K1', 'contact:K2', 'company:B1', 'contact:weg'];
+  assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, pending: true }); await nk._nrBusy;
+  assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, pending: false });
 
   // enkel mailen: bewaard, maar niet aan te melden
   rows.length = 0; const only = await svc.save('a', buffer, { noFluvius: true });

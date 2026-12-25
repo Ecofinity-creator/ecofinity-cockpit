@@ -80,8 +80,9 @@ function buildInspectionRouter({ inspections, days = null, reports = null, mailS
   router.get('/verslagen/mails', wrap(() => needReports().mails()));
   router.post('/verslagen/mails/lees', wrap(() => needReports().mails({ scan: true })));
   router.post('/verslagen/mails/:id/bewaar', wrap((req) => needReports().saveMail(repId(req.params.id), target((req.body || {}).projectId), { author: who(req), user: req.user, replace: (req.body || {}).replace === true, noFluvius: (req.body || {}).noFluvius === true })));
-  router.post('/verslagen/mails/:id/verbeter/voorbeeld', wrap((req) => needReports().correctionPreview(repId(req.params.id), (req.body || {}).projectId ? target(req.body.projectId) : null)));
+  router.post('/verslagen/mails/:id/verbeter/voorbeeld', wrap((req) => needReports().correctionPreview(repId(req.params.id), (req.body || {}).projectId ? target(req.body.projectId) : null, (req.body || {}).reasons)));
   router.post('/verslagen/mails/:id/verbeter', wrap((req) => needReports().sendCorrection(repId(req.params.id), req.body || {}, who(req))));
+  router.post('/verslagen/nummers', wrap((req) => { const t = (req.body || {}).targets; return needReports().numbersKnown((Array.isArray(t) ? t : []).slice(0, 300).map(target)); }));
   router.post('/verslagen/mails/:id/negeer', wrap((req) => needReports().ignoreMail(repId(req.params.id))));
   const office = (req) => { if (!require('../auth/roles').canSeeFinance(req.user)) throw Object.assign(new Error('Factureren kan enkel door kantoor (supervisor of beheerder).'), { status: 403 }); };
   router.post('/verslagen/:id/factuur/voorbeeld', wrap((req) => { office(req); return needReports().invoicePreview(repId(req.params.id)); }));

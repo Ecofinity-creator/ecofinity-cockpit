@@ -318,7 +318,14 @@ class DocumentService {
     const { item, driveId } = await this._checkedItem(itemId, user);
     if (item.folder) throw graphError(400, 'Een map kan je niet downloaden.');
     const r = await this.graph.request('GET', `/drives/${driveId}/items/${item.id}?$select=id,name,@microsoft.graph.downloadUrl`);
-    return { url: r['@microsoft.graph.downloadUrl'], name: r.name };
+    return { url: await this.graph.downloadUrl(driveId, item.id, r), name: r.name };
+  }
+
+  /** Inhoud van een bestand uit het dossier (Buffer), bv. als bijlage bij een mail. */
+  async readFile(itemId, user) {
+    const { item, driveId } = await this._checkedItem(itemId, user);
+    if (item.folder) throw graphError(400, 'Dit is een map, geen bestand.');
+    return this.graph.readFile(driveId, item.id);
   }
 
   /** Zoeken op naam binnen de hoofdmap. */

@@ -18,7 +18,7 @@ function fakeGraph() {
   items.set('rootid', { id: 'rootid', name: 'root', folder: {} });
   const children = (pid) => [...items.values()].filter((i) => i.parentReference && i.parentReference.id === pid);
   const calls = [];
-  const g = { configured: true, calls, items,
+  const g = { configured: true, calls, items, downloadUrl: async (d, i, it) => it['@microsoft.graph.downloadUrl'], readFile: async () => Buffer.from('inhoud'),
     fetch: async () => ({ ok: true, status: 201, json: async () => ({ id: 'big', name: 'groot.pdf', file: {} }) }),
     request: async (method, path, body) => {
       calls.push([method, path]);
@@ -88,6 +88,15 @@ function fakeGraph() {
   await assert.rejects(docs.rename(folder.id, 'x', admin), /SharePoint zelf/);
   await assert.rejects(docs.remove(folder.id, admin), /niet vanuit de cockpit/);
   assert.equal((await docs.downloadUrl(up.id, user)).url, 'https://dl/' + up.id);
+  // Microsoft laat de downloadlink soms weg: dan via de doorverwijzing van /content
+  const { GraphClient } = require('../src/m365/graphClient');
+  const seen = []; const gc = new GraphClient({ tenantId: 't', clientId: 'c', clientSecret: 's', fetchImpl: async (u, o) => { if (/oauth2/.test(u)) return { ok: true, json: async () => ({ access_token: 'tok', expires_in: 3600 }) };
+    seen.push([u, o.redirect]); return o.redirect === 'manual' ? { status: 302, headers: new Headers({ location: 'https://tijdelijk/x' }) } : { ok: true, status: 200, arrayBuffer: async () => Buffer.from('pdf') }; } });
+  assert.equal(await gc.downloadUrl('d', 'i', { '@microsoft.graph.downloadUrl': 'https://dl' }), 'https://dl'); assert.equal(seen.length, 0);
+  assert.equal(await gc.downloadUrl('d', 'i', {}), 'https://tijdelijk/x'); assert.equal(String(await gc.readFile('d', 'i')), 'pdf');
+  assert.ok(seen.every(([u]) => u === 'https://graph.microsoft.com/v1.0/drives/d/items/i/content'));
+  gc.fetch = async () => ({ status: 404, ok: false, headers: new Headers() }); await assert.rejects(gc.downloadUrl('d', 'i'), /geen downloadlink/); await assert.rejects(gc.readFile('d', 'i'), /fout 404/);
+  assert.equal(String(await docs.readFile(up.id, user)), 'inhoud');
   await docs.remove(up.id, user);
   // groot bestand -> uploadsessie
   graph.request = ((orig) => async (m, p, b, o) => (p.includes('createUploadSession') ? { uploadUrl: 'https://upload/x' } : orig(m, p, b, o)))(graph.request);
