@@ -7495,7 +7495,7 @@ function kvrFindResults(){
   if(f.loading) return '<div class="sub">Zoeken…</div>';
   if(f.error) return `<div class="warnbox">${esc(f.error)}</div>`;
   const d = f.data; if(!d) return '';
-  return `${d.projects.length ? `<div class="k" style="margin:8px 0 3px;">Projecten</div>${d.projects.map((c,i)=>`<button class="w-res" data-kvrres="p${i}">${esc(c.customer||'')} · <b>${esc(c.title||'')}</b>${c.closed?' <span class="sub">afgesloten</span>':''}</button>`).join('')}` : ''}
+  return `${d.projects.length ? `<div class="k" style="margin:8px 0 3px;">Projecten${d.near?" — zelfde achternaam, andere voornaam":""}</div>${d.projects.map((c,i)=>`<button class="w-res" data-kvrres="p${i}">${esc(c.customer||'')} · <b>${esc(c.title||'')}</b>${c.closed?' <span class="sub">afgesloten</span>':''}</button>`).join('')}` : ''}
     ${d.customers.length ? `<div class="k" style="margin:10px 0 3px;">Klanten in Teamleader — bewaren zonder project</div>${d.customers.map((c,i)=>`<button class="w-res" data-kvrres="c${i}">${c.suggested?'<span class="sub">Bedoelde je</span> ':''}${esc(c.customer)} <span class="sub">${esc([c.company?'bedrijf':'', c.address||''].filter(Boolean).join(' · '))}</span></button>`).join('')}` : ''}
     ${d.error ? `<div class="warnbox">${esc(d.error)}</div>` : ''}
     ${!d.projects.length && !d.customers.length && !d.error ? '<div class="sub">Niets gevonden. Staat de klant nog niet in Teamleader, maak hem daar dan eerst aan.</div>' : ''}`;

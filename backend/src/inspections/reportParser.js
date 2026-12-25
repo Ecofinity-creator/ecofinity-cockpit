@@ -99,18 +99,21 @@ const words = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g
 /** Score per kandidaat; `sure` enkel als de volledige naam past en er één duidelijke eerste is. */
 function matchProjects(parsed, candidates, kindForTitle = kindOf) {
   const own = words(parsed.owner);
+  // op het verslag staat de voornaam achteraan; de keurder schrijft die soms fout
+  const family = own.length > 1 ? own.slice(0, -1) : [];
   const list = candidates.map((c) => {
     const cw = new Set(words(c.customer));
     const hit = own.filter((w) => cw.has(w)).length;
     const nameFull = own.length > 0 && hit === own.length;
-    let score = hit * 3 + (nameFull ? 3 : 0);
+    const sameFamily = !nameFull && family.length > 0 && family.every((w) => cw.has(w));
+    let score = hit * 3 + (nameFull ? 3 : sameFamily ? 2 : 0);
     if (hit) {
       if (parsed.kind && kindForTitle(c.title) === parsed.kind) score += 4;
       if (['06a', '06b'].includes(c.phase) || c.standalone) score += 2;
       if (c.day && parsed.inspectionDate && Math.abs(Date.parse(c.day) - Date.parse(parsed.inspectionDate)) <= 4 * 864e5) score += 2;
     }
     if (c.closed) score -= 2; // afgesloten project: enkel als er geen lopend past
-    return { ...c, score, nameFull };
+    return { ...c, score, nameFull, sameFamily };
   }).sort((a, b) => b.score - a.score || String(a.customer).localeCompare(String(b.customer), 'nl'));
   const [a, b] = list;
   const sure = !!(a && a.nameFull && (!b || a.score - b.score >= 2));
@@ -135,4 +138,10 @@ function searchProjects(q, all, max = 30) {
     .sort((a, b) => Number(a.closed) - Number(b.closed) || String(a.customer).localeCompare(String(b.customer), 'nl')).slice(0, max);
 }
 
-module.exports = { addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
+/** Zoeken zonder de voornaam (laatste of eerste woord), voor als die op het verslag fout staat. */
+function searchFamily(q, all, max = 15) {
+  const w = words(q); if (w.length < 2) return [];
+  const last = searchProjects(w.slice(0, -1).join(' '), all, max);
+  return last.length ? last : searchProjects(w.slice(1).join(' '), all, max);
+}
+module.exports = { searchFamily, addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
