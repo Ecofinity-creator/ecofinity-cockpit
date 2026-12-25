@@ -92,20 +92,22 @@ class InspectionReportService {
     return null;
   }
 
-  /** Adresvoorstel toevoegen aan de keuzelijst. Loopt er een ander project bij die klant, dan kiest de gebruiker zelf. */
+  /** Adresvoorstel toevoegen aan de keuzelijst. Heeft die klant al projecten en past er geen duidelijk, dan kiest de gebruiker zelf. */
   _withCustomer(match, tl, parsed, all) {
     if (!tl || match.suggested) return match;
     const own = all.filter((c) => (c.customerTlId ? c.customerTlId === tl.id : String(c.customer || '').trim().toLowerCase() === tl.name.trim().toLowerCase()));
     const item = (c) => ({ projectId: c.projectId, title: c.closed ? `${c.title} (afgesloten)` : c.title, customer: c.customer, likely: true });
     const self = { projectId: `${tl.type}:${tl.id}`, title: 'zonder project (zelfde adres)', customer: tl.name, likely: true };
     const sameKind = parsed.kind ? own.filter((c) => kindOf(c.title) === parsed.kind) : [];
-    const suggested = sameKind.length === 1 ? sameKind[0].projectId : !own.some((c) => !c.closed) && !sameKind.length ? self.projectId : null;
+    const suggested = sameKind.length === 1 ? sameKind[0].projectId : !own.length ? self.projectId : null; // al projecten bij deze klant: zelf kiezen, anders wordt een keuring die in een project zit apart gefactureerd
     const first = [...own.map(item), self]; const ids = new Set(first.map((c) => c.projectId));
     return { suggested, candidates: [...first, ...match.candidates.filter((c) => !ids.has(c.projectId))] };
   }
 
   /** Map lezen + voor verslagen zonder duidelijk project de klant op adres zoeken (één keer, zonder resultaat na een dag opnieuw). */
-  async scan() {
+  scan() { if (!this._scanning) this._scanning = this._scan().finally(() => { this._scanning = null; }); return this._scanning; }
+
+  async _scan() {
     const out = await this.mailbox.scan();
     try {
       const rows = (await this.mailbox.pending()).filter((m) => m.readable && !m.tl_match && (!m.tl_checked_at || Date.now() - new Date(m.tl_checked_at).getTime() > 864e5));
@@ -335,7 +337,8 @@ class InspectionReportService {
   /* ---------- mailmap "Nog te verwerken keuringen" ---------- */
   async mails({ scan = false } = {}) {
     if (!this.mailbox || !this.mailbox.configured) return { configured: false, mails: [] };
-    if (scan) await this.scan();
+    // klanten zoeken op adres kan bij veel verslagen minuten duren: niet op wachten
+    if (scan) { await this.mailbox.scan(); this.scan().catch(() => {}); }
     const rows = await this.mailbox.pending();
     const all = rows.length ? await this._candidates() : [];
     const have = new Map((await this.pool.query('SELECT report_number, project_id, ean FROM inspection_reports WHERE report_number IS NOT NULL')).rows.map((x) => [x.report_number, x]));

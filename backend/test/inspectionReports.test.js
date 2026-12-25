@@ -191,7 +191,8 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   assert.ok(!sameAddress('Kerkstraat 57 A, 9270 Laarne', 'Kerkstraat 57, 9270 Laarne')); assert.ok(!sameAddress('Kerkstraat 5, 9270 Laarne', 'Kerkstraat 5, 9000 Gent')); assert.ok(!sameAddress('', ''));
   const cust = { type: 'contact', id: 'K7', name: 'Piet Test' };
   const wc = (kind, own) => svc._withCustomer({ suggested: null, candidates: [] }, cust, { kind }, own).suggested;
-  assert.strictEqual(wc(null, []), 'contact:K7'); assert.strictEqual(wc(null, [{ projectId: 'c1', customer: 'Piet Test', title: 'Zonnepanelen', closed: true }]), 'contact:K7');
+  assert.strictEqual(wc(null, []), 'contact:K7'); assert.strictEqual(wc(null, [{ projectId: 'c1', customer: 'Piet Test', title: 'Zonnepanelen', closed: true }]), null, 'klant heeft al een project: zelf kiezen');
+  assert.strictEqual(wc('bat', [{ projectId: 'c9', customer: 'Piet Test', title: 'Battterijsysteem', closed: true }]), 'c9', 'tikfout in de projecttitel');
   assert.strictEqual(wc('pv', [{ projectId: 'c1', customer: 'Piet Test', title: 'Zonnepanelen', closed: true }]), 'c1'); assert.strictEqual(wc(null, [{ projectId: 'c1', customerTlId: 'K7', customer: 'x', title: 'Elektriciteit', closed: false }]), null, 'lopend project: zelf kiezen');
 
   // mailtekst + knoppen
