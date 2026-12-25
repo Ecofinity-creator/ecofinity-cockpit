@@ -241,8 +241,8 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   // rijksregisternummer gekend? enkel ja/nee, op de achtergrond nagekeken
   const nk = new InspectionReportService({ pool: { query: async () => ({ rows: [] }) }, inspections: { readCustomer: async (t, id) => { if (id === 'weg') throw new Error('TL'); return { rrn: id === 'K1' ? 'x' : null, vat: t === 'company' ? 'BE1' : null }; } } });
   const nt = ['contact:K1', 'contact:K2', 'company:B1', 'contact:weg'];
-  assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, pending: true }); await nk._nrBusy;
-  assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, pending: false });
+  assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, companies: [], pending: true }); await nk._nrBusy;
+  assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, companies: ['company:B1'], pending: false });
 
   // enkel mailen: bewaard, maar niet aan te melden
   rows.length = 0; const only = await svc.save('a', buffer, { noFluvius: true });

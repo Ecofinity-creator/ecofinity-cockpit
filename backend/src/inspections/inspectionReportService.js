@@ -278,30 +278,32 @@ class InspectionReportService {
    * Nakijken in Teamleader gebeurt op de achtergrond: pending = nog bezig, vraag straks opnieuw.
    */
   numbersKnown(targets) {
-    const c = this._nrCache; const now = Date.now(); const out = {}; let pending = false;
+    const c = this._nrCache; const now = Date.now(); const out = {}; const companies = []; let pending = false;
     for (const t of new Set(targets)) {
       const hit = c.get(t);
-      if (hit && now - hit.at < (hit.known ? 6 * 3600e3 : 5 * 60e3)) out[t] = hit.known;
+      if (hit && now - hit.at < (hit.known ? 6 * 3600e3 : 5 * 60e3)) { out[t] = hit.known; if (hit.company) companies.push(t); }
       else { pending = true; this._nrTodo.add(t); }
     }
     if (pending && !this._nrBusy) this._nrBusy = this._checkNumbers().finally(() => { this._nrBusy = null; });
-    return { known: out, pending };
+    return { known: out, companies, pending };
   }
 
   async _checkNumbers() {
     while (this._nrTodo.size) {
-      const [t] = this._nrTodo; let known = null; // null = niet kunnen nakijken
+      const [t] = this._nrTodo; let known = null; let company = /^company:/.test(t); // known null = niet kunnen nakijken
       try {
         // eslint-disable-next-line no-await-in-loop
-        const q = CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_ok OR rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
+        const m = await this._customerRef(t); company = !!m && m[1] === 'company';
+        // eslint-disable-next-line no-await-in-loop
+        const q = company || CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_ok OR rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
         if (q && q.known) known = true;
         else {
           // eslint-disable-next-line no-await-in-loop
-          const m = await this._customerRef(t); const tl = m ? await this.inspections.readCustomer(m[1], m[2]) : null;
-          if (tl) known = !!(tl.rrn || (m[1] === 'company' && tl.vat));
+          const tl = m ? await this.inspections.readCustomer(m[1], m[2]) : null;
+          if (tl) known = company ? !!tl.vat : !!tl.rrn; // bedrijf: btw-nummer volstaat, geen rijksregisternummer nodig
         }
       } catch (e) { console.warn('[keuringsverslagen] nummer klant nakijken:', e.message); }
-      this._nrCache.set(t, { known, at: Date.now() }); this._nrTodo.delete(t);
+      this._nrCache.set(t, { known, company, at: Date.now() }); this._nrTodo.delete(t);
     }
   }
 
@@ -549,6 +551,7 @@ class InspectionReportService {
     if (!r.customer_tl_id || !this.client || !this.inspections) throw fail(404, 'Klant is niet gekoppeld aan Teamleader.');
     const tl = await this.inspections.readCustomer(r.customer_tl_type, r.customer_tl_id);
     if (r.customer_tl_type === 'company' && tl && tl.vat) return { kind: 'kbo', value: String(tl.vat).replace(/\D/g, '') };
+    if (r.customer_tl_type === 'company') throw fail(404, 'Geen btw-nummer op de bedrijfsfiche in Teamleader. Vul het daar aan.');
     const value = tl && tl.rrn ? tl.rrn.replace(/\D/g, '') : '';
     if (!value) throw fail(404, 'Geen rijksregisternummer op de klantfiche in Teamleader. Vraag het op bij de klant.');
     await this.pool.query('UPDATE inspection_requests SET rrn_ok = TRUE, rrn_issue = NULL WHERE project_id = $1', [r.project_id]);

@@ -7366,15 +7366,15 @@ async function kvrNumbers(tries=0){
   if(!targets.length){ kvr.nrBusy = false; return; }
   kvr.nrBusy = true; let more = false;
   try{ const d = await kvrPost('/nummers', {targets}); more = d.pending && tries<40;
-    const fresh = Object.keys(d.known).filter(t=>known[t]!==d.known[t]); Object.assign(known, d.known);
+    const fresh = Object.keys(d.known).filter(t=>known[t]!==d.known[t]); Object.assign(known, d.known); (d.companies||[]).forEach(t=>{ (kvr.co = kvr.co||{})[t] = true; });
     // enkel de labels bijwerken: opnieuw tekenen zou een open lijst sluiten
     if(fresh.length) document.querySelectorAll('[data-kvrnrk]').forEach(el=>{ el.innerHTML = kvrNrBadge(el.dataset.kvrnrk); }); }catch(e){ /* label blijft leeg */ }
   if(more) setTimeout(()=>{ if(state.view==='inspday') kvrNumbers(tries+1); else kvr.nrBusy = false; }, 2000); else kvr.nrBusy = false;
 }
 function kvrNrBadge(t){
   const k = (kvr.known||{})[t]; if(!t) return '';
-  const co = t.startsWith('company:');
-  return k===true ? `<span class="ap-badge ap-ok">✓ ${co?'btw-nr.':'rijksregisternr.'} gekend</span>` : k===false ? `<span class="ap-badge ap-reply">${co?'btw-nr.':'rijksregisternr.'} ontbreekt</span>` : k===null ? '<span class="sub">rijksregisternr. niet nagekeken</span>' : '<span class="sub">rijksregisternr. nakijken…</span>';
+  const co = t.startsWith('company:') || !!(kvr.co||{})[t];
+  return k===true ? `<span class="ap-badge ap-ok">✓ ${co?'btw-nr.':'rijksregisternr.'} gekend</span>` : k===false ? `<span class="ap-badge ap-reply">${co?'btw-nr.':'rijksregisternr.'} ontbreekt${co?' in Teamleader':''}</span>` : k===null ? '<span class="sub">rijksregisternr. niet nagekeken</span>' : '<span class="sub">rijksregisternr. nakijken…</span>';
 }
 function openKvr(projectId){
   kvr.tab = 'verslagen'; kvr.open = null; kvr.nr = null; kvr.msg = null; kvr.data = null; state.view = 'inspday'; render();

@@ -258,7 +258,8 @@ class InspectionService {
       const ids = (await this._fieldIds())[type];
       const info = (await this.client.call(type === 'company' ? 'companies.info' : 'contacts.info', { id: q.customer_tl_id })).data || {};
       const has = (fid) => !!fid && (info.custom_fields || []).some((f) => f && f.definition && f.definition.id === fid && f.value != null && String(f.value).trim() !== '');
-      const rrn = !!q.rrn_ok || has(ids.rrn); const ean = !!q.ean_ok || has(ids.ean);
+      const rrn = !!q.rrn_ok || type === 'company' || has(ids.rrn); // bedrijf: geen rijksregisternummer nodig
+      const ean = !!q.ean_ok || has(ids.ean);
       if (rrn !== !!q.rrn_ok || ean !== !!q.ean_ok) {
         await this.pool.query('UPDATE inspection_requests SET rrn_ok = rrn_ok OR $2, ean_ok = ean_ok OR $3 WHERE project_id = $1', [projectId, rrn, ean]);
       }
