@@ -146,6 +146,17 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   assert.ok((await h.handle({ address: 'jan@x.be', key: '2', getText: async () => '85.07.30-033.28' })).review, 'zelfde adres bij twee klanten: nakijken'); assert.strictEqual(pushes, 1);
   assert.ok(!upd.filter((x) => /rrn_issue = \$2/.test(x[0])).some((x) => /033/.test(JSON.stringify(x[1]))), 'nummer niet in de melding');
 
+  // verwerkte mails verplaatsen
+  const { ReportMailbox } = require('../src/inspections/reportMailbox');
+  let states = ['done', 'new']; let deny = false; const calls = [];
+  const mbx = new ReportMailbox({ mailbox: 'kantoor@example.com', graph: async () => ({}), pool: { query: async () => ({ rows: states.map((state) => ({ state })) }) },
+    request: async (method, url, b) => { if (deny && method === 'POST') throw Object.assign(new Error('Access is denied'), { status: 403 }); calls.push([method, url.split('/').pop(), b]); return method === 'GET' ? { value: [] } : { id: 'DONE' }; } });
+  assert.strictEqual(await mbx.moveIfDone('k', 'm1'), false, 'nog een verslag te verwerken in dezelfde mail: laten staan');
+  states = ['ignored']; assert.strictEqual(await mbx.moveIfDone('k', 'm1'), false, 'genegeerd: laten staan'); assert.strictEqual(calls.length, 0);
+  states = ['done', 'ignored']; assert.strictEqual(await mbx.moveIfDone('k', 'm1'), true);
+  assert.deepStrictEqual(calls.slice(1).map((c) => [c[1], c[2]]), [['childFolders', { displayName: 'Verwerkte keuringen' }], ['move', { destinationId: 'DONE' }]]);
+  deny = true; assert.strictEqual(await mbx.moveIfDone('k', 'm2'), false); assert.ok(/Mail\.ReadWrite/.test(mbx.moveError), 'geen recht: duidelijke melding, geen fout');
+
   // mailtekst + knoppen
   assert.deepStrictEqual(T.missingFields(T.render(T.DEFAULT_TEMPLATES.kr.body, { aanspreking: 'Beste Jan', projecttype: 'x', keuringslink: 'https://c/k' })), []);
   const vars = { aanspreking: 'Beste Jan', projecttype: 'Laadpunt', keuringsdatum: '16 december 2026', reviewlink: 'https://g.page/r/x_y/review', fluviuszin: '' };

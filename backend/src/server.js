@@ -393,8 +393,9 @@ async function main() {
     inspections.days.checkKnown = (projectId) => inspections.checkKnown(projectId);
     // keuringsverslagen: pdf in het dossier + gegevens voor de aanmelding bij Fluvius
     inspectionReports = new (require('./inspections/inspectionReportService').InspectionReportService)({ pool, documents, inspections, client, notes: new QuotesApi(client),
-      // verslagen uit de mailmap "Nog te verwerken keuringen" (enkel lezen)
-      mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url) }) });
+      // verslagen uit de mailmap "Nog te verwerken keuringen"; na bewaren naar "Verwerkte keuringen"
+      mailbox: new (require('./inspections/reportMailbox').ReportMailbox)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url),
+        request: (method, url, body) => graph.request(method, url, body) }) });
     app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, reports: inspectionReports, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,

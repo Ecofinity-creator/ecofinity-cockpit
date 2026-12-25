@@ -1,17 +1,20 @@
 /**
  * Keuringsverslagen uit de mailmap "Nog te verwerken keuringen" (onder Postvak IN van de meegelezen mailbox).
- * De cockpit leest enkel: mails verplaatsen doet de gebruiker zelf. Een mail die uit de map verdwijnt, verdwijnt ook uit de lijst.
+ * Is het verslag bewaard in het dossier, dan gaat de mail naar "Verwerkte keuringen" (recht Mail.ReadWrite nodig, zie README).
+ * Een mail die iemand zelf uit de map haalt, verdwijnt ook uit de lijst.
  */
 const { parseReport, pdfText } = require('./reportParser');
 
 const FOLDER = 'Nog te verwerken keuringen';
+const DONE_FOLDER = 'Verwerkte keuringen';
 const MAX_PDF = 25 * 1024 * 1024;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const isPdfAtt = (a) => /pdf/i.test(a.contentType || '') || /\.pdf$/i.test(a.name || '');
 
 class ReportMailbox {
-  constructor({ pool, mailbox, graph, folder = FOLDER, readPdf = pdfText }) {
+  constructor({ pool, mailbox, graph, request = null, folder = FOLDER, doneFolder = DONE_FOLDER, readPdf = pdfText }) {
     this.pool = pool; this.mailbox = String(mailbox || '').toLowerCase(); this.graph = graph; this.folder = folder; this.readPdf = readPdf;
+    this.request = request; this.doneFolder = doneFolder; this._doneId = null; this.moveError = null;
     this.lastScan = null; this._running = null;
   }
 
@@ -26,11 +29,39 @@ class ReportMailbox {
     return f.id;
   }
 
+  async _doneFolderId() {
+    if (this._doneId) return this._doneId;
+    const j = await this.request('GET', this._u('/mailFolders/inbox/childFolders?$top=250&$select=id,displayName'));
+    const hit = (j.value || []).find((x) => String(x.displayName || '').trim().toLowerCase() === this.doneFolder.toLowerCase());
+    this._doneId = hit ? hit.id : (await this.request('POST', this._u('/mailFolders/inbox/childFolders'), { displayName: this.doneFolder })).id;
+    return this._doneId;
+  }
+
+  /**
+   * Mail verplaatsen zodra er een verslag van bewaard is en er niets meer uit te verwerken valt.
+   * Mislukt het, dan blijft het verslag gewoon bewaard en probeert de volgende ronde opnieuw.
+   */
+  async moveIfDone(key, graphId) {
+    if (!this.request) return false;
+    const st = (await this.pool.query('SELECT state FROM inspection_report_mails WHERE message_key = $1', [key])).rows.map((r) => r.state);
+    if (!st.includes('done') || st.some((s) => s === 'new' || s === 'unknown')) return false;
+    try {
+      await this.request('POST', this._u(`/messages/${encodeURIComponent(graphId)}/move`), { destinationId: await this._doneFolderId() });
+      this.moveError = null;
+      return true;
+    } catch (e) {
+      this._doneId = null;
+      this.moveError = e.status === 403 ? `Verwerkte mails kunnen nog niet verplaatst worden: het recht Mail.ReadWrite op ${this.mailbox} ontbreekt (Exchange).` : `Mail verplaatsen mislukt: ${e.message}`;
+      console.warn('[keuringsverslagen]', this.moveError);
+      return false;
+    }
+  }
+
   scan() { if (!this._running) this._running = this._scan().finally(() => { this._running = null; }); return this._running; }
 
   async _scan() {
     if (!this.configured) return { skipped: true };
-    const out = { at: new Date().toISOString(), mails: 0, added: 0, errors: [] };
+    const out = { at: new Date().toISOString(), mails: 0, added: 0, moved: 0, errors: [] };
     try {
       const folder = await this._folderId();
       const msgs = [];
@@ -45,7 +76,7 @@ class ReportMailbox {
       for (const m of msgs) {
         const key = m.internetMessageId || m.id; keys.push(key);
         // eslint-disable-next-line no-await-in-loop
-        try { out.added += await this._message(m, key); } catch (e) { out.errors.push(`${m.subject || 'mail'}: ${e.message}`); }
+        try { out.added += await this._message(m, key); if (await this.moveIfDone(key, m.id)) out.moved += 1; } catch (e) { out.errors.push(`${m.subject || 'mail'}: ${e.message}`); }
       }
       // enkel als de volledige map gelezen is
       if (!url) await this.pool.query("UPDATE inspection_report_mails SET state = 'gone' WHERE state IN ('new','unknown') AND NOT (message_key = ANY($1))", [keys]);

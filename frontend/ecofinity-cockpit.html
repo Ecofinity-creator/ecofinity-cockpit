@@ -7414,7 +7414,7 @@ const kvrSavedText = out => `Bewaard in het dossier van ${out.report.customer}.`
 function kvrMails(){
   const d = kvr.mails; if(!d || !d.configured) return '';
   const opt = (c, sel) => `<option value="${esc(c.projectId)}" ${sel===c.projectId?'selected':''}>${esc(c.customer||'')} · ${esc(c.title||'')}</option>`;
-  const errs = (d.lastScan && d.lastScan.errors) || [];
+  const errs = [...(d.moveError ? [d.moveError] : []), ...((d.lastScan && d.lastScan.errors) || [])];
   return `<div class="panel" style="margin-bottom:14px; overflow-x:auto;">
     <div style="display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;"><h3 style="margin:0; font-size:15px;">Uit de mailmap "${esc(d.folder)}" (${d.mails.length})</h3>
       <span class="sub">${esc(d.mailbox)}${d.lastScan?` · gelezen ${esc(fmtDateTime(d.lastScan.at))}`:''}</span><button class="q-btn ghost" data-kvrscan ${kvr.busy?'disabled':''}>↻ Map nu lezen</button></div>
@@ -7425,7 +7425,7 @@ function kvrMails(){
         <td style="white-space:normal;">${esc(p.owner||'—')}<div class="sub">${esc(p.address||'')}</div></td>
         <td>${m.duplicate ? '<span class="sub">zit al in de cockpit</span>' : m.fileName ? `<select data-kvrpick="${m.id}" aria-label="Project" style="max-width:280px;"><option value="">— kies het project —</option>${m.likely.length?`<optgroup label="Lijkt te passen">${m.likely.map(c=>opt(c,sel)).join('')}</optgroup>`:''}<optgroup label="Alle andere">${(d.others||[]).filter(c=>!lk.has(c.projectId)).map(c=>opt(c,sel)).join('')}</optgroup></select>` : ''}</td>
         <td style="white-space:nowrap;">${m.duplicate || !m.fileName ? '' : `<button class="q-btn" data-kvrmsave="${m.id}" ${kvr.busy||!sel?'disabled':''}>Bewaren</button> `}<button class="q-btn ghost" data-kvrmskip="${m.id}" ${kvr.busy?'disabled':''} title="Uit deze lijst halen; de mail zelf blijft staan">Negeren</button></td></tr>`; }).join('')}</tbody></table>
-    <div class="sub" style="margin-top:6px;">De cockpit leest deze map enkel. Verplaats een verwerkte mail zelf in Outlook.</div>` : '<div class="sub" style="margin-top:8px;">Geen verslagen te verwerken.</div>'}
+    <div class="sub" style="margin-top:6px;">Na het bewaren gaat de mail vanzelf naar "${esc(d.doneFolder||'')}". Genegeerde mails blijven staan.</div>` : '<div class="sub" style="margin-top:8px;">Geen verslagen te verwerken.</div>'}
   </div>`;
 }
 function viewKvr(){

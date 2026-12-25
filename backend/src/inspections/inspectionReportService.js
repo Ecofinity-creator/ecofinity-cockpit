@@ -168,7 +168,7 @@ class InspectionReportService {
     const all = rows.length ? await this._candidates() : [];
     const have = new Map((await this.pool.query('SELECT report_number, project_id FROM inspection_reports WHERE report_number IS NOT NULL')).rows.map((x) => [x.report_number, x.project_id]));
     const s = this.mailbox.lastScan;
-    return { configured: true, folder: this.mailbox.folder, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
+    return { configured: true, folder: this.mailbox.folder, doneFolder: this.mailbox.doneFolder, moveError: this.mailbox.moveError, mailbox: this.mailbox.mailbox, lastScan: s ? { at: s.at, mails: s.mails, errors: s.errors } : null,
       others: all.filter((c) => !c.closed).map(({ projectId, title, customer }) => ({ projectId, title, customer })).sort((a, b) => String(a.customer).localeCompare(String(b.customer), 'nl')),
       mails: rows.map((m) => {
         const p = m.parsed || {}; const match = this._match(p, all);
@@ -182,6 +182,7 @@ class InspectionReportService {
     if (!['new', 'unknown'].includes(row.state)) throw fail(409, 'Deze mail is al verwerkt.');
     const out = await this.save(projectId, await this.mailbox.pdf(mailId), ctx);
     await this.mailbox.setState(mailId, 'done');
+    if (!(await this.mailbox.moveIfDone(row.message_key, row.graph_id)) && this.mailbox.moveError) out.warnings.push(this.mailbox.moveError);
     return out;
   }
 
