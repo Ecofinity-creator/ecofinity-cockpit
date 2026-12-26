@@ -527,6 +527,15 @@ class InspectionReportService {
     return { reports: rows.map(view) };
   }
 
+  /** Keuringsdocumenten in de klantdossiers (SharePoint), ook van voor de cockpit de verslagen zelf las. */
+  async findInDossiers(q, user) {
+    const term = String(q || '').trim().slice(0, 80);
+    if (term.length < 3 || !this.documents || !this.documents.configured) return { files: [], more: 0 };
+    const r = await this.documents.search(term, user, { only: /keuring|arei|eendraad|situatieschema|attest/i });
+    const known = new Set((await this.pool.query('SELECT item_id, schema_item_id FROM inspection_reports')).rows.flatMap((x) => [x.item_id, x.schema_item_id]));
+    return { files: r.items.filter((f) => !known.has(f.id)).map((f) => ({ id: f.id, name: f.name, path: f.path, webUrl: f.webUrl })), more: r.more };
+  }
+
   async _row(id) {
     const r = (await this.pool.query(`${LIST_SQL} WHERE r.id = $1`, [id])).rows[0];
     if (!r) throw fail(404, 'Verslag niet gevonden.');

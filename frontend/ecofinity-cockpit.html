@@ -7614,11 +7614,29 @@ function kvrMails(){
     <div class="sub" style="margin-top:6px;"><b>Bewaren</b>: aan te melden bij Fluvius. <b>Enkel mailen</b>: niet aan te melden, wel naar de klant en in het dossier. Daarna gaat de mail vanzelf naar "${esc(d.doneFolder||'')}". Genegeerde mails blijven staan.</div>` : '<div class="sub" style="margin-top:8px;">Geen verslagen te verwerken.</div>'}
   </div>`;
 }
+/** Verslag terugvinden: zoeken in de gelezen verslagen en, voor oudere, in de klantdossiers. */
+const kvrPlain = v => String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const kvrWords = () => kvrPlain(kvr.q).split(' ').filter(Boolean);
+const kvrHit = (r, words) => { const t = kvrPlain([r.customer, r.projectTitle, r.reportNumber, r.ean, r.serial].join(' ')); return words.every(w=>t.includes(w)); };
+function kvrDosHtml(){
+  const d = kvr.dos; if(!d || kvrPlain(kvr.q).length<3) return '';
+  if(d.loading) return '<div class="sub" style="margin-top:12px;">Zoeken in de klantdossiers…</div>';
+  if(d.error) return `<div class="warnbox" style="margin-top:12px;">${esc(d.error)}</div>`;
+  return `<h4 style="margin:16px 0 4px;">Andere keuringsdocumenten in het klantdossier</h4>${d.files.length ? d.files.map(f=>`<div style="display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px;"><div style="flex:1; min-width:0;"><b>${esc(f.name)}</b><div class="sub">${esc(f.path)}</div></div><button class="q-btn ghost" data-kvrdosdl="${esc(f.id)}">Download</button>${f.webUrl?`<a href="${esc(f.webUrl)}" target="_blank" rel="noopener">Openen ↗</a>`:''}</div>`).join('') : '<div class="sub">Geen andere keuringsdocumenten gevonden. Oudere dossiers staan mogelijk nog enkel op de NAS.</div>'}${d.more?`<div class="sub" style="margin-top:6px;">Nog ${d.more} klanten met die naam. Typ ook de voornaam.</div>`:''}`;
+}
+function kvrDosDraw(){ const box = document.getElementById('kvrDos'); if(!box) return; box.innerHTML = kvrDosHtml(); kvrDosBind(box); }
+function kvrDosBind(box){ box.querySelectorAll('[data-kvrdosdl]').forEach(b=>b.addEventListener('click', async ()=>{ b.disabled = true; try{ const r = await docsApi('/items/' + encodeURIComponent(b.dataset.kvrdosdl) + '/download'); window.location.assign(r.url); }catch(err){ kvr.dos.error = err.message; kvrDosDraw(); } b.disabled = false; })); }
+function kvrSearchReports(q){
+  kvr.q = q; kvr.open = null; clearTimeout(kvr.dosTimer); kvr.dos = kvrPlain(q).length>=3 ? {loading:true} : null;
+  render(); const n = document.getElementById('kvrQ'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+  if(!kvr.dos) return; const mine = kvr.dos;
+  kvr.dosTimer = setTimeout(async ()=>{ let d; try{ d = await kvrPost('/dossiers', {q:q.trim()}); }catch(err){ d = {error:err.message}; } if(kvr.dos!==mine) return; kvr.dos = d; kvrDosDraw(); }, 600);
+}
 function viewKvr(){
   if(kvr.invNext && !state.fuMail && !kvr.busy && !kvr.inv){ const id = kvr.invNext; kvr.invNext = null; setTimeout(()=>kvrInvOpen(id), 0); }
   if(!kvr.data && !kvr.loading && !kvr.error) setTimeout(kvrLoad, 0);
   const rd = kvr.read, p = rd && rd.parsed;
-  const list = (kvr.data||[]).filter(r=>kvr.all || r.fluvius==='todo' || !r.mailedAt || kvrInvOpenState(r) || r.id===kvr.open);
+  const zoek = kvrWords(), list = (kvr.data||[]).filter(r=>zoek.length ? kvrHit(r, zoek) : kvr.all || r.fluvius==='todo' || !r.mailedAt || kvrInvOpenState(r) || r.id===kvr.open);
   const days = d => d ? Math.max(0, Math.round((Date.parse(todayIso())-Date.parse(d))/864e5)) : null;
   return `${kvr.msg ? `<div class="q-msg ${kvr.msg.ok?'ok':'err'}" style="margin-bottom:14px; white-space:pre-line;">${esc(kvr.msg.text)}</div>` : ''}${kvrMails()}<div class="panel" style="margin-bottom:14px;">
     <h3 style="margin:0 0 4px; font-size:15px;">Zelf een pdf toevoegen</h3>
@@ -7633,7 +7651,8 @@ function viewKvr(){
     ${kvr.busy && !rd ? '<div class="sub" style="margin-top:8px;">Bezig…</div>' : ''}
   </div>
   <div class="panel" style="overflow-x:auto;">
-    <label class="sub" style="display:block; margin-bottom:8px;"><input type="checkbox" data-kvrall ${kvr.all?'checked':''}> ook volledig afgewerkte verslagen tonen</label>
+    <div style="display:flex; gap:10px 16px; align-items:center; flex-wrap:wrap; margin-bottom:10px;"><input type="search" id="kvrQ" value="${esc(kvr.q||'')}" placeholder="Verslag zoeken: klant, verslagnummer of EAN" aria-label="Verslag zoeken" autocomplete="off" style="flex:0 1 340px; padding:8px 10px;">
+    ${zoek.length ? '<span class="sub">Zoekt in alle verslagen, ook de afgewerkte.</span>' : `<label class="sub"><input type="checkbox" data-kvrall ${kvr.all?'checked':''}> ook volledig afgewerkte verslagen tonen</label>`}</div>
     ${kvr.error ? `<div class="warnbox">${esc(kvr.error)}</div>` : ''}
     <table class="ledger"><thead><tr><th>Klant</th><th>Verslag</th><th>Keuring</th><th>Fluvius</th><th>Mail klant</th><th></th></tr></thead><tbody>
     ${list.map(r=>`<tr><td style="white-space:normal;"><b>${esc(r.customer)}</b><div class="sub">${esc(r.projectTitle||'')}${r.noProject?' · zonder project':''}</div>${kvrInvBadge(r)}</td>
@@ -7641,8 +7660,8 @@ function viewKvr(){
       <td>${r.inspectionDate?fmt(r.inspectionDate):'—'}</td>
       <td>${r.fluvius==='done'?'<span class="ap-badge ap-ok">✓ aangemeld</span>':r.fluvius==='nvt'?'<span class="sub">niet nodig</span>':(!r.rrnOk ? `<span class="ap-badge ap-reply">${r.askedAt?'wacht op rijksregisternr.':'rijksregisternr. ontbreekt'}</span><br>` : '')+`<span class="ap-badge ap-wait">te doen${days(r.inspectionDate)!=null?' · '+days(r.inspectionDate)+' d':''}</span>`}${r.fluvius!=='nvt' && ((r.serialCheck||{}).issues||[]).length ? '<br><span class="ap-badge ap-reply">serienummer nakijken</span>' : ''}${r.askOpen ? '<br><span class="ap-badge ap-wait">wacht op verbeterd verslag</span>' : ''}</td>
       <td>${r.mailedAt?`<span class="ap-badge ap-ok">✓ ${esc(fmt(String(r.mailedAt).slice(0,10)))}</span>`:'<span class="ap-badge ap-wait">nog niet</span>'}</td>
-      <td><button class="pill-btn" data-kvropen="${r.id}">${kvr.open===r.id?'Sluiten':'Openen'}</button></td></tr>${kvr.open===r.id?kvrDetail(r):''}`).join('') || `<tr><td colspan="6" class="sub">${kvr.data?'Niets meer te doen.':'Laden…'}</td></tr>`}
-    </tbody></table></div>`;
+      <td><button class="pill-btn" data-kvropen="${r.id}">${kvr.open===r.id?'Sluiten':'Openen'}</button></td></tr>${kvr.open===r.id?kvrDetail(r):''}`).join('') || `<tr><td colspan="6" class="sub">${!kvr.data?'Laden…':zoek.length?'Geen verslag gevonden dat de cockpit gelezen heeft.':'Niets meer te doen.'}</td></tr>`}
+    </tbody></table><div id="kvrDos">${kvrDosHtml()}</div></div>`;
 }
 function bindKvr(main){
   main.querySelectorAll('[data-kvrgo]').forEach(b=>{ b.addEventListener('mousedown', e=>e.stopPropagation()); b.addEventListener('click', e=>{ e.stopPropagation(); e.preventDefault(); insp.dlg = null; openKvr(b.dataset.kvrgo); }); });
@@ -7694,6 +7713,7 @@ function bindKvr(main){
   main.querySelectorAll('[data-kvrinvgo]').forEach(b=>b.addEventListener('click', ()=>{ const v = kvr.inv; invDo('/factuur', {description:v.description, unitPrice:v.unitPrice, vatRate:v.vatRate, productId:v.productId||null}, 'Conceptfactuur gemaakt in Teamleader. De boekhouding kijkt ze na.'); }));
   main.querySelectorAll('[data-kvrean]').forEach(b=>b.addEventListener('click', ()=>kvrDo(async ()=>kvrPut(await kvrPost('/'+kvr.open+'/ean', {use:b.dataset.kvrean})), 'EAN aangepast.')));
   main.querySelectorAll('[data-kvrask]').forEach(b=>b.addEventListener('click', ()=>{ kvrAsk(kvr.data.find(x=>x.id===kvr.open)); render(); }));
+  const kq = main.querySelector('#kvrQ'); if(kq) kq.addEventListener('input', ()=>kvrSearchReports(kq.value)); const kdos = main.querySelector('#kvrDos'); if(kdos) kvrDosBind(kdos);
   main.querySelectorAll('[data-kvrall]').forEach(el=>el.addEventListener('change', ()=>{ kvr.all = el.checked; render(); }));
   main.querySelectorAll('[data-kvropen]').forEach(b=>b.addEventListener('click', ()=>{ const id = Number(b.dataset.kvropen); kvr.open = kvr.open===id ? null : id; kvr.nr = null; render(); }));
   const id = kvr.open;
@@ -9717,7 +9737,7 @@ function viewDocs(){
         ${custs.map(([c, ps])=>`<button class="proj ${docs.customer===c?'active':''}" data-doccust="${esc(c)}"><b>${esc(c)}</b><div class="sub">${ps.length>1 ? ps.length+' projecten: ' : ''}${esc([...new Set(ps.map(p=>p.projectTitle||p.type||'Project'))].join(' · '))}</div></button>`).join('') || '<div class="sub">Geen klanten gevonden.</div>'}
       </div>
       ${state.connected ? `<div style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
-        <input id="docsFileSearch" value="${esc(docs.fq)}" placeholder="Zoek een bestand… (Enter)" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+        <input id="docsFileSearch" value="${esc(docs.fq)}" placeholder="Klant, eventueel met bestandsnaam… (Enter)" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
         <button class="pill-btn" data-docsroot style="margin-top:8px;">Alle klantmappen</button></div>` : ''}
     </div>
     <div>
