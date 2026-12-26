@@ -1,7 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { CompanyProfileService, salesOf, activityOf, cleanGroup } = require('../src/billing/companyProfile');
+const { CompanyProfileService, salesOf, historyYears, activityOf, cleanGroup } = require('../src/billing/companyProfile');
 
 for (const [t, a] of [['Zonnepanelen + batterij', 'Zonnepanelen en batterij samen'], ['Thuisbatterij', 'Batterijen'], ['Lucht/lucht warmtepomp', 'Warmtepompen en airco'], ['Warmtepompboiler', 'Warmtepompboilers'], ['Laadpunt', 'Laadpunten'], ['Iets', 'Overige']]) assert.strictEqual(activityOf(t), a, t);
 const deals = [
@@ -12,6 +12,8 @@ assert.deepStrictEqual([s.orders, s.value, s.valueKnown, s.customers, s.avgOrder
 assert.deepStrictEqual([s.fresh.customers, s.fresh.orders, s.fresh.value], [1, 2, 4000], 'binnen 30 dagen: nog dezelfde nieuwe klant');
 assert.deepStrictEqual([s.returning.customers, s.returning.orders, s.returning.value], [2, 2, 500]);
 assert.ok(s.months > 5.9 && s.months < 6.1); assert.strictEqual(s.activities[0].name, 'Batterijen'); assert.strictEqual(salesOf(deals, 2025, '2026-07-01').months, 12);
+assert.deepStrictEqual(historyYears('2021-11-20', 2026), [2026, 2025, 2024, 2023, 2022], 'onvolledig eerste jaar telt niet mee');
+assert.deepStrictEqual([historyYears('2025-01-03', 2026), historyYears('2026-05-01', 2026)], [[2026, 2025], [2026]]);
 assert.deepStrictEqual(cleanGroup({ name: ' X ', years: { 2026: { net: '10', hack: 1, cash: 'abc', fees: 5 }, foo: { net: 1 } } }), { name: 'X', years: { 2026: { net: 10, fees: 5 } } });
 
 // samentelling van beide vennootschappen (functie uit de cockpit zelf)
