@@ -16,7 +16,7 @@ const RETURN_DAYS = 30; // bestelling meer dan 30 dagen na de eerste = terugkere
 const FIXED = { 20: 'Oprichtingskosten', 21: 'Immateriële vaste activa', 22: 'Terreinen en gebouwen', 23: 'Installaties, machines en gereedschap', 24: 'Meubilair en voertuigen', 25: 'Leasing', 26: 'Overige materiële vaste activa', 27: 'Activa in aanbouw', 28: 'Financiële vaste activa' };
 const DEBTS = { 17: 'Leningen op meer dan 1 jaar', 42: 'Leningen: deel dat dit jaar vervalt', 43: 'Financiële schulden op korte termijn', 44: 'Leveranciers', 45: 'Belastingen, lonen en sociale lasten', 46: 'Ontvangen voorschotten', 47: 'Schulden uit resultaatverwerking', 48: 'Overige schulden (o.a. rekening-courant)' };
 const MARKETING = /reclame|publici|market|advert|sponsor|beurs|beurzen|drukwerk|website|promotie|relatiegeschenk/i;
-const DIRECTOR = /bestuurder|zaakvoerder|bezoldiging|management/i;
+const DIRECTOR = /bestuurder|zaakvoerder|bedrijfsleider|management|tanti[eè]m/i;
 
 const ACTIVITIES = [
   ['Laadpunten', /laadp|laadkabel|laadstation|easee/i], ['Warmtepompboilers', /warmt\S*p\S*boiler/i], ['Warmtepompen en airco', /warmtep|wamrtep|airco|geotherm|lucht\s*[-/]?\s*(lucht|water)|koeling/i],
@@ -149,14 +149,15 @@ class CompanyProfileService {
     const p = pnl(own); if (src.wide ? !acc.some((a) => a.amount) : !p.revenue) return { out: { year, asOf: end, empty: true }, own, acc };
     const days = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${year}-01-01T12:00:00Z`)) / 864e5) + 1;
     const list = (re, prefixes) => own.filter((a) => prefixes.some((x) => a.code.startsWith(x)) && re.test(a.description || '') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) }));
-    const debts = group(acc, DEBTS, -1); const bank = round2(-sumPrefix(acc, ['17', '42', '43']));
+    // debetsaldo op 48 = tegoed, geen schuld
+    const debts = group(acc.filter((a) => !(a.code.startsWith('48') && a.amount > 0)), DEBTS, -1); const bank = round2(-sumPrefix(acc, ['17', '42', '43']));
     const bal = balanceRatios(acc, p, days);
     return { own, acc, out: {
       year, asOf: end, final: end.endsWith('-12-31') && year < Number(today.slice(0, 4)),
       pnl: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, round2(v)])), openingStock: round2(sumPrefix(prev, ['3'])), balance: bal,
       fixed: group(acc, FIXED, 1), debts, totalDebts: round2(debts.reduce((s, x) => s + x.amount, 0)), financialDebt: bank, netDebt: round2(bank - bal.cash),
       wagesDetail: own.filter((a) => a.code.startsWith('62') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) })),
-      director: list(DIRECTOR, ['61', '62']), marketing: list(MARKETING, ['61', '64']),
+      director: list(DIRECTOR, ['61', '62', '69']), related: acc.filter((a) => /^(28|41|47|48)/.test(a.code) && Math.abs(a.amount) >= 1).concat(own.filter((a) => /^69/.test(a.code) && Math.abs(a.amount) >= 1)).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) })), marketing: list(MARKETING, ['61', '64']),
     } };
   }
 
