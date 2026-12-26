@@ -59,6 +59,13 @@ function salesOf(deals, year, today) {
   };
 }
 
+/** Jaren voor de evolutie: een jaar waarvan de cockpit enkel een stuk kent (begin van de historiek) telt niet mee. */
+function historyYears(since, year, max = 5) {
+  const from = Number(since.slice(0, 4)) + (since.slice(5) > '01-31' ? 1 : 0); const out = [];
+  for (let y = year; y >= from && out.length < max; y -= 1) out.push(y);
+  return out.length ? out : [year];
+}
+
 const group = (acc, names, sign) => Object.entries(names).map(([p, name]) => ({ code: p, name, amount: round2(sign * sumPrefix(acc, [p])) })).filter((x) => Math.abs(x.amount) >= 1);
 
 const GROUP_FIELDS = ['revenue', 'gross', 'ebitda', 'net', 'cash', 'debt', 'equity', 'assets', 'fees', 'tantiemes', 'dividends', 'participation', 'interco'];
@@ -107,7 +114,7 @@ function groupFigures(g, main, name) {
   if (ic.length || icMain.length) { const r = ic.length ? ic : icMain; auto.interco = sum(r); note('Onderling openstaand', r, ic.length ? 'group' : 'main'); }
   const pay = g.own.filter((a) => (a.code.startsWith('62') || (a.code.startsWith('61') && DIRECTOR.test(a.description || ''))) && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) }));
   return { revenue: income, gross: round2(income - p.purchases), ebitda: round2(p.ebitda + fin), net: p.net, cash: g.out.balance.cash, debt: g.out.financialDebt, equity: g.out.balance.equity, assets: g.out.balance.total,
-    ...auto, known: cost.length > 0 || got.length > 0 || split.length > 0, found, pay, income: g.own.filter((a) => a.code.startsWith('7') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(-a.amount) })) };
+    ...auto, known: cost.length > 0 || got.length > 0 || split.length > 0, found, pay, marketing: g.out.marketing || [], income: g.own.filter((a) => a.code.startsWith('7') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(-a.amount) })) };
 }
 
 class CompanyProfileService {
@@ -198,11 +205,17 @@ class CompanyProfileService {
     } catch (e) { return { linked: false, error: e.message }; }
   }
 
-  async sales(year) {
-    const rows = (await this.pool.query(`SELECT d.deal_id AS id, d.customer, d.title, to_char(d.deal_closed_at, 'YYYY-MM-DD') AS date, COALESCE(f.total_excl, d.estimated_value) AS value
+  async _deals() {
+    return (await this.pool.query(`SELECT d.deal_id AS id, d.customer, d.title, to_char(d.deal_closed_at, 'YYYY-MM-DD') AS date, COALESCE(f.total_excl, d.estimated_value) AS value
         FROM deals d LEFT JOIN deal_financials f ON f.deal_id = d.deal_id WHERE d.reopened_at IS NULL`)).rows;
-    const today = FMT.format(new Date()); const s = salesOf(rows, year, today);
-    return { ...s, historySince: rows.reduce((m, r) => (r.date < m ? r.date : m), today) };
+  }
+
+  /** Verkoop van het gekozen jaar en van de jaren ervoor (nieuwste eerst, hoogstens vijf volledige jaren). */
+  async sales(year) {
+    const rows = await this._deals(); const today = FMT.format(new Date());
+    const since = rows.reduce((m, r) => (r.date < m ? r.date : m), today);
+    const history = historyYears(since, year).map((y) => { const { activities, byMonth, ...s } = salesOf(rows, y, today); return { ...s, asOf: `${y}-12-31` < today ? `${y}-12-31` : today }; });
+    return { ...salesOf(rows, year, today), historySince: since, history };
   }
 
   async answers() {
@@ -227,9 +240,9 @@ class CompanyProfileService {
         try { books.push(await this.books(y)); } catch (e) { booksError = e.message; break; } // eslint-disable-line no-await-in-loop
       }
     } else booksError = 'Yuki is niet gekoppeld.';
-    const sales = await this.sales(year); const prev = await this.sales(year - 1);
-    return { year, books: books.filter((x) => !x.empty), booksError, sales, prevSales: { orders: prev.orders, value: prev.value, valueKnown: prev.valueKnown, customers: prev.customers }, ...(await this.answers()) };
+    const sales = await this.sales(year);
+    return { year, books: books.filter((x) => !x.empty), booksError, sales, ...(await this.answers()) };
   }
 }
 
-module.exports = { CompanyProfileService, salesOf, activityOf, cleanGroup, groupFigures };
+module.exports = { CompanyProfileService, salesOf, historyYears, activityOf, cleanGroup, groupFigures };

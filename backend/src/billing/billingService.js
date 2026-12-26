@@ -131,13 +131,16 @@ class BillingService {
    * Aanvaarde offerte: 7 dagen geldig; nog geen aanvaarde offerte: na 12 uur opnieuw kijken.
    */
   /**
-   * Dealwaarde (verkoopprijs) van alle lopende projecten in bulk: deals.list met ids, 100 per call.
+   * Dealwaarde (verkoopprijs) in bulk: deals.list met ids, 100 per call. Lopende projecten bij elke ronde;
+   * alle andere gewonnen deals (ook oude, voor de evolutie in het bedrijfsprofiel) één keer per dag.
    * Teamleader negeert onbekende filters stil, dus enkel de gevraagde ids worden bijgewerkt.
    */
   async fillDealValues() {
+    const all = !this._allValuesAt || Date.now() - this._allValuesAt > 24 * 36e5;
     const ids = (await this.pool.query(`
-      SELECT d.deal_id FROM deals d JOIN projects p ON p.deal_id = d.deal_id
-       WHERE NOT p.closed AND d.estimated_value IS NULL`)).rows.map((r) => r.deal_id);
+      SELECT d.deal_id FROM deals d
+       WHERE d.estimated_value IS NULL
+         AND ($1::boolean OR EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id AND NOT p.closed))`, [all])).rows.map((r) => r.deal_id);
     let updated = 0;
     for (let i = 0; i < ids.length; i += 100) {
       const chunk = ids.slice(i, i + 100);
@@ -151,6 +154,7 @@ class BillingService {
         updated += 1;
       }
     }
+    if (all) this._allValuesAt = Date.now(); // pas als alles gelukt is: na een fout volgende ronde opnieuw
     return { requested: ids.length, updated };
   }
 
