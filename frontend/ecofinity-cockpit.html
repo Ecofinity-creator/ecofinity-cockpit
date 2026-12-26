@@ -11452,15 +11452,16 @@ async function cpGroupLoad(){
 /** Wat we voor de tweede vennootschap tonen: Yuki als die gekoppeld is (onderlinge bedragen aan te passen), anders wat ingevuld werd. */
 function cpGroup(){
   const g = cp.d.group || {name:'', years:{}}, gb = cp.gb; if(!gb || !gb.linked || gb.year!==cp.year) return {name:g.name, years:g.years||{}, linked:false};
-  const years = {}; Object.entries(gb.years).forEach(([y,v])=>{ const m = (g.years||{})[y]||{}, o = {...v}; CP_GX.forEach(([k])=>{ if(m[k]!=null) o[k] = m[k]; }); if(typeof m.tantiemesAsCost==='boolean') o.tantiemesAsCost = m.tantiemesAsCost; years[y] = o; });
+  const years = {}; Object.entries(gb.years).forEach(([y,v])=>{ const m = (g.years||{})[y]||{}, o = {...v}; CP_GX.forEach(([k])=>{ if(m[k]!=null) o[k] = m[k]; }); years[y] = o; });
   return {name:gb.name, years, linked:true};
 }
 /** Cijfers van beide vennootschappen samen, zonder wat ze onderling betalen. E/I: revenue, gross, ebitda, net, cash, debt, equity, assets. */
 function cpConsolidate(E, I){
-  const n = v => Number(v)||0, t = n(I.tantiemes), dv = n(I.dividends), has = k => E[k]!=null && I[k]!=null;
-  // tantièmes via de resultaatverwerking staan bij de ene vennootschap NIET als kost, maar bij de andere wel als opbrengst
-  const twice = I.tantiemesAsCost ? 0 : t, sum = (k, off) => has(k) ? n(E[k]) + n(I[k]) - off : null;
-  return {revenue: sum('revenue', t), gross: sum('gross', t), ebitda: sum('ebitda', twice), net: sum('net', twice + dv), cash: sum('cash', 0), debt: sum('debt', 0),
+  const n = v => Number(v)||0, f = n(I.fees), t = n(I.tantiemes), dv = n(I.dividends), has = k => E[k]!=null && I[k]!=null;
+  // ontvangen van Ecofinity valt weg als opbrengst; de vergoeding (f) valt bij Ecofinity weg als kost.
+  // Tantièmes uit de winstverdeling staan bij Ecofinity NIET als kost: die zouden anders dubbel als winst tellen.
+  const got = I.revenue!=null ? Math.min(f + t, n(I.revenue)) : f + t, twice = got - f, sum = (k, off) => has(k) ? n(E[k]) + n(I[k]) - off : null;
+  return {revenue: sum('revenue', got), gross: sum('gross', got), ebitda: sum('ebitda', twice), net: sum('net', twice + dv), cash: sum('cash', 0), debt: sum('debt', 0),
     equity: sum('equity', n(I.participation)), assets: sum('assets', n(I.participation) + n(I.interco))};
 }
 /** Ecofinity voor een jaar; het lopende jaar met de correcties van de cockpit zodra die geladen zijn. */
@@ -11482,7 +11483,7 @@ const CP_Q = {
   7:['Uitdagingen en doelstellingen',[['challenge','Grootste uitdaging vandaag'],['goals','Concrete doelstellingen voor volgend jaar: omzet, winst, vrije tijd, team']]],
 };
 const CP_GF = [['revenue','Omzet'],['gross','Brutomarge'],['ebitda','EBITDA'],['net','Winst of verlies'],['cash','Liquide middelen'],['debt','Bankschulden en leningen'],['equity','Eigen vermogen'],['assets','Balanstotaal']];
-const CP_GX = [['tantiemes','Tantièmes en vergoedingen ontvangen van Ecofinity'],['dividends','Dividenden ontvangen van Ecofinity'],['participation','Boekwaarde van de aandelen Ecofinity'],['interco','Openstaand tussen beide vennootschappen']];
+const CP_GX = [['fees','Vergoeding van Ecofinity (bij Ecofinity als kost geboekt)'],['tantiemes','Tantièmes van Ecofinity (uit de winstverdeling)'],['dividends','Dividenden ontvangen van Ecofinity'],['participation','Boekwaarde van de aandelen Ecofinity'],['interco','Openstaand tussen beide vennootschappen']];
 const cpPct = (a,b) => b>0 && a!=null ? (Math.round(a/b*1000)/10).toLocaleString('nl-BE')+'%' : '—';
 const cpNum = v => v==null ? '—' : Number(v).toLocaleString('nl-BE',{maximumFractionDigits:1});
 const cpT = (head, rows) => `<table class="ledger cp-t"><thead><tr>${head.map((h,i)=>`<th${i?' class="r"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr${r.b?' class="tot"':''}>${(r.c||r).map((c,i)=>`<td${i?' class="r"':''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -11504,7 +11505,9 @@ function cpFigures(n, edit){
         ['Aantal jaren EBITDA om de bankschuld af te lossen', b.financialDebt<=0 ? 'geen bankschuld' : e.ebitda>0 ? cpNum(b.financialDebt/e.ebitda) : 'niet te berekenen: EBITDA is negatief'],['Liquiditeit (current ratio, gezond vanaf ± 1,2)',cpNum(bal.currentRatio)],['Eigen vermogen',eur0(bal.equity)],['Solvabiliteit',cpNum(bal.solvency)+'%']]));
       if(b.fixed.length) out.push(`<h4>Vaste activa</h4>` + cpT(['Boekwaarde',''], b.fixed.map(x=>[esc(x.name),eur0(x.amount)])));
       if(edit) out.push(`<details style="margin-top:10px;"><summary style="cursor:pointer;" class="sub">Rekeningen achter tegoeden, winstverdeling en rekening-courant</summary>${d.books.map(x=>`<div class="sub" style="margin-top:6px;"><b>${x.year}</b> · ${(x.related||[]).map(r=>`${esc(r.code)} ${esc(r.name)} ${eur0(r.amount)}`).join(' · ')||'geen'}</div>`).join('')}<div class="sub" style="margin-top:6px;">Positief = tegoed of kost, negatief = schuld.</div></details>`);
-      if(b.director.length) out.push(`<h4>Vergoeding bestuurder(s) in de boekhouding</h4>` + cpT([`${y}`,''], b.director.map(x=>[esc(x.name),eur0(x.amount)])));
+      if(b.director.length) out.push(`<h4>Vergoeding bestuurder en tantièmes bij Ecofinity</h4>` + cpT(['', ...d.books.map(x=>String(x.year))], [...new Set(d.books.flatMap(x=>x.director.map(r=>r.name)))].map(nm=>[esc(nm), ...d.books.map(x=>{ const h = x.director.filter(r=>r.name===nm); return h.length ? eur0(h.reduce((a,r)=>a+r.amount,0)) : '—'; })])));
+      const G2 = cp.gb && cp.gb.linked && cp.gb.year===y ? cp.gb : null, py = G2 ? d.books.map(x=>x.year).filter(z=>G2.years[z]) : [], pn = [...new Set(py.flatMap(z=>(G2.years[z].pay||[]).map(r=>r.name)))];
+      if(pn.length) out.push(`<h4>Bezoldiging en loonkost bij ${esc(G2.name)}</h4>` + cpT(['', ...py.map(String)], pn.map(nm=>[esc(nm), ...py.map(z=>{ const h = G2.years[z].pay.filter(r=>r.name===nm); return h.length ? eur0(h.reduce((a,r)=>a+r.amount,0)) : '—'; })])));
     }
   }
   if(n===4 && s.activities.length) out.push(`<h4>Bestellingen per activiteit in ${y}</h4>` + cpT(['','Aantal','Waarde excl. btw','Aandeel'], s.activities.map(a=>[esc(a.name),a.orders,eur0(a.value),a.pct==null?'—':cpNum(a.pct)+'%'])));
@@ -11525,15 +11528,14 @@ function cpGroupForm(){
   const g = cp.d.group, ys = cp.d.books.map(b=>b.year), gb = cp.gb && cp.gb.year===cp.year ? cp.gb : null, linked = !!(gb && gb.linked), eff = cpGroup();
   if(!gb || gb.loading) return '<div class="sub" style="margin-top:14px;">Cijfers van de tweede vennootschap ophalen uit Yuki…</div>';
   const show = v => v==null ? '' : String(v).replace('.',','), manual = (y,k) => (g.years[y]||{})[k], auto = (y,k) => linked && gb.years[y] ? gb.years[y][k] : null;
-  const unknown = linked ? ys.filter(y=>eff.years[y] && !gb.years[y].known && manual(y,'tantiemes')==null) : [];
+  const unknown = linked ? ys.filter(y=>eff.years[y] && !gb.years[y].known && manual(y,'tantiemes')==null && manual(y,'fees')==null) : [];
   const rows = linked ? CP_GX : [...CP_GF, ...CP_GX];
   return `${linked ? `<div class="sub" style="margin-top:14px;">De cijfers van ${esc(gb.name)} komen rechtstreeks uit Yuki.</div>` : `<div class="warnbox" style="margin-top:14px;">Tweede vennootschap niet uit Yuki gelezen: ${esc(gb.error||'onbekende fout')} <button class="backlink" data-cpgretry>opnieuw proberen</button></div>`}
-    ${unknown.length?`<div class="warnbox" style="margin-top:8px;">Geen tantièmes herkend in ${unknown.join(', ')}. Klopt dat niet, vul het bedrag dan hieronder in.</div>`:''}
-    <details style="margin-top:10px;" data-cpgrp ${cp.open?'open':''}><summary style="cursor:pointer;"><b>${linked?'Onderlinge bedragen nakijken':'Tweede vennootschap zelf invullen'}</b> <span class="sub">${linked?'tantièmes, dividenden en openstaande bedragen':'voor de cijfers van de groep'}</span></summary>
+    ${unknown.length?`<div class="warnbox" style="margin-top:8px;">Geen vergoeding of tantièmes herkend in ${unknown.join(', ')}. Klopt dat niet, vul het bedrag dan hieronder in.</div>`:''}
+    <details style="margin-top:10px;" data-cpgrp ${cp.open?'open':''}><summary style="cursor:pointer;"><b>${linked?'Onderlinge bedragen nakijken':'Tweede vennootschap zelf invullen'}</b> <span class="sub">${linked?'vergoeding, tantièmes, dividenden en openstaande bedragen':'voor de cijfers van de groep'}</span></summary>
     ${linked?'':`<label style="display:block; margin:10px 0;"><div class="k">Naam</div><input type="text" data-cpgname value="${esc(g.name||'')}" style="padding:5px 8px; width:240px;"></label>`}
     <table class="ledger" style="margin-top:8px;"><thead><tr><th>${linked?'Leeg = zoals herkend in Yuki (grijs)':'Uit de jaarrekening van deze vennootschap'}</th>${ys.map(y=>`<th class="r">${y}</th>`).join('')}</tr></thead><tbody>
-    ${rows.map(([k,l],i)=>`<tr${!linked && i===CP_GF.length?' style="border-top:2px solid var(--line-strong);"':''}><td>${esc(l)}</td>${ys.map(y=>`<td class="r">€ <input type="text" inputmode="decimal" data-cpg="${y}:${k}" value="${esc(show(manual(y,k)))}" placeholder="${esc(show(auto(y,k)))}" aria-label="${esc(l)} ${y}" style="width:100px; text-align:right; padding:3px 6px;"></td>`).join('')}</tr>`).join('')}
-    <tr><td>Zijn de tantièmes bij Ecofinity als <b>kost</b> geboekt?<div class="sub">Uit = via de resultaatverwerking (winstverdeling).</div></td>${ys.map(y=>`<td class="r"><input type="checkbox" data-cpgcost="${y}" ${(eff.years[y]||{}).tantiemesAsCost?'checked':''} aria-label="Als kost geboekt ${y}"></td>`).join('')}</tr></tbody></table>
+    ${rows.map(([k,l],i)=>`<tr${!linked && i===CP_GF.length?' style="border-top:2px solid var(--line-strong);"':''}><td>${esc(l)}</td>${ys.map(y=>`<td class="r">€ <input type="text" inputmode="decimal" data-cpg="${y}:${k}" value="${esc(show(manual(y,k)))}" placeholder="${esc(show(auto(y,k)))}" aria-label="${esc(l)} ${y}" style="width:100px; text-align:right; padding:3px 6px;"></td>`).join('')}</tr>`).join('')}</tbody></table>
     ${linked ? ys.filter(y=>gb.years[y]).map(y=>`<div class="sub" style="margin-top:6px;"><b>${y}</b> · opbrengsten van ${esc(gb.name)}: ${gb.years[y].income.map(x=>`${esc(x.code)} ${esc(x.name)} ${eur0(x.amount)}`).join(' · ')||'geen'}${gb.years[y].found.length?`<br>Herkend: ${gb.years[y].found.map(x=>`${esc(x.label)}: ${esc(x.code)} ${esc(x.name)} ${eur0(x.amount)} (${x.where==='main'?'Ecofinity':esc(gb.name)})`).join(' · ')}`:''}</div>`).join('') : `<div class="sub" style="margin-top:6px;">Zet tantièmes in het jaar waarin de tweede vennootschap ze als opbrengst boekte. Gebruik voor omzet, EBITDA en winst de cijfers zoals ze in de jaarrekening staan, dus mét de tantièmes. De cockpit haalt ze er bij "Samen" zelf uit.</div>`}</details>`;
 }
 function viewProfile(){
@@ -11571,7 +11573,6 @@ function bindProfile(main){
   on('[data-cpgname]','input', el=>{ cp.d.group.name = el.value; dirty(); });
   const row = y => (cp.d.group.years[y] = cp.d.group.years[y] || {});
   on('[data-cpg]','change', el=>{ const [y,k] = el.dataset.cpg.split(':'), t = el.value.replace(/[€\s.]/g,'').replace(',','.'), v = Number(t); if(t && !Number.isFinite(v)){ cp.msg = {ok:false, text:'Dat is geen geldig bedrag.'}; render(); return; } if(t==='') delete row(y)[k]; else row(y)[k] = v; cp.dirty = true; cp.msg = null; render(); });
-  on('[data-cpgcost]','change', el=>{ row(el.dataset.cpgcost).tantiemesAsCost = el.checked; cp.dirty = true; render(); });
   on('[data-cpgretry]','click', ()=>{ cp.gb = null; cpGroupLoad(); });
   on('[data-cpprint]','click', cpPrint);
   on('[data-cpsave]','click', async ()=>{ if(cp.busy) return; cp.busy = true; cp.msg = null; render();

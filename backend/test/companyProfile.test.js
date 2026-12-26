@@ -12,7 +12,7 @@ assert.deepStrictEqual([s.orders, s.value, s.valueKnown, s.customers, s.avgOrder
 assert.deepStrictEqual([s.fresh.customers, s.fresh.orders, s.fresh.value], [1, 2, 4000], 'binnen 30 dagen: nog dezelfde nieuwe klant');
 assert.deepStrictEqual([s.returning.customers, s.returning.orders, s.returning.value], [2, 2, 500]);
 assert.ok(s.months > 5.9 && s.months < 6.1); assert.strictEqual(s.activities[0].name, 'Batterijen'); assert.strictEqual(salesOf(deals, 2025, '2026-07-01').months, 12);
-assert.deepStrictEqual(cleanGroup({ name: ' X ', years: { 2026: { net: '10', hack: 1, cash: 'abc', tantiemesAsCost: true }, foo: { net: 1 } } }), { name: 'X', years: { 2026: { net: 10, tantiemesAsCost: true } } });
+assert.deepStrictEqual(cleanGroup({ name: ' X ', years: { 2026: { net: '10', hack: 1, cash: 'abc', fees: 5 }, foo: { net: 1 } } }), { name: 'X', years: { 2026: { net: 10, fees: 5 } } });
 
 // samentelling van beide vennootschappen (functie uit de cockpit zelf)
 const html = fs.readFileSync(path.join(__dirname, '../../frontend/ecofinity-cockpit.html'), 'utf8');
@@ -20,7 +20,10 @@ const src = /function cpConsolidate\(E, I\)\{[\s\S]*?\n\}/.exec(html)[0]; const 
 const E = { revenue: 1000, gross: 400, ebitda: 150, net: 100, cash: 50, debt: 20, equity: 300, assets: 600 };
 const I = { revenue: 80, gross: 80, ebitda: 70, net: 60, cash: 40, debt: 100, equity: 200, assets: 350, tantiemes: 80, participation: 30, interco: 10 };
 assert.deepStrictEqual(cons(E, I), { revenue: 1000, gross: 400, ebitda: 140, net: 80, cash: 90, debt: 120, equity: 470, assets: 910 }, 'tantièmes via resultaatverwerking: niet dubbel als winst');
-assert.deepStrictEqual([cons(E, { ...I, tantiemesAsCost: true }).net, cons(E, { ...I, tantiemesAsCost: true }).ebitda], [160, 220], 'als kost geboekt: winst van beide klopt al');
+// vergoeding 60 als kost + 20 tantièmes uit de winst: enkel de 20 zou dubbel tellen
+assert.deepStrictEqual([cons(E, { ...I, fees: 60, tantiemes: 20 }).revenue, cons(E, { ...I, fees: 60, tantiemes: 20 }).net, cons(E, { ...I, fees: 60, tantiemes: 20 }).ebitda], [1000, 140, 200]);
+// tweede vennootschap boekte nog maar 80 van de 100: de kost bij Ecofinity valt toch volledig weg
+assert.deepStrictEqual([cons(E, { ...I, fees: 100, tantiemes: 0 }).revenue, cons(E, { ...I, fees: 100, tantiemes: 0 }).net], [1000, 180]);
 assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual(cons(E, { net: 5 }).revenue, null, 'niet ingevuld: niet optellen');
 
 (async () => {
@@ -48,10 +51,17 @@ assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual
   const two = [{ id: 'a1', name: 'Ecofinity BV' }, { id: 'B2', name: 'Voorbeeld BV' }];
   let t = mk(two); let r = await t.s2.group(2025);
   assert.ok(r.linked, r.error); assert.strictEqual(r.name, 'Voorbeeld BV'); assert.deepStrictEqual([...new Set(t.asked.map(String))], ['k,B2']); assert.deepStrictEqual([...new Set(t.store)].sort(), ['eigen', 'groep']);
-  const y25 = r.years[2025]; assert.deepStrictEqual([y25.revenue, y25.net, y25.tantiemes, y25.participation, y25.interco, y25.tantiemesAsCost, y25.known], [80, 70, 80, 30, 80, false, true]);
+  const y25 = r.years[2025]; assert.deepStrictEqual([y25.revenue, y25.net, y25.tantiemes, y25.participation, y25.interco, y25.fees, y25.known], [80, 70, 80, 30, 80, undefined, true]);
   r = await mk(two.slice(0, 1)).s2.group(2025); assert.ok(!r.linked && /eigen sleutel/.test(r.error));
   const three = [...two, { id: 'C3', name: 'Vreemde BV' }]; r = await mk(three).s2.group(2025); assert.ok(!r.linked && !/Vreemde/.test(r.error), 'geen namen van andere klanten tonen');
   assert.strictEqual((await mk(three, {}, { name: 'voorbeeld', years: {} }).s2.group(2025)).name, 'Voorbeeld BV');
   t = mk([], { YUKI_GROUP_API_KEY: 'k2', YUKI_GROUP_ADMIN_ID: 'Z9' }); assert.ok((await t.s2.group(2025)).linked); assert.deepStrictEqual(t.asked[0], ['k2', 'Z9']);
+  // vergoeding als kost + tantièmes; de tweede vennootschap boekt alles op één omzetrekening
+  const { groupFigures } = require('../src/billing/companyProfile');
+  const yr = (own, b) => ({ own, acc: own, out: { pnl: require('../src/yuki/yukiService').pnl(own), balance: { cash: 0, equity: 0, total: 0 }, financialDebt: 0, ...b } });
+  const mainY = yr(acc({ 618000: ['Bedrijfsleiderbezoldigingen', 180], 620300: ['Bezoldigingen arbeiders', 99], 695000: ['Tantièmes', 46], 484001: ['RC Voorbeeld BV', 145] }));
+  const f1 = groupFigures(yr(acc({ 700000: ['Omzet', -226], 620000: ['Bezoldiging bestuurder', 60] })), mainY, 'Voorbeeld BV');
+  assert.deepStrictEqual([f1.revenue, f1.fees, f1.tantiemes, f1.interco, f1.pay.length], [226, 180, 46, 145, 1]);
+  assert.strictEqual(groupFigures(yr(acc({ 700000: ['Omzet', -180] })), mainY, 'Voorbeeld BV').tantiemes, 0, 'tantièmes nog niet ontvangen: niet aftrekken');
   console.log('companyProfile.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -61,7 +61,7 @@ function salesOf(deals, year, today) {
 
 const group = (acc, names, sign) => Object.entries(names).map(([p, name]) => ({ code: p, name, amount: round2(sign * sumPrefix(acc, [p])) })).filter((x) => Math.abs(x.amount) >= 1);
 
-const GROUP_FIELDS = ['revenue', 'gross', 'ebitda', 'net', 'cash', 'debt', 'equity', 'assets', 'tantiemes', 'dividends', 'participation', 'interco'];
+const GROUP_FIELDS = ['revenue', 'gross', 'ebitda', 'net', 'cash', 'debt', 'equity', 'assets', 'fees', 'tantiemes', 'dividends', 'participation', 'interco'];
 /** Tweede vennootschap: per jaar enkel gekende velden, en enkel getallen. */
 function cleanGroup(g) {
   const years = {};
@@ -69,7 +69,6 @@ function cleanGroup(g) {
     if (!/^20\d\d$/.test(y) || !v || typeof v !== 'object') continue;
     const row = {};
     for (const k of GROUP_FIELDS) if (v[k] !== '' && v[k] != null && Number.isFinite(Number(v[k])) && Math.abs(Number(v[k])) < 1e10) row[k] = Number(v[k]);
-    if (typeof v.tantiemesAsCost === 'boolean') row.tantiemesAsCost = v.tantiemesAsCost;
     if (Object.keys(row).length) years[y] = row;
   }
   return { name: String((g && g.name) || '').trim().slice(0, 80), years };
@@ -85,21 +84,24 @@ function groupFigures(g, main, name) {
   const has = (a, w) => !!w && String(a.description || '').toLowerCase().includes(w);
   const pick = (rows, prefixes, test) => rows.filter((a) => prefixes.some((x) => a.code.startsWith(x)) && Math.abs(a.amount) >= 1 && test(a));
   const sum = (rows) => round2(Math.abs(rows.reduce((s, a) => s + a.amount, 0)));
-  const got = pick(g.own, ['70', '74', '75'], (a) => TANT.test(a.description) || (has(a, 'ecofinity') && !/dividend/i.test(a.description)));
-  const cost = pick(main.own, ['61', '62', '64'], (a) => TANT.test(a.description) || has(a, word));
+  // vergoeding die Ecofinity als kost boekt (management, tantièmes in de kosten) en tantièmes uit de winstverdeling (69)
+  const got = pick(g.own, ['70', '74', '75'], (a) => TANT.test(a.description));
+  const cost = pick(main.own, ['61', '62', '64'], (a) => TANT.test(a.description) || has(a, word) || (a.code.startsWith('61') && DIRECTOR.test(a.description)));
   const split = pick(main.own, ['69'], (a) => TANT.test(a.description) || /bestuurder|zaakvoerder/i.test(a.description));
   const fin = sum(got.filter((a) => a.code.startsWith('75'))); // als financiële opbrengst geboekt: hoort bij de omzet
-  const paid = cost.length ? cost : split; const auto = {}; const found = [];
+  const income = round2(p.revenue + p.otherIncome + fin); const auto = {}; const found = [];
   const note = (label, rows, where) => rows.forEach((a) => found.push({ label, where, code: a.code, name: a.description, amount: round2(Math.abs(a.amount)) }));
-  if (got.length) { auto.tantiemes = sum(got); note('Tantièmes en vergoedingen', got, 'group'); } else if (paid.length) auto.tantiemes = sum(paid);
-  note(cost.length ? 'Als kost' : 'Via de winstverdeling', paid, 'main');
+  if (cost.length) { auto.fees = sum(cost); note('Vergoeding als kost', cost, 'main'); }
+  // tantièmes: wat de tweede vennootschap zelf zo boekte; anders hoogstens wat er boven de vergoeding binnenkwam
+  if (got.length) { auto.tantiemes = sum(got); note('Tantièmes ontvangen', got, 'group'); } else if (split.length) auto.tantiemes = round2(Math.min(sum(split), Math.max(0, income - (auto.fees || 0))));
+  note('Tantièmes uit de winstverdeling', split, 'main');
   const div = pick(g.own, ['75'], (a) => /dividend/i.test(a.description)); if (div.length) { auto.dividends = sum(div); note('Dividenden', div, 'group'); }
   const part = pick(g.acc, ['28'], (a) => has(a, 'ecofinity')); if (part.length) { auto.participation = sum(part); note('Aandelen', part, 'group'); }
   const ic = pick(g.acc, ['17', '29', '41', '48'], (a) => has(a, 'ecofinity')); const icMain = pick(main.acc, ['17', '29', '41', '48'], (a) => has(a, word));
   if (ic.length || icMain.length) { const r = ic.length ? ic : icMain; auto.interco = sum(r); note('Onderling openstaand', r, ic.length ? 'group' : 'main'); }
-  const income = round2(p.revenue + p.otherIncome + fin);
+  const pay = g.own.filter((a) => (a.code.startsWith('62') || (a.code.startsWith('61') && DIRECTOR.test(a.description || ''))) && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) }));
   return { revenue: income, gross: round2(income - p.purchases), ebitda: round2(p.ebitda + fin), net: p.net, cash: g.out.balance.cash, debt: g.out.financialDebt, equity: g.out.balance.equity, assets: g.out.balance.total,
-    ...auto, tantiemesAsCost: cost.length > 0, known: got.length > 0 || paid.length > 0, found, income: g.own.filter((a) => a.code.startsWith('7') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(-a.amount) })) };
+    ...auto, known: cost.length > 0 || got.length > 0 || split.length > 0, found, pay, income: g.own.filter((a) => a.code.startsWith('7') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(-a.amount) })) };
 }
 
 class CompanyProfileService {
@@ -157,7 +159,7 @@ class CompanyProfileService {
       pnl: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, round2(v)])), openingStock: round2(sumPrefix(prev, ['3'])), balance: bal,
       fixed: group(acc, FIXED, 1), debts, totalDebts: round2(debts.reduce((s, x) => s + x.amount, 0)), financialDebt: bank, netDebt: round2(bank - bal.cash),
       wagesDetail: own.filter((a) => a.code.startsWith('62') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) })),
-      director: list(DIRECTOR, ['61', '62', '69']), related: acc.filter((a) => /^(28|41|47|48)/.test(a.code) && Math.abs(a.amount) >= 1).concat(own.filter((a) => /^69/.test(a.code) && Math.abs(a.amount) >= 1)).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) })), marketing: list(MARKETING, ['61', '64']),
+      director: list(DIRECTOR, ['61', '62', '69']), related: acc.filter((a) => /^(16|18|19|28|41|47|48|49|59|0|8|9)/.test(a.code) && Math.abs(a.amount) >= 1).concat(own.filter((a) => /^69/.test(a.code) && Math.abs(a.amount) >= 1)).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) })), marketing: list(MARKETING, ['61', '64']),
     } };
   }
 
