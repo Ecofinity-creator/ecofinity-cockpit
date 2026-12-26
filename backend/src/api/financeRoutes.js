@@ -6,7 +6,7 @@ const { parseAmount, setExtraCost } = require('../billing/extraCost');
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -34,6 +34,14 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     }
     return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, draftDiagnosis, monthBalances, lastBatch: financeService.lastBatch || null, lastProjectError: financeService.lastProjectError || null, failedProjects: financeService.lastFailed || null, generatedAt: new Date().toISOString() };
   };
+
+  // ontbrekende grootboekrekening op facturen: nakijken (leest enkel) en aanvullen
+  const ledger = (fn) => async (req, res) => {
+    try { if (!ledgerFix) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 }); res.json(await fn(req)); } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  };
+  router.get('/rekeningnummers', ledger(() => ledgerFix.status()));
+  router.post('/rekeningnummers/nakijken', ledger(() => ledgerFix.startScan()));
+  router.post('/rekeningnummers/aanvullen', express.json(), ledger((req) => ledgerFix.fix((req.body || {}).ids, (req.user && req.user.name) || null)));
 
   router.get('/overview', async (req, res) => {
     try { res.json(await overview(req, false)); } catch (err) { res.status(502).json({ error: err.message }); }
