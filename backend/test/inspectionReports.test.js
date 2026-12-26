@@ -118,6 +118,12 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   // rijksregisternummer: ontbreekt → vragen; gekend → niets te vragen
   await assert.rejects(() => svc.customerNumber(1), (e) => e.status === 404);
   assert.strictEqual((await svc.askExtra('a')).keuringslink, 'https://c/keuring/tok');
+  tl.rrn = 'nog vragen'; q.length = 0;
+  await assert.rejects(() => svc.customerNumber(1), (e) => e.status === 404 && /"nog vragen"/.test(e.message), 'tekst is geen nummer');
+  assert.ok(q.some((s) => /SET rrn_ok = FALSE/.test(s)), 'niet langer als gekend tonen');
+  tl.rrn = '85.07.30-033.28 / 85.07.30-033.28'; assert.strictEqual((await svc.customerNumber(1)).value, tl.rrn, 'twee nummers niet aan elkaar plakken');
+  const { hasRrn } = require('../src/inspections/inspectionService');
+  assert.deepStrictEqual([null, '', 'x', 'zie dossier 2026', '85.07.30-033.28'].map(hasRrn), [false, false, false, false, true]);
   tl.rrn = '85.07.30-033.28'; assert.strictEqual((await svc.customerNumber(1)).value, '85073003328');
   await assert.rejects(() => svc.askExtra('a'), (e) => e.status === 409);
   assert.strictEqual((await svc.mailExtra('a')).fluviuszin, '');
@@ -239,7 +245,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const n2 = out2.length; await assert.rejects(() => fx.sendCorrection(5, { to: 'keurder@example.com', subject: 'RE: x', body: cp.body }), (e) => e.status === 400); assert.strictEqual(out2.length, n2);
 
   // rijksregisternummer gekend? enkel ja/nee, op de achtergrond nagekeken
-  const nk = new InspectionReportService({ pool: { query: async () => ({ rows: [] }) }, inspections: { readCustomer: async (t, id) => { if (id === 'weg') throw new Error('TL'); return { rrn: id === 'K1' ? 'x' : null, vat: t === 'company' ? 'BE1' : null }; } } });
+  const nk = new InspectionReportService({ pool: { query: async () => ({ rows: [] }) }, inspections: { readCustomer: async (t, id) => { if (id === 'weg') throw new Error('TL'); return { rrn: id === 'K1' ? '85.07.30-033.28' : id === 'K2' ? 'x' : null, vat: t === 'company' ? 'BE1' : null }; } } });
   const nt = ['contact:K1', 'contact:K2', 'company:B1', 'contact:weg'];
   assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, companies: [], pending: true }); await nk._nrBusy;
   assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, companies: ['company:B1'], pending: false });

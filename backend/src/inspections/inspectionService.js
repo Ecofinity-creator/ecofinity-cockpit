@@ -25,6 +25,8 @@ const COLS_SQL = `COALESCE(p.project_title, q.description, 'Losse keuring') AS p
   COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type`;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null); // DATE-kolom = lokale middernacht
+/** Staat er echt een nummer in het Teamleader-veld? Tekst zoals "navragen" telt niet als gekend. */
+const hasRrn = (v) => String(v == null ? '' : v).replace(/\D/g, '').length >= 11;
 const longDate = (d) => FMT_LONG.format(new Date(`${iso(d)}T12:00:00Z`));
 const todayIso = () => FMT_DAY.format(new Date());
 
@@ -258,7 +260,7 @@ class InspectionService {
       const ids = (await this._fieldIds())[type];
       const info = (await this.client.call(type === 'company' ? 'companies.info' : 'contacts.info', { id: q.customer_tl_id })).data || {};
       const has = (fid) => !!fid && (info.custom_fields || []).some((f) => f && f.definition && f.definition.id === fid && f.value != null && String(f.value).trim() !== '');
-      const rrn = !!q.rrn_ok || type === 'company' || has(ids.rrn); // bedrijf: geen rijksregisternummer nodig
+      const rrn = !!q.rrn_ok || type === 'company' || (!!ids.rrn && (info.custom_fields || []).some((f) => f && f.definition && f.definition.id === ids.rrn && hasRrn(f.value))); // bedrijf: geen rijksregisternummer nodig
       const ean = !!q.ean_ok || has(ids.ean);
       if (rrn !== !!q.rrn_ok || ean !== !!q.ean_ok) {
         await this.pool.query('UPDATE inspection_requests SET rrn_ok = rrn_ok OR $2, ean_ok = ean_ok OR $3 WHERE project_id = $1', [projectId, rrn, ean]);
@@ -529,4 +531,4 @@ function askText(m) {
   return items.length ? ` Daar vragen we ook:\n${items.join('\n')}` : '';
 }
 
-module.exports = { askText, InspectionService, validRrn, validEan, longDate, parsePref };
+module.exports = { hasRrn, askText, InspectionService, validRrn, validEan, longDate, parsePref };

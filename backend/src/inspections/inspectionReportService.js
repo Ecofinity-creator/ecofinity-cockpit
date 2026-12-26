@@ -7,7 +7,7 @@
  * Het rijksregisternummer wordt hier NOOIT bewaard: het wordt enkel op vraag uit Teamleader gelezen.
  */
 const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, searchFamily, sameAddress, kindOf } = require('./reportParser');
-const { validEan, validRrn, longDate } = require('./inspectionService');
+const { hasRrn, validEan, validRrn, longDate } = require('./inspectionService');
 
 const MAX_MAIL_BYTES = 2.7 * 1024 * 1024; // Microsoft Graph sendMail: max. 4 MB per aanvraag, base64 maakt 1/3 groter
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -295,12 +295,12 @@ class InspectionReportService {
         // eslint-disable-next-line no-await-in-loop
         const m = await this._customerRef(t); company = !!m && m[1] === 'company';
         // eslint-disable-next-line no-await-in-loop
-        const q = company || CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_ok OR rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
+        const q = company || CUSTOMER_RE.test(t) ? null : (await this.pool.query('SELECT (rrn_pending IS NOT NULL) AS known FROM inspection_requests WHERE project_id = $1', [t])).rows[0];
         if (q && q.known) known = true;
         else {
           // eslint-disable-next-line no-await-in-loop
           const tl = m ? await this.inspections.readCustomer(m[1], m[2]) : null;
-          if (tl) known = company ? !!tl.vat : !!tl.rrn; // bedrijf: btw-nummer volstaat, geen rijksregisternummer nodig
+          if (tl) known = company ? !!tl.vat : hasRrn(tl.rrn); // bedrijf: btw-nummer volstaat, geen rijksregisternummer nodig
         }
       } catch (e) { console.warn('[keuringsverslagen] nummer klant nakijken:', e.message); }
       this._nrCache.set(t, { known, company, at: Date.now() }); this._nrTodo.delete(t);
@@ -552,8 +552,13 @@ class InspectionReportService {
     const tl = await this.inspections.readCustomer(r.customer_tl_type, r.customer_tl_id);
     if (r.customer_tl_type === 'company' && tl && tl.vat) return { kind: 'kbo', value: String(tl.vat).replace(/\D/g, '') };
     if (r.customer_tl_type === 'company') throw fail(404, 'Geen btw-nummer op de bedrijfsfiche in Teamleader. Vul het daar aan.');
-    const value = tl && tl.rrn ? tl.rrn.replace(/\D/g, '') : '';
-    if (!value) throw fail(404, 'Geen rijksregisternummer op de klantfiche in Teamleader. Vraag het op bij de klant.');
+    if (!tl || !hasRrn(tl.rrn)) {
+      // stond als gekend, maar er is geen nummer: rechtzetten zodat het opgevraagd kan worden
+      if (tl) { await this.pool.query('UPDATE inspection_requests SET rrn_ok = FALSE WHERE project_id = $1 AND rrn_ok', [r.project_id]); if (this._nrCache) this._nrCache.clear(); }
+      const txt = tl && tl.rrn ? String(tl.rrn).slice(0, 60) : '';
+      throw fail(404, txt ? `In Teamleader staat bij het rijksregisternummer geen volledig nummer, maar: "${txt}". Vul het daar aan of vraag het op bij de klant.` : 'Geen rijksregisternummer op de klantfiche in Teamleader. Vul het daar aan of vraag het op bij de klant.');
+    }
+    const digits = tl.rrn.replace(/\D/g, ''); const value = digits.length === 11 ? digits : tl.rrn; // meer dan één nummer: tonen zoals het er staat
     await this.pool.query('UPDATE inspection_requests SET rrn_ok = TRUE, rrn_issue = NULL WHERE project_id = $1', [r.project_id]);
     return { kind: 'rrn', value, valid: !!validRrn(value) };
   }
