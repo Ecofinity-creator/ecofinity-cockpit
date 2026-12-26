@@ -5,6 +5,7 @@
  *  - eigen antwoorden (team, positionering, doelen …) bewaard in settings 'company_profile'.
  * Enkel voor beheerders: er staan lonen en resultaten in.
  */
+const { YukiClient } = require('../yuki/yukiClient');
 const { YukiService, pnl, balanceRatios, sumPrefix } = require('../yuki/yukiService');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -68,51 +69,124 @@ function cleanGroup(g) {
     if (!/^20\d\d$/.test(y) || !v || typeof v !== 'object') continue;
     const row = {};
     for (const k of GROUP_FIELDS) if (v[k] !== '' && v[k] != null && Number.isFinite(Number(v[k])) && Math.abs(Number(v[k])) < 1e10) row[k] = Number(v[k]);
-    row.tantiemesAsCost = v.tantiemesAsCost === true;
-    if (Object.keys(row).length > 1) years[y] = row;
+    if (typeof v.tantiemesAsCost === 'boolean') row.tantiemesAsCost = v.tantiemesAsCost;
+    if (Object.keys(row).length) years[y] = row;
   }
   return { name: String((g && g.name) || '').trim().slice(0, 80), years };
 }
 
+const TANT = /tanti[eè]m/i;
+/**
+ * Cijfers van de tweede vennootschap (g) en de onderlinge verrichtingen met Ecofinity (main), afgeleid uit de rekeningnamen.
+ * Andere bedrijfsopbrengsten (74) tellen mee als omzet: een managementvennootschap boekt haar tantièmes daar vaak.
+ */
+function groupFigures(g, main, name) {
+  const p = g.out.pnl; const word = String(name || '').toLowerCase().split(/[\s.,]+/).find((w) => w.length > 2) || null;
+  const has = (a, w) => !!w && String(a.description || '').toLowerCase().includes(w);
+  const pick = (rows, prefixes, test) => rows.filter((a) => prefixes.some((x) => a.code.startsWith(x)) && Math.abs(a.amount) >= 1 && test(a));
+  const sum = (rows) => round2(Math.abs(rows.reduce((s, a) => s + a.amount, 0)));
+  const got = pick(g.own, ['70', '74', '75'], (a) => TANT.test(a.description) || (has(a, 'ecofinity') && !/dividend/i.test(a.description)));
+  const cost = pick(main.own, ['61', '62', '64'], (a) => TANT.test(a.description) || has(a, word));
+  const split = pick(main.own, ['69'], (a) => TANT.test(a.description) || /bestuurder|zaakvoerder/i.test(a.description));
+  const fin = sum(got.filter((a) => a.code.startsWith('75'))); // als financiële opbrengst geboekt: hoort bij de omzet
+  const paid = cost.length ? cost : split; const auto = {}; const found = [];
+  const note = (label, rows, where) => rows.forEach((a) => found.push({ label, where, code: a.code, name: a.description, amount: round2(Math.abs(a.amount)) }));
+  if (got.length) { auto.tantiemes = sum(got); note('Tantièmes en vergoedingen', got, 'group'); } else if (paid.length) auto.tantiemes = sum(paid);
+  note(cost.length ? 'Als kost' : 'Via de winstverdeling', paid, 'main');
+  const div = pick(g.own, ['75'], (a) => /dividend/i.test(a.description)); if (div.length) { auto.dividends = sum(div); note('Dividenden', div, 'group'); }
+  const part = pick(g.acc, ['28'], (a) => has(a, 'ecofinity')); if (part.length) { auto.participation = sum(part); note('Aandelen', part, 'group'); }
+  const ic = pick(g.acc, ['17', '29', '41', '48'], (a) => has(a, 'ecofinity')); const icMain = pick(main.acc, ['17', '29', '41', '48'], (a) => has(a, word));
+  if (ic.length || icMain.length) { const r = ic.length ? ic : icMain; auto.interco = sum(r); note('Onderling openstaand', r, ic.length ? 'group' : 'main'); }
+  const income = round2(p.revenue + p.otherIncome + fin);
+  return { revenue: income, gross: round2(income - p.purchases), ebitda: round2(p.ebitda + fin), net: p.net, cash: g.out.balance.cash, debt: g.out.financialDebt, equity: g.out.balance.equity, assets: g.out.balance.total,
+    ...auto, tantiemesAsCost: cost.length > 0, known: got.length > 0 || paid.length > 0, found, income: g.own.filter((a) => a.code.startsWith('7') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(-a.amount) })) };
+}
+
 class CompanyProfileService {
-  constructor({ pool, yuki }) { this.pool = pool; this.yuki = yuki; }
+  constructor({ pool, yuki, env = process.env, makeClient = (o) => new YukiClient(o) }) { this.pool = pool; this.yuki = yuki; this.env = env; this.makeClient = makeClient; }
+
+  /** Bron voor Ecofinity zelf: de gewone Yuki-koppeling en haar bewaarde saldi. */
+  get _main() {
+    return { client: this.yuki.client, cached: (dates) => this.yuki.cached(dates),
+      store: (d, json) => this.pool.query('INSERT INTO yuki_balances (as_of, accounts, fetched_at) VALUES ($1, $2, now()) ON CONFLICT (as_of) DO UPDATE SET accounts = EXCLUDED.accounts, fetched_at = now()', [d, json]) };
+  }
+
+  /** Bron voor de tweede vennootschap: aparte tabel, zodat de cijfers nooit door elkaar lopen. */
+  _groupSource(client) {
+    const id = client.administrationId;
+    return { client, wide: true,
+      cached: async (dates) => new Map((await this.pool.query('SELECT as_of::text AS d, accounts, fetched_at FROM yuki_group_balances WHERE admin_id = $1 AND as_of = ANY($2::date[])', [id, dates])).rows.map((r) => [r.d, r])),
+      store: (d, json) => this.pool.query('INSERT INTO yuki_group_balances (admin_id, as_of, accounts, fetched_at) VALUES ($1, $2, $3, now()) ON CONFLICT (admin_id, as_of) DO UPDATE SET accounts = EXCLUDED.accounts, fetched_at = now()', [id, d, json]) };
+  }
 
   /** Saldi op enkele datums: bewaarde stand, of nu ophalen. */
-  async _balances(dates) {
-    const have = await this.yuki.cached(dates);
+  async _balances(dates, src) {
+    const have = await src.cached(dates);
     const today = FMT.format(new Date());
     for (const d of dates) {
       const row = have.get(d); const age = row ? (Date.now() - new Date(row.fetched_at).getTime()) / 36e5 : Infinity;
       if (age < YukiService.maxAgeHours(d, today)) continue;
       try {
-        const accounts = await this.yuki.client.balances(d); // eslint-disable-line no-await-in-loop
-        await this.pool.query('INSERT INTO yuki_balances (as_of, accounts, fetched_at) VALUES ($1, $2, now()) ON CONFLICT (as_of) DO UPDATE SET accounts = EXCLUDED.accounts, fetched_at = now()', [d, JSON.stringify(accounts)]); // eslint-disable-line no-await-in-loop
-        have.set(d, { accounts });
-      } catch (e) { if (!row) throw fail(502, `Yuki: ${e.message}`); } // verouderde stand is beter dan niets
+        const accounts = await src.client.balances(d); // eslint-disable-line no-await-in-loop
+        await src.store(d, JSON.stringify(accounts)); // eslint-disable-line no-await-in-loop
+        have.set(d, { accounts, fetched_at: new Date() });
+      } catch (e) { if (!row) throw fail(502, /^Yuki/.test(e.message) ? e.message : `Yuki: ${e.message}`); } // verouderde stand is beter dan niets
     }
     return have;
   }
 
-  async books(year) {
+  async books(year) { return (await this._year(year, this._main)).out; }
+
+  /** Jaarcijfers uit een administratie: samenvatting (out) en de rekeningen erachter (own: resultaat van dit jaar, acc: balans). */
+  async _year(year, src) {
     const today = FMT.format(new Date()); const end = `${year}-12-31` < today ? `${year}-12-31` : today;
-    const b = await this._balances([...new Set([`${year - 1}-12-31`, `${year}-01-01`, end])]);
+    const b = await this._balances([...new Set([`${year - 1}-12-31`, `${year}-01-01`, end])], src);
     const prev = b.get(`${year - 1}-12-31`).accounts; const jan1 = b.get(`${year}-01-01`).accounts; const acc = b.get(end).accounts;
-    const rev = (a) => Math.abs(sumPrefix(a, ['70']));
+    const rev = (a) => Math.abs(sumPrefix(a, [src.wide ? '7' : '70']));
     const resets = rev(prev) === 0 || rev(jan1) < 0.2 * rev(prev); // begint de resultatenrekening op 1 januari bij nul?
     const before = new Map(resets ? [] : prev.map((a) => [a.code, a.amount]));
     const own = acc.map((a) => (/^[67]/.test(a.code) ? { ...a, amount: a.amount - (before.get(a.code) || 0) } : a));
-    const p = pnl(own); if (!p.revenue) return { year, asOf: end, empty: true };
+    const p = pnl(own); if (src.wide ? !acc.some((a) => a.amount) : !p.revenue) return { out: { year, asOf: end, empty: true }, own, acc };
     const days = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${year}-01-01T12:00:00Z`)) / 864e5) + 1;
     const list = (re, prefixes) => own.filter((a) => prefixes.some((x) => a.code.startsWith(x)) && re.test(a.description || '') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) }));
     const debts = group(acc, DEBTS, -1); const bank = round2(-sumPrefix(acc, ['17', '42', '43']));
     const bal = balanceRatios(acc, p, days);
-    return {
+    return { own, acc, out: {
       year, asOf: end, final: end.endsWith('-12-31') && year < Number(today.slice(0, 4)),
       pnl: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, round2(v)])), openingStock: round2(sumPrefix(prev, ['3'])), balance: bal,
       fixed: group(acc, FIXED, 1), debts, totalDebts: round2(debts.reduce((s, x) => s + x.amount, 0)), financialDebt: bank, netDebt: round2(bank - bal.cash),
       wagesDetail: own.filter((a) => a.code.startsWith('62') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) })),
       director: list(DIRECTOR, ['61', '62']), marketing: list(MARKETING, ['61', '64']),
-    };
+    } };
+  }
+
+  /** De tweede vennootschap in Yuki vinden: vaste instelling, of de enige andere administratie waar de sleutel bij kan. */
+  async _groupClient(name) {
+    const own = this.yuki.client; const e = this.env;
+    const client = this.makeClient({ accessKey: e.YUKI_GROUP_API_KEY || own.accessKey, administrationId: e.YUKI_GROUP_ADMIN_ID || null, baseUrl: e.YUKI_BASE_URL || undefined });
+    const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+    let list = [];
+    try { list = await client.administrations(); } catch (err) { if (!client.administrationId) throw err; }
+    if (client.administrationId) return { client, name: (list.find((a) => same(a.id, client.administrationId)) || {}).name || name || 'Tweede vennootschap' };
+    const others = list.filter((a) => !same(a.id, own.administrationId));
+    const pick = others.length === 1 ? others[0] : others.find((a) => name && a.name.toLowerCase().includes(name.toLowerCase()));
+    if (!pick) throw fail(409, others.length ? 'De Yuki-sleutel ziet meer dan één andere administratie. Vul hieronder de naam van de tweede vennootschap in en bewaar.' : 'De Yuki-sleutel van de cockpit ziet enkel Ecofinity. Voor de tweede vennootschap is een eigen sleutel nodig.');
+    client.administrationId = pick.id; return { client, name: pick.name };
+  }
+
+  /** Cijfers van de tweede vennootschap over drie jaar, met wat de cockpit herkent als onderlinge verrichtingen. */
+  async group(year) {
+    if (!this.yuki || !this.yuki.configured) return { linked: false, error: 'Yuki is niet gekoppeld.' };
+    const saved = (await this.answers()).group;
+    try {
+      const { client, name } = await this._groupClient(saved.name); const src = this._groupSource(client); const years = {};
+      for (const y of [year, year - 1, year - 2]) {
+        const g = await this._year(y, src); if (g.out.empty) continue; // eslint-disable-line no-await-in-loop
+        const main = await this._year(y, this._main); // eslint-disable-line no-await-in-loop
+        years[y] = { asOf: g.out.asOf, final: g.out.final, ...groupFigures(g, main, name) };
+      }
+      return { linked: true, name, years };
+    } catch (e) { return { linked: false, error: e.message }; }
   }
 
   async sales(year) {
@@ -149,4 +223,4 @@ class CompanyProfileService {
   }
 }
 
-module.exports = { CompanyProfileService, salesOf, activityOf, cleanGroup };
+module.exports = { CompanyProfileService, salesOf, activityOf, cleanGroup, groupFigures };

@@ -44,6 +44,7 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
   };
   router.get('/profiel', prof((req) => profile.get(yearOf(req.query.year))));
+  router.get('/profiel/groep', prof((req) => profile.group(yearOf(req.query.year)))); // apart: eerste keer traag
   router.post('/profiel', express.json({ limit: '500kb' }), prof((req) => profile.save(req.body || {})));
 
   // ontbrekende grootboekrekening op facturen: nakijken (leest enkel) en aanvullen

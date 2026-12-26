@@ -35,5 +35,23 @@ assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual
   assert.strictEqual(b.financialDebt, 120); assert.strictEqual(b.netDebt, -80); assert.strictEqual(b.totalDebts, 210);
   await svc.save({ texts: { goals: 'groeien', 'x-y': 'nee', a: 5 }, team: [{ name: 'Jan', role: 'Technieker', extra: 1 }, {}], group: { name: 'B', years: {} } });
   const a = await svc.answers(); assert.deepStrictEqual(a.texts, { goals: 'groeien' }); assert.deepStrictEqual(a.team, [{ name: 'Jan', role: 'Technieker', form: '', time: '' }]);
+  // tweede vennootschap uit Yuki
+  const { parseAdministrations } = require('../src/yuki/yukiClient');
+  assert.deepStrictEqual(parseAdministrations('<x>&lt;Administrations&gt;&lt;Administration ID="a1"&gt;&lt;Name&gt;Hoofd &amp;amp; Co&lt;/Name&gt;&lt;/Administration&gt;&lt;/Administrations&gt;</x>').map((x) => x.id), ['a1']);
+  const E1 = acc({ 700000: ['Omzet', -1000], 695000: ['Tantièmes', 80] }); const G1 = acc({ 740000: ['Tantièmes Ecofinity', -80], 610000: ['Kosten', 10], 550000: ['Bank', 60], 280000: ['Aandelen Ecofinity BV', 30], 416000: ['Te ontvangen Ecofinity', 80], 100000: ['Kapitaal', -100] });
+  const mk = (admins, env = {}, savedGroup = null) => { const asked = []; const store = [];
+    const p2 = { query: async (q, p) => { if (/INSERT INTO yuki/.test(q)) store.push(q.includes('group') ? 'groep' : 'eigen'); return { rows: /FROM settings/.test(q) && savedGroup ? [{ value: { group: savedGroup } }] : [] }; } };
+    const zero = (d) => d.endsWith('-01-01') || !d.startsWith('2025');
+    const s2 = new CompanyProfileService({ pool: p2, env, yuki: { configured: true, cached: async () => new Map(), client: { accessKey: 'k', administrationId: 'A1', balances: async (d) => (zero(d) ? [] : E1) } },
+      makeClient: (o) => ({ ...o, administrations: async () => admins, balances: async function b2(d) { asked.push([o.accessKey, this.administrationId]); return zero(d) ? [] : G1; } }) });
+    return { s2, asked, store }; };
+  const two = [{ id: 'a1', name: 'Ecofinity BV' }, { id: 'B2', name: 'Voorbeeld BV' }];
+  let t = mk(two); let r = await t.s2.group(2025);
+  assert.ok(r.linked, r.error); assert.strictEqual(r.name, 'Voorbeeld BV'); assert.deepStrictEqual([...new Set(t.asked.map(String))], ['k,B2']); assert.deepStrictEqual([...new Set(t.store)].sort(), ['eigen', 'groep']);
+  const y25 = r.years[2025]; assert.deepStrictEqual([y25.revenue, y25.net, y25.tantiemes, y25.participation, y25.interco, y25.tantiemesAsCost, y25.known], [80, 70, 80, 30, 80, false, true]);
+  r = await mk(two.slice(0, 1)).s2.group(2025); assert.ok(!r.linked && /eigen sleutel/.test(r.error));
+  const three = [...two, { id: 'C3', name: 'Vreemde BV' }]; r = await mk(three).s2.group(2025); assert.ok(!r.linked && !/Vreemde/.test(r.error), 'geen namen van andere klanten tonen');
+  assert.strictEqual((await mk(three, {}, { name: 'voorbeeld', years: {} }).s2.group(2025)).name, 'Voorbeeld BV');
+  t = mk([], { YUKI_GROUP_API_KEY: 'k2', YUKI_GROUP_ADMIN_ID: 'Z9' }); assert.ok((await t.s2.group(2025)).linked); assert.deepStrictEqual(t.asked[0], ['k2', 'Z9']);
   console.log('companyProfile.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
