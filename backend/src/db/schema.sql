@@ -1607,3 +1607,5 @@ UPDATE inspection_reports SET power_kva = plate_kw WHERE kind = 'laad' AND power
 UPDATE inspection_reports SET commissioning_date = inspection_date WHERE commissioning_date IS DISTINCT FROM inspection_date;
 -- onderbroken door een herstart: opnieuw laten proberen
 UPDATE inspection_reports SET invoice_state = NULL WHERE invoice_state = 'bezig';
+-- Batterij, omvormer en panelen zoals ze op het keuringsverslag staan; NULL = nog niet uitgelezen
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS devices JSONB;

@@ -7391,6 +7391,16 @@ const kvrPut = r => { const i = (kvr.data||[]).findIndex(x=>x.id===r.id); if(i>=
 /** Links naar de bevestigingsmails van Fluvius in het klantdossier. */
 const kvrFluMails = r => (r.fluviusMails||[]).map(m=>`<div class="sub" style="font-weight:400;">${m.webUrl?`<a href="${esc(m.webUrl)}" target="_blank" rel="noopener">✉ mail Fluvius ${esc(new Date(m.at).toLocaleDateString('nl-BE'))} ↗</a>`:`✉ mail Fluvius ${esc(new Date(m.at).toLocaleDateString('nl-BE'))}`}${m.request?' · aanvraag '+esc(m.request):''}${m.ok?'':' <span style="color:#b5502b;">⚠ nakijken</span>'}</div>`).join('');
 /** Projectpagina: gegevens van de keuring(en) en het gekeurde toestel. */
+const KVR_ROLE = {batterij:'Batterij', omvormer:'Omvormer', panelen:'Zonnepanelen'};
+const kvrDec = n => String(n).replace('.',',');
+const kvrPower = d => [d.kva!=null?kvrDec(d.kva)+' kVA':'', d.kwh!=null?kvrDec(d.kwh)+' kWh':'', d.wp!=null?kvrDec(d.wp)+' Wp':''].filter(Boolean).join(' · ');
+/** Toestellen op het verslag, om over te nemen in Mijn Fluvius. */
+function kvrDevices(r){
+  if(!(r.devices||[]).length) return '';
+  const copy = (v,l)=> v ? `${esc(v)} <button class="pill-btn" data-kvrcopy="${esc(v)}" title="Kopiëren" aria-label="${l} kopiëren">⧉</button>` : '—';
+  return `<div style="margin-top:14px; font-size:13px;"><b>Toestellen op het verslag</b>${r.devices.map(d=>`<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--line,#e3e6dd); line-height:1.9;">
+    <b>${KVR_ROLE[d.role]||'Toestel'}${d.count>1?` (${d.count}×)`:''}</b>${kvrPower(d)?' · '+kvrPower(d)+(d.count>1?' per stuk':''):''}<br>Merk: ${copy(d.brand,'Merk')} &nbsp; Type: ${copy(d.model,'Type')}${d.role==='panelen'?'':`<br>Serienr.: ${String(d.serial||'').split(', ').map(x=>copy(x,'Serienummer')).join(' &nbsp; ')}`}</div>`).join('')}</div>`;
+}
 function kvrBlock(p){
   const all = (p.inspectionReport && p.inspectionReport.all) || []; if(!all.length) return '';
   const cell = (k,v)=>`<div><div class="k">${k}</div><div class="v" style="font-size:13px;">${v||'—'}</div></div>`;
@@ -7401,6 +7411,7 @@ function kvrBlock(p){
     ${r.brand||r.model||r.kind==='laad' ? cell('MERK EN TYPE', esc([r.brand,r.model].filter(Boolean).join(' '))) : ''}
     ${r.serial||r.kind==='laad' ? cell('SERIENUMMER', esc(r.serial||'')) : ''}
     ${r.powerKva!=null && r.kind!=='ander' ? cell('VERMOGEN', String(r.powerKva).replace('.',',')+' kVA') : ''}
+    ${(r.devices||[]).map(d=>cell((KVR_ROLE[d.role]||'Toestel').toUpperCase()+(d.count>1?` (${d.count}×)`:''), [esc([d.brand,d.model].filter(Boolean).join(' ')), d.serial?'SN '+esc(d.serial):'', kvrPower(d)].filter(Boolean).join('<br>'))).join('')}
     ${cell('EAN-CODE', esc(r.ean||''))}
     ${cell('FLUVIUS', (r.fluvius==='done' ? `✓ aangemeld${r.fluviusAt?' '+esc(new Date(r.fluviusAt).toLocaleDateString('nl-BE')):''}${r.fluviusRef?'<br>installatienr. '+esc(r.fluviusRef):''}` : r.fluvius==='nvt' ? 'niet nodig' : '<span class="ap-badge ap-wait">te doen</span>')+kvrFluMails(r))}
   </div>`).join('')}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"><button class="pill-btn" data-kvrgo="${esc(p.projectId)}">📄 Naar Verslagen &amp; Fluvius</button>${all[0].webUrl?`<a class="pill-btn" href="${esc(all[0].webUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">Verslag openen ↗</a>`:''}</div></div>`;
@@ -7434,6 +7445,7 @@ function kvrDetail(r){
           ${kvr.nrErr && kvr.nrErr.id===r.id ? `<div class="warnbox" role="alert" style="grid-column:1 / -1;">${esc(kvr.nrErr.text)}</div>` : ''}
         </div>
         ${r.eanCheck==='diff' ? `<div class="warnbox crit" style="margin-top:8px;">In Teamleader staat een andere EAN: <b>${esc(r.eanTl)}</b>${r.ean?`, op het verslag <b>${esc(r.ean)}</b>`:' (op het verslag geen geldige)'}. Welke is juist?<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">${r.ean?'<button class="q-btn ghost" data-kvrean="verslag">Verslag → Teamleader aanpassen</button>':''}<button class="q-btn ghost" data-kvrean="teamleader">Teamleader → hier overnemen</button>${r.mailId?'<button class="q-btn ghost" data-kvrfixr>✉ Keurder: verslag laten verbeteren</button>':''}</div></div>` : r.eanCheck==='ok' ? '<div class="sub" style="margin-top:8px; color:#2f6417;">✓ EAN gecontroleerd en gelijk aan Teamleader</div>' : ''}
+        ${kvrDevices(r)}
         ${r.kind==='laad' && r.powerKva==null ? '<div class="warnbox" style="margin-top:8px;">Vul het maximale vermogen van de laadpaal in (typeplaatje).</div>' : ''}
       </div>
       <div style="flex:1 1 280px; font-size:13px;">

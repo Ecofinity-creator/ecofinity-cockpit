@@ -683,6 +683,7 @@ async function main() {
       if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
       if (fluviusMails) fluviusMails.run().catch((err) => console.warn(`[${source}] mails van Fluvius lezen mislukt:`, err.message));
       if (dataReminders) dataReminders.run().catch((err) => console.warn(`[${source}] herinneringen keuringsgegevens mislukt:`, err.message));
+      if (inspectionReports) inspectionReports.fillDevices().catch((err) => console.warn(`[${source}] toestellen op keuringsverslagen:`, err.message));
       if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));
       if (replyWatcher) replyWatcher.run().catch((err) => console.warn(`[${source}] antwoorden afspraken lezen mislukt:`, err.message));
