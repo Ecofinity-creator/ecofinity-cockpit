@@ -22,6 +22,7 @@ assert.equal(r.currentRatio, 2.5); assert.equal(r.quickRatio, 2); assert.equal(r
 // afgesloten jaar: verdeelde winst (69) niet nog eens bij het eigen vermogen; debet op 48 is een tegoed
 const closed = [{ code: '700000', amount: -100 }, { code: '695000', amount: 100 }, { code: '470000', amount: -100 }, { code: '100000', amount: -300 }, { code: '550000', amount: 150 }, { code: '489000', amount: 250 }];
 const rc = balanceRatios(closed, pnl(closed), 365);
+assert.deepEqual([balanceRatios([{ code: '494000', amount: 80 }, { code: '494100', amount: -30 }], pnl([]), 1).total, balanceRatios([{ code: '494100', amount: -30 }], pnl([]), 1).currentLiabilities], [50, 30], 'btw samen: tegoed of schuld');
 assert.deepEqual([rc.equity, rc.total, rc.solvency, rc.currentLiabilities, rc.claims], [300, 400, 75, 100, 250]);
 
 assert.equal(isoWeek('2026-12-03'), 49); assert.equal(isoWeek('2026-01-01'), 1);

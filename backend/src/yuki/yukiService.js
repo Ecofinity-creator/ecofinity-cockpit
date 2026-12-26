@@ -56,15 +56,17 @@ function balanceRatios(acc, ytd, daysYtd) {
   const otherRec = sumPrefix(acc, ['41']) + claims;
   const cash = sumPrefix(acc, ['50', '51', '52', '53', '54', '55', '56', '57', '58']);
   const accrualsA = sumPrefix(acc, ['490', '491']);
-  const currentAssets = stock + receivables + otherRec + cash + accrualsA + sumPrefix(acc, ['29']);
+  // btw- en wachtrekeningen (494 tot 499) samen: een tegoed of een schuld
+  const vat = sumPrefix(acc, ['494', '495', '496', '497', '498', '499']);
+  const currentAssets = stock + receivables + otherRec + cash + accrualsA + sumPrefix(acc, ['29']) + Math.max(0, vat);
   const payables = -sumPrefix(acc, ['44']);
-  const currentLiab = -sumPrefix(acc, ['42', '43', '44', '45', '46', '47', '48', '492', '493']) + claims;
+  const currentLiab = -sumPrefix(acc, ['42', '43', '44', '45', '46', '47', '48', '492', '493']) + claims + Math.max(0, -vat);
   const fixedAssets = sumPrefix(acc, ['20', '21', '22', '23', '24', '25', '26', '27', '28']);
   const equity = -sumPrefix(acc, ['10', '11', '12', '13', '14', '15']) + ytd.net - (ytd.allocated || 0);
   const total = fixedAssets + currentAssets;
   const perDay = (v) => (daysYtd > 0 ? v / daysYtd : 0);
   return {
-    cash: round2(cash), receivables: round2(receivables), payables: round2(payables), stock: round2(stock), claims: round2(claims),
+    cash: round2(cash), receivables: round2(receivables), payables: round2(payables), stock: round2(stock), claims: round2(claims), vat: round2(vat),
     currentAssets: round2(currentAssets), currentLiabilities: round2(currentLiab), equity: round2(equity), total: round2(total),
     currentRatio: currentLiab > 0 ? round2(currentAssets / currentLiab) : null,
     quickRatio: currentLiab > 0 ? round2((currentAssets - stock) / currentLiab) : null,

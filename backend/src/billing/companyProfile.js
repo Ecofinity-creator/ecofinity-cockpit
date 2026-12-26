@@ -77,7 +77,7 @@ function cleanGroup(g) {
 const TANT = /tanti[eè]m/i;
 /**
  * Cijfers van de tweede vennootschap (g) en de onderlinge verrichtingen met Ecofinity (main), afgeleid uit de rekeningnamen.
- * Andere bedrijfsopbrengsten (74) tellen mee als omzet: een managementvennootschap boekt haar tantièmes daar vaak.
+ * Omzet = klasse 70, plus tantièmes en huur die onder andere opbrengsten (74/75) geboekt zijn.
  */
 function groupFigures(g, main, name) {
   const p = g.out.pnl; const word = String(name || '').toLowerCase().split(/[\s.,]+/).find((w) => w.length > 2) || null;
@@ -89,11 +89,17 @@ function groupFigures(g, main, name) {
   const cost = pick(main.own, ['61', '62', '64'], (a) => TANT.test(a.description) || has(a, word) || (a.code.startsWith('61') && DIRECTOR.test(a.description)));
   const split = pick(main.own, ['69'], (a) => TANT.test(a.description) || /bestuurder|zaakvoerder/i.test(a.description));
   const fin = sum(got.filter((a) => a.code.startsWith('75'))); // als financiële opbrengst geboekt: hoort bij de omzet
-  const income = round2(p.revenue + p.otherIncome + fin); const auto = {}; const found = [];
+  const rentIn = pick(g.own, ['70', '74'], (a) => /huur/i.test(a.description)); const rentOut = pick(main.own, ['61'], (a) => /huur/i.test(a.description));
+  const aside = (rows) => rows.filter((a) => a.code.startsWith('74')).reduce((s, a) => s - a.amount, 0);
+  const income = round2(p.revenue + aside(got) + aside(rentIn) + fin); const auto = {}; const found = [];
   const note = (label, rows, where) => rows.forEach((a) => found.push({ label, where, code: a.code, name: a.description, amount: round2(Math.abs(a.amount)) }));
-  if (cost.length) { auto.fees = sum(cost); note('Vergoeding als kost', cost, 'main'); }
-  // tantièmes: wat de tweede vennootschap zelf zo boekte; anders hoogstens wat er boven de vergoeding binnenkwam
-  if (got.length) { auto.tantiemes = sum(got); note('Tantièmes ontvangen', got, 'group'); } else if (split.length) auto.tantiemes = round2(Math.min(sum(split), Math.max(0, income - (auto.fees || 0))));
+  // huur van gebouw, machines en voertuigen: hoogstens wat Ecofinity ook als huur boekte (de rest is van derden)
+  const rent = round2(Math.min(sum(rentIn), sum(rentOut)));
+  if (cost.length || rent) auto.fees = round2(sum(cost) + rent);
+  note('Vergoeding als kost', cost, 'main'); if (rent) { note('Huur ontvangen', rentIn, 'group'); note('Huur als kost', rentOut, 'main'); }
+  // tantièmes: wat de tweede vennootschap zelf zo boekte; anders hoogstens wat er dat jaar op haar gewone omzetrekening boven de vergoeding binnenkwam
+  const plain = sum(pick(g.own, ['70'], (a) => /^omzet$/i.test(String(a.description).trim())));
+  if (got.length) { auto.tantiemes = sum(got); note('Tantièmes ontvangen', got, 'group'); } else if (split.length) auto.tantiemes = round2(Math.min(sum(split), Math.max(0, plain - sum(cost))));
   note('Tantièmes uit de winstverdeling', split, 'main');
   const div = pick(g.own, ['75'], (a) => /dividend/i.test(a.description)); if (div.length) { auto.dividends = sum(div); note('Dividenden', div, 'group'); }
   const part = pick(g.acc, ['28'], (a) => has(a, 'ecofinity')); if (part.length) { auto.participation = sum(part); note('Aandelen', part, 'group'); }
