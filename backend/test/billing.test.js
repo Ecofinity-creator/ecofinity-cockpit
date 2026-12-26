@@ -80,6 +80,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
       if (ep === 'deals.info') return { data: { id: 'd1', title: 'Lucht-water warmtepomp', lead: { customer: { type: 'contact', id: 'c1' } }, department: { id: 'dep' }, quotations: [{ id: 'q1' }], custom_fields: [] } };
       if (ep === 'quotations.info') return { data: quote([[0.06, 11002.59]]) };
       if (ep === 'contacts.info') return { data: { id: 'c1', payment_term: { type: 'end_of_month', days: 30 } } };
+      if (ep === 'unitsOfMeasure.list') return { data: [{ id: 'st', name: 'stuk' }, { id: 'uu', name: 'Uur' }] };
       if (ep === 'invoices.list' && tlInvoices) return { data: tlInvoices };
       if (ep === 'invoices.list') return { data: [{ invoice_number: '2026/0412', status: 'booked', total: { tax_exclusive: { amount: 3300.78 } } }] };
       if (ep === 'products.list') return { data: [{ id: 'p-' + b.filter.term, name: b.filter.term }, { id: 'x', name: b.filter.term + ' ventilatie' }] };
@@ -154,13 +155,15 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   tlInvoices = null;
 
   // project volledig in regie: eindfactuur uit de uren, min wat al gefactureerd is; openstaande schijven gaan erin op
-  const marked = []; let mode = 'volledig'; const part = () => ({ mode, lines: [{ description: 'Arbeid', quantity: 10, amount: 65 }, { description: 'Verplaatsing', quantity: 24, amount: 0.5 }], keys: ['u:1', 't:d'], total: 662, hours: 10, trips: 1, km: 24, travel: 0.6, warnings: [], blocked: null, vat: null, billedIds: ['oud'], lastDay: '2026-12-17' });
+  const marked = []; let mode = 'volledig'; const part = () => ({ mode, lines: [{ section: 'Dag 1', description: 'Werkuren Jan', quantity: 10, unit: 'uur', amount: 65 }, { section: 'Dag 1', description: 'Verplaatsing', quantity: 24, unit: 'km', amount: 0.5 }], keys: ['u:1', 't:d'], total: 662, hours: 10, trips: 1, km: 24, travel: 0.6, warnings: [], blocked: null, vat: null, billedIds: ['oud'], lastDay: '2026-12-17' });
   svc.regie = { part: async () => part(), mark: async (...a) => { marked.push(a); } };
   const inv = (id, amount) => ({ id, invoice_number: id, status: 'booked', invoice_date: '2026-11-04', total: { tax_exclusive: { amount } } });
   db.inv = []; tlInvoices = [inv('v1', 200), inv('oud', 999)];
   let rp = await svc.preview('p1', '06'); assert.deepEqual([rp.totalExcl, rp.deliveryDate, rp.blocked, rp.earlier.length], [462, '2026-12-17', null, 0]); assert.ok(rp.lines.every((x) => x.taxRateId === 't6v'));
   let rc = await svc.createDraft('p1', '06', 'S'); assert.equal(rc.created, true, rc.reason);
-  const items = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1].grouped_lines[0].line_items; assert.deepEqual(items.map((x) => x.quantity * x.unit_price.amount), [650, 12, -200, 0, 0]);
+  const groups = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1].grouped_lines; assert.deepEqual(groups.map((g) => [g.section.title, g.line_items.length]), [['Dag 1', 2], ['Reeds gefactureerd', 1], ['Lucht-water warmtepomp', 2]]);
+  assert.deepEqual(groups[0].line_items.map((x) => [x.description, x.unit_of_measure_id]), [['Werkuren Jan', 'uu'], ['Verplaatsing (km)', undefined]], 'eenheid uur; km bestaat niet in Teamleader');
+  const items = groups.flatMap((g) => g.line_items); assert.deepEqual(items.map((x) => x.quantity * x.unit_price.amount), [650, 12, -200, 0, 0]);
   assert.deepEqual(db.inv.map((x) => x.installment), ['bestelling', 'afwerking']); assert.deepEqual(marked[0].slice(1, 4), ['inv1', ['u:1', 't:d'], 662]);
   db.inv = []; tlInvoices = [inv('v1', 5000)]; assert.match((await svc.preview('p1', '06')).blocked, /evenveel of meer/);
   // regie bovenop de offerte: enkel mee als het gevraagd wordt

@@ -36,27 +36,30 @@ function cleanState(b = {}) {
 }
 
 const fmtDate = (d) => d.split('-').reverse().join('/');
-const nl = (n) => String(r2(n)).replace('.', ',');
 
 /**
- * Factuurlijnen per werkdag: arbeid, verplaatsing (km heen en terug) en rijtijd heen en terug (pure functie, getest).
+ * Factuurlijnen per werkdag, met de dag als titel (section): werkuren per persoon, kilometers heen en terug
+ * en verplaatsingstijd per persoon (pure functie, getest). unit: 'uur' of 'km'.
  * Wat al op een regiefactuur staat, komt niet terug. Materiaal komt aan € 0: prijs in te vullen op het concept.
  */
-function regieLines(days, { rate, kmPrice, travelRate, perPerson, route }) {
+function regieLines(days, { rate, kmPrice, travelRate, perPerson, route, title = '' }) {
   const lines = []; const keys = []; let hours = 0; let km = 0; let travel = 0; let trips = 0; let materials = 0;
   for (const d of days) {
-    const rows = d.rows.filter((r) => r.on && !r.billed); const h = r2(rows.reduce((s, r) => s + r.hours, 0)); const date = fmtDate(d.date);
-    const who = new Map(); rows.forEach((r) => who.set(r.user || 'Technieker', r2((who.get(r.user || 'Technieker') || 0) + r.hours)));
-    if (h > 0) { lines.push({ description: `Arbeid ${date} (${[...who].map(([n, x]) => `${n} ${nl(x)} u`).join(', ')})`, quantity: h, amount: r2(rate) }); hours += h; rows.forEach((r) => keys.push(r.key)); }
+    const rows = d.rows.filter((r) => r.on && !r.billed); const section = ['Regiewerken', title, fmtDate(d.date)].filter(Boolean).join(' ');
+    const add = (l) => lines.push({ section, ...l });
+    const who = new Map(); rows.forEach((r) => who.set(r.user || 'technieker', r2((who.get(r.user || 'technieker') || 0) + r.hours)));
+    for (const [name, h] of who) if (h > 0) { add({ description: `Werkuren ${name}`, quantity: h, unit: 'uur', amount: r2(rate) }); hours += h; }
+    rows.filter((r) => r.hours > 0).forEach((r) => keys.push(r.key));
     if (d.trips > 0 && !d.tripBilled) {
-      const dist = r2(d.trips * 2 * (route ? route.km : 0)); const people = perPerson ? Math.max(1, new Set([...who.keys()].flatMap((n) => n.split(/\s*,\s*/))).size) : 1;
-      // per man één keer heen en terug per dag; rijden ze apart (meer ritten), dan niet dubbel
-      const time = r2((Math.max(d.trips, people) * 2 * (route ? route.min : 0)) / 60); const n = d.trips > 1 ? `, ${d.trips} ritten` : '';
-      if (dist > 0) lines.push({ description: `Verplaatsing ${date}: heen en terug${n} (km)`, quantity: dist, amount: r2(kmPrice) });
-      if (time > 0) lines.push({ description: `Verplaatsingstijd ${date}: heen en terug${n}${people > 1 ? `, ${people} personen` : ''} (uur)`, quantity: time, amount: r2(travelRate == null ? rate : travelRate) });
-      km += dist; travel += time; trips += d.trips; keys.push(`t:${d.date}`);
+      const n = d.trips > 1 ? `, ${d.trips} ritten` : ''; const dist = r2(d.trips * 2 * (route ? route.km : 0)); const once = (2 * (route ? route.min : 0)) / 60;
+      if (dist > 0) add({ description: `Verplaatsing heen en terug${n}`, quantity: dist, unit: 'km', amount: r2(kmPrice) });
+      const names = [...new Set([...who.keys()].flatMap((x) => x.split(/\s*,\s*/)))]; const price = r2(travelRate == null ? rate : travelRate);
+      // per man één keer heen en terug per dag; meer ritten dan mannen: het aantal ritten telt
+      const list = perPerson && names.length >= d.trips ? names.map((x) => [`Verplaatsingstijd ${x} heen en terug`, r2(once)]) : [[`Verplaatsingstijd heen en terug${n}`, r2(once * d.trips)]];
+      for (const [description, quantity] of list) if (quantity > 0) { add({ description, quantity, unit: 'uur', amount: price }); travel += quantity; }
+      km += dist; trips += d.trips; keys.push(`t:${d.date}`);
     }
-    for (const m of d.materials) if (!m.billed) { lines.push({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); }
+    for (const m of d.materials) if (!m.billed) { add({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); }
   }
   return { lines, keys, hours: r2(hours), km: r2(km), travel: r2(travel), trips, materials, total: r2(lines.reduce((s, l) => s + r2(l.quantity * l.amount), 0)) };
 }
@@ -151,8 +154,8 @@ class RegieService {
   }
 
   /** Alles wat nog te factureren is, als factuurlijnen (zonder btw-tarief). */
-  _draft(days, prices, route) {
-    const x = regieLines(days, { ...prices, route: route.km != null ? route : null }); let blocked = null;
+  _draft(days, prices, route, title) {
+    const x = regieLines(days, { ...prices, title, route: route.km != null ? route : null }); let blocked = null;
     if (!x.lines.length) blocked = 'Er zijn geen regie-uren meer te factureren.';
     else if (!(prices.rate > 0)) blocked = 'Vul het uurtarief in bij het regie-overzicht op de projectpagina.';
     else if (x.trips && route.km == null) blocked = 'De afstand is niet gekend. Vul ze in bij het regie-overzicht op de projectpagina.';
@@ -164,7 +167,7 @@ class RegieService {
   async part(projectId) {
     const state = await this.state(projectId); if (state.mode === 'vast') return null;
     const p = await this._project(projectId); const { entries, wos, open } = await this._load(p); const billed = await this._billed(p.project_id);
-    const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days, await this._prices(state), await this._route(p.project_id, state));
+    const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days, await this._prices(state), await this._route(p.project_id, state), p.project_title || p.deal_title);
     if (open.length) d.warnings.push(`${open.length} urenregistratie${open.length === 1 ? '' : 's'} van deze klant hoor${open.length === 1 ? 't' : 'en'} nog bij geen project: kijk dat na op de projectpagina.`);
     return { ...d, mode: state.mode, vat: state.vat, billedIds: billed.invoices.map((i) => i.id) };
   }

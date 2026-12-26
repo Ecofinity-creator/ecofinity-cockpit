@@ -247,6 +247,13 @@ function pickLedgerCategory(categories, departmentId, ledger = DEFAULT_LEDGER_AC
   return any ? any.id : null;
 }
 
+/** Opeenvolgende lijnen met dezelfde titel samen; zonder eigen titel: de algemene. */
+function groupLines(lines, title) {
+  const out = [];
+  for (const l of lines) { const t = l.section || title; if (!out.length || out[out.length - 1].title !== t) out.push({ title: t, lines: [] }); out[out.length - 1].lines.push(l); }
+  return out.length ? out : [{ title, lines: [] }];
+}
+
 function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, paymentTerm, invoiceDate, deliveryDate, productCategoryId }) {
   return {
     invoicee: { customer: { type: customer.type, id: customer.id } },
@@ -255,18 +262,19 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
     invoice_date: invoiceDate,
     ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
     ...(projectId ? { project_id: projectId } : {}),
-    grouped_lines: [{
-      section: { title: sectionTitle },
-      line_items: lines.map((l) => ({
+    grouped_lines: groupLines(lines, sectionTitle).map((g) => ({
+      section: { title: g.title },
+      line_items: g.lines.map((l) => ({
         quantity: l.quantity,
         description: l.description,
         ...(l.extendedDescription ? { extended_description: l.extendedDescription } : {}),
         unit_price: { amount: l.amount, tax: 'excluding' },
         tax_rate_id: l.taxRateId,
+        ...(l.unitId ? { unit_of_measure_id: l.unitId } : {}),
         ...(l.productId ? { product_id: l.productId } : {}),
         ...((l.productCategoryId || productCategoryId) ? { product_category_id: l.productCategoryId || productCategoryId } : {}),
       })),
-    }],
+    })),
   };
 }
 
