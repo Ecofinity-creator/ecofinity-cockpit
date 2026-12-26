@@ -74,6 +74,7 @@ function buildInspectionRouter({ inspections, days = null, reports = null, mailS
   // doel = project, losse keuring of een klant uit Teamleader zonder project ("contact:<id>" / "company:<id>")
   const target = (v) => (/^(contact|company):[A-Za-z0-9-]{1,64}$/.test(String(v || '')) ? String(v) : idOk(v));
   router.post('/verslagen/zoek', wrap((req) => needReports().search((req.body || {}).q)));
+  router.post('/verslagen/dossiers', wrap((req) => needReports().findInDossiers((req.body || {}).q, req.user)));
   router.post('/verslagen/bewaar/:projectId', pdf, wrap((req) => {
     const ctx = { author: who(req), user: req.user, noFluvius: req.query.fluvius === 'nee' }; const t = target(req.params.projectId);
     return req.query.mail ? needReports().saveForMail(repId(req.query.mail), t, req.body, ctx) : needReports().save(t, req.body, ctx);

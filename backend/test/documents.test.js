@@ -12,7 +12,7 @@ function fakeGraph() {
   const DRIVE = 'drv1';
   const mk = (name, parent, folder = true) => {
     const id = `item${++n}xx`; const parentPath = parent ? (parent.id === 'rootid' ? `/drives/${DRIVE}/root:` : `${parent.parentReference.path}/${parent.name}`) : null;
-    const it = { id, name, folder: folder ? { childCount: 0 } : undefined, file: folder ? undefined : { mimeType: 'application/pdf' }, parentReference: parentPath ? { path: parentPath, id: parent.id } : undefined, webUrl: `https://sp/${name}` };
+    const it = { id, name, folder: folder ? { childCount: 1 } : undefined, file: folder ? undefined : { mimeType: 'application/pdf' }, parentReference: parentPath ? { path: parentPath, id: parent.id } : undefined, webUrl: `https://sp/${name}` };
     items.set(id, it); return it;
   };
   items.set('rootid', { id: 'rootid', name: 'root', folder: {} });
@@ -98,6 +98,15 @@ function fakeGraph() {
   gc.fetch = async () => ({ status: 404, ok: false, headers: new Headers() }); await assert.rejects(gc.downloadUrl('d', 'i'), /geen downloadlink/); await assert.rejects(gc.readFile('d', 'i'), /fout 404/);
   assert.equal(String(await docs.readFile(up.id, user)), 'inhoud');
   await docs.remove(up.id, user);
+  // zoeken: klant op naam, overige woorden filteren de bestanden; financiële map verborgen
+  const keur = [...graph.items.values()].find((i) => i.name === '04 Keuring & AREI');
+  const kv = await docs.upload(keur.id, 'Keuringsverslag 2026-12-01.pdf', Buffer.from('x'), admin); const fa = await docs.upload(fact.id, 'Factuur 12.pdf', Buffer.from('x'), admin);
+  const names = (x) => x.items.map((i) => i.name);
+  assert.deepEqual(names(await docs.search('desmet', admin)), []); assert.deepEqual(names(await docs.search('smet', admin)).sort(), ['Factuur 12.pdf', 'Familie De Smet', 'Keuringsverslag 2026-12-01.pdf']);
+  assert.ok(!names(await docs.search('smet', user)).includes('Factuur 12.pdf')); assert.deepEqual(names(await docs.search('keuringsverslag Sm\u00e9t', user)), ['Familie De Smet', 'Keuringsverslag 2026-12-01.pdf']);
+  const only = await docs.search('de smet', user, { only: /keuring/i }); assert.deepEqual(names(only), ['Keuringsverslag 2026-12-01.pdf']); assert.equal(only.items[0].path, 'Familie De Smet / 2026-11-28 Lucht-water warmtepomp / 04 Keuring & AREI');
+  const man = new DocumentService({ graph, pool, siteUrl: 'https://ecofinity.sharepoint.com/sites/Dossiers', settingsKey: 'manuals' }); assert.deepEqual(names(await man.search('smet keuringsverslag', user)), ['Keuringsverslag 2026-12-01.pdf']);
+  await docs.remove(kv.id, admin); await docs.remove(fa.id, admin);
   // groot bestand -> uploadsessie
   graph.request = ((orig) => async (m, p, b, o) => (p.includes('createUploadSession') ? { uploadUrl: 'https://upload/x' } : orig(m, p, b, o)))(graph.request);
   const big = await docs.upload(foto.id, 'groot.pdf', Buffer.alloc(5 * 1024 * 1024), admin);

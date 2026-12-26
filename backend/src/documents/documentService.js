@@ -34,6 +34,8 @@ function parseSiteUrl(url) {
   return { hostname: m[1].toLowerCase(), path: m[2] || '' };
 }
 
+const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
 const canSeeRestricted = (user) => !user || user.role === 'admin' || user.role === 'supervisor';
 
 class DocumentService {
@@ -328,23 +330,56 @@ class DocumentService {
     return this.graph.readFile(driveId, item.id);
   }
 
-  /** Zoeken op naam binnen de hoofdmap. */
-  async search(q, user) {
-    const term = String(q || '').trim().slice(0, 100);
-    if (term.length < 2) return { items: [] };
-    const { driveId } = await this.drive();
-    const r = await this.graph.request('GET', `/drives/${driveId}/root/search(q='${encodeURIComponent(term.replace(/'/g, "''"))}')?$select=${SELECT}&$top=50`);
-    const out = [];
-    const { restricted } = await this.getSettings();
-    const blocked = restricted.map((x) => x.toLowerCase());
-    for (const it of r.value || []) {
-      // eslint-disable-next-line no-await-in-loop
-      const rel = await this._relative(it);
-      if (!rel) continue;
-      if (!canSeeRestricted(user) && rel.some((seg) => blocked.includes(seg.toLowerCase()))) continue;
-      out.push({ ...DocumentService.view(it), path: rel.slice(0, -1).join(' / ') });
+  async _children(driveId, id) {
+    const out = []; let url = `/drives/${driveId}/items/${id}/children?$select=${SELECT}&$top=200`;
+    for (let i = 0; i < 10 && url; i += 1) {
+      const page = await this.graph.request('GET', url); // eslint-disable-line no-await-in-loop
+      out.push(...(page.value || [])); url = page['@odata.nextLink'] || null;
     }
-    return { items: out };
+    return out;
+  }
+
+  /** Hele boom (handleidingen: klein genoeg), 10 minuten onthouden. */
+  async _whole(driveId) {
+    if (this._tree && Date.now() - this._tree.at < 10 * 60 * 1000) return this._tree.items;
+    const items = []; let level = [{ id: (await this._rootFolder()).id, path: [] }];
+    for (let d = 0; d < 5 && level.length; d += 1) {
+      const next = [];
+      for (let i = 0; i < level.length; i += 6) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.all(level.slice(i, i + 6).map(async (f) => { for (const it of await this._children(driveId, f.id)) { items.push({ ...DocumentService.view(it), path: f.path.join(' / ') }); if (it.folder && it.folder.childCount !== 0) next.push({ id: it.id, path: [...f.path, it.name] }); } }));
+      }
+      level = next;
+    }
+    this._tree = { at: Date.now(), items }; return items;
+  }
+
+  /**
+   * Zoeken op naam. Microsoft Graph kan niet zoeken met toegang tot één site (Sites.Selected), dus doorlopen we zelf:
+   * eerst de mappen onder de hoofdmap (klant), daarna alles daaronder. Woorden die niet in de klantnaam zitten, filteren de bestanden.
+   * only: enkel bestanden waarvan het pad (submap en naam) hieraan voldoet.
+   */
+  async search(q, user, { only = null, depth = 3, maxTop = 4 } = {}) {
+    const words = norm(String(q || '').slice(0, 100)).split(' ').filter((w) => w.length > 1);
+    if (!words.length) return { items: [] };
+    const { driveId } = await this.drive(); const { restricted } = await this.getSettings();
+    const blocked = canSeeRestricted(user) ? [] : restricted.map((x) => x.toLowerCase());
+    const allowed = (it) => !blocked.includes(it.name.toLowerCase());
+    if (this.settingsKey !== SETTINGS_KEY) return { items: (await this._whole(driveId)).filter((x) => words.every((w) => norm(`${x.path} ${x.name}`).includes(w))).slice(0, 100) };
+    if (!this._top || Date.now() - this._top.at > 5 * 60 * 1000) this._top = { at: Date.now(), items: await this._children(driveId, (await this._rootFolder()).id) };
+    const hitsOf = (name) => { const n = ` ${norm(name)}`; return words.filter((w) => n.includes(` ${w}`)); };
+    const scored = this._top.items.filter((x) => x.folder && allowed(x)).map((it) => ({ it, hits: hitsOf(it.name) })).filter((x) => x.hits.length);
+    const best = Math.max(0, ...scored.map((x) => x.hits.join('').length));
+    const tops = scored.filter((x) => x.hits.join('').length === best);
+    const out = [];
+    const walk = async (folder, path, level, rest) => {
+      const kids = (await this._children(driveId, folder.id)).filter(allowed);
+      for (const it of kids) if (!it.folder) { const full = norm(`${path.slice(1).join(' ')} ${it.name}`); if (rest.every((w) => full.includes(w)) && (!only || only.test(`${path.slice(1).join(' / ')} / ${it.name}`))) out.push({ ...DocumentService.view(it), path: path.join(' / ') }); }
+      if (level < depth) await Promise.all(kids.filter((x) => x.folder && x.folder.childCount !== 0).map((x) => walk(x, [...path, x.name], level + 1, rest)));
+    };
+    for (const { it, hits } of tops.slice(0, maxTop)) await walk(it, [it.name], 1, words.filter((w) => !hits.includes(w))); // eslint-disable-line no-await-in-loop
+    out.sort((x, y) => String(y.modifiedAt || '').localeCompare(String(x.modifiedAt || '')));
+    return { items: [...(only ? [] : tops.slice(0, 20).map(({ it }) => ({ ...DocumentService.view(it), path: '' }))), ...out.slice(0, 100)], more: Math.max(0, tops.length - maxTop) };
   }
 
   /** Verbindingstest voor de instellingen. */
