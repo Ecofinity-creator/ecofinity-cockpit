@@ -19,6 +19,11 @@ assert.equal(p.revenue, 10000); assert.equal(p.gross, 4000); assert.equal(p.ebit
 const r = balanceRatios([{ code: '400000', amount: 5000 }, { code: '550000', amount: 3000 }, { code: '300000', amount: 2000 }, { code: '440000', amount: -4000 }, { code: '100000', amount: -6000 }], { net: 0, revenue: 36500, purchases: 18250, services: 0 }, 365);
 assert.equal(r.currentRatio, 2.5); assert.equal(r.quickRatio, 2); assert.equal(r.solvency, 60); assert.equal(r.dso, 50); assert.equal(r.dpo, 80);
 
+// afgesloten jaar: verdeelde winst (69) niet nog eens bij het eigen vermogen; debet op 48 is een tegoed
+const closed = [{ code: '700000', amount: -100 }, { code: '695000', amount: 100 }, { code: '470000', amount: -100 }, { code: '100000', amount: -300 }, { code: '550000', amount: 150 }, { code: '489000', amount: 250 }];
+const rc = balanceRatios(closed, pnl(closed), 365);
+assert.deepEqual([rc.equity, rc.total, rc.solvency, rc.currentLiabilities, rc.claims], [300, 400, 75, 100, 250]);
+
 assert.equal(isoWeek('2026-12-03'), 49); assert.equal(isoWeek('2026-01-01'), 1);
 const ds = YukiService.datesFor(2026, '2026-02-10');
 assert.ok(ds.includes('2025-12-31') && ds.includes('2026-01-01') && ds.includes('2026-01-04') && ds.includes('2026-01-31') && ds.includes('2026-02-10'));
