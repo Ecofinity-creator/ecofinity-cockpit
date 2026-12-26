@@ -18,6 +18,11 @@ const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
 const FMT_TIME = new Intl.DateTimeFormat('nl-BE', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
 const time = (v) => (v ? FMT_TIME.format(new Date(v)) : null);
 
+/** Telefoongesprekken die Teamleader zelf registreert: geen werk op de werf. */
+const isCall = (t) => /^\s*(incoming|outgoing|inkomend|uitgaand|missed)\s*-\s*\+?\d/i.test(t || '');
+/** Tekst zonder inhoud (Teamleader vult "Werkbon" in als de technieker niets schreef). */
+const cleanText = (t) => { const s = String(t || '').trim(); return /^werkbon$/i.test(s) ? '' : s; };
+
 function cleanState(b = {}) {
   const off = {}; const trips = {};
   for (const [k, v] of Object.entries(b.off || {}).slice(0, 2000)) if (KEY_RE.test(k) && typeof v === 'boolean') off[k] = v;
@@ -31,8 +36,10 @@ function buildDays({ entries = [], workOrders = [], state = {} }) {
   const off = state.off || {}; const tripSet = state.trips || {}; const days = new Map();
   const day = (d) => { if (!days.has(d)) days.set(d, { date: d, rows: [], materials: [], orders: [] }); return days.get(d); };
   for (const e of entries) {
-    day(e.date).rows.push({ key: `u:${e.id}`, kind: 'uren', user: e.user || null, start: e.start || null, end: e.end || null, hours: r2(e.hours), text: e.text || '', workType: e.workType || null,
-      invoiceable: e.invoiceable == null ? null : !!e.invoiceable, on: off[`u:${e.id}`] !== true });
+    if (isCall(e.text)) continue;
+    const key = `u:${e.id}`; // niet factureerbaar in Teamleader: staat uit, zelf aan te vinken
+    day(e.date).rows.push({ key, kind: 'uren', user: e.user || null, start: e.start || null, end: e.end || null, hours: r2(e.hours), text: cleanText(e.text), workType: e.workType || null,
+      invoiceable: e.invoiceable == null ? null : !!e.invoiceable, on: key in off ? !off[key] : e.invoiceable !== false });
   }
   const timed = new Set([...days.keys()]);
   for (const w of workOrders) {
@@ -109,7 +116,7 @@ class RegieService {
     const p = await this._project(projectId); const { entries, open, wos } = await this._load(p); const state = await this.state(p.project_id);
     let rate = state.rate; if (rate == null && this.looseOrders) rate = (await this.looseOrders.getSettings().catch(() => ({}))).hourlyRate || null;
     return { projectId: p.project_id, customer: p.customer, title: p.project_title || p.deal_title, ordered: p.ordered, ...buildDays({ entries, workOrders: wos, state }), rate, tripPrice: state.tripPrice, state,
-      open: open.map((e) => ({ id: e.id, date: e.date, user: e.user, start: e.start, end: e.end, hours: r2(e.hours), text: e.text })), refreshedAt: (this.time.lastRun && this.time.lastRun.at) || null };
+      open: open.filter((e) => !isCall(e.text)).map((e) => ({ id: e.id, date: e.date, user: e.user, start: e.start, end: e.end, hours: r2(e.hours), text: cleanText(e.text) })), refreshedAt: (this.time.lastRun && this.time.lastRun.at) || null };
   }
 
   async save(projectId, body, author) {
