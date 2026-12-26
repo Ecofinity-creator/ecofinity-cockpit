@@ -223,12 +223,22 @@ class CompanyProfileService {
     const v = (r && r.value) || {}; return { texts: v.texts || {}, team: v.team || [], group: v.group || { name: '', years: {} }, savedAt: v.savedAt || null };
   }
 
-  async save(b) {
-    const texts = {};
-    for (const [k, v] of Object.entries((b && b.texts) || {}).slice(0, 80)) if (/^[a-z][a-z0-9_]{0,30}$/.test(k) && typeof v === 'string' && v.trim()) texts[k] = v.slice(0, 4000);
+  /** Bewaren. Met patch: enkel wat meegestuurd is, zodat een oud tabblad nooit andere antwoorden overschrijft. Eén tegelijk. */
+  save(b) {
+    const run = () => this._save(b || {});
+    const p = (this._saving || Promise.resolve()).then(run, run); this._saving = p.catch(() => {}); return p;
+  }
+
+  async _save(b) {
+    const old = b.patch ? await this.answers() : { texts: {}, team: [], group: null };
+    const texts = { ...old.texts };
+    for (const [k, v] of Object.entries(b.texts || {}).slice(0, 80)) {
+      if (!/^[a-z][a-z0-9_]{0,30}$/.test(k) || typeof v !== 'string') continue;
+      if (v.trim()) texts[k] = v.slice(0, 4000); else delete texts[k];
+    }
     const s = (v) => String(v == null ? '' : v).trim().slice(0, 120);
-    const team = (Array.isArray(b && b.team) ? b.team : []).slice(0, 40).map((t) => ({ name: s(t.name), role: s(t.role), form: s(t.form), time: s(t.time) })).filter((t) => t.name || t.role);
-    const group = cleanGroup(b && b.group);
+    const team = b.patch && !Array.isArray(b.team) ? old.team : (Array.isArray(b.team) ? b.team : []).slice(0, 40).map((t) => ({ name: s(t.name), role: s(t.role), form: s(t.form), time: s(t.time) })).filter((t) => t.name || t.role);
+    const group = b.patch && !b.group ? old.group : cleanGroup(b.group);
     await this.pool.query("INSERT INTO settings (key, value) VALUES ('company_profile', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ texts, team, group, savedAt: new Date().toISOString() })]);
     return this.answers();
   }

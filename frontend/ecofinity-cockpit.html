@@ -11525,9 +11525,25 @@ function finCorr(){
 }
 
 /* ---------- Bedrijfsprofiel: naslagwerk met cijfers + eigen antwoorden (enkel beheerders) ---------- */
-const cp = {year:new Date().getFullYear(), d:null, loading:false, error:null, busy:false, dirty:false, msg:null, open:null};
+const cp = {year:new Date().getFullYear(), d:null, loading:false, error:null, busy:false, dirty:false, msg:null, open:null, ch:{texts:new Set()}, state:''};
 const cpAdmin = () => !auth.user || auth.user.role==='admin';
 async function cpCall(opt){ const r = await fetch(state.apiBase + '/api/finance/profiel?year=' + cp.year, opt); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; }
+/** Status naast de knop, zonder opnieuw te tekenen: dat zou de cursor uit het tekstvak halen. */
+function cpStatus(t){ cp.state = t; const e = document.getElementById('cpState'); if(e) e.textContent = t; const b = document.querySelector('[data-cpsave]'); if(b) b.disabled = !cp.dirty; }
+function cpTouch(kind, key){ if(key) cp.ch.texts.add(key); else cp.ch[kind] = true; cp.dirty = true; cpStatus('Nog niet bewaard…'); clearTimeout(cp.timer); cp.timer = setTimeout(()=>cpFlush(), 1200); }
+/** Bewaart automatisch wat gewijzigd is. Mislukt het, dan blijven de wijzigingen staan en volgt een nieuwe poging. */
+async function cpFlush(leaving){
+  clearTimeout(cp.timer); if(!cp.dirty || !cp.d) return true; if(cp.saving && !leaving) return cp.saving.then(()=>cpFlush());
+  const ch = cp.ch, body = {patch:true, texts:Object.fromEntries([...ch.texts].map(k=>[k, cp.d.texts[k]||''])), ...(ch.team?{team:cp.d.team}:{}), ...(ch.group?{group:cp.d.group}:{})};
+  cp.ch = {texts:new Set()}; cp.dirty = false; if(!leaving) cpStatus('Bewaren…');
+  cp.saving = (async ()=>{
+    try{ await cpCall({method:'POST', keepalive:!!leaving, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); if(!cp.dirty) cpStatus('Alles bewaard om ' + new Date().toLocaleTimeString('nl-BE',{hour:'2-digit', minute:'2-digit'})); return true; }
+    catch(err){ ch.texts.forEach(k=>cp.ch.texts.add(k)); if(ch.team) cp.ch.team = true; if(ch.group) cp.ch.group = true; cp.dirty = true; cpStatus('Niet bewaard: ' + err.message + '. Ik probeer het zo opnieuw.'); clearTimeout(cp.timer); cp.timer = setTimeout(()=>cpFlush(), 8000); return false; }
+    finally{ cp.saving = null; } })();
+  return cp.saving;
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='hidden') cpFlush(true); });
+window.addEventListener('beforeunload', e=>{ if(cp.dirty || cp.saving){ cpFlush(true); e.preventDefault(); e.returnValue = ''; } });
 async function cpLoad(){
   if(cp.loading || !state.connected) return; cp.loading = true; const y = cp.year;
   try{ const d = await cpCall(); if(cp.year===y){ if(cp.d && cp.dirty) Object.assign(d, {texts:cp.d.texts, team:cp.d.team, group:cp.d.group}); cp.d = d; cp.error = null; } }catch(err){ cp.error = err.message; }
@@ -11654,7 +11670,7 @@ function viewProfile(){
   // voor de correcties van het lopende jaar
   if(cp.year===now){ if(fin.year===now && !fin.data && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false).then(()=>{ if(state.view==='profile') render(); }), 0); if(!yk.fs){ yk.fs = {loading:true}; setTimeout(()=>loadFinSettings().then(()=>{ if(state.view==='profile') render(); }), 0); } }
   const bar = `<div style="display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap;"><select id="cpYear" style="padding:6px 8px;">${[now,now-1,now-2].map(y=>`<option value="${y}" ${cp.year===y?'selected':''}>${y}</option>`).join('')}</select>
-    <button class="q-btn" data-cpsave ${cp.busy||!cp.d||!cp.dirty?'disabled':''}>${cp.busy?'Bewaren…':'Bewaren'}</button><button class="q-btn ghost" data-cpprint ${cp.d?'':'disabled'}>Afdrukken als naslagwerk</button>${cp.dirty?'<span class="sub">niet bewaarde wijzigingen</span>':''}</div>
+    <button class="q-btn" data-cpsave ${cp.busy||!cp.d||!cp.dirty?'disabled':''}>${cp.busy?'Bewaren…':'Bewaren'}</button><button class="q-btn ghost" data-cpprint ${cp.d?'':'disabled'}>Afdrukken als naslagwerk</button><span class="sub" id="cpState" role="status">${esc(cp.state || 'Wat je typt, wordt vanzelf bewaard.')}</span></div>
     ${cp.msg?`<div class="q-msg ${cp.msg.ok?'ok':'err'}" style="margin-bottom:14px;">${esc(cp.msg.text)}</div>`:''}${cp.error?`<div class="warnbox crit" style="margin-bottom:14px;">${esc(cp.error)} <button class="backlink" data-cpretry>opnieuw proberen</button></div>`:''}`;
   if(!cp.d || cp.d.year!==cp.year) return head + bar + (cp.error?'':'<div class="panel"><div class="sub">Cijfers ophalen uit de boekhouding… Dat kan de eerste keer een halve minuut duren.</div></div>');
   return head + bar + Object.entries(CP_Q).map(([n,[title,qs]])=>`<div class="panel cp-sec" style="margin-bottom:16px;"><h3 style="margin-top:0;">${n}. ${esc(title)}</h3>${cpFigures(Number(n), true)}${n==='5'?cpTeamTable(true):''}
@@ -11669,22 +11685,19 @@ function cpPrint(){
 function bindProfile(main){
   if(state.view!=='profile') return;
   const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
-  const dirty = ()=>{ if(!cp.dirty){ cp.dirty = true; const b = main.querySelector('[data-cpsave]'); if(b) b.disabled = false; } };
   on('#cpYear','change', el=>{ cp.year = Number(el.value); cp.error = null; render(); });
   on('[data-cpretry]','click', ()=>{ cp.error = null; render(); });
-  on('[data-cptext]','input', el=>{ cp.d.texts[el.dataset.cptext] = el.value; dirty(); });
-  on('[data-cpteam]','input', el=>{ const [i,k] = el.dataset.cpteam.split(':'); cp.d.team[i][k] = el.value; dirty(); });
-  on('[data-cpteamadd]','click', ()=>{ cp.d.team.push({name:'',role:'',form:'',time:''}); cp.dirty = true; render(); });
-  on('[data-cpteamdel]','click', el=>{ cp.d.team.splice(Number(el.dataset.cpteamdel),1); cp.dirty = true; render(); });
+  on('[data-cptext]','input', el=>{ cp.d.texts[el.dataset.cptext] = el.value; cpTouch('texts', el.dataset.cptext); });
+  on('[data-cpteam]','input', el=>{ const [i,k] = el.dataset.cpteam.split(':'); cp.d.team[i][k] = el.value; cpTouch('team'); });
+  on('[data-cpteamadd]','click', ()=>{ cp.d.team.push({name:'',role:'',form:'',time:''}); render(); });
+  on('[data-cpteamdel]','click', el=>{ cp.d.team.splice(Number(el.dataset.cpteamdel),1); cpTouch('team'); render(); });
   on('[data-cpgrp]','toggle', el=>{ cp.open = el.open; });
-  on('[data-cpgname]','input', el=>{ cp.d.group.name = el.value; dirty(); });
+  on('[data-cpgname]','input', el=>{ cp.d.group.name = el.value; cpTouch('group'); });
   const row = y => (cp.d.group.years[y] = cp.d.group.years[y] || {});
-  on('[data-cpg]','change', el=>{ const [y,k] = el.dataset.cpg.split(':'), t = el.value.replace(/[€\s.]/g,'').replace(',','.'), v = Number(t); if(t && !Number.isFinite(v)){ cp.msg = {ok:false, text:'Dat is geen geldig bedrag.'}; render(); return; } if(t==='') delete row(y)[k]; else row(y)[k] = v; cp.dirty = true; cp.msg = null; render(); });
+  on('[data-cpg]','change', el=>{ const [y,k] = el.dataset.cpg.split(':'), t = el.value.replace(/[€\s.]/g,'').replace(',','.'), v = Number(t); if(t && !Number.isFinite(v)){ cp.msg = {ok:false, text:'Dat is geen geldig bedrag.'}; render(); return; } if(t==='') delete row(y)[k]; else row(y)[k] = v; cp.msg = null; cpTouch('group'); render(); });
   on('[data-cpgretry]','click', ()=>{ cp.gb = null; cpGroupLoad(); });
   on('[data-cpprint]','click', cpPrint);
-  on('[data-cpsave]','click', async ()=>{ if(cp.busy) return; cp.busy = true; cp.msg = null; render();
-    try{ const r = await cpCall({method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({texts:cp.d.texts, team:cp.d.team, group:cp.d.group})}); Object.assign(cp.d, r); cp.dirty = false; cp.msg = {ok:true, text:'Bewaard.'}; if(cp.gb && !cp.gb.linked) setTimeout(cpGroupLoad, 0); }catch(err){ cp.msg = {ok:false, text:'Niet bewaard: '+err.message}; }
-    cp.busy = false; render(); });
+  on('[data-cpsave]','click', async ()=>{ cp.msg = null; const ok = await cpFlush(); if(ok && cp.gb && !cp.gb.linked) cpGroupLoad(); });
 }
 
 function viewFinance(){
