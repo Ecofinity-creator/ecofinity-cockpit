@@ -57,7 +57,16 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const text = TEXT.replace('541448820000000005', ean);
   const p = parseReport(text);
   assert.deepStrictEqual(p, { reportNumber: 'ECTRL2026-00001', inspectionDate: '2026-12-16', validUntil: '2051-12-16', result: 'conform', organism: 'E-Ctrl vzw', organismVat: '1008517611',
-    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanOnReport: ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'TEST123', plateKw: 22 });
+    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanOnReport: ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'TEST123', plateKw: 22, devices: [], inverterKva: null });
+  // batterij, hybride omvormer en zonnepanelen
+  const { parseDevices, inverterKva } = require('../src/inspections/reportParser');
+  const bat = (n, sn, inv, kva, x = '') => `${n}\nMerk AlphaESS\nType SMILE-BAT\nSerienummer ${sn}\nVermogen (kWh) 9,3\nAantal ${x || 1}\nBatterij omvormer / Hybride omvormer\nMerk AlphaESS\nType SMILE-INV\nSerienummer ${inv}\nVermogen Smax (KVA) ${kva}\nAantal 1\n`;
+  let dv = parseDevices(`GEGEVENS VAN DE THUISBATTERIJ\n${bat('Batterij', 'Bat 1 : ALP1 11\nBat 2 : ALP2 22', 'INV1', 5, 2)}Pagina 4 van 9\nSCHEMA’S, PLANNEN EN DOCUMENTEN\nMerk fout`);
+  assert.strictEqual(dv.length, 2); assert.deepStrictEqual([dv[0].role, dv[0].serial, dv[0].kwh, dv[0].count, dv[1].serial, dv[1].kva], ['batterij', 'ALP111, ALP222', 9.3, 2, 'INV1', 5]); assert.strictEqual(inverterKva(dv), 5);
+  dv = parseDevices(`GEGEVENS VAN DE THUISBATTERIJ\n${bat('Batterij 1', 'A 1', 'A1', '2.5')}${bat('Batterij 2', 'B1', 'B1', '2,5')}`); assert.strictEqual(dv.length, 4); assert.strictEqual(inverterKva(dv), 5, 'twee omvormers opgeteld');
+  dv = parseDevices(`GEGEVENS VAN DE FOTOVOLTAISCHE INSTALLATIE\nPanelen ( Uitbreiding met 4 panelen )\nMerk Osda\nType N Pro\nVermogen (Wp) 470\nAantal 4\nTotaal vermogen (Wp) 1880\nPV omvormer ( bestaande )\nMerk X\nType Y\nSerienummer INV1\nVermogen Smax (KVA) 3.3\nAantal 1\nGEGEVENS VAN DE THUISBATTERIJ\n${bat('Batterij', 'A', 'INV1', '3.3')}`);
+  assert.deepStrictEqual([dv[0].role, dv[0].wp, dv[0].count], ['panelen', 470, 4]); assert.strictEqual(inverterKva(dv), 3.3, 'zelfde omvormer één keer');
+  assert.strictEqual(inverterKva([{ role: 'omvormer', kva: null }]), null); assert.deepStrictEqual(parseDevices(''), []);
   assert.strictEqual(parseReport(text.replace('voldoet aan', 'voldoet niet aan')).result, 'niet-conform', 'afkeuring nooit als conform');
   assert.strictEqual(parseReport(text.replace(ean, `${base}${(Number(ean[17]) + 1) % 10}`)).ean, null, 'foute EAN niet overnemen');
   assert.ok(parseReport(text.replace(ean, `${base}${(Number(ean[17]) + 1) % 10}`)).eanInvalid);
@@ -249,6 +258,11 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const nt = ['contact:K1', 'contact:K2', 'company:B1', 'contact:weg'];
   assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, companies: [], pending: true }); await nk._nrBusy;
   assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, companies: ['company:B1'], pending: false });
+
+  // eerder bewaarde verslagen: toestellen alsnog uitlezen, zelf ingevuld vermogen blijft
+  const fd = []; const vul2 = new InspectionReportService({ documents: { configured: true, readFile: async (id) => { if (id === 'stuk') throw new Error('weg'); return buffer; } }, readPdf: async () => `GEGEVENS VAN DE THUISBATTERIJ\n${bat('Batterij', 'A', 'I1', 5)}`,
+    pool: { query: async (sql, v) => { if (/^SELECT/.test(sql)) return { rows: [{ id: 9, item_id: 'stuk', kind: 'bat' }, { id: 8, item_id: 'x', kind: 'bat' }] }; fd.push([sql, v]); return { rows: [] }; } } });
+  assert.strictEqual(await vul2.fillDevices(), 1); assert.ok(/COALESCE\(power_kva, \$3\)/.test(fd[0][0])); assert.strictEqual(fd[0][1][2], 5); assert.strictEqual(JSON.parse(fd[0][1][1]).length, 2);
 
   // enkel mailen: bewaard, maar niet aan te melden
   rows.length = 0; const only = await svc.save('a', buffer, { noFluvius: true });

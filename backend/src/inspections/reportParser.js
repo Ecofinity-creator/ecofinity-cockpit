@@ -22,6 +22,54 @@ function pagesOf(text) {
   return out.length ? out : [String(text || '')];
 }
 
+/**
+ * Toestellen uit "GEGEVENS VAN DE THUISBATTERIJ" en "GEGEVENS VAN DE FOTOVOLTAISCHE INSTALLATIE":
+ * [{ role: 'batterij'|'omvormer'|'panelen', brand, model, serial, kva, kwh, wp, count }].
+ */
+function parseDevices(raw) {
+  const out = []; let inside = false; let cur = null; let serialOpen = false;
+  const num = (s) => { const m = /\d+(?:[.,]\d+)?/.exec(s || ''); return m ? Number(m[0].replace(',', '.')) : null; };
+  const start = (role) => { cur = { role, brand: null, model: null, serial: null, kva: null, kwh: null, wp: null, count: null }; out.push(cur); };
+  for (const l0 of String(raw || '').split('\n')) {
+    const l = l0.replace(/\s+/g, ' ').trim(); let m;
+    if (/^GEGEVENS VAN/i.test(l)) { inside = /THUISBATTERIJ|BATTERIJ|FOTOVOLT|ZONNEPANE/i.test(l); cur = null; serialOpen = false; continue; }
+    if (/^SCHEMA.?S,? PLANNEN/i.test(l)) { inside = false; cur = null; serialOpen = false; }
+    if (!inside || !l) continue;
+    if (/^E-?Ctrl\b|^-- \d+ of|^Administratie\b|^BTW\b|^BELAC\b|^Verslagnummer|^Pagina\b|^R-E-CTRL|^datum:/i.test(l)) { serialOpen = false; continue; }
+    if (/^(?:(?:batterij|pv|hybride)[ -]*)?omvormer\b/i.test(l)) { start('omvormer'); serialOpen = false; continue; }
+    if (/^batterij(?:en)?\s*\d*$/i.test(l)) { start('batterij'); serialOpen = false; continue; }
+    if (/^(?:zonne)?panelen\b/i.test(l)) { start('panelen'); serialOpen = false; continue; }
+    if (!cur) continue;
+    if ((m = /^(Merk|Type|Serienummer|Totaal vermogen|Vermogen|Aantal)\b\s*(.*)$/i.exec(l))) {
+      const [, key, v] = m; const k = key.toLowerCase(); serialOpen = k === 'serienummer';
+      if (k === 'merk') { if (cur.brand) start(cur.role); cur.brand = clean(v); } else if (k === 'type') cur.model = clean(v); else if (k === 'serienummer') cur.serial = clean(v);
+      else if (k === 'aantal') cur.count = num(v);
+      else if (k === 'vermogen') {
+        const val = num(v.replace(/^.*?\)/, ''));
+        if (/kwh/i.test(v)) cur.kwh = val; else if (/wp/i.test(v)) cur.wp = val; else if (/kva|smax/i.test(v)) cur.kva = val;
+      }
+    } else if (serialOpen) cur.serial = clean(`${cur.serial || ''}, ${l}`); // tweede serienummer op de volgende regel
+  }
+  for (const d of out) {
+    if (!d.serial) continue;
+    // "Bat 1 : ABC 12, Bat 2 : …" en spaties midden in een nummer
+    d.serial = d.serial.replace(/\b(?:bat(?:terij)?|omv(?:ormer)?)\.?\s*\d+\s*:\s*/gi, '').split(/\s*[,;]\s*/).map((x) => x.replace(/\s+/g, '')).filter(Boolean).join(', ') || null;
+  }
+  return out.filter((d) => d.brand || d.model || d.serial || d.kva || d.kwh || d.wp);
+}
+
+/** Totaal vermogen van de omvormers (kVA); een hybride omvormer die bij batterij én panelen staat telt één keer. */
+function inverterKva(devices) {
+  const seen = new Set(); let sum = 0;
+  for (const d of devices || []) {
+    if (d.role !== 'omvormer') continue;
+    if (!d.kva) return null; // onvolledig: niet gokken
+    if (d.serial) { if (seen.has(d.serial)) continue; seen.add(d.serial); }
+    sum += d.kva * (d.count || 1);
+  }
+  return sum ? Math.round(sum * 100) / 100 : null;
+}
+
 function parseReport(raw) {
   const text = String(raw || '').replace(/\r/g, '');
   const line = (re) => { const m = re.exec(text); return m ? clean(m[1]) : null; };
@@ -49,6 +97,7 @@ function parseReport(raw) {
   const block = (/GEGEVENS VAN DE LAADPAAL([\s\S]{0,400})/i.exec(text) || [])[1] || '';
   const model = clean((/^Type\s+(.+)$/im.exec(block) || [])[1]);
   const kw = /(\d+(?:[.,]\d+)?)\s*k(?:W|VA)\b/i.exec(model || '');
+  const devices = parseDevices(text);
   return {
     reportNumber,
     inspectionDate: isoDate(labelled ? labelled[1] : p1[0]),
@@ -65,6 +114,7 @@ function parseReport(raw) {
     model,
     serial: clean((/^Serienummer\s+(.+)$/im.exec(block) || [])[1]),
     plateKw: kw ? Number(kw[1].replace(',', '.')) : null, // typeplaatje: NIET zomaar het aan te melden vermogen
+    devices, inverterKva: inverterKva(devices),
   };
 }
 
@@ -144,4 +194,4 @@ function searchFamily(q, all, max = 15) {
   const last = searchProjects(w.slice(0, -1).join(' '), all, max);
   return last.length ? last : searchProjects(w.slice(1).join(' '), all, max);
 }
-module.exports = { searchFamily, addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
+module.exports = { parseDevices, inverterKva, searchFamily, addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
