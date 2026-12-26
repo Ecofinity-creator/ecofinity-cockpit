@@ -130,9 +130,10 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   tl.rrn = 'nog vragen'; q.length = 0;
   await assert.rejects(() => svc.customerNumber(1), (e) => e.status === 404 && /"nog vragen"/.test(e.message), 'tekst is geen nummer');
   assert.ok(q.some((s) => /SET rrn_ok = FALSE/.test(s)), 'niet langer als gekend tonen');
+  tl.rrn = '85.07.30-033.29'; await assert.rejects(() => svc.customerNumber(1), (e) => e.status === 409 && /controlegetal/.test(e.message) && !/033/.test(e.message), 'tikfout herkennen, nummer niet tonen');
   tl.rrn = '85.07.30-033.28 / 85.07.30-033.28'; assert.strictEqual((await svc.customerNumber(1)).value, tl.rrn, 'twee nummers niet aan elkaar plakken');
   const { hasRrn } = require('../src/inspections/inspectionService');
-  assert.deepStrictEqual([null, '', 'x', 'zie dossier 2026', '85.07.30-033.28'].map(hasRrn), [false, false, false, false, true]);
+  assert.deepStrictEqual([null, '', 'x', 'zie dossier 2026', '85.07.30-033.29', '85073003328', '85.07.30-033.28'].map(hasRrn), [false, false, false, false, false, true, true]);
   tl.rrn = '85.07.30-033.28'; assert.strictEqual((await svc.customerNumber(1)).value, '85073003328');
   await assert.rejects(() => svc.askExtra('a'), (e) => e.status === 409);
   assert.strictEqual((await svc.mailExtra('a')).fluviuszin, '');
