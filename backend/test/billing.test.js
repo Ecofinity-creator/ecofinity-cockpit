@@ -94,6 +94,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
 
   const pv = await svc.preview('p1', '01');
   assert.equal(pv.totalExcl, 3300.78); assert.equal(pv.blocked, null); assert.equal(pv.existingInvoices[0].number, '2026/0412');
+  assert.equal(pv.alreadyInvoiced[0].number, '2026/0412', 'manuele factuur van 30% = voorschot al gefactureerd');
   assert.equal(await svc.preview('p1', '03'), null, 'geen schijf bij deze fase');
 
   failDraft = true;

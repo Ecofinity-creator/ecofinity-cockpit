@@ -210,6 +210,34 @@ class BillingService {
       `SELECT installment, label, amount_excl, invoice_id, author, created_at FROM cockpit_invoices WHERE project_id = $1 ORDER BY created_at`, [projectId])).rows;
   }
 
+  /** Alle facturen die in Teamleader aan het project hangen, ook manueel gemaakte (cockpit-project: facturen van de deal). */
+  async teamleaderInvoices(row) {
+    if (!row.legacy_project_id && !row.local_only) return [];
+    const all = [];
+    for (let page = 1; page <= 5; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const inv = await this.client.call('invoices.list', { filter: row.local_only ? { deal_id: row.deal_id } : { project_id: row.legacy_project_id }, page: { size: 100, number: page } });
+      const data = (inv && inv.data) || [];
+      all.push(...data);
+      if (data.length < 100) break;
+    }
+    return all.map((i) => ({
+      id: i.id || null, number: i.invoice_number || null, status: i.status,
+      totalExcl: i.total && i.total.tax_exclusive ? Number(i.total.tax_exclusive.amount) : null,
+      date: i.invoice_date || null,
+    }));
+  }
+
+  async _covered(projectId, scheme, totalExcl, invoices) {
+    return plan.coveredInstallments({ scheme, totalExcl, invoices, cockpitInvoices: await this.listCockpitInvoices(projectId) });
+  }
+
+  /** Schijven die al (manueel) in Teamleader gefactureerd zijn, voor de projectpagina. */
+  async coverage(row, scheme) {
+    const [invoices, fin] = await Promise.all([this.teamleaderInvoices(row), this.getFinancials(row.deal_id)]);
+    return this._covered(row.project_id, scheme, fin && fin.totalExcl, invoices);
+  }
+
   /**
    * Wat zou er gefactureerd worden als `closedPhaseCode` op klaar gaat? Schrijft niets.
    * @returns {null | {installment, lines, totalExcl, warnings, blocked, existingInvoices, scheme}}
@@ -235,14 +263,11 @@ class BillingService {
     const [taxRates, products] = await Promise.all([this._taxRates(), installment.final ? this._products() : Promise.resolve({})]);
     const built = plan.buildInvoiceLines({ quotation, installment, taxRates, products });
     let existingInvoices = [];
+    let alreadyInvoiced = null;
     try {
-      // cockpit-project: facturen van de deal (geen Teamleader-project)
-      const inv = await this.client.call('invoices.list', { filter: row.local_only ? { deal_id: row.deal_id } : { project_id: row.legacy_project_id }, page: { size: 20, number: 1 } });
-      existingInvoices = (inv.data || []).map((i) => ({
-        number: i.invoice_number || null, status: i.status,
-        totalExcl: i.total && i.total.tax_exclusive ? Number(i.total.tax_exclusive.amount) : null,
-        date: i.invoice_date || null,
-      }));
+      existingInvoices = await this.teamleaderInvoices(row);
+      const { covered } = await this._covered(projectId, scheme, quotation.total && quotation.total.tax_exclusive ? quotation.total.tax_exclusive.amount : null, existingInvoices);
+      alreadyInvoiced = covered.get(installment.key) || null;
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
     // leverdatum enkel op de laatste factuur van het project; voorschotten laten ze leeg
@@ -253,7 +278,7 @@ class BillingService {
         if (!deliveryDate) built.warnings.push('Geen afspraak gevonden op de deal of de klant: leverdatum blijft leeg.');
       } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
     }
-    return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, blocked, _ctx: { deal, quotation, row } };
+    return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, blocked, _ctx: { deal, quotation, row } };
   }
 
   /**

@@ -99,6 +99,38 @@ function installmentFor(closedPhaseCode, scheme) {
   return (SCHEMES[scheme] || SCHEMES[DEFAULT_SCHEME]).find((i) => i.phase === closedPhaseCode) || null;
 }
 
+/**
+ * Welke schijven zijn al gedekt door facturen die NIET via de cockpit gemaakt zijn (manueel in Teamleader)?
+ * De facturen worden in volgorde van het schema verdeeld over de schijven die de cockpit zelf nog niet factureerde;
+ * een schijf telt als gefactureerd zodra het bedrag er is (marge: 2% of 1 euro). Pure functie, getest.
+ * @returns {{covered: Map<string, object[]>, unclear: object[]}} per schijf de facturen; unclear = facturen die geen schijf dekken
+ */
+function coveredInstallments({ scheme, totalExcl, invoices, cockpitInvoices }) {
+  const made = new Set((cockpitInvoices || []).map((r) => r.installment));
+  const own = new Set((cockpitInvoices || []).map((r) => r.invoice_id).filter(Boolean));
+  const list = (invoices || []).filter((i) => !own.has(i.id) && Number(i.totalExcl) > 0)
+    .map((i) => ({ ...i, left: Number(i.totalExcl) })).sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')));
+  const covered = new Map();
+  const used = new Set();
+  const total = Number(totalExcl) || 0;
+  for (const inst of total > 0 ? SCHEMES[scheme] || [] : []) {
+    if (made.has(inst.key)) continue;
+    const need = total * inst.pct;
+    const have = list.reduce((s, i) => s + i.left, 0);
+    if (have < need - Math.max(1, need * 0.02)) break; // volgende schijven zijn dan zeker nog niet gefactureerd
+    let rest = need;
+    const by = [];
+    for (const i of list) {
+      if (rest <= Math.max(1, need * 0.02)) break;
+      if (i.left <= 0) continue;
+      const take = Math.min(i.left, rest);
+      i.left -= take; rest -= take; by.push(i); used.add(i);
+    }
+    covered.set(inst.key, by.map((i) => ({ id: i.id, number: i.number, date: i.date, status: i.status })));
+  }
+  return { covered, unclear: list.filter((i) => !used.has(i)).map((i) => ({ id: i.id, number: i.number, date: i.date, status: i.status })) };
+}
+
 /** Meest recente aanvaarde offerte. */
 function pickAcceptedQuotation(quotations) {
   return (quotations || [])
@@ -227,4 +259,4 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, coveredInstallments, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };

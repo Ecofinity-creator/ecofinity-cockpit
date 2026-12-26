@@ -5718,6 +5718,7 @@ async function loadInvoicePreview(a){
     // actuele stand van de server: de lijst in dit scherm kan verouderd zijn
     if(ihp && a.preview && a.preview.invoiceHold!==undefined) ihp.invoiceHold = a.preview.invoiceHold;
     if(ihp && ihp.invoiceHold && !ihp.invoiceHold.expired) a.invoiceOn = false; // facturatie uitgesteld
+    if(a.preview && a.preview.alreadyInvoiced) a.invoiceOn = false; // manueel gefactureerd in Teamleader
   }catch(err){ a.preview = {installment:null, error:err.message}; a.invoiceOn = false; }
   a.previewLoading = false;
   if(state.kAdvance===a) render();
@@ -5730,7 +5731,11 @@ function invoiceHoldNote(a){
   return `<div class="warnbox" style="margin-top:10px;">🧾 ${h.expired ? 'Uitstel facturatie verlopen sinds' : 'Facturatie uitgesteld tot'} <b>${fmt(h.until)}</b>: ${esc(h.reason||'')}.
     ${h.expired ? '' : 'Het vinkje staat daarom uit; vink aan om toch nu te factureren. De factuur maak je later vanop de projectpagina.'}</div>`;
 }
-function invoicePreviewBlock(a){ return invoiceHoldNote(a) + invoicePreviewBlockInner(a) + (kNeedsAddress(a) && !a.previewLoading ? deliveryAddressBlock(a.da, a.busy) : ''); }
+function alreadyInvoicedNote(a){
+  const l = !a.previewLoading && a.preview && !a.preview.blocked && a.preview.alreadyInvoiced;
+  return l ? `<div class="warnbox" style="margin-top:10px;">✓ <b>${esc(a.preview.installment.label)}</b> is al gefactureerd in Teamleader (${l.map(invLabel).join(', ')}). Het vinkje staat daarom uit.</div>` : '';
+}
+function invoicePreviewBlock(a){ return invoiceHoldNote(a) + alreadyInvoicedNote(a) + invoicePreviewBlockInner(a) + (kNeedsAddress(a) && !a.previewLoading ? deliveryAddressBlock(a.da, a.busy) : ''); }
 function invoicePreviewBlockInner(a){
   if(!canFin()){
     const pv = a.preview;
@@ -8897,6 +8902,7 @@ async function ihLoadPending(p){
   st.da = daInfo ? daFrom(daInfo) : null;
   st.pendingLoading = false; if(state.view==='detail') render();
 }
+const invLabel = i => `${esc(i.number || 'concept')}${i.date ? ' van ' + fmt(i.date) : ''}`;
 function ihSiblings(p){ return PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId && x.customer===p.customer && !x.closed); }
 function invoiceHoldBlock(p){
   if(!p.projectId) return '';
@@ -8926,7 +8932,9 @@ function invoiceHoldBlock(p){
           ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
             <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
           <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
-      : (st.pending && st.pending.error ? `<div class="sub" style="margin-top:8px;">⚠ ${esc(st.pending.error)}</div>` : '')}
+      : (st.pending && (st.pending.error || (st.pending.scheme && st.pending.note)) ? `<div class="sub" style="margin-top:8px;">⚠ ${esc(st.pending.error || st.pending.note)}</div>` : '')}
+    ${st.pendingLoading ? '' : ((st.pending && st.pending.invoiced) || []).map(i=>`<div class="sub" style="margin-top:8px;">✓ ${esc(i.label)}: al gefactureerd in Teamleader (${i.by.map(invLabel).join(', ')})</div>`).join('')}
+    ${!st.pendingLoading && items.length && ((st.pending && st.pending.unclear) || []).length ? `<div class="warnbox" style="margin-top:8px;">Er hang${st.pending.unclear.length===1?'t':'en'} ook al ${st.pending.unclear.length===1?'een factuur':'facturen'} aan dit project in Teamleader: ${st.pending.unclear.map(invLabel).join(', ')}. Kijk dat na vóór je een nieuwe maakt.</div>` : ''}
     ${st.msg ? `<div class="sub" style="margin-top:8px; color:var(--steel-dark);">✓ ${esc(st.msg)}</div>` : ''}
   </div>`;
 }
