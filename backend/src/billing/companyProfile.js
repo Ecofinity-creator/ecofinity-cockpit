@@ -149,7 +149,8 @@ class CompanyProfileService {
     const p = pnl(own); if (src.wide ? !acc.some((a) => a.amount) : !p.revenue) return { out: { year, asOf: end, empty: true }, own, acc };
     const days = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${year}-01-01T12:00:00Z`)) / 864e5) + 1;
     const list = (re, prefixes) => own.filter((a) => prefixes.some((x) => a.code.startsWith(x)) && re.test(a.description || '') && Math.abs(a.amount) >= 1).map((a) => ({ code: a.code, name: a.description, amount: round2(a.amount) }));
-    const debts = group(acc.filter((a) => !(a.code.startsWith('48') && a.amount > 0)), DEBTS, -1); // debetsaldo op 48 = tegoed const bank = round2(-sumPrefix(acc, ['17', '42', '43']));
+    // debetsaldo op 48 = tegoed, geen schuld
+    const debts = group(acc.filter((a) => !(a.code.startsWith('48') && a.amount > 0)), DEBTS, -1); const bank = round2(-sumPrefix(acc, ['17', '42', '43']));
     const bal = balanceRatios(acc, p, days);
     return { own, acc, out: {
       year, asOf: end, final: end.endsWith('-12-31') && year < Number(today.slice(0, 4)),
