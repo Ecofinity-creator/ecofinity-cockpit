@@ -7710,10 +7710,11 @@ function prmDetail(){
   const yn = (k,l,note='') => `<div style="display:flex; gap:12px; align-items:center; margin-bottom:6px; flex-wrap:wrap;"><span style="flex:1; min-width:220px;">${l}${note?`<div class="sub">${note}</div>`:''}</span>${[[true,'Ja'],[false,'Nee']].map(([v,t])=>`<label style="cursor:pointer;"><input type="radio" name="pra-${k}" data-pra="${k}" value="${v}" ${d.answers[k]===v?'checked':''} ${dis}> ${t}</label>`).join('')}</div>`;
   const devs = prm.data.devices.filter(x=>d.kind==='wp'||x.kind===d.kind), c = d.check;
   return `<tr><td colspan="6" style="white-space:normal; background:var(--panel-2, #f7f9f5);"><div style="font-size:13px; padding:6px 2px;">
-    ${!d.allBooked ? '<div class="warnbox" style="margin-bottom:10px;">Nog niet alles is gefactureerd en geboekt. Het attest heeft de eindfactuur nodig.</div>' : ''}
+    ${!d.allBooked && !(d.others||[]).length && !d.form.invoiceNumber ? '<div class="warnbox" style="margin-bottom:10px;">Nog niet alles is gefactureerd en geboekt. Het attest heeft de eindfactuur nodig.</div>' : ''}
     <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:18px;">
       <div><h4 style="margin:0 0 8px;">Klant en werf</h4>${inp('name','Naam')}${inp('street','Straat en nummer')}${inp('city','Postnummer en gemeente')}${inp('phone','Telefoon')}${inp('mobile','Gsm')}${inp('email','E-mail')}${inp('ean','EAN-code')}</div>
       <div><h4 style="margin:0 0 8px;">Plaatsing en eindfactuur</h4>${inp('placedOn','Plaatsingsdatum','date','170px')}${inp('invoiceDate','Datum eindfactuur','date','170px')}${inp('invoiceNumber','Factuurnummer')}${inp('amountIncl','Bedrag eindfactuur incl. btw')}
+        ${(d.others||[]).length && !locked ? `<div class="sub" style="margin-bottom:6px;">Dit is een ouder project: de cockpit weet niet zeker welke factuur erbij hoort. <b>Klik op de eindfactuur:</b><br>${d.others.map((i,k)=>`<button class="backlink" data-prinv="${k}">${esc(i.number)}</button>${i.date?' '+fmt(i.date):''}${i.amountIncl!=null?' · '+eur2(i.amountIncl):''}`).join('<br>')}</div>` : ''}
         <div class="sub">Facturen in Teamleader: ${d.invoices.map(i=>`${esc(i.number)}${i.date?' ('+fmt(i.date)+')':''}`).join(', ')||'geen'}</div></div>
       <div><h4 style="margin:0 0 8px;">Toestel</h4>
         <label style="display:block; margin-bottom:8px;"><div class="k">Soort</div><select data-prkind ${dis}>${d.kind==='wp'?'<option value="wp" selected>— kies —</option>':''}${PRM_KINDS.map(([k,l])=>`<option value="${k}" ${d.kind===k?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -7797,6 +7798,7 @@ function bindPremies(main){
   on('[data-pra]','change', el=>{ prm.d.answers[el.dataset.pra] = el.value==='true'; prmDo(saveNow); });
   on('[data-prkind]','change', el=>{ prm.d.kind = el.value; const x = prm.data.devices.find(v=>v.id===prm.d.deviceId); if(x && x.kind!==el.value) prm.d.deviceId = null; prmDo(saveNow); });
   on('[data-prdev]','change', el=>{ prm.d.deviceId = Number(el.value)||null; const x = prm.data.devices.find(v=>v.id===prm.d.deviceId); if(x) prm.d.kind = x.kind; prmDo(saveNow); });
+  on('[data-prinv]','click', el=>{ const i = prm.d.others[Number(el.dataset.prinv)]; Object.assign(prm.d.form, {invoiceNumber:i.number, invoiceDate:i.date||'', amountIncl:i.amountIncl}); prmDo(saveNow); });
   on('[data-prsave]','click', ()=>prmDo(saveNow, 'Bewaard.'));
   on('[data-prprev]','click', ()=>prmDo(async ()=>{ await saveNow(); await prmShow('/'+encodeURIComponent(prm.open)+'/voorbeeld'); }));
   on('[data-prsign]','click', ()=>{ if(!confirm(`Attest tekenen voor ${prm.d.form.name}?\n\nJe verklaart dat de gegevens en de verklaringen op het attest kloppen.`)) return;
