@@ -11197,6 +11197,53 @@ function bindMargins(main){
   }));
 }
 
+/* ---------- Ontbrekende grootboekrekening op facturen (sync Teamleader -> Yuki) ---------- */
+const lfx = {open:false, data:null, busy:false, error:null, msg:null, off:{}};
+async function lfxCall(path, body){ const r = await fetch(state.apiBase + '/api/finance/rekeningnummers' + path, body===undefined ? undefined : {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; }
+async function lfxLoad(){
+  try{ lfx.data = await lfxCall(''); lfx.error = null; }catch(err){ lfx.error = err.message; }
+  if(state.view==='finance') render();
+  if(lfx.data && lfx.data.running && !lfx.busy && !lfx.error) setTimeout(()=>{ if(state.view==='finance' && lfx.open) lfxLoad(); }, 3000);
+}
+const lfxPicked = () => ((lfx.data && lfx.data.scan && lfx.data.scan.items) || []).filter(i=>!i.unsafe && (lfx.off[i.id]===undefined ? i.cockpit : !lfx.off[i.id]));
+function ledgerFixPanel(){
+  if(!state.connected) return '';
+  const d = lfx.data, s = d && d.scan, items = (s && s.items) || [], pick = lfxPicked(), run = d && d.running;
+  const st = {draft:'concept', outstanding:'geboekt', matched:'betaald'};
+  return `<details class="panel" style="margin-bottom:14px;" data-lfx ${lfx.open?'open':''}><summary style="cursor:pointer;"><b>Rekeningnummers op facturen</b> <span class="sub">nakijken en aanvullen voor de sync met Yuki</span></summary>
+    <div class="sub" style="margin:8px 0;">Zoekt facturen met een lijn zonder grootboekrekening en vult rekening ${esc((d&&d.account)||'700000')} in. Bedragen, nummers, datums en teksten blijven zoals ze zijn; na elke factuur kijkt de cockpit dat na.</div>
+    ${lfx.error ? `<div class="warnbox crit">${esc(lfx.error)}</div>` : ''}${lfx.msg ? `<div class="q-msg ${lfx.msg.ok?'ok':'err'}" style="margin-bottom:8px;">${esc(lfx.msg.text)}</div>` : ''}
+    <button class="q-btn ${items.length?'ghost':''}" data-lfxscan ${run||lfx.busy?'disabled':''}>${run && s && s.phase==='nakijken' ? `Nakijken… ${s.done}/${s.total||'?'}` : s ? 'Opnieuw nakijken' : 'Facturen nakijken'}</button>
+    ${s && s.error ? `<div class="warnbox" style="margin-top:8px;">${esc(s.error)}</div>` : ''}
+    ${s && s.phase==='klaar' ? `<div style="margin:10px 0; font-size:13px;"><b>${items.length}</b> van ${s.total} facturen${s.since?` sinds ${fmt(s.since)}`:''} zonder rekeningnummer.${s.errors?` ${s.errors} konden niet gelezen worden.`:''}</div>` : ''}
+    ${items.length ? `<table class="ledger"><thead><tr><th></th><th>Factuur</th><th>Datum</th><th>Klant</th><th>Status</th><th>Lijnen zonder</th><th>Gemaakt door</th></tr></thead><tbody>${items.map(i=>`<tr>
+        <td><input type="checkbox" data-lfxpick="${esc(i.id)}" aria-label="Factuur ${esc(i.number||'concept')}" ${pick.includes(i)?'checked':''} ${i.unsafe||run||lfx.busy?'disabled':''}></td>
+        <td>${esc(i.number||'concept')}</td><td>${i.date?fmt(i.date):'—'}</td><td style="white-space:normal;">${esc(i.customer||'—')}${i.unsafe?`<div class="sub" style="color:#b5502b;">zelf nakijken: ${esc(i.unsafe)}</div>`:''}</td>
+        <td>${esc(st[i.status]||i.status)}</td><td>${i.missing} van ${i.lineCount}</td><td>${i.cockpit?'cockpit':'Teamleader'}</td></tr>`).join('')}</tbody></table>
+      ${s.phase==='klaar' ? `<div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;"><button class="q-btn ghost" data-lfxfix="1" ${!pick.length||run||lfx.busy?'disabled':''}>Eerst 1 factuur proberen</button>
+        <button class="q-btn" data-lfxfix="all" ${!pick.length||run||lfx.busy?'disabled':''}>${lfx.busy?'Bezig…':`${pick.length} gekozen facturen aanvullen`}</button></div>` : ''}` : ''}
+    ${d && d.log && d.log.length ? `<div class="sub" style="margin-top:10px;">Laatst aangevuld: ${d.log.slice(0,8).map(l=>`${esc(l.number||'concept')} ${l.ok?'✓':'✗'+(l.error?' ('+esc(l.error)+')':'')}`).join(' · ')}</div>` : ''}
+  </details>`;
+}
+async function lfxFix(all){
+  const list = lfxPicked().slice(0, all ? undefined : 1); if(!list.length || lfx.busy) return;
+  if(!confirm(list.length===1 ? `Rekeningnummer aanvullen op factuur ${list[0].number||'concept'} van ${list[0].customer||''}?` : `Rekeningnummer aanvullen op ${list.length} facturen in Teamleader?`)) return;
+  lfx.busy = true; lfx.msg = null; render(); let ok = 0, err = null;
+  try{
+    for(let i=0; i<list.length && !err; i+=5){
+      const r = await lfxCall('/aanvullen', {ids: list.slice(i, i+5).map(x=>x.id)});
+      ok += r.results.filter(x=>!x.error).length; const bad = r.results.find(x=>x.error); if(bad) err = bad.error;
+      lfx.msg = {ok:true, text:`${ok} van ${list.length} aangevuld…`}; await lfxLoad();
+    }
+  }catch(e){ err = e.message; }
+  lfx.busy = false; lfx.msg = {ok:!err, text: `${ok} factu${ok===1?'ur':'ren'} aangevuld en nagekeken.${err ? ' Gestopt: '+err : ''}`}; await lfxLoad();
+}
+function bindLedgerFix(main){
+  main.querySelectorAll('[data-lfx]').forEach(d=>d.addEventListener('toggle', ()=>{ if(d.open===lfx.open) return; lfx.open = d.open; if(d.open && !lfx.data) lfxLoad(); }));
+  main.querySelectorAll('[data-lfxscan]').forEach(b=>b.addEventListener('click', async ()=>{ lfx.msg = null; lfx.off = {}; try{ await lfxCall('/nakijken', {}); }catch(e){ lfx.error = e.message; render(); return; } lfxLoad(); }));
+  main.querySelectorAll('[data-lfxpick]').forEach(el=>el.addEventListener('change', ()=>{ lfx.off[el.dataset.lfxpick] = !el.checked; render(); }));
+  main.querySelectorAll('[data-lfxfix]').forEach(b=>b.addEventListener('click', ()=>lfxFix(b.dataset.lfxfix==='all')));
+}
 function viewFinance(){
   if(!fin.loaded && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false),0);
   const d = fin.data;
@@ -11209,7 +11256,7 @@ function viewFinance(){
       </select>
       <button class="pill-btn" data-finrefresh ${fin.loading?'disabled':''}>${fin.loading?'Bezig…':'Nu bijwerken'}</button>
       ${d ? `<span class="sub">bijgewerkt ${new Date(d.generatedAt).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}${d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald` : ''}${d.pendingProjects && d.lastBatch && d.lastBatch.at ? ` (laatste ronde ${new Date(d.lastBatch.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}: ${d.lastBatch.done||0}/${d.lastBatch.requested!=null?d.lastBatch.requested:'?'})` : d.pendingProjects ? ' (nog geen ronde gelopen sinds de herstart)' : ''}${d.demo?' · demo-cijfers':''}${d.lastBatch && d.lastBatch.error ? ` · <span style="color:#b5502b;">⚠ facturen ophalen mislukt: ${esc(d.lastBatch.error)}</span>` : ''}</span>` : ''}
-    </div>`;
+    </div>${ledgerFixPanel()}`;
   if(fin.error && !d) return head + `<div class="warnbox crit">Kon het financieel overzicht niet laden: ${esc(fin.error)}</div>`;
   if(!d) return head + '<div class="sub">Laden…</div>';
 
@@ -11290,6 +11337,7 @@ function viewFinance(){
 }
 function bindFinance(main){
   if(state.view!=='finance') return;
+  bindLedgerFix(main);
   const y = main.querySelector('#finYear');
   if(y) y.addEventListener('change', ()=>{ fin.year = Number(y.value); fin.loaded = false; fin.data = null; loadFinance(false); });
   main.querySelectorAll('[data-ykmode]').forEach(b=>b.addEventListener('click', ()=>{ yk.mode = b.getAttribute('data-ykmode'); render(); }));

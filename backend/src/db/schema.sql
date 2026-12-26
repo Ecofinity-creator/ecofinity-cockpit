@@ -1609,3 +1609,14 @@ UPDATE inspection_reports SET commissioning_date = inspection_date WHERE commiss
 UPDATE inspection_reports SET invoice_state = NULL WHERE invoice_state = 'bezig';
 -- Batterij, omvormer en panelen zoals ze op het keuringsverslag staan; NULL = nog niet uitgelezen
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS devices JSONB;
+-- Ontbrekende grootboekrekening op facturen aangevuld via de cockpit: vorige toestand en resultaat
+CREATE TABLE IF NOT EXISTS invoice_ledger_fixes (
+  id         SERIAL PRIMARY KEY,
+  invoice_id TEXT NOT NULL,
+  number     TEXT,
+  before     JSONB NOT NULL,
+  ok         BOOLEAN,
+  error      TEXT,
+  author     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
