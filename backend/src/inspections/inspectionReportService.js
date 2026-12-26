@@ -590,6 +590,7 @@ class InspectionReportService {
       // stond als gekend, maar er is geen nummer: rechtzetten zodat het opgevraagd kan worden
       if (tl) { await this.pool.query('UPDATE inspection_requests SET rrn_ok = FALSE WHERE project_id = $1 AND rrn_ok', [r.project_id]); if (this._nrCache) this._nrCache.clear(); }
       const txt = tl && tl.rrn ? String(tl.rrn).slice(0, 60) : '';
+      if (txt.replace(/\D/g, '').length >= 11) throw fail(409, 'Het rijksregisternummer in Teamleader klopt niet: het controlegetal is fout, waarschijnlijk een tikfout. Verbeter het op de klantfiche of vraag het op bij de klant.');
       throw fail(404, txt ? `In Teamleader staat bij het rijksregisternummer geen volledig nummer, maar: "${txt}". Vul het daar aan of vraag het op bij de klant.` : 'Geen rijksregisternummer op de klantfiche in Teamleader. Vul het daar aan of vraag het op bij de klant.');
     }
     const digits = tl.rrn.replace(/\D/g, ''); const value = digits.length === 11 ? digits : tl.rrn; // meer dan één nummer: tonen zoals het er staat

@@ -292,7 +292,7 @@ class TicketService {
 
   async list({ filter = 'open', q = '', userId = null } = {}) {
     const where = []; const vals = [];
-    const add = (sql, v) => { vals.push(v); where.push(sql.replace('$$', `$${vals.length}`)); };
+    const add = (sql, v) => { vals.push(v); where.push(sql.split('$$').join(`$${vals.length}`)); };
     if (filter === 'gesloten') where.push(`t.status = 'gesloten'`);
     else if (filter === 'alle') { /* niets */ } else where.push(`t.status <> 'gesloten'`);
     if (filter === 'mijn' && userId) add('t.assignee_id = $$', Number(userId));

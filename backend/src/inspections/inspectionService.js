@@ -25,8 +25,9 @@ const COLS_SQL = `COALESCE(p.project_title, q.description, 'Losse keuring') AS p
   COALESCE(d.customer_tl_type, q.customer_tl_type) AS customer_tl_type`;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null); // DATE-kolom = lokale middernacht
-/** Staat er echt een nummer in het Teamleader-veld? Tekst zoals "navragen" telt niet als gekend. */
-const hasRrn = (v) => String(v == null ? '' : v).replace(/\D/g, '').length >= 11;
+/** Geldige rijksregisternummers in het Teamleader-veld (controlegetal klopt); tekst of een tikfout telt niet als gekend. */
+const rrnsIn = (v) => [...String(v == null ? '' : v).matchAll(/(?<!\d)\d{2}[.\s/-]*\d{2}[.\s/-]*\d{2}[.\s/-]*\d{3}[.\s/-]*\d{2}(?!\d)/g)].map((m) => validRrn(m[0])).filter(Boolean);
+const hasRrn = (v) => rrnsIn(v).length > 0;
 const longDate = (d) => FMT_LONG.format(new Date(`${iso(d)}T12:00:00Z`));
 const todayIso = () => FMT_DAY.format(new Date());
 
