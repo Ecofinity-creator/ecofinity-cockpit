@@ -48,6 +48,8 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
   await holds.createNow('p1', '01', { name: 'Steven dG' });
   assert.deepStrictEqual(created, [['p1', '01', 'Steven dG']]);
   assert.deepStrictEqual(included, [[]]);
+  const checked = []; holds.billing._releaseIfDeletedInTeamleader = async (id, key) => { checked.push([id, key]); };
+  await holds.pending('p1'); assert.deepStrictEqual(checked, [['p1', 'bestelling']], 'gewiste facturen worden nagekeken'); delete holds.billing._releaseIfDeletedInTeamleader;
   await assert.rejects(() => holds.createNow('p1', '06', {}), /niet \(meer\) open/);
   // leveradres: ook zonder openstaande schijf op de projectpagina, en vooraf te bewaren
   rows.p3 = { project_id: 'p3', deal_id: 'd3', local_only: true, billing_scheme: '30/70', current_phase_code: '01', cockpit_phase_code: null, closed: false };

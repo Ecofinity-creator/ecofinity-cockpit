@@ -85,6 +85,8 @@ class InvoiceHoldService {
     // cockpit_phase_code is enkel ingevuld in een cockpitfase (03b, 05b, 06a, 06b), ook bij cockpit-projecten
     const current = row.cockpit_phase_code || row.current_phase_code;
     const passed = passedInstallments(scheme, current, row.closed);
+    // factuur intussen gewist in Teamleader? dan staat die schijf weer open
+    if (this.billing._releaseIfDeletedInTeamleader) for (const i of passed) await this.billing._releaseIfDeletedInTeamleader(projectId, i.key); // eslint-disable-line no-await-in-loop
     const done = new Set((await this.pool.query('SELECT installment FROM cockpit_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.installment));
     const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct }));
     if (!items.length) return { scheme, items };
