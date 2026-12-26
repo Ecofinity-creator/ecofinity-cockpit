@@ -6,7 +6,7 @@
  * Mijn Fluvius (itsme/eID). De cockpit zet alle velden klaar en houdt bij wat nog moet gebeuren.
  * Het rijksregisternummer wordt hier NOOIT bewaard: het wordt enkel op vraag uit Teamleader gelezen.
  */
-const { parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, searchFamily, sameAddress, kindOf } = require('./reportParser');
+const { checkSerials, parseReport, schemaPages, pdfText, extractPages, matchProjects, searchProjects, searchFamily, sameAddress, kindOf } = require('./reportParser');
 const { hasRrn, validEan, validRrn, longDate } = require('./inspectionService');
 
 const MAX_MAIL_BYTES = 2.7 * 1024 * 1024; // Microsoft Graph sendMail: max. 4 MB per aanvraag, base64 maakt 1/3 groter
@@ -15,7 +15,7 @@ const KIND_LABEL = { laad: 'Laadpaal', pv: 'Zonnepanelen', bat: 'Thuisbatterij' 
 const CUSTOMER_RE = /^(contact|company):([A-Za-z0-9-]{1,64})$/; // bewaren bij een klant zonder project
 const KINDS = ['laad', 'pv', 'bat', 'ander'];
 const FLUVIUS = ['todo', 'done', 'nvt'];
-const ASK = ['naam', 'adres', 'ean', 'anders']; // redenen om de keurder een verbeterd verslag te vragen
+const ASK = ['naam', 'adres', 'ean', 'serienr', 'anders']; // redenen om de keurder een verbeterd verslag te vragen
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const iso = (d) => (d ? (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10)) : null);
 const isPdf = (b) => Buffer.isBuffer(b) && b.length > 100 && b.subarray(0, 1024).includes('%PDF-');
@@ -53,7 +53,7 @@ function view(r) {
     reportNumber: r.report_number, inspectionDate: iso(r.inspection_date), validUntil: iso(r.valid_until), result: r.result,
     organism: r.organism, organismVat: r.organism_vat, ean: r.ean, kind: r.kind, brand: r.brand, model: r.model, serial: r.serial,
     commissioningDate: iso(r.inspection_date), powerKva: r.power_kva == null ? null : Number(r.power_kva), plateKw: r.plate_kw == null ? null : Number(r.plate_kw),
-    devices: r.devices || [],
+    devices: r.devices || [], serialCheck: checkSerials({ ...r, devices: r.devices || [] }),
     fluvius: r.fluvius_status, fluviusAt: r.fluvius_at || null, fluviusBy: r.fluvius_by || null, fluviusRef: r.fluvius_ref || null, fluviusMails: r.fluvius_mails || [],
     rrnOk: !!r.rrn_known || r.customer_tl_type === 'company', rrnIssue: r.rrn_known ? null : r.rrn_issue || null, askedAt: r.asked_at || null, eanCheck: r.ean_check || null, eanTl: r.ean_tl || null,
     noProject: /^los-/.test(r.project_id), invoice: invoiceView(r),
@@ -238,6 +238,7 @@ class InspectionReportService {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
       [projectId, item.name, item.id, item.webUrl, schema ? schema.id : null, p.reportNumber, p.inspectionDate, p.validUntil, p.result, p.organism, p.organismVat,
         p.ean, kind, p.brand, p.model, p.serial, p.plateKw, kind === 'ander' || noFluvius ? 'nvt' : 'todo', author, p.inspectionDate, powerKva, JSON.stringify(p.devices)]);
+    for (const x of checkSerials({ ...p, kind }).issues) warnings.push(`${x.text} Vergelijk met het kenplaatje voor je aanmeldt.`);
     if (p.eanInvalid) warnings.push('De EAN op het verslag klopt niet (controlecijfer). Vraag de keurder om een verbeterd verslag.');
     await this._ensureCustomer(projectId).catch((e) => warnings.push(`Klant niet gevonden in Teamleader: ${e.message}`));
     if (p.result === 'conform' && this.inspections) await this.inspections.ensureInspected(projectId, p.inspectionDate).catch((e) => warnings.push(`Keuringsaanvraag: ${e.message}`));
@@ -331,12 +332,16 @@ class InspectionReportService {
 
   /* ---------- keurder vragen om een verbeterd verslag (EAN, naam, adres of iets anders) ---------- */
   /** Wat er volgens de cockpit fout is, zonder keuze van de gebruiker. */
-  static askReasons(p, known) { return !p.ean || (known && known !== p.ean) ? ['ean'] : ['naam']; }
+  static askReasons(p, known) {
+    const why = !p.ean || (known && known !== p.ean) ? ['ean'] : [];
+    if (checkSerials(p).issues.length) why.push('serienr');
+    return why.length ? why : ['naam'];
+  }
 
   async correctionPreview(mailId, target = null, reasons = null) {
     const row = await this.mailbox.row(mailId);
     let p = row.parsed || {};
-    if (row.attachment_name && p.eanOnReport === undefined) { try { p = parseReport(await this.readPdf(await this.mailbox.pdf(mailId))); } catch (e) { /* mail kan verplaatst zijn: verder met wat we weten */ } }
+    if (row.attachment_name && (p.eanOnReport === undefined || p.devices === undefined)) { try { p = parseReport(await this.readPdf(await this.mailbox.pdf(mailId))); } catch (e) { /* mail kan verplaatst zijn: verder met wat we weten */ } }
     let tl = null; let failed = false; const notes = [];
     try { tl = await this._customerOf(target); } catch (e) { failed = true; notes.push(`Klant niet opgezocht in Teamleader: ${e.message}`); }
     const known = tl && tl.ean ? validEan(tl.ean) : null;
@@ -362,6 +367,13 @@ class InspectionReportService {
           : p.eanOnReport ? `De EAN-code op het verslag (${p.eanOnReport}) is niet correct.` : p.eanInvalid ? 'De EAN-code op het verslag is niet correct.' : 'Op het verslag ontbreekt de EAN-code.';
       lines.push(`${what} ${known && known !== p.ean ? `De juiste EAN-code is: **${known}**` : 'Kan u de EAN-code nakijken?'} Zonder correcte EAN-code kunnen wij de installatie niet aanmelden bij Fluvius.`);
     }
+    if (why.includes('serienr')) {
+      const bad = checkSerials(p).issues;
+      for (const x of bad.length ? bad : [{ role: 'toestel', serial: null }]) {
+        const what = `${x.role}${x.brand || x.model ? ` (${[x.brand, x.model].filter(Boolean).join(' ')})` : ''}`;
+        lines.push(`${x.serial ? `Het serienummer van de ${what} is niet correct. Op het verslag staat ${x.serial}.` : bad.length ? `Op het verslag ontbreekt het serienummer van de ${what}.` : 'Een serienummer op het verslag is niet correct.'} Op het kenplaatje staat: **[serienummer invullen]**`);
+      }
+    }
     if (why.includes('anders')) lines.push('[aanpassing invullen]');
     const who = [p.owner, p.address].filter(Boolean).join(', ');
     const subj = String(row.subject || `Keuringsverslag ${p.reportNumber || ''}`).replace(/^\s*((re|fw|fwd|doorst|antw)\s*:\s*)+/i, '').trim();
@@ -377,7 +389,7 @@ class InspectionReportService {
     if (!rcpt.length || rcpt.length > 5 || rcpt.some((a) => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a))) throw fail(400, 'Ongeldig e-mailadres.');
     const s = String(subject || '').trim().slice(0, 200); const b = String(body || '').trim().slice(0, 8000);
     if (!s || !b) throw fail(400, 'Onderwerp en tekst zijn verplicht.');
-    if (/\[(naam|adres|aanpassing) invullen\]/.test(b)) throw fail(400, 'Vul eerst aan wat tussen [haakjes] staat.');
+    if (/\[(naam|adres|serienummer|aanpassing) invullen\]/.test(b)) throw fail(400, 'Vul eerst aan wat tussen [haakjes] staat.');
     const mail = await this.compose(b);
     const when = row.received_at ? new Date(row.received_at).toLocaleDateString('nl-BE', { timeZone: 'Europe/Brussels' }) : '';
     const e = (x) => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -440,7 +452,7 @@ class InspectionReportService {
       mails: rows.map((m) => {
         const p = m.parsed || {}; const match = this._withChoice(this._withCustomer(this._match(p, all), m.tl_match, p, all), m.chosen || (p.reportNumber && chosen.get(p.reportNumber)), all);
         return { id: Number(m.id), subject: m.subject, from: m.from_address, receivedAt: m.received_at, webLink: m.web_link, fileName: m.attachment_name || null, recognised: m.readable,
-          parsed: p, suggested: match.suggested, likely: match.candidates.filter((c) => c.likely), duplicate: !!(p.reportNumber && have.has(p.reportNumber)), eanAskedAt: m.ean_asked_at || null,
+          parsed: p, serialIssues: m.readable ? checkSerials(p).issues.map((x) => x.text) : [], suggested: match.suggested, likely: match.candidates.filter((c) => c.likely), duplicate: !!(p.reportNumber && have.has(p.reportNumber)), eanAskedAt: m.ean_asked_at || null,
           // verbeterde versie van een verslag dat al bewaard is
           replaces: better(m, p),
           // er staat een nieuwere mail met hetzelfde verslag

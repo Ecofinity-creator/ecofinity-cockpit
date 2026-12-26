@@ -35,7 +35,7 @@ Type van aardelektrode Aardingslus
 GEGEVENS VAN DE LAADPAAL
 Merk EASEE
 Type CHARGE UP 22 kW
-Serienummer TEST123
+Serienummer ETEST123
 
 -- 2 of 4 --
 
@@ -57,7 +57,7 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const text = TEXT.replace('541448820000000005', ean);
   const p = parseReport(text);
   assert.deepStrictEqual(p, { reportNumber: 'ECTRL2026-00001', inspectionDate: '2026-12-16', validUntil: '2051-12-16', result: 'conform', organism: 'E-Ctrl vzw', organismVat: '1008517611',
-    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanOnReport: ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'TEST123', plateKw: 22, devices: [], inverterKva: null });
+    owner: 'Voorbeeld Jan', address: 'Teststraat 12, 9660 Brakel', ean, eanOnReport: ean, eanInvalid: false, kind: 'laad', brand: 'EASEE', model: 'CHARGE UP 22 kW', serial: 'ETEST123', plateKw: 22, devices: [], inverterKva: null });
   // batterij, hybride omvormer en zonnepanelen
   const { parseDevices, inverterKva } = require('../src/inspections/reportParser');
   const bat = (n, sn, inv, kva, x = '') => `${n}\nMerk AlphaESS\nType SMILE-BAT\nSerienummer ${sn}\nVermogen (kWh) 9,3\nAantal ${x || 1}\nBatterij omvormer / Hybride omvormer\nMerk AlphaESS\nType SMILE-INV\nSerienummer ${inv}\nVermogen Smax (KVA) ${kva}\nAantal 1\n`;
@@ -258,6 +258,20 @@ worden uitgevoerd uiterlijk vóór 16/12/2051
   const nt = ['contact:K1', 'contact:K2', 'company:B1', 'contact:weg'];
   assert.deepStrictEqual(nk.numbersKnown(nt), { known: {}, companies: [], pending: true }); await nk._nrBusy;
   assert.deepStrictEqual(nk.numbersKnown(nt), { known: { 'contact:K1': true, 'contact:K2': false, 'company:B1': true, 'contact:weg': null }, companies: ['company:B1'], pending: false });
+
+  // serienummers: lengte en opbouw per merk
+  const { checkSerials } = require('../src/inspections/reportParser');
+  const inv = (serial, brand = 'AlphaESS', x = {}) => ({ devices: [{ role: 'omvormer', brand, model: 'M', serial, count: 1, ...x }] });
+  assert.ok(checkSerials(inv('ALD012345678901')).ok); assert.ok(checkSerials(inv('ALD012345678901', 'Alpha ESS')).ok);
+  assert.ok(/telt 14 tekens in plaats van 15/.test(checkSerials(inv('ALD01234567890')).issues[0].text));
+  assert.ok(/opbouw/.test(checkSerials(inv('ALDO12345678901')).issues[0].text), 'letter O in plaats van nul');
+  assert.deepStrictEqual(checkSerials(inv('XYZ1', 'Onbekend')), { ok: false, issues: [] }, 'onbekend merk: geen oordeel');
+  assert.ok(/ontbreekt/.test(checkSerials(inv(null)).issues[0].text));
+  assert.ok(/1 serienummer\(s\) voor 2/.test(checkSerials({ devices: [{ role: 'batterij', brand: 'AlphaESS', serial: 'ALP01234567890123', count: 2 }] }).issues[0].text));
+  assert.ok(checkSerials({ kind: 'laad', brand: 'EASEE', serial: 'EUAB12CD' }).ok); assert.strictEqual(checkSerials({ kind: 'laad', brand: 'EASEE', serial: 'EUAB12C' }).issues.length, 1);
+  assert.deepStrictEqual(InspectionReportService.askReasons({ ean, ...inv('ALD0123') }, ean), ['serienr']);
+  mailRow.parsed = { ...p, ...inv('ALD01234567890') }; cp = await fx.correctionPreview(5, 'contact:K1'); assert.ok(cp.reasons.includes('serienr') && cp.body.includes('ALD01234567890') && cp.body.includes('[serienummer invullen]'));
+  await assert.rejects(() => fx.sendCorrection(5, { to: 'keurder@example.com', subject: 'RE: x', body: cp.body }), (e) => e.status === 400);
 
   // eerder bewaarde verslagen: toestellen alsnog uitlezen, zelf ingevuld vermogen blijft
   const fd = []; const vul2 = new InspectionReportService({ documents: { configured: true, readFile: async (id) => { if (id === 'stuk') throw new Error('weg'); return buffer; } }, readPdf: async () => `GEGEVENS VAN DE THUISBATTERIJ\n${bat('Batterij', 'A', 'I1', 5)}`,
