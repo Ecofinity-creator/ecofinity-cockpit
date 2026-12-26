@@ -32,7 +32,7 @@ class PremiumService {
 
   /* ---------- welke projecten ---------- */
   async _candidates() {
-    const rows = (await this.pool.query(`SELECT p.*, d.customer, d.customer_tl_id, d.customer_tl_type, f.state, f.checked_at
+    const rows = (await this.pool.query(`SELECT p.*, d.customer, d.customer_tl_id, d.customer_tl_type, d.deal_closed_at AS ordered, f.state, f.checked_at
         FROM projects p JOIN deals d ON d.deal_id = p.deal_id LEFT JOIN premium_files f ON f.project_id = p.project_id
        WHERE d.deal_closed_at > now() - interval '30 months' AND (f.project_id IS NULL OR (f.state = 'wacht' AND f.checked_at < now() - interval '12 hours'))
        ORDER BY f.checked_at NULLS FIRST, d.deal_closed_at DESC`)).rows;
@@ -54,8 +54,18 @@ class PremiumService {
     return n;
   }
 
+  /** Facturen van het project; bij oude projecten zonder koppeling die van de klant, op bedrag herkend. */
+  async _invoices(row, total) {
+    if (row.legacy_project_id || row.local_only) return { own: await this.billing.teamleaderInvoices(row), others: [] };
+    if (!row.customer_tl_id) return { own: [], others: [] };
+    const all = await this.billing.customerInvoices({ type: row.customer_tl_type, id: row.customer_tl_id }, iso(row.ordered));
+    const own = R.projectInvoices(all, total);
+    return { own, others: own.length ? [] : all.filter((i) => i.status !== 'draft') };
+  }
+
   async _checkInvoiced(row) {
-    const [inv, fin] = await Promise.all([this.billing.teamleaderInvoices(row), this.billing.getFinancials(row.deal_id)]);
+    const fin = await this.billing.getFinancials(row.deal_id);
+    const { own: inv } = await this._invoices(row, fin && fin.totalExcl);
     const last = R.finalInvoice(inv, fin && fin.totalExcl);
     const state = !last ? 'wacht' : (last.date || '') < START ? 'oud' : 'todo';
     await this.pool.query(`INSERT INTO premium_files (project_id, kind, state, invoice_date, invoice_number) VALUES ($1,$2,$3,$4,$5)
@@ -163,7 +173,7 @@ class PremiumService {
 
   /* ---------- één dossier ---------- */
   async _project(projectId) {
-    const r = (await this.pool.query('SELECT p.*, d.customer, d.customer_tl_id, d.customer_tl_type FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $1', [projectId])).rows[0];
+    const r = (await this.pool.query('SELECT p.*, d.customer, d.customer_tl_id, d.customer_tl_type, d.deal_closed_at AS ordered FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $1', [projectId])).rows[0];
     if (!r) throw fail(404, 'Project niet gevonden.');
     return r;
   }
@@ -179,8 +189,8 @@ class PremiumService {
     const addr = saved && !saved.same_as_customer ? saved : (primary || customerAddressOf(cust) || {});
     const phone = (re) => ((cust.telephones || []).find((t) => t && re.test(t.type || '')) || {}).number || '';
     const mails = cust.emails || [];
-    const inv = await this.billing.teamleaderInvoices(row);
     const total = quotation && quotation.total && quotation.total.tax_exclusive ? Number(quotation.total.tax_exclusive.amount) : null;
+    const { own: inv, others } = await this._invoices({ ...row, customer_tl_id: c.id, customer_tl_type: c.type }, total);
     const last = R.finalInvoice(inv, total) || null;
     const place = (await this.pool.query('SELECT install_date, end_date FROM project_appointments WHERE project_id = $1 UNION ALL SELECT install_date, end_date FROM project_installations WHERE project_id = $1', [row.project_id])).rows[0];
     let ean = null;
@@ -189,7 +199,7 @@ class PremiumService {
     const text = (l) => `${l.description || ''} ${l.extended_description || ''}`.replace(/[*_\\]/g, '').replace(/\s+/g, ' ');
     return {
       company, totalExcl: total, lines: ((quotation && quotation.grouped_lines) || []).flatMap((g) => g.line_items || []).map(text),
-      invoices: inv.filter((i) => i.status !== 'draft').map((i) => ({ number: i.number, date: i.date })), allBooked: !!last,
+      invoices: inv.filter((i) => i.status !== 'draft').map((i) => ({ number: i.number, date: i.date })), others: others.map((i) => ({ number: i.number, date: i.date, amountIncl: i.totalIncl })), allBooked: !!last,
       siblings: sib.map((s) => ({ title: s.project_title, kind: R.kindOf(s.project_title) })).filter((s) => s.kind),
       form: {
         name: company ? cust.name || row.customer : [cust.first_name, cust.last_name].filter(Boolean).join(' ') || row.customer,
@@ -211,7 +221,7 @@ class PremiumService {
     const form = { ...g.form, ...(f.form || {}) }; const answers = f.answers || (kind === 'lw' ? { soleHeating: true } : {});
     return { ...this._view({ ...f, customer: row.customer, project_title: row.project_title }), kind, form, answers, deviceId: device ? device.id : null, recognised: !!best,
       guess: device ? null : R.guessDevice(kind, g.lines), offer: g.lines.filter((l) => /warmtepomp|boiler|unit|toestel|kW|MXZ|PUZ|SUZ|MUZ|VW[FL]/i.test(l)).slice(0, 4).map((l) => l.slice(0, 260)),
-      invoices: g.invoices, allBooked: g.allBooked, check: R.check({ kind, device, form, answers, totalExcl: g.totalExcl, company: g.company, siblings: g.siblings, today: today() }) };
+      invoices: g.invoices, others: g.others, allBooked: g.allBooked, check: R.check({ kind, device, form, answers, totalExcl: g.totalExcl, company: g.company, siblings: g.siblings, today: today() }) };
   }
 
   _input(b) {
@@ -282,7 +292,9 @@ class PremiumService {
 
   async mailExtra(projectId) {
     const f = await this._signed(projectId); const row = await this._project(projectId);
-    const inv = (await this.billing.teamleaderInvoices(row)).filter((i) => i.status !== 'draft');
+    const fin = await this.billing.getFinancials(row.deal_id);
+    let inv = (await this._invoices(row, fin && fin.totalExcl)).own.filter((i) => i.status !== 'draft');
+    if (!inv.length && f.form && f.form.invoiceNumber) inv = [{ number: f.form.invoiceNumber, date: f.form.invoiceDate }]; // zelf gekozen eindfactuur
     const { fmtDate } = require('../mail/mailTemplates');
     const dev = (await this.devices()).find((d) => d.id === f.device_id) || {};
     return {

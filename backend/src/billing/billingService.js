@@ -221,12 +221,30 @@ class BillingService {
       all.push(...data);
       if (data.length < 100) break;
     }
-    return all.map((i) => ({
+    return all.map(BillingService.invoiceView);
+  }
+
+  /** Alle facturen van een klant sinds een datum (voor projecten waarvan de koppeling niet gekend is). */
+  async customerInvoices(customer, from) {
+    const filter = { customer: { type: customer.type === 'company' ? 'company' : 'contact', id: customer.id }, ...(from ? { invoice_date_after: from } : {}) };
+    const all = [];
+    for (let page = 1; page <= 3; page += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const data = ((await this.client.call('invoices.list', { filter, page: { size: 100, number: page } })) || {}).data || [];
+      all.push(...data);
+      if (data.length < 100) break;
+    }
+    // Teamleader negeert onbekende filters stil: nooit facturen van een andere klant doorlaten
+    return all.filter((i) => i.invoicee && i.invoicee.customer && i.invoicee.customer.id === customer.id).map(BillingService.invoiceView);
+  }
+
+  static invoiceView(i) {
+    return {
       id: i.id || null, number: i.invoice_number || null, status: i.status,
       totalExcl: i.total && i.total.tax_exclusive ? Number(i.total.tax_exclusive.amount) : null,
       totalIncl: i.total && i.total.tax_inclusive ? Number(i.total.tax_inclusive.amount) : null,
       date: i.invoice_date || null,
-    }));
+    };
   }
 
   async _covered(projectId, scheme, totalExcl, invoices) {

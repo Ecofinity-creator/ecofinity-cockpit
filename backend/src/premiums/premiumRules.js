@@ -80,6 +80,25 @@ function finalInvoice(invoices, totalExcl) {
   return booked.sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).at(-1);
 }
 
+/**
+ * Oud project zonder koppeling met de facturen: uit alle facturen van de klant die van dit project halen op bedrag
+ * (30/70, 30/30/30/10 of 100% van de offerte). Enkel als het volledige plaatje klopt; anders [] en kiest de gebruiker zelf.
+ */
+function projectInvoices(invoices, totalExcl) {
+  const total = Number(totalExcl) || 0; if (!total) return [];
+  const list = (invoices || []).filter((i) => i.status && i.status !== 'draft').sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  for (const parts of [[0.3, 0.7], [0.3, 0.3, 0.3, 0.1], [1]]) {
+    const picked = []; let from = 0;
+    for (const p of parts) {
+      const k = list.findIndex((i, n) => n >= from && Math.abs(Number(i.totalExcl) - total * p) <= Math.max(0.05, total * p * 0.001));
+      if (k < 0) break;
+      picked.push(list[k]); from = k + 1;
+    }
+    if (picked.length === parts.length) return picked;
+  }
+  return [];
+}
+
 /** Past dit toestel bij de tekst van de offerte? Elk woord van een zoekterm moet in dezelfde lijn staan. */
 function matches(device, lines) {
   const terms = [device.model, ...String(device.matchTerms || '').split(',')].map((t) => String(t || '').trim()).filter((t) => t.length >= 3);
@@ -98,4 +117,4 @@ function guessDevice(kind, lines) {
   return { brand: /mtisubishi|mitsubishi/i.test(brand) ? 'Mitsubishi Electric' : brand.replace(/\b\w/g, (c) => c.toUpperCase()), model: model ? model.replace(/warmt\S*boiler/i, '').replace(/\s+/g, ' ').trim() : '' };
 }
 
-module.exports = { KIND_LABEL, kindOf, check, finalInvoice, matches, guessDevice, addYears };
+module.exports = { KIND_LABEL, kindOf, check, finalInvoice, projectInvoices, matches, guessDevice, addYears };

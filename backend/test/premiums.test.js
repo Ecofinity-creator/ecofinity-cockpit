@@ -28,6 +28,10 @@ assert.match(chk({ kind: 'geo', device: { ...ll, kind: 'geo', label: 'A+' }, ans
 // eindfactuur: pas als alles geboekt is
 const inv = [{ number: '1', date: '2026-11-01', status: 'matched', totalExcl: 574.5 }, { number: '2', date: '2026-12-10', status: 'outstanding', totalExcl: 1340.5, totalIncl: 1420.93 }];
 assert.strictEqual(R.finalInvoice(inv, 1915).number, '2'); assert.strictEqual(R.finalInvoice([inv[0]], 1915), null); assert.strictEqual(R.finalInvoice([inv[0], { ...inv[1], status: 'draft' }], 1915), null);
+// oud project zonder koppeling: facturen van de klant op bedrag herkennen, enkel als alles klopt
+const cust = [{ number: 'x', date: '2026-03-01', status: 'matched', totalExcl: 99 }, ...inv, { number: 'y', date: '2026-12-20', status: 'matched', totalExcl: 3143.65 }];
+assert.deepStrictEqual(R.projectInvoices(cust, 1915).map((i) => i.number), ['1', '2']); assert.deepStrictEqual(R.projectInvoices(cust, 3143.65).map((i) => i.number), ['y']);
+assert.deepStrictEqual(R.projectInvoices([cust[0], inv[0]], 1915), []); assert.deepStrictEqual(R.projectInvoices(cust, null), []);
 // toestel herkennen in de offerte
 assert.ok(R.matches(boiler, ['Atlantic Calypso warmtepompboiler 150L'])); assert.ok(!R.matches(boiler, ['Atlantic Calypso warmtepompboiler 1500L']));
 assert.ok(R.matches(ll, ['Buitenunit :MXZ-4F83VF Binnenunits'])); assert.ok(!R.matches(ll, ['Buitenunit :MXZ-4F83VF2']), 'ander model');
@@ -47,7 +51,7 @@ assert.deepStrictEqual(values('lw', { contractor: c, ...form, device: { ...ll, k
   // enkel de eigenaar van de handtekening tekent; zonder label geen mail
   const signer = { user_id: '7', name: 'Jan', rescert: '1', signature: null };
   let file = { state: 'klaar', pdf: Buffer.from('%PDF-'), device_id: 1, kind: 'boiler', invoice_date: '2026-12-10', form }; let label = null;
-  const s = new PremiumService({ client: {}, billing: { teamleaderInvoices: async () => inv }, pool: { query: async (q) => ({ rows: /FROM premium_signer/.test(q) ? [signer] : /FROM premium_files/.test(q) ? [file] : /label_file/.test(q) ? (label ? [label] : []) : /FROM projects/.test(q) ? [{ project_id: 'p' }] : [] }) } });
+  const s = new PremiumService({ client: {}, billing: { teamleaderInvoices: async () => inv, getFinancials: async () => ({ totalExcl: 1915 }) }, pool: { query: async (q) => ({ rows: /FROM premium_signer/.test(q) ? [signer] : /FROM premium_files/.test(q) ? [file] : /label_file/.test(q) ? (label ? [label] : []) : /FROM projects/.test(q) ? [{ project_id: 'p', legacy_project_id: 'L' }] : [] }) } });
   await assert.rejects(() => s.sign('p', { id: 8, name: 'Piet' }), /Enkel Jan/); await assert.rejects(() => s.sign('p', null), /Enkel Jan/);
   await assert.rejects(() => s.saveSigner({ id: 8, role: 'supervisor' }, {}), /Enkel de persoon/); await assert.rejects(() => s.saveSigner(null, {}), /Meld je/);
   await assert.rejects(() => s.mailAttachments('p'), /productlabel/); label = { label_file: Buffer.from('x'), label_name: 'l.png', label_type: 'image/png' };
