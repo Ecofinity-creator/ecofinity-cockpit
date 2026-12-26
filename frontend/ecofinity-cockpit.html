@@ -1240,7 +1240,7 @@ async function refreshCockpitData(){
     DURATION_STATS = data.durationStats || DURATION_STATS;
     setRefDate();
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    const busy = formOpen() || ag.dlg || state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || document.querySelector('.kcard.dragging');
+    const busy = formOpen() || ag.dlg || state.kAdvance || state.pClose || state.fuEdit || work.form || work.returnDlg || (typeof lo!=='undefined' && lo.dlg) || (typeof stk!=='undefined' && (stk.form || stk.count)) || (state.view==='premies' && (prm.dev || prm.sign || prm.busy)) || document.querySelector('.kcard.dragging');
     if(state.view!=='quotes' && !typing && !busy) render();
   }catch(e){ /* volgende poging over een minuut */ }
   finally{ REFRESH_BUSY = false; }
@@ -1273,6 +1273,7 @@ const NAV = [
     {key:'loose', label:'Losse bestellingen'},
     {key:'planning', label:'Planningswachtrij'},
     {key:'inspday', label:'Keuringsdagen'},
+    {key:'premies', label:'Premies'},
     {key:'duration', label:'Doorlooptijd'},
   ]},
   {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
@@ -1316,7 +1317,7 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['mailings','finance','margins','nasmove','loose']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['mailings','finance','margins','nasmove','loose','premies']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
@@ -7676,6 +7677,166 @@ function bindKvr(main){
   main.querySelectorAll('[data-kvrmail]').forEach(b=>b.addEventListener('click', ()=>{ const r = kvr.data.find(x=>x.id===id); kvrMailReport(r); render(); }));
 }
 
+/* ---------- Premies: aannemersattest Mijn VerbouwPremie (warmtepomp, warmtepompboiler) ---------- */
+const prm = {data:null, loading:false, error:null, msg:null, busy:false, tab:'todo', open:null, d:null, dev:null, sign:null, q:'', found:null};
+const PRM_KINDS = [['boiler','Warmtepompboiler'],['ll','Lucht-lucht'],['lw','Lucht-water'],['geo','Geothermisch'],['hybride','Hybride lucht-water']];
+const PRM_GAS = ['R32','R134a','R407C','R404A','R410A','R290','R600a','R717','R744'];
+async function prmFetch(path, opt){ const r = await fetch(state.apiBase + '/api/premies' + path, opt); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; }
+const prmPost = (path, body) => prmFetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+async function prmLoad(){
+  if(prm.loading || !state.connected) return; prm.loading = true;
+  try{ prm.data = await prmFetch('/'); prm.error = null; }catch(err){ prm.error = err.message; }
+  prm.loading = false; if(state.view==='premies') render();
+}
+async function prmDo(fn, ok){
+  if(prm.busy) return; prm.busy = true; prm.msg = null; render();
+  try{ const t = await fn(); if(ok) prm.msg = {ok:true, text: typeof ok==='function' ? ok(t) : ok}; }catch(err){ prm.msg = {ok:false, text: err.message}; }
+  prm.busy = false; render();
+}
+/** Pdf of afbeelding openen: via fetch, want de aanmelding zit niet in een gewone link. */
+async function prmShow(path){
+  const w = window.open('', '_blank');
+  try{ const r = await fetch(state.apiBase + '/api/premies' + path); if(!r.ok){ const d = await r.json().catch(()=>({})); throw new Error(d.error || ('HTTP '+r.status)); }
+    const url = URL.createObjectURL(await r.blob()); if(w) w.location.href = url; else window.location.assign(url); setTimeout(()=>URL.revokeObjectURL(url), 60000);
+  }catch(err){ if(w) w.close(); throw err; }
+}
+const prmNr = v => v==null ? '' : String(v).replace('.', ',');
+const prmPayload = () => ({kind:prm.d.kind, deviceId:prm.d.deviceId, form:prm.d.form, answers:prm.d.answers});
+function prmDevLine(d){ return [d.thermalKw!=null?`${prmNr(d.thermalKw)} kW thermisch`:'', d.compressorKw!=null?`${prmNr(d.compressorKw)} kW compressor`:'', d.label||'', d.refrigerant||'', d.hasLabelFile?'✓ productlabel':'⚠ geen productlabel'].filter(Boolean).join(' · '); }
+function prmDetail(){
+  const d = prm.d; if(!d) return '<tr><td colspan="6"><div class="sub">Gegevens ophalen uit Teamleader…</div></td></tr>';
+  const locked = ['klaar','verstuurd'].includes(d.state), dis = locked||prm.busy ? 'disabled' : '', me = prm.data.signer && prm.data.signer.isMe;
+  const inp = (k,l,type='text',w='100%') => `<label style="display:block; margin-bottom:8px;"><div class="k">${l}</div><input type="${type}" data-prf="${k}" value="${esc(k==='amountIncl'?prmNr(d.form[k]):d.form[k]||'')}" ${dis} style="width:${w}; box-sizing:border-box; padding:5px 8px;"></label>`;
+  const yn = (k,l,note='') => `<div style="display:flex; gap:12px; align-items:center; margin-bottom:6px; flex-wrap:wrap;"><span style="flex:1; min-width:220px;">${l}${note?`<div class="sub">${note}</div>`:''}</span>${[[true,'Ja'],[false,'Nee']].map(([v,t])=>`<label style="cursor:pointer;"><input type="radio" name="pra-${k}" data-pra="${k}" value="${v}" ${d.answers[k]===v?'checked':''} ${dis}> ${t}</label>`).join('')}</div>`;
+  const devs = prm.data.devices.filter(x=>d.kind==='wp'||x.kind===d.kind), c = d.check;
+  return `<tr><td colspan="6" style="white-space:normal; background:var(--panel-2, #f7f9f5);"><div style="font-size:13px; padding:6px 2px;">
+    ${!d.allBooked ? '<div class="warnbox" style="margin-bottom:10px;">Nog niet alles is gefactureerd en geboekt. Het attest heeft de eindfactuur nodig.</div>' : ''}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:18px;">
+      <div><h4 style="margin:0 0 8px;">Klant en werf</h4>${inp('name','Naam')}${inp('street','Straat en nummer')}${inp('city','Postnummer en gemeente')}${inp('phone','Telefoon')}${inp('mobile','Gsm')}${inp('email','E-mail')}${inp('ean','EAN-code')}</div>
+      <div><h4 style="margin:0 0 8px;">Plaatsing en eindfactuur</h4>${inp('placedOn','Plaatsingsdatum','date','170px')}${inp('invoiceDate','Datum eindfactuur','date','170px')}${inp('invoiceNumber','Factuurnummer')}${inp('amountIncl','Bedrag eindfactuur incl. btw')}
+        <div class="sub">Facturen in Teamleader: ${d.invoices.map(i=>`${esc(i.number)}${i.date?' ('+fmt(i.date)+')':''}`).join(', ')||'geen'}</div></div>
+      <div><h4 style="margin:0 0 8px;">Toestel</h4>
+        <label style="display:block; margin-bottom:8px;"><div class="k">Soort</div><select data-prkind ${dis}>${d.kind==='wp'?'<option value="wp" selected>— kies —</option>':''}${PRM_KINDS.map(([k,l])=>`<option value="${k}" ${d.kind===k?'selected':''}>${l}</option>`).join('')}</select></label>
+        <label style="display:block; margin-bottom:6px;"><div class="k">Model</div><select data-prdev ${dis} style="max-width:100%;"><option value="">— kies het toestel —</option>${devs.map(x=>`<option value="${x.id}" ${d.deviceId===x.id?'selected':''}>${esc(x.brand)} ${esc(x.model)}</option>`).join('')}</select></label>
+        ${(x=>x?`<div class="sub">${esc(prmDevLine(x))} <button class="backlink" data-prdedit="${x.id}">wijzigen</button></div>`:'')(prm.data.devices.find(x=>x.id===d.deviceId))}
+        ${!locked ? `<button class="q-btn ghost" data-prdnew ${prm.busy?'disabled':''} style="margin-top:6px;">+ Nieuw toestel</button>` : ''}
+        ${d.offer.length ? `<div class="sub" style="margin-top:8px;"><b>Op de offerte:</b><br>${d.offer.map(esc).join('<br>')}</div>` : ''}</div>
+    </div>
+    ${d.kind!=='boiler' ? `<div style="margin-top:12px; max-width:760px;"><h4 style="margin:0 0 8px;">Vragen op het attest</h4>
+      ${yn('replacesElectric','Vervangt dit een bestaande elektrische verwarming in de volledige woning?')}
+      ${d.kind!=='hybride' ? yn('gasAvailable','Is het gebouw aansluitbaar op het aardgasnet?') : ''}
+      ${yn('soleHeating','Is de warmtepomp de enige centrale verwarming van de woning?')}
+      ${d.kind==='ll' ? yn('fossilFree','Is de woning na de plaatsing volledig fossielvrij?','Geen gas, stookolie of propaan meer voor verwarming, warm water of koken.') : ''}</div>` : ''}
+    ${c.blocks.length ? `<div class="warnbox crit" style="margin-top:12px;"><b>Geen recht op de premie</b><br>${c.blocks.map(esc).join('<br>')}</div>` : ''}
+    ${c.missing.length ? `<div class="warnbox" style="margin-top:12px;"><b>Nog in te vullen:</b> ${c.missing.map(esc).join(', ')}</div>` : ''}
+    ${c.warnings.length ? `<div class="sub" style="margin-top:10px;">${c.warnings.map(w=>'⚠ '+esc(w)).join('<br>')}</div>` : ''}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;">
+      ${locked ? `<button class="q-btn" data-prmail ${prm.busy?'disabled':''}>${d.state==='verstuurd'?'Opnieuw mailen':'Mail naar de klant…'}</button><button class="q-btn ghost" data-prpdf ${prm.busy?'disabled':''}>Attest bekijken</button><button class="q-btn ghost" data-prredo ${prm.busy?'disabled':''}>Opnieuw maken</button>`
+      : `<button class="q-btn ghost" data-prsave ${prm.busy?'disabled':''}>Bewaren en nakijken</button><button class="q-btn ghost" data-prprev ${prm.busy||!d.deviceId?'disabled':''}>Voorbeeld bekijken</button>
+         <button class="q-btn" data-prsign ${prm.busy||!me||c.blocks.length?'disabled':''} title="${me?'':'Enkel de persoon die de attesten tekent'}">Attest tekenen</button><button class="q-btn ghost" data-prnvt ${prm.busy?'disabled':''}>Niet nodig</button>`}
+    </div></div></td></tr>`;
+}
+function prmDevModal(){
+  const v = prm.dev; if(!v) return '';
+  const inp = (k,l,ph='') => `<label style="display:block; margin-bottom:8px;"><div class="k">${l}</div><input type="text" data-prd="${k}" value="${esc(prmNr(v[k]))}" placeholder="${esc(ph)}" style="width:100%; box-sizing:border-box; padding:6px 8px;"></label>`;
+  const sel = (k,l,opts) => `<label style="display:block; margin-bottom:8px;"><div class="k">${l}</div><select data-prd="${k}">${opts.map(([o,t])=>`<option value="${esc(o)}" ${String(v[k]==null?'':v[k])===o?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
+  return `<div class="modal-back" data-prdx><div class="modal wide" role="dialog" aria-modal="true" aria-label="Toestel" onclick="event.stopPropagation()"><h3>${v.id?'Toestel wijzigen':'Nieuw toestel'}</h3>
+    <div class="sub" style="margin-bottom:10px;">Eén keer invullen per model, van het productlabel en de technische fiche. Daarna herkent de cockpit het toestel in de offerte.</div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 16px;">
+    ${sel('kind','Soort',PRM_KINDS)}${inp('brand','Merk','bv. Atlantic')}${inp('model','Type (komt op het attest)','bv. Calypso VM150')}${inp('matchTerms','Ook herkennen als (optioneel, met komma)','bv. Calypso 150')}
+    ${inp('thermalKw','Thermisch vermogen (kW)')}${inp('compressorKw','Elektrisch compressorvermogen (kW)')}
+    ${v.kind!=='hybride' ? sel('label','Europees productlabel',[['','— geen / nog niet gekend —'],['A+','A+'],['A++','A++'],['A+++','A+++']]) : ''}
+    ${v.kind!=='boiler' ? inp('ns',v.kind==='hybride'?'Energie-efficiëntie pakketlabel (Ns, %)':'Energie-efficiëntie (Ns, %), als er geen label is of boven 12 kW')+sel('refrigerant','Koelvloeistof',[['','— kies —'],...PRM_GAS.map(g=>[g,g])]) : ''}
+    ${v.kind==='ll' ? sel('canCool','Kan het toestel actief koelen?',[['','— kies —'],['true','Ja'],['false','Nee, koelfunctie is er niet of blijvend uitgeschakeld']]) : ''}
+    ${v.kind==='boiler' ? sel('smartGrid','Reageert op een extern signaal (Smart Grid)?',[['','— kies —'],['true','Ja'],['false','Nee']]) : ''}</div>
+    <label style="display:block; margin:4px 0 8px;"><div class="k">Productlabel voor de klant (pdf, png of jpg)</div>${v.labelName?`<span class="sub">✓ ${esc(v.labelName)}</span><br>`:''}<input type="file" id="prdFile" accept="application/pdf,image/png,image/jpeg"></label>
+    ${v.error?`<div class="warnbox crit">${esc(v.error)}</div>`:''}
+    <div class="row"><button class="q-btn ghost" data-prdx>Annuleren</button><button class="q-btn" data-prdsave ${v.busy?'disabled':''}>${v.busy?'Bewaren…':'Bewaren'}</button></div></div></div>`;
+}
+function prmSignModal(){
+  const s = prm.sign; if(!s) return '';
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Handtekening"><h3>Wie tekent de attesten?</h3>
+    <div class="sub" style="margin-bottom:10px;">Je handtekening wordt bewaard bij je eigen account. Enkel jij kan er daarna attesten mee tekenen.</div>
+    <label style="display:block; margin-bottom:8px;"><div class="k">Voor- en achternaam</div><input type="text" id="prsName" value="${esc(s.name)}" style="width:100%; box-sizing:border-box; padding:6px 8px;"></label>
+    <label style="display:block; margin-bottom:8px;"><div class="k">RESCert-nummer (zonder de 0 die al op het formulier staat)</div><input type="text" id="prsNr" value="${esc(s.rescert)}" style="width:160px; padding:6px 8px;"></label>
+    <div class="k">Handtekening (teken met de muis of je vinger)</div><canvas id="prsCanvas" width="640" height="200" style="width:100%; height:auto; border:1px solid var(--line-strong); background:#fff; touch-action:none; cursor:crosshair;"></canvas>
+    <button class="backlink" data-prsclear>Wissen</button>${s.error?`<div class="warnbox crit">${esc(s.error)}</div>`:''}
+    <div class="row"><button class="q-btn ghost" data-prsx>Annuleren</button><button class="q-btn" data-prssave>Bewaren</button></div></div></div>`;
+}
+function viewPremies(){
+  const head = `<div class="pagehead"><h1>Premies</h1><div class="desc">Aannemersattesten voor Mijn VerbouwPremie (warmtepompen en warmtepompboilers). De klant vraagt de premie zelf aan; wij bezorgen het attest, het productlabel en de uitleg.</div></div>`;
+  if(!state.connected) return head + '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
+  if(!prm.data && !prm.loading && !prm.error) setTimeout(prmLoad, 0);
+  const d = prm.data; if(!d) return head + `<div class="panel">${prm.error?`<div class="warnbox crit">${esc(prm.error)}</div>`:'<div class="sub">Laden…</div>'}</div>`;
+  const n = s => d.files.filter(f=>f.state===s).length;
+  const tabs = [['todo',`Te doen (${n('todo')})`],['klaar',`Te mailen (${n('klaar')})`],['verstuurd','Verstuurd'],['toestellen',`Toestellen (${d.devices.length})`]];
+  const files = d.files.filter(f=>f.state===prm.tab || f.projectId===prm.open);
+  const body = prm.tab==='toestellen' ? `<div class="panel" style="overflow-x:auto;"><button class="q-btn" data-prdnew>+ Nieuw toestel</button>
+      <table class="ledger" style="margin-top:10px;"><thead><tr><th>Soort</th><th>Merk en type</th><th>Gegevens</th><th></th></tr></thead><tbody>${d.devices.map(x=>`<tr><td>${esc((PRM_KINDS.find(k=>k[0]===x.kind)||[])[1]||x.kind)}</td><td><b>${esc(x.brand)} ${esc(x.model)}</b></td><td style="white-space:normal;">${esc(prmDevLine(x))}</td>
+        <td style="white-space:nowrap;">${x.hasLabelFile?`<button class="pill-btn" data-prlabel="${x.id}">Label</button> `:''}<button class="pill-btn" data-prdedit="${x.id}">Wijzigen</button></td></tr>`).join('') || '<tr><td colspan="4" class="sub">Nog geen toestellen.</td></tr>'}</tbody></table></div>`
+    : `<div class="panel" style="overflow-x:auto;">${prm.tab==='todo' && d.waiting ? `<div class="sub" style="margin-bottom:8px;">De cockpit kijkt nog ${d.waiting} project${d.waiting===1?'':'en'} na: de lijst kan nog aangroeien.</div>` : ''}
+      <table class="ledger"><thead><tr><th>Klant</th><th>Toestel</th><th>Eindfactuur</th><th>Attest</th><th>Mail</th><th></th></tr></thead><tbody>${files.map(f=>`<tr><td style="white-space:normal;"><b>${esc(f.customer)}</b><div class="sub">${esc(f.title||'')}</div></td><td>${esc(f.kindLabel)}</td>
+        <td>${esc(f.invoiceNumber||'—')}${f.invoiceDate?`<div class="sub">${fmt(f.invoiceDate)}</div>`:''}</td><td>${f.signedAt?`<span class="ap-badge ap-ok">✓ getekend</span>`:'<span class="ap-badge ap-wait">te maken</span>'}</td>
+        <td>${f.sentAt?`<span class="ap-badge ap-ok">✓ ${esc(fmt(String(f.sentAt).slice(0,10)))}</span>`:'—'}</td><td><button class="pill-btn" data-propen="${esc(f.projectId)}">${prm.open===f.projectId?'Sluiten':'Openen'}</button></td></tr>${prm.open===f.projectId?prmDetail():''}`).join('') || `<tr><td colspan="6" class="sub">${prm.tab==='todo'?'Niets te doen. 👍':'Nog niets.'}</td></tr>`}</tbody></table>
+      ${prm.tab==='todo' ? `<div style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;"><div class="k">Een ouder project toevoegen</div><form data-prfind style="display:flex; gap:8px; margin-top:4px;"><input type="text" id="prQ" value="${esc(prm.q)}" placeholder="Naam van de klant…" style="padding:6px 8px; width:240px;"><button class="q-btn ghost" ${prm.busy?'disabled':''}>Zoeken</button></form>
+        ${prm.found ? (prm.found.map(p=>`<div style="margin-top:6px; font-size:13px;">${esc(p.customer)} · ${esc(p.title)} <button class="pill-btn" data-pradd="${esc(p.projectId)}" ${prm.busy?'disabled':''}>Attest maken</button></div>`).join('') || '<div class="sub" style="margin-top:6px;">Geen warmtepomp of warmtepompboiler gevonden bij deze klant.</div>') : ''}</div>` : ''}</div>`;
+  return head + `<div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">${tabs.map(([k,l])=>`<button class="q-btn ${prm.tab===k?'':'ghost'}" data-prtab="${k}">${l}</button>`).join('')}
+      <span class="sub" style="margin-left:auto;">${d.signer ? `Tekent: ${esc(d.signer.name)} · RESCert ${esc(d.signer.rescert)}${d.signer.isMe?' <button class="backlink" data-prsopen>wijzigen</button>':''}` : ''}</span></div>
+    ${!d.signer ? '<div class="warnbox" style="margin-bottom:14px;">Er is nog geen handtekening bewaard. De persoon die de attesten tekent, doet dit één keer. <button class="q-btn" data-prsopen>Handtekening toevoegen</button></div>' : ''}
+    ${prm.msg ? `<div class="q-msg ${prm.msg.ok?'ok':'err'}" style="margin-bottom:14px;">${esc(prm.msg.text)}</div>` : ''}${body}${prmDevModal()}${prmSignModal()}${fuMailModal()}`;
+}
+function bindPremies(main){
+  if(state.view!=='premies') return;
+  const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, e=>fn(el, e)));
+  const reload = async id => { prm.d = await prmFetch('/'+encodeURIComponent(id)); };
+  const openFile = id => { prm.open = id; prm.d = null; prm.msg = null; render(); prmDo(()=>reload(id)); };
+  on('[data-prtab]','click', el=>{ prm.tab = el.dataset.prtab; prm.open = null; prm.d = null; prm.msg = null; render(); });
+  on('[data-propen]','click', el=>{ const id = el.dataset.propen; if(prm.open===id){ prm.open = null; prm.d = null; render(); } else openFile(id); });
+  on('[data-prf]','input', el=>{ prm.d.form[el.dataset.prf] = el.value; });
+  const saveNow = async ()=>{ prm.d = await prmPost('/'+encodeURIComponent(prm.open), prmPayload()); };
+  on('[data-pra]','change', el=>{ prm.d.answers[el.dataset.pra] = el.value==='true'; prmDo(saveNow); });
+  on('[data-prkind]','change', el=>{ prm.d.kind = el.value; const x = prm.data.devices.find(v=>v.id===prm.d.deviceId); if(x && x.kind!==el.value) prm.d.deviceId = null; prmDo(saveNow); });
+  on('[data-prdev]','change', el=>{ prm.d.deviceId = Number(el.value)||null; const x = prm.data.devices.find(v=>v.id===prm.d.deviceId); if(x) prm.d.kind = x.kind; prmDo(saveNow); });
+  on('[data-prsave]','click', ()=>prmDo(saveNow, 'Bewaard.'));
+  on('[data-prprev]','click', ()=>prmDo(async ()=>{ await saveNow(); await prmShow('/'+encodeURIComponent(prm.open)+'/voorbeeld'); }));
+  on('[data-prsign]','click', ()=>{ if(!confirm(`Attest tekenen voor ${prm.d.form.name}?\n\nJe verklaart dat de gegevens en de verklaringen op het attest kloppen.`)) return;
+    prmDo(async ()=>{ await saveNow(); const out = await prmPost('/'+encodeURIComponent(prm.open)+'/teken'); prm.tab = 'klaar'; await reload(prm.open); prm.data = await prmFetch('/'); return out; }, out=>'Attest getekend. Kijk het na en mail het naar de klant.'+(out.warnings||[]).map(w=>' ⚠ '+w).join('')); });
+  on('[data-prpdf]','click', ()=>prmDo(()=>prmShow('/'+encodeURIComponent(prm.open)+'/attest')));
+  on('[data-prredo]','click', ()=>prmDo(async ()=>{ await prmPost('/'+encodeURIComponent(prm.open)+'/status', {state:'todo'}); prm.tab = 'todo'; await reload(prm.open); prm.data = await prmFetch('/'); }));
+  on('[data-prnvt]','click', ()=>prmDo(async ()=>{ await prmPost('/'+encodeURIComponent(prm.open)+'/status', {state:'nvt'}); prm.open = null; prm.d = null; prm.data = await prmFetch('/'); }, 'Van de lijst gehaald. Terughalen kan via "Een ouder project toevoegen".'));
+  on('[data-prmail]','click', ()=>{ const f = prm.data.files.find(x=>x.projectId===prm.open)||{}; state.fuMail = {projectId:prm.open, customer:f.customer, title:f.title, phase:'pa', loading:true}; loadDeliveryMail(state.fuMail); render(); });
+  on('[data-prfind]','submit', (el,e)=>{ e.preventDefault(); prm.q = main.querySelector('#prQ').value; prmDo(async ()=>{ prm.found = (await prmFetch('/zoek?q='+encodeURIComponent(prm.q))).projects; }); });
+  on('[data-pradd]','click', el=>prmDo(async ()=>{ const id = el.dataset.pradd; await prmPost('/'+encodeURIComponent(id)+'/open'); prm.data = await prmFetch('/'); prm.found = null; prm.open = id; await reload(id); if(['klaar','verstuurd'].includes(prm.d.state)) prm.tab = prm.d.state; }));
+  // toestel
+  on('[data-prdnew]','click', ()=>{ const g = prm.d && prm.d.guess || {}; prm.dev = {kind: prm.d && prm.d.kind!=='wp' ? prm.d.kind : 'boiler', brand:g.brand||'', model:g.model||'', forFile: !!prm.d}; render(); });
+  on('[data-prdedit]','click', el=>{ prm.dev = {...prm.data.devices.find(x=>x.id===Number(el.dataset.prdedit)), forFile: !!prm.d}; render(); });
+  on('[data-prdx]','click', ()=>{ prm.dev = null; render(); });
+  on('[data-prd]', 'input', el=>{ const k = el.dataset.prd; prm.dev[k] = ['canCool','smartGrid'].includes(k) ? (el.value===''?null:el.value==='true') : el.value; if(k==='kind') render(); });
+  on('[data-prdsave]','click', async ()=>{ const v = prm.dev, file = (main.querySelector('#prdFile')||{files:[]}).files[0]; if(v.busy) return; v.busy = true; v.error = null; const btn = main.querySelector('[data-prdsave]'); btn.disabled = true; btn.textContent = 'Bewaren…';
+    try{ let x = await prmPost('/toestellen'+(v.id?'/'+v.id:''), v); v.id = x.id;
+      if(file) x = await prmFetch('/toestellen/'+x.id+'/label?naam='+encodeURIComponent(file.name), {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file});
+      prm.dev = null; prm.data = await prmFetch('/');
+      if(v.forFile && prm.d && !['klaar','verstuurd'].includes(prm.d.state)){ prm.d.deviceId = x.id; prm.d.kind = x.kind; await saveNow(); }
+      prm.msg = {ok:true, text:'Toestel bewaard.'};
+    }catch(err){ v.busy = false; v.error = err.message; } render(); });
+  on('[data-prlabel]','click', el=>prmDo(()=>prmShow('/toestellen/'+el.dataset.prlabel+'/label')));
+  // handtekening
+  on('[data-prsopen]','click', ()=>{ const s = prm.data.signer; prm.sign = {name: s ? s.name : ((auth.user||{}).name||''), rescert: s ? s.rescert : ''}; render(); });
+  on('[data-prsx]','click', ()=>{ prm.sign = null; render(); });
+  const cv = main.querySelector('#prsCanvas');
+  if(cv){
+    const c = cv.getContext('2d'); let down = false, used = false; c.lineWidth = 4; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#00005a';
+    const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX-r.left)*cv.width/r.width, (e.clientY-r.top)*cv.height/r.height]; };
+    cv.addEventListener('pointerdown', e=>{ down = true; used = true; cv.setPointerCapture(e.pointerId); c.beginPath(); c.moveTo(...at(e)); });
+    cv.addEventListener('pointermove', e=>{ if(!down) return; c.lineTo(...at(e)); c.stroke(); });
+    ['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t, ()=>{ down = false; }));
+    on('[data-prsclear]','click', ()=>{ c.clearRect(0,0,cv.width,cv.height); used = false; });
+    on('[data-prssave]','click', async el=>{ const s = prm.sign; s.name = main.querySelector('#prsName').value; s.rescert = main.querySelector('#prsNr').value; el.disabled = true;
+      try{ if(!used) throw new Error('Teken eerst je handtekening.'); await prmPost('/ondertekenaar', {name:s.name, rescert:s.rescert, signature:cv.toDataURL('image/png')}); prm.sign = null; prm.data = await prmFetch('/'); prm.msg = {ok:true, text:'Handtekening bewaard.'}; }
+      catch(err){ s.error = err.message; } render(); });
+  }
+}
+
 /* ---------- Rappels naar leveranciers (verstreken leverdatum) ---------- */
 const lrap = {data:null, loading:false, error:null, busy:false, msg:null, form:null};
 async function loadLeverRappels(){
@@ -8741,7 +8902,7 @@ async function loadDeliveryMail(m){
     }
     const d = m.data;
     // mail voor deze situatie uitgezet in Instellingen -> geen popup
-    if(!d.applicable || d.enabled === false){ if(['kv','kr'].includes(m.phase)) kvr.msg = {ok:false, text:'Deze mail staat uit in Instellingen → Klantmails.'}; if(state.fuMail===m) state.fuMail = null; render(); return; }
+    if(!d.applicable || d.enabled === false){ if(['kv','kr'].includes(m.phase)) kvr.msg = {ok:false, text:'Deze mail staat uit in Instellingen → Klantmails.'}; if(m.phase==='pa') prm.msg = {ok:false, text:'Deze mail staat uit in Instellingen → Klantmails.'}; if(state.fuMail===m) state.fuMail = null; render(); return; }
     m.toText = (d.to||[]).join(', '); m.subject = d.subject; m.body = d.body;
   }catch(err){ m.error = 'Klantmail kon niet voorbereid worden: ' + err.message; }
   m.loading = false;
@@ -8755,7 +8916,7 @@ function fuMailModal(){
   const missing = m.subject!=null ? mailMissing({subject:m.subject, body:m.body}) : [];
   return `<div class="modal-back" data-fmcancel>
     <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
-      <h3>${m.phase==='rappel' ? `Rappel naar ${esc(d.supplier||'de leverancier')} sturen?` : m.phase==='kp' ? 'Voorstel keuringsdatum naar de klant sturen?' : m.phase==='ke' ? 'Keurder om een verbeterd verslag vragen?' : m.phase==='kr' ? 'Rijksregisternummer opvragen bij de klant?' : m.phase==='kv' ? 'Keuringsverslag naar de klant sturen?' : m.phase==='ku' ? 'Uur van de keuring naar de klant sturen?' : `Klant op de hoogte brengen van de ${m.phase==='levw'?'gewijzigde ':''}leverdatum?`}</h3>
+      <h3>${m.phase==='rappel' ? `Rappel naar ${esc(d.supplier||'de leverancier')} sturen?` : m.phase==='kp' ? 'Voorstel keuringsdatum naar de klant sturen?' : m.phase==='ke' ? 'Keurder om een verbeterd verslag vragen?' : m.phase==='kr' ? 'Rijksregisternummer opvragen bij de klant?' : m.phase==='kv' ? 'Keuringsverslag naar de klant sturen?' : m.phase==='pa' ? 'Premieattest naar de klant sturen?' : m.phase==='ku' ? 'Uur van de keuring naar de klant sturen?' : `Klant op de hoogte brengen van de ${m.phase==='levw'?'gewijzigde ':''}leverdatum?`}</h3>
       <div style="font-size:13px; margin-bottom:8px;"><b>${esc(p?p.customer:m.customer||'')}</b> · ${esc(p?(p.projectTitle||p.type||''):m.title||'')}${m.phase==='ke' ? `${d.askedAt ? ` · al gevraagd op ${esc(fmtDateTime(d.askedAt))}` : ''}<br>${d.note ? `<span style="color:#b5502b;">⚠ ${esc(d.note)}</span>` : d.knownEan && (m.reasons||[]).includes('ean') ? '✓ De juiste EAN uit Teamleader staat in de mail.':''}${m.reasons ? `<div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:8px;"><b>Wat is er fout?</b>${KVR_ASK.map(([k,l])=>`<label style="cursor:pointer;"><input type="checkbox" data-kvrwhy="${k}" ${m.reasons.includes(k)?'checked':''} ${m.busy||m.loading?'disabled':''}> ${l}</label>`).join('')}</div>` : ''}` : m.phase==='kr' ? ` · nodig voor de aanmelding bij Fluvius${d.alreadySent ? ` · al gevraagd op ${esc(fmtDateTime(d.alreadySent.at))}` : ''}` : m.phase==='kv' ? `<br>📎 ${(d.attachmentNames||[]).map(esc).join(', ')}${d.alreadySent ? ` · <span style="color:#b5502b;">al verstuurd op ${esc(fmtDateTime(d.alreadySent.at))}</span>` : ''}` : m.phase==='rappel' ? ` · ${(m.projectIds||[]).length} bestelling(en) over tijd bij deze leverancier` : m.phase==='kp' ? ' · met link naar het formulier (dag bevestigen, rijksregisternummer, EAN)' : m.phase==='ku' ? ' · uur uit de dagfiche van de keuringsdag' : ` · levering <b>${fmt(m.date)}</b>${m.prev?` <span class="sub">(was ${fmt(m.prev)})</span>`:''}`}</div>
       ${m.loading ? '<div class="sub">Mail voorbereiden…</div>' : m.error ? `<div class="warnbox">${esc(m.error)}</div>` : `
         <div class="mailbox">
@@ -8802,6 +8963,7 @@ async function sendDeliveryMail(){
       else kanbanToast('✓ Uur van de keuring gemaild.');
     }
     if(m.phase==='ke'){ kvr.msg = {ok:true, text:'Vraag naar de keurder verstuurd. Zet zijn antwoord met het verbeterde verslag in dezelfde mailmap.'}; setTimeout(kvrLoad, 300); }
+    else if(m.phase==='pa'){ prm.msg = {ok:true, text:'Attest, productlabel en uitleg verstuurd naar de klant.'}; prm.open = null; prm.d = null; setTimeout(prmLoad, 300); }
     else if(m.phase==='kv' || m.phase==='kr'){ kvr.msg = {ok:true, text: m.phase==='kr' ? 'Vraag naar het rijksregisternummer verstuurd. Het antwoord komt vanzelf in Teamleader.' : 'Keuringsverslag gemaild.'}; setTimeout(kvrLoad, 300); }
     else if(m.phase==='kp' && state.view==='inspday'){ kd.msg = {ok:true, text:'Uitnodiging verstuurd: de klant bevestigt de dag en geeft het rijksregisternummer/EAN door via de link.'}; setTimeout(kdLoad, 300); }
     else if(m.phase==='kp'){
@@ -14000,6 +14162,7 @@ function render(){
       case 'planning': html = viewPlanning(); break;
       case 'agenda': html = viewAgenda(); break;
       case 'inspday': html = viewInspDay(); break;
+      case 'premies': html = canFin() ? viewPremies() : viewDashboard(); break;
       case 'kanban': html = viewKanban(); break;
       case 'duration': html = viewDuration(); break;
       case 'settings': html = viewSettings(); break;
@@ -14074,6 +14237,7 @@ function render(){
   bindInsp(main);
   bindInspDay(main);
   bindKvr(main);
+  bindPremies(main);
   bindLeverRappels(main);
   bindQf(main);
   bindIvSettings(main);
