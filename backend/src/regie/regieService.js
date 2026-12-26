@@ -142,7 +142,7 @@ class RegieService {
     if (state.route && (!address || state.route.address === address)) return { ...base, address: address || state.route.address, km: state.route.km, min: state.route.min, source: 'zelf ingevuld', manual: true };
     if (!address) return { ...base, km: null, min: null, error };
     const c = (await this.pool.query('SELECT route FROM project_regie WHERE project_id = $1', [projectId])).rows[0]; const old = c && c.route;
-    if (old && old.address === address && old.from === from) return { ...base, km: old.km, min: old.min, source: old.source };
+    if (old && old.address === address && old.from === from) return { ...base, km: old.km, min: old.min, source: old.source, note: old.note || null };
     try {
       const x = await this.routes.between(from, address);
       await this.pool.query("INSERT INTO project_regie (project_id, data, route) VALUES ($1, '{}', $2) ON CONFLICT (project_id) DO UPDATE SET route = EXCLUDED.route", [projectId, JSON.stringify({ from, address, ...x })]);
@@ -229,6 +229,7 @@ class RegieService {
 
   async save(projectId, body, author) {
     const p = await this._project(projectId);
+    if (body && body.recalcRoute === true) await this.pool.query('UPDATE project_regie SET route = NULL WHERE project_id = $1', [p.project_id]);
     await this.pool.query('INSERT INTO project_regie (project_id, data, updated_by, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (project_id) DO UPDATE SET data = EXCLUDED.data, updated_by = EXCLUDED.updated_by, updated_at = now()', [p.project_id, JSON.stringify(cleanState(body)), author || null]);
     const s = cleanState(body); const def = {}; for (const k of ['rate', 'kmPrice']) if (s[k] != null) def[k] = s[k]; // onthouden voor het volgende project
     if (Object.keys(def).length) await this.pool.query("INSERT INTO settings (key, value) VALUES ('regie_defaults', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [JSON.stringify(def)]);
