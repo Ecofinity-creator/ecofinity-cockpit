@@ -282,12 +282,16 @@ class InspectionService {
     return { name: name || null, rrn: val(ids.rrn), ean: val(ids.ean), vat: info.vat_number || null, eanField: ids.ean };
   }
 
+  /*
+   * Let op: zonder custom_fields_update_strategy 'partial' vervangt Teamleader ALLE eigen velden van de klant
+   * en wist het de velden die niet meegestuurd zijn (bv. het rijksregisternummer).
+   */
   /** EAN op de klantfiche zetten (na controle op het verslag of een keuze van de gebruiker). */
   async writeEan(type, id, ean) {
     const t = type === 'company' ? 'company' : 'contact';
     const fid = (await this._fieldIds())[t].ean;
     if (!fid) throw fail(409, `veld "EAN" niet gevonden bij ${t === 'company' ? 'bedrijven' : 'contacten'}`);
-    await this.client.call(t === 'company' ? 'companies.update' : 'contacts.update', { id, custom_fields: [{ id: fid, value: ean }] });
+    await this.client.call(t === 'company' ? 'companies.update' : 'contacts.update', { id, custom_fields: [{ id: fid, value: ean }], custom_fields_update_strategy: 'partial' });
   }
 
   /** De keuring is gebeurd (conform verslag): aanvraag bestaat en staat op bevestigd, zodat het formulier enkel nog gegevens vraagt. */
@@ -336,7 +340,7 @@ class InspectionService {
       const custom = [];
       if (q.rrn_pending) { if (!ids.rrn) throw new Error(`veld "Rijksregister nummer" niet gevonden bij ${type === 'company' ? 'bedrijven' : 'contacten'}`); custom.push({ id: ids.rrn, value: q.rrn_pending }); }
       if (q.ean_pending) { if (!ids.ean) throw new Error(`veld "EAN" niet gevonden bij ${type === 'company' ? 'bedrijven' : 'contacten'}`); custom.push({ id: ids.ean, value: q.ean_pending }); }
-      await this.client.call(type === 'company' ? 'companies.update' : 'contacts.update', { id: q.customer_tl_id, custom_fields: custom });
+      await this.client.call(type === 'company' ? 'companies.update' : 'contacts.update', { id: q.customer_tl_id, custom_fields: custom, custom_fields_update_strategy: 'partial' });
       await this.pool.query(
         `UPDATE inspection_requests SET rrn_ok = rrn_ok OR rrn_pending IS NOT NULL, ean_ok = ean_ok OR ean_pending IS NOT NULL,
            rrn_pending = NULL, ean_pending = NULL, tl_error = NULL WHERE project_id = $1`, [projectId]);

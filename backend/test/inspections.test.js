@@ -51,7 +51,7 @@ assert.strictEqual(validEan(ean('44144880000000123')), null, 'moet met 54 beginn
   assert.strictEqual(r.status, 'confirmed');
   assert.strictEqual(r.day, '2099-01-17');
   assert.deepStrictEqual(advanced, ['p1'], 'bevestigd -> automatisch naar Keuring ingepland');
-  assert.deepStrictEqual(calls[0], ['contacts.update', { id: 'c1', custom_fields: [{ id: 'f-rrn', value: validRrn(rrn('850730033')) }, { id: 'f-ean', value: goodEan }] }]);
+  assert.deepStrictEqual(calls[0], ['contacts.update', { id: 'c1', custom_fields: [{ id: 'f-rrn', value: validRrn(rrn('850730033')) }, { id: 'f-ean', value: goodEan }], custom_fields_update_strategy: 'partial' }]);
   assert.ok(req.rrn_ok && req.ean_ok && !req.rrn_pending, 'RRN niet meer in de cockpit bewaard');
   assert.ok(notes[0] && !notes[0].includes('85.07'), 'notitie zonder rijksregisternummer');
 
