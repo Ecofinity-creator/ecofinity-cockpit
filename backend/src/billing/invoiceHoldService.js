@@ -107,6 +107,10 @@ class InvoiceHoldService {
     const pend = await this.pending(projectId);
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (pend.items.length || !row.closed) pend.deliveryAddress = await this.billing.deliveryInfo(projectId);
+    const last = (plan.SCHEMES[pend.scheme] || []).find((i) => i.final);
+    if (last && this.billing.deliveryGuessFor && pend.items.some((i) => i.key === last.key)) {
+      try { pend.deliveryDate = { phase: last.phase, ...(await this.billing.deliveryGuessFor(row)) }; } catch (e) { console.warn('[facturatie] leverdatum:', e.message); }
+    }
     return pend;
   }
 
@@ -118,14 +122,14 @@ class InvoiceHoldService {
     return { ok: true };
   }
 
-  async createNow(projectId, phaseCode, user, deliveryAddress = null, include = []) {
+  async createNow(projectId, phaseCode, user, deliveryAddress = null, include = [], deliveryDate = null) {
     const pend = await this.pending(projectId);
     const dup = (pend.invoiced || []).find((i) => (plan.SCHEMES[pend.scheme] || []).some((x) => x.key === i.key && x.phase === phaseCode));
     if (dup) throw fail(409, 'Deze schijf is al gefactureerd in Teamleader.');
     if (!pend.items.length && pend.note) throw fail(409, pend.note);
     if (!pend.items.some((i) => i.phase === phaseCode)) throw fail(409, 'Deze schijf staat niet (meer) open om te factureren.');
     if (deliveryAddress) await this.billing.saveDeliveryChoice(projectId, deliveryAddress, (user && user.name) || null);
-    const r = await this.billing.createDraft(projectId, phaseCode, (user && user.name) || null, { include });
+    const r = await this.billing.createDraft(projectId, phaseCode, (user && user.name) || null, { include, deliveryDate });
     if (!r || !r.created) throw fail(409, (r && r.reason) || 'Er werd geen factuur gemaakt.');
     console.log(`[facturatie] ${projectId}: uitgestelde factuur gemaakt (${r.installment.label})`);
     return r;

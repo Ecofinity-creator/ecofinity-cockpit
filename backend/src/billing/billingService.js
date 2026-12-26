@@ -301,14 +301,14 @@ class BillingService {
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
     // leverdatum enkel op de laatste factuur van het project; voorschotten laten ze leeg
-    let deliveryDate = null;
+    let deliveryDate = null; let deliverySource = null;
     if (installment.final) {
       try {
-        deliveryDate = await this._deliveryDate(deal);
-        if (!deliveryDate) built.warnings.push('Geen afspraak gevonden op de deal of de klant: leverdatum blijft leeg.');
+        const dd = await this.deliveryGuess(projectId, deal);
+        deliveryDate = dd.date; deliverySource = dd.source;
       } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
     }
-    return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, earlier, unclear, blocked, _ctx: { deal, quotation, row } };
+    return { ...base, ...built, deliveryDate, deliverySource, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, earlier, unclear, blocked, _ctx: { deal, quotation, row } };
   }
 
   /**
@@ -331,6 +331,27 @@ class BillingService {
         }
       }
     }
+  }
+
+  /**
+   * Leverdatum met de bron erbij, zodat het veld nooit leeg blijft. Volgorde: laatste afspraak in de
+   * Planning, de dag van doorschuiven op de Kanban naar "Uitvoering afgewerkt", vandaag.
+   */
+  async deliveryGuess(projectId, deal) {
+    let failed = null;
+    try { const d = await this._deliveryDate(deal); if (d) return { date: d, source: 'laatste afspraak' }; } catch (err) { failed = err; }
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+    const r = await this.pool.query("SELECT to_char(max(created_at) AT TIME ZONE 'Europe/Brussels', 'YYYY-MM-DD') AS d FROM phase_writes WHERE project_id = $1 AND phase_code = '05'", [projectId])
+      .catch((err) => { console.warn('[facturatie] leverdatum:', err.message); return null; });
+    const d = r && r.rows && r.rows[0] && r.rows[0].d;
+    if (d) return { date: d, source: `dag van doorschuiven naar "Uitvoering afgewerkt"${failed ? ' (de agenda was niet bereikbaar)' : ''}`, unsure: true };
+    return { date: today, source: 'vandaag, de dag van doorschuiven', unsure: true };
+  }
+
+  /** Voorstel voor de leverdatum op de projectpagina (slotfactuur nog te maken). */
+  async deliveryGuessFor(row) {
+    const deal = (await this.client.call('deals.info', { id: row.deal_id })).data;
+    return this.deliveryGuess(row.project_id, deal);
   }
 
   /**
@@ -371,11 +392,13 @@ class BillingService {
    * Conceptfactuur aanmaken voor de schijf van `closedPhaseCode`.
    * include: sleutels van vorige, nog openstaande schijven die mee op dezelfde factuur moeten.
    */
-  async createDraft(projectId, closedPhaseCode, author, { include = [] } = {}) {
+  async createDraft(projectId, closedPhaseCode, author, { include = [], deliveryDate = null } = {}) {
     const pv = await this.preview(projectId, closedPhaseCode);
     if (!pv) return null; // geen schijf bij deze fase
     if (pv.blocked) return { created: false, reason: pv.blocked, installment: pv.installment };
     const { deal, row } = pv._ctx;
+    // datum die in de cockpit nagekeken of aangepast werd, gaat voor
+    if (pv.installment.final && plan.validDeliveryDate(deliveryDate)) pv.deliveryDate = deliveryDate;
     const wanted = [...new Set(Array.isArray(include) ? include.map(String) : [])];
     const extra = (pv.earlier || []).filter((i) => wanted.includes(i.key));
     // intussen toch gefactureerd, of niet na te kijken: liever niets maken dan een foute factuur

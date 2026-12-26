@@ -59,6 +59,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   const db = { inv: [], fin: new Map() };
   const pool = { query: async (sql, p = []) => {
     if (/SELECT id, invoice_id FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
+    if (/FROM phase_writes/.test(sql)) return { rows: [{ d: phaseDay }] };
     if (/SELECT installment, label/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0]) };
     if (/SELECT 1 FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
     if (/INSERT INTO cockpit_invoices/.test(sql)) {
@@ -71,7 +72,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
     if (/INSERT INTO deal_financials/.test(sql)) { db.fin.set(p[0], { deal_id: p[0], quotation_id: p[1], quotation_name: p[2], total_excl: p[3], purchase_price: p[4], taxes: p[5], scheme: p[6], fetched_at: new Date() }); return { rows: [] }; }
     return { rows: [] };
   } };
-  const calls = []; let failDraft = false; const deletedInTl = new Set(); let infoFails = false; let tlInvoices = null;
+  const calls = []; let failDraft = false; const deletedInTl = new Set(); let infoFails = false; let tlInvoices = null; let phaseDay = '2026-12-20';
   const client = {
     listAll: async () => TAX,
     call: async (ep, b) => {
@@ -140,6 +141,13 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   db.inv = []; const alone = await svc.createDraft('p1', '06', 'S'); assert.equal(alone.totalExcl, 7701.81, 'zonder keuze enkel de eigen schijf');
   db.inv = [{ id: 90, project_id: 'p1', installment: 'bestelling', invoice_id: 'x' }];
   const no = await svc.createDraft('p1', '06', 'S', { include: ['bestelling'] }); assert.equal(no.created, false, 'intussen al gefactureerd: niets maken'); assert.equal(db.inv.length, 1);
+  // geen afspraak: de dag waarop de uitvoering klaar stond, anders vandaag; een aangepaste datum gaat voor
+  db.inv = []; const dd = await svc.preview('p1', '06'); assert.deepEqual([dd.deliveryDate, dd.deliverySource], ['2026-12-20', 'dag van doorschuiven naar "Uitvoering afgewerkt"']);
+  phaseDay = null; assert.match((await svc.deliveryGuess('p1', { id: 'd1' })).source, /vandaag/); phaseDay = '2026-12-20';
+  const sent = () => calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1].delivery_date;
+  await svc.createDraft('p1', '06', 'S', { deliveryDate: '2026-12-18' }); assert.equal(sent(), '2026-12-18');
+  db.inv = []; await svc.createDraft('p1', '06', 'S', { deliveryDate: '2999-01-01' }); assert.equal(sent(), '2026-12-20', 'toekomst of onzin: het voorstel');
+  assert.ok(!plan.validDeliveryDate('2026-02-31') && !plan.validDeliveryDate('x') && plan.validDeliveryDate('2026-02-28'));
   // manuele factuur met een ander bedrag: melden als onduidelijk
   db.inv = []; tlInvoices = [{ id: 'm1', status: 'booked', invoice_date: '2026-10-01', total: { tax_exclusive: { amount: 500 } } }];
   const odd = await svc.preview('p1', '06'); assert.deepEqual([odd.earlier.length, odd.unclear.map((i) => i.id)], [1, ['m1']]);

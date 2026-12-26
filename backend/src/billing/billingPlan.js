@@ -222,6 +222,11 @@ function pickDeliveryDate(events, { dealId, customerId, closedAt, today }) {
   return end > today ? today : end;
 }
 
+/** Leverdatum uit de cockpit: een bestaande datum, niet in de toekomst. */
+function validDeliveryDate(d, today = FMT_BE_DATE.format(new Date())) {
+  return /^20\d\d-\d\d-\d\d$/.test(String(d || '')) && !Number.isNaN(Date.parse(d)) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d && d <= today;
+}
+
 /** Body voor invoices.draft. */
 /**
  * paymentTerm: de betaaltermijn uit de klantgegevens (contacts.info / companies.info -> payment_term).
@@ -265,4 +270,4 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, earlierInstallments, coveredInstallments, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, earlierInstallments, coveredInstallments, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, validDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };

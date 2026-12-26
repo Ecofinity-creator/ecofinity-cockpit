@@ -470,7 +470,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
         const held = holdBlocks(row, body.invoiceDespiteHold);
         let invoice = held && body.invoice === true ? { created: false, reason: held } : null;
         if (body.invoice === true && billing && !held) {
-          try { invoice = await billing.createDraft(projectId, from, author, { include: body.invoiceInclude }); } catch (err) { invoice = { created: false, error: err.message }; console.error('[factuur] aanmaken mislukt:', err.message); }
+          try { invoice = await billing.createDraft(projectId, from, author, { include: body.invoiceInclude, deliveryDate: body.invoiceDeliveryDate }); } catch (err) { invoice = { created: false, error: err.message }; console.error('[factuur] aanmaken mislukt:', err.message); }
         }
         const appointment = await proposeAfterClose(projectId, from, body.appointment, author);
         const keuring = await keuringAfterClose(projectId, from, body, author);
@@ -511,7 +511,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       let invoice = held && body.invoice === true ? { created: false, reason: held } : null;
       if (body.invoice === true && billing && !held) {
         try {
-          invoice = await billing.createDraft(projectId, current.code, author, { include: body.invoiceInclude });
+          invoice = await billing.createDraft(projectId, current.code, author, { include: body.invoiceInclude, deliveryDate: body.invoiceDeliveryDate });
           if (invoice && invoice.created) console.log(`[factuur] ${projectId}: concept ${invoice.invoiceId} (${invoice.installment.label}, € ${invoice.totalExcl})`);
         } catch (err) {
           invoice = { created: false, error: err.message };
