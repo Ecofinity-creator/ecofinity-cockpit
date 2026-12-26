@@ -35,7 +35,7 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
   const created = [];
   const holds = new InvoiceHoldService({
     pool, projectsRepo: { getProjectRow: async (id) => rows[id] || null },
-    billing: { createDraft: async (id, phase, a) => { created.push([id, phase, a]); return { created: true, installment: { label: 'Voorschot' } }; } },
+    billing: { coverage: async () => ({ covered: new Map(), unclear: [] }), createDraft: async (id, phase, a) => { created.push([id, phase, a]); return { created: true, installment: { label: 'Voorschot' } }; } },
     mailService: { configured: true, mailer: { send: async (m) => { sent.push(m); } } },
   });
   const r = await holds.set(['p1', 'p2', 'p1'], { until: '2027-01-15', reason: 'Wacht op goedkeuring verbouwlening' }, { name: 'Steven dG', email: 'steven@ecofinity.eu' });

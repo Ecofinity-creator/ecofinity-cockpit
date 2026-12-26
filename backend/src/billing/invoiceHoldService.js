@@ -87,7 +87,17 @@ class InvoiceHoldService {
     const passed = passedInstallments(scheme, current, row.closed);
     const done = new Set((await this.pool.query('SELECT installment FROM cockpit_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.installment));
     const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct }));
-    return { scheme, items };
+    if (!items.length) return { scheme, items };
+    // manueel in Teamleader gemaakte facturen tellen ook: anders zou dezelfde schijf twee keer gefactureerd worden
+    let cov;
+    try { cov = await this.billing.coverage(row, scheme); } catch (e) {
+      return { scheme, items: [], note: 'De facturen in Teamleader konden niet nagekeken worden. Probeer het straks opnieuw.' };
+    }
+    return {
+      scheme, items: items.filter((i) => !cov.covered.has(i.key)),
+      invoiced: items.filter((i) => cov.covered.has(i.key)).map((i) => ({ key: i.key, label: i.label, by: cov.covered.get(i.key) })),
+      unclear: cov.unclear,
+    };
   }
 
   /** Openstaande schijven + leveradres voor de projectpagina (afgesloten project: enkel als er nog iets openstaat). */
@@ -108,6 +118,9 @@ class InvoiceHoldService {
 
   async createNow(projectId, phaseCode, user, deliveryAddress = null) {
     const pend = await this.pending(projectId);
+    const dup = (pend.invoiced || []).find((i) => (plan.SCHEMES[pend.scheme] || []).some((x) => x.key === i.key && x.phase === phaseCode));
+    if (dup) throw fail(409, 'Deze schijf is al gefactureerd in Teamleader.');
+    if (!pend.items.length && pend.note) throw fail(409, pend.note);
     if (!pend.items.some((i) => i.phase === phaseCode)) throw fail(409, 'Deze schijf staat niet (meer) open om te factureren.');
     if (deliveryAddress) await this.billing.saveDeliveryChoice(projectId, deliveryAddress, (user && user.name) || null);
     const r = await this.billing.createDraft(projectId, phaseCode, (user && user.name) || null);
