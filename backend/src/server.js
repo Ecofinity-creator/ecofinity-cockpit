@@ -280,6 +280,7 @@ async function main() {
     timeService = new TimeTrackingService({ client, pool, projectsApi });
     timeService.stock = stockService;
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
+      profile: new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService }),
       ledgerFix: new (require('./billing/ledgerFixService').LedgerFixService)({ client, pool, billing }) }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');

@@ -6,7 +6,7 @@ const { parseAmount, setExtraCost } = require('../billing/extraCost');
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -34,6 +34,17 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     }
     return { year, yearSummary: yearData, yearError, projects, pendingProjects: pending, draftDiagnosis, monthBalances, lastBatch: financeService.lastBatch || null, lastProjectError: financeService.lastProjectError || null, failedProjects: financeService.lastFailed || null, generatedAt: new Date().toISOString() };
   };
+
+  // bedrijfsprofiel (naslagwerk): lonen en resultaten, dus enkel voor beheerders
+  const prof = (fn) => async (req, res) => {
+    try {
+      if (req.user && req.user.role !== 'admin') throw Object.assign(new Error('Enkel voor beheerders.'), { status: 403 });
+      if (!profile) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
+      res.json(await fn(req));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  };
+  router.get('/profiel', prof((req) => profile.get(yearOf(req.query.year))));
+  router.post('/profiel', express.json({ limit: '500kb' }), prof((req) => profile.save(req.body || {})));
 
   // ontbrekende grootboekrekening op facturen: nakijken (leest enkel) en aanvullen
   const ledger = (fn) => async (req, res) => {
