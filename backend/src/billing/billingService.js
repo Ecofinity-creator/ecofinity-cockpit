@@ -314,21 +314,29 @@ class BillingService {
     // regie bovenop de offerte: aanbieden om mee op deze factuur te zetten
     let regieExtra = null; let regieDraft = null;
     if (rg && (rg.lines.length || rg.blocked)) {
-      const t = rg.lines.length ? this._regieTax(rg, quotation, taxRates) : { lines: [] };
+      const t = rg.lines.length ? await this._regieTax(rg, quotation, taxRates) : { lines: [] };
       const stop = rg.blocked || (t.error || null);
       regieDraft = { ...rg, lines: t.lines }; if (rg.lines.length) regieExtra = { hours: rg.hours, trips: rg.trips, km: rg.km, travel: rg.travel, totalExcl: rg.total, blocked: stop, warnings: rg.warnings };
     }
     return { ...base, ...built, deliveryDate, deliverySource, deliveryUnsure, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, earlier, unclear, regieExtra, blocked, _ctx: { deal, quotation, row, regie: regieDraft } };
   }
 
+  /** Eenheden uit Teamleader: { uur, km } -> id (ontbreekt de eenheid, dan komt ze in de omschrijving). */
+  async _units() {
+    const list = await this._cached('units', async () => ((await this.client.call('unitsOfMeasure.list', {})) || {}).data || []).catch((err) => { console.warn('[facturatie] eenheden niet opgehaald:', err.message); return []; });
+    const find = (re) => { const u = list.find((x) => re.test(String(x.name || '').trim())); return u ? u.id : null; };
+    return { uur: find(/^(uur|uren|u|u\.|hour|hours|heure|heures|h)$/i), km: find(/^(km|kilometers?|kilomètres?)$/i) };
+  }
+
   /** Btw-tarief op de regielijnen: gekozen bij het project, anders het hoofdtarief van de offerte. */
-  _regieTax(rg, quotation, taxRates, products = null) {
+  async _regieTax(rg, quotation, taxRates, products = null) {
+    const units = await this._units();
     const main = [...((quotation && quotation.total && quotation.total.taxes) || [])].filter((t) => t.taxable && Number(t.taxable.amount) > 0).sort((a, b) => Number(b.taxable.amount) - Number(a.taxable.amount))[0];
     const rate = rg.vat != null ? rg.vat : main ? Number(main.rate) : null;
     if (rate == null) return { lines: rg.lines, error: 'Kies het btw-tarief bij het regie-overzicht op de projectpagina.' };
     const b = plan.buildInvoiceLines({ quotation: { ...(quotation || {}), total: { taxes: [{ rate, taxable: { amount: 1 } }] } }, installment: { pct: 1, label: 'Regie', final: !!products }, taxRates, products: products || {} });
     const id = b.lines[0].taxRateId;
-    return { rate, taxRateId: id, extra: b.lines.slice(1), warnings: b.warnings, lines: rg.lines.map((l) => ({ ...l, rate, taxRateId: id })), error: id ? null : 'Btw-tarief kon niet bepaald worden.' };
+    return { rate, taxRateId: id, extra: b.lines.slice(1), warnings: b.warnings, lines: rg.lines.map((l) => ({ ...l, rate, taxRateId: id, ...(l.unit ? (units[l.unit] ? { unitId: units[l.unit] } : { description: `${l.description} (${l.unit})` }) : {}) })), error: id ? null : 'Btw-tarief kon niet bepaald worden.' };
   }
 
   /** Slotfactuur van een project dat volledig in regie is: uren, ritten en rijtijd per dag, min wat al gefactureerd is. */
@@ -338,10 +346,10 @@ class BillingService {
     if (rg.blocked) return stop(rg.blocked);
     if (!row.legacy_project_id && !row.local_only) return stop('Project niet gevonden in de projectmodule van Teamleader.');
     const [taxRates, products] = await Promise.all([this._taxRates(), this._products()]);
-    const t = this._regieTax(rg, quotation, taxRates, products); if (t.error) return stop(t.error);
+    const t = await this._regieTax(rg, quotation, taxRates, products); if (t.error) return stop(t.error);
     let existing;
     try { existing = await this.teamleaderInvoices(row); } catch (err) { return stop(`Bestaande facturen konden niet opgehaald worden (${err.message}). Zonder die controle maken we geen factuur.`); }
-    const minus = existing.filter((i) => !rg.billedIds.includes(i.id) && i.totalExcl).map((i) => ({ description: `Reeds gefactureerd: ${i.number || 'concept'}${i.date ? ` van ${i.date.split('-').reverse().join('/')}` : ''}`, quantity: 1, amount: plan.round2(-i.totalExcl), rate: t.rate, taxRateId: t.taxRateId }));
+    const minus = existing.filter((i) => !rg.billedIds.includes(i.id) && i.totalExcl).map((i) => ({ section: 'Reeds gefactureerd', description: `Reeds gefactureerd: ${i.number || 'concept'}${i.date ? ` van ${i.date.split('-').reverse().join('/')}` : ''}`, quantity: 1, amount: plan.round2(-i.totalExcl), rate: t.rate, taxRateId: t.taxRateId }));
     const lines = [...t.lines, ...minus, ...t.extra]; const totalExcl = plan.round2(lines.reduce((s, l) => s + plan.round2(l.amount * l.quantity), 0));
     const made = new Set((await this.listCockpitInvoices(row.project_id)).map((r) => r.installment));
     return { ...out, lines, totalExcl, warnings: [...rg.warnings, ...t.warnings], existingInvoices: existing, deliveryDate: rg.lastDay, deliverySource: 'laatste werkdag in het regie-overzicht', deliveryUnsure: false,
@@ -354,7 +362,7 @@ class BillingService {
     const row = await this.projectsRepo.getProjectRow(projectId); if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
     const { deal, quotation } = await this._dealWithAcceptedQuotation(row.deal_id); const customer = deal.lead && deal.lead.customer;
     if (!customer) throw Object.assign(new Error('Deal heeft geen klant.'), { status: 409 });
-    const taxRates = await this._taxRates(); const t = this._regieTax(rg, quotation, taxRates); if (t.error) throw Object.assign(new Error(t.error), { status: 409 });
+    const taxRates = await this._taxRates(); const t = await this._regieTax(rg, quotation, taxRates); if (t.error) throw Object.assign(new Error(t.error), { status: 409 });
     const { departmentId, paymentTerm, productCategoryId } = await this._draftBasics(deal, customer, taxRates);
     const body = plan.toDraftBody({ customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: `Regiewerken ${deal.title || ''}`.trim(), lines: t.lines, paymentTerm, productCategoryId, deliveryDate: rg.lastDay,
       invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()) });
@@ -500,7 +508,7 @@ class BillingService {
       if (!productCategoryId) pv.warnings = [...(pv.warnings || []), `Geen productcategorie met grootboekrekening ${plan.DEFAULT_LEDGER_ACCOUNT} gevonden in Teamleader: vul de rekening manueel in op het concept.`];
       const body = plan.toDraftBody({
         customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: deal.title || 'Project',
-        lines: [...extra.flatMap((i) => i.lines), ...(onTop ? [...pv.lines.filter((l) => !l.productId), ...onTop.lines, ...pv.lines.filter((l) => l.productId)] : pv.lines)], paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
+        lines: [...extra.flatMap((i) => i.lines), ...pv.lines, ...(onTop ? onTop.lines : [])], paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
       const drafted = await this.delivery.draftWith({ customer, projectId }, async () => {
