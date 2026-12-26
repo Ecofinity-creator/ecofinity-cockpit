@@ -11469,22 +11469,23 @@ const cpPct = (a,b) => b>0 && a!=null ? (Math.round(a/b*1000)/10).toLocaleString
 const cpNum = v => v==null ? '—' : Number(v).toLocaleString('nl-BE',{maximumFractionDigits:1});
 const cpT = (head, rows) => `<table class="ledger cp-t"><thead><tr>${head.map((h,i)=>`<th${i?' class="r"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr${r.b?' class="tot"':''}>${(r.c||r).map((c,i)=>`<td${i?' class="r"':''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 /** Cijfers per thema, gebruikt op het scherm en op de afdruk. */
-function cpFigures(n){
+function cpFigures(n, edit){
   const d = cp.d, y = cp.year, b = d.books[0], s = d.sales, out = [], years = d.books.map(x=>cpOwn(x.year));
   const tag = o => o.year + (o.final ? '' : ` <span class="sub">(voorlopig, t/m ${fmt(o.asOf).slice(0,5)})</span>`);
   if(n===2){
     if(d.booksError) out.push(`<div class="warnbox">${esc(d.booksError)}</div>`);
     if(b){
       out.push(`<h4>Resultaat</h4>` + cpT(['', ...years.map(tag)], [['Omzet',...years.map(o=>eur0(o.revenue))],['Brutomarge',...years.map(o=>`${eur0(o.gross)} <span class="sub">${cpPct(o.gross,o.revenue)}</span>`)],['EBITDA',...years.map(o=>`${eur0(o.ebitda)} <span class="sub">${cpPct(o.ebitda,o.revenue)}</span>`)],{b:1,c:['Winst of verlies',...years.map(o=>`${eur0(o.net)} <span class="sub">${cpPct(o.net,o.revenue)}</span>`)]}])
-        + `<div class="sub">${years[0].corrected ? `${y} is gecorrigeerd voor voorschotten, conceptfacturen, uitgevoerd werk en voorraad (Financieel → Overzicht). In de boekhouding staat nu ${eur0(b.pnl.revenue)} omzet en ${eur0(b.pnl.net)} resultaat.` : 'Rechtstreeks uit de boekhouding (Yuki).'}</div>`);
+        + `<div class="sub">${years[0].corrected ? `${y} is gecorrigeerd voor voorschotten, conceptfacturen, uitgevoerd werk en voorraad (Financieel → Overzicht). In de boekhouding staat nu ${eur0(b.pnl.revenue)} omzet en ${eur0(b.pnl.net)} resultaat.` : 'Rechtstreeks uit de boekhouding (Yuki).'}${d.books.length<3 && !d.booksError ? ` Van ${d.books.length===2 ? y-2 : `${y-2} en ${y-1}`} staan er geen cijfers in Yuki.` : ''}</div>`);
       const g = cpGroup(), gy = years.filter(o=>g.years[o.year]);
       if(gy.length){ const G = gy.map(o=>cpConsolidate(o, g.years[o.year])), nm = esc(g.name||'Tweede vennootschap');
         out.push(`<h4>Groep: Ecofinity en ${nm} samen</h4>` + gy.map((o,i)=>{ const I = g.years[o.year], c = G[i]; return cpT([tag(o),'Ecofinity',nm,'Samen'], CP_GF.map(([k,l])=>({b:k==='net', c:[l, eur0(o[k]), I[k]==null?'—':eur0(I[k]), `<b>${c[k]==null?'—':eur0(c[k])}</b>`]})).concat([['Solvabiliteit',cpPct(o.equity,o.assets),cpPct(I.equity,I.assets),`<b>${cpPct(c.equity,c.assets)}</b>`]])); }).join('')
           + `<div class="sub">Eigen samentelling, geen wettelijke consolidatie. Tantièmes, vergoedingen en dividenden tussen beide vennootschappen zijn eruit gehaald.</div>`); }
       const bal = b.balance, e = years[0];
-      out.push(`<h4>Cash, schulden en solvabiliteit</h4>` + cpT([`Ecofinity op ${fmt(b.asOf)}`,''], [['Liquide middelen',eur0(bal.cash)],['Te ontvangen van klanten (incl. btw)',eur0(bal.receivables)],['Voorraad volgens de boekhouding',eur0(bal.stock)],...b.debts.map(x=>[esc(x.name),eur0(x.amount)]),{b:1,c:['Totale schulden',eur0(b.totalDebts)]},['Bankschulden min cash',`${eur0(b.netDebt)}${b.netDebt<0?' <span class="sub">(meer cash dan bankschuld)</span>':''}`],
+      out.push(`<h4>Cash, schulden en solvabiliteit</h4>` + cpT([`Ecofinity op ${fmt(b.asOf)}`,''], [['Liquide middelen',eur0(bal.cash)],['Te ontvangen van klanten (incl. btw)',eur0(bal.receivables)],['Voorraad volgens de boekhouding',eur0(bal.stock)],...(bal.claims?[['Tegoed op rekening-courant en andere (rekeningen 48)',eur0(bal.claims)]]:[]),...b.debts.map(x=>[esc(x.name),eur0(x.amount)]),{b:1,c:['Totale schulden',eur0(b.totalDebts)]},['Bankschulden min cash',`${eur0(b.netDebt)}${b.netDebt<0?' <span class="sub">(meer cash dan bankschuld)</span>':''}`],
         ['Aantal jaren EBITDA om de bankschuld af te lossen', b.financialDebt<=0 ? 'geen bankschuld' : e.ebitda>0 ? cpNum(b.financialDebt/e.ebitda) : 'niet te berekenen: EBITDA is negatief'],['Liquiditeit (current ratio, gezond vanaf ± 1,2)',cpNum(bal.currentRatio)],['Eigen vermogen',eur0(bal.equity)],['Solvabiliteit',cpNum(bal.solvency)+'%']]));
       if(b.fixed.length) out.push(`<h4>Vaste activa</h4>` + cpT(['Boekwaarde',''], b.fixed.map(x=>[esc(x.name),eur0(x.amount)])));
+      if(edit) out.push(`<details style="margin-top:10px;"><summary style="cursor:pointer;" class="sub">Rekeningen achter tegoeden, winstverdeling en rekening-courant</summary>${d.books.map(x=>`<div class="sub" style="margin-top:6px;"><b>${x.year}</b> · ${(x.related||[]).map(r=>`${esc(r.code)} ${esc(r.name)} ${eur0(r.amount)}`).join(' · ')||'geen'}</div>`).join('')}<div class="sub" style="margin-top:6px;">Positief = tegoed of kost, negatief = schuld.</div></details>`);
       if(b.director.length) out.push(`<h4>Vergoeding bestuurder(s) in de boekhouding</h4>` + cpT([`${y}`,''], b.director.map(x=>[esc(x.name),eur0(x.amount)])));
     }
   }
@@ -11529,7 +11530,7 @@ function viewProfile(){
     <button class="q-btn" data-cpsave ${cp.busy||!cp.d||!cp.dirty?'disabled':''}>${cp.busy?'Bewaren…':'Bewaren'}</button><button class="q-btn ghost" data-cpprint ${cp.d?'':'disabled'}>Afdrukken als naslagwerk</button>${cp.dirty?'<span class="sub">niet bewaarde wijzigingen</span>':''}</div>
     ${cp.msg?`<div class="q-msg ${cp.msg.ok?'ok':'err'}" style="margin-bottom:14px;">${esc(cp.msg.text)}</div>`:''}${cp.error?`<div class="warnbox crit" style="margin-bottom:14px;">${esc(cp.error)} <button class="backlink" data-cpretry>opnieuw proberen</button></div>`:''}`;
   if(!cp.d || cp.d.year!==cp.year) return head + bar + (cp.error?'':'<div class="panel"><div class="sub">Cijfers ophalen uit de boekhouding… Dat kan de eerste keer een halve minuut duren.</div></div>');
-  return head + bar + Object.entries(CP_Q).map(([n,[title,qs]])=>`<div class="panel cp-sec" style="margin-bottom:16px;"><h3 style="margin-top:0;">${n}. ${esc(title)}</h3>${cpFigures(Number(n))}${n==='5'?cpTeamTable(true):''}
+  return head + bar + Object.entries(CP_Q).map(([n,[title,qs]])=>`<div class="panel cp-sec" style="margin-bottom:16px;"><h3 style="margin-top:0;">${n}. ${esc(title)}</h3>${cpFigures(Number(n), true)}${n==='5'?cpTeamTable(true):''}
     ${qs.map(([k,l])=>`<label style="display:block; margin-top:12px;"><div class="k">${esc(l)}</div><textarea data-cptext="${k}" rows="${Math.min(10, Math.max(2, String(cp.d.texts[k]||'').split('\n').length+1))}" style="width:100%; box-sizing:border-box; padding:7px 9px; font:inherit; font-size:13px;">${esc(cp.d.texts[k]||'')}</textarea></label>`).join('')}${n==='2'?cpGroupForm():''}</div>`).join('');
 }
 function cpPrint(){

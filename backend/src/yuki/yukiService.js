@@ -37,7 +37,8 @@ function pnl(acc) {
   const ebitda = revenue + otherIncome - purchases - services - wages - otherCosts;
   const ebit = ebitda - depreciation;
   const net = ebit + finIncome - finCosts - nonRecurring - taxes;
-  return { revenue, otherIncome, purchases, stockChange, services, wages, depreciation, otherCosts, finCosts, finIncome, nonRecurring, taxes, gross, ebitda, ebit, net };
+  const allocated = sumPrefix(acc, ['69', '79']); // al verdeeld (tantièmes, dividend, reserves): staat dan al bij 47 of in het eigen vermogen
+  return { revenue, otherIncome, purchases, stockChange, services, wages, depreciation, otherCosts, finCosts, finIncome, nonRecurring, taxes, gross, ebitda, ebit, net, allocated };
 }
 const diff = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] - (b ? b[k] : 0)]));
 function withPct(p) {
@@ -50,18 +51,20 @@ function withPct(p) {
 function balanceRatios(acc, ytd, daysYtd) {
   const stock = sumPrefix(acc, ['3']);
   const receivables = sumPrefix(acc, ['40']);
-  const otherRec = sumPrefix(acc, ['41']);
+  // rekeningen 48 met een debetsaldo (rekening-courant) zijn een tegoed, geen negatieve schuld
+  const claims = acc.filter((a) => a.code.startsWith('48') && a.amount > 0).reduce((s, a) => s + a.amount, 0);
+  const otherRec = sumPrefix(acc, ['41']) + claims;
   const cash = sumPrefix(acc, ['50', '51', '52', '53', '54', '55', '56', '57', '58']);
   const accrualsA = sumPrefix(acc, ['490', '491']);
   const currentAssets = stock + receivables + otherRec + cash + accrualsA + sumPrefix(acc, ['29']);
   const payables = -sumPrefix(acc, ['44']);
-  const currentLiab = -sumPrefix(acc, ['42', '43', '44', '45', '46', '47', '48', '492', '493']);
+  const currentLiab = -sumPrefix(acc, ['42', '43', '44', '45', '46', '47', '48', '492', '493']) + claims;
   const fixedAssets = sumPrefix(acc, ['20', '21', '22', '23', '24', '25', '26', '27', '28']);
-  const equity = -sumPrefix(acc, ['10', '11', '12', '13', '14', '15']) + ytd.net;
+  const equity = -sumPrefix(acc, ['10', '11', '12', '13', '14', '15']) + ytd.net - (ytd.allocated || 0);
   const total = fixedAssets + currentAssets;
   const perDay = (v) => (daysYtd > 0 ? v / daysYtd : 0);
   return {
-    cash: round2(cash), receivables: round2(receivables), payables: round2(payables), stock: round2(stock),
+    cash: round2(cash), receivables: round2(receivables), payables: round2(payables), stock: round2(stock), claims: round2(claims),
     currentAssets: round2(currentAssets), currentLiabilities: round2(currentLiab), equity: round2(equity), total: round2(total),
     currentRatio: currentLiab > 0 ? round2(currentAssets / currentLiab) : null,
     quickRatio: currentLiab > 0 ? round2((currentAssets - stock) / currentLiab) : null,
