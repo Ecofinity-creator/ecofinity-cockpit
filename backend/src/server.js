@@ -335,7 +335,11 @@ async function main() {
     const { LooseOrderService } = require('./orders/looseOrderService');
     const looseOrders = new LooseOrderService({ pool, client, billing });
     // regiewerk per project: uren, verplaatsingen, materialen (vóór /api/werk)
-    app.use('/api/werk/regie', require('./api/regieRoutes')({ regie: new (require('./regie/regieService').RegieService)({ pool, client, timeService, workOrders, looseOrders }), allowedOrigins: config.allowedOrigins }));
+    const routeGeo = new (require('./geo/housePhotoService').HousePhotoService)();
+    const regie = new (require('./regie/regieService').RegieService)({ pool, client, timeService, workOrders, looseOrders, billing, routes: new (require('./geo/routeService').RouteService)({ geo: routeGeo }),
+      depot: async () => { const r = await pool.query("SELECT value->>'startAddress' AS a FROM settings WHERE key = 'inspection_round'").catch(() => null); return (r && r.rows[0] && r.rows[0].a) || 'Riedeplein 15, 9660 Brakel'; } });
+    billing.regie = regie; // project in regie: conceptfactuur uit de gepresteerde uren
+    app.use('/api/werk/regie', require('./api/regieRoutes')({ regie, allowedOrigins: config.allowedOrigins }));
     app.use('/api/bestellingen', require('./api/looseOrderRoutes')({ orders: looseOrders, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)

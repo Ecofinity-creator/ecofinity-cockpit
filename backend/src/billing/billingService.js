@@ -278,6 +278,9 @@ class BillingService {
     for (const i of [installment, ...before]) await this._releaseIfDeletedInTeamleader(projectId, i.key); // eslint-disable-line no-await-in-loop
     const done = (await this.pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installment.key])).rows.length > 0;
     if (done) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Deze schijf werd al gefactureerd via de cockpit.' };
+    // project in regie: de slotfactuur komt uit de gepresteerde uren
+    const rg = installment.final && this.regie ? await this.regie.part(projectId) : null;
+    if (rg && rg.mode === 'volledig') return this._regiePreview({ base, before, row, deal, quotation, rg });
     if (!quotation) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Geen aanvaarde offerte gevonden bij de deal.' };
     if (!row.legacy_project_id && !row.local_only) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Project niet gevonden in de projectmodule van Teamleader.' };
     const [taxRates, products] = await Promise.all([this._taxRates(), installment.final ? this._products() : Promise.resolve({})]);
@@ -301,14 +304,70 @@ class BillingService {
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
     // leverdatum enkel op de laatste factuur van het project; voorschotten laten ze leeg
-    let deliveryDate = null; let deliverySource = null;
+    let deliveryDate = null; let deliverySource = null; let deliveryUnsure = false;
     if (installment.final) {
       try {
         const dd = await this.deliveryGuess(projectId, deal);
-        deliveryDate = dd.date; deliverySource = dd.source;
+        deliveryDate = dd.date; deliverySource = dd.source; deliveryUnsure = !!dd.unsure;
       } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
     }
-    return { ...base, ...built, deliveryDate, deliverySource, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, earlier, unclear, blocked, _ctx: { deal, quotation, row } };
+    // regie bovenop de offerte: aanbieden om mee op deze factuur te zetten
+    let regieExtra = null; let regieDraft = null;
+    if (rg && (rg.lines.length || rg.blocked)) {
+      const t = rg.lines.length ? this._regieTax(rg, quotation, taxRates) : { lines: [] };
+      const stop = rg.blocked || (t.error || null);
+      regieDraft = { ...rg, lines: t.lines }; if (rg.lines.length) regieExtra = { hours: rg.hours, trips: rg.trips, km: rg.km, travel: rg.travel, totalExcl: rg.total, blocked: stop, warnings: rg.warnings };
+    }
+    return { ...base, ...built, deliveryDate, deliverySource, deliveryUnsure, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, earlier, unclear, regieExtra, blocked, _ctx: { deal, quotation, row, regie: regieDraft } };
+  }
+
+  /** Btw-tarief op de regielijnen: gekozen bij het project, anders het hoofdtarief van de offerte. */
+  _regieTax(rg, quotation, taxRates, products = null) {
+    const main = [...((quotation && quotation.total && quotation.total.taxes) || [])].filter((t) => t.taxable && Number(t.taxable.amount) > 0).sort((a, b) => Number(b.taxable.amount) - Number(a.taxable.amount))[0];
+    const rate = rg.vat != null ? rg.vat : main ? Number(main.rate) : null;
+    if (rate == null) return { lines: rg.lines, error: 'Kies het btw-tarief bij het regie-overzicht op de projectpagina.' };
+    const b = plan.buildInvoiceLines({ quotation: { ...(quotation || {}), total: { taxes: [{ rate, taxable: { amount: 1 } }] } }, installment: { pct: 1, label: 'Regie', final: !!products }, taxRates, products: products || {} });
+    const id = b.lines[0].taxRateId;
+    return { rate, taxRateId: id, extra: b.lines.slice(1), warnings: b.warnings, lines: rg.lines.map((l) => ({ ...l, rate, taxRateId: id })), error: id ? null : 'Btw-tarief kon niet bepaald worden.' };
+  }
+
+  /** Slotfactuur van een project dat volledig in regie is: uren, ritten en rijtijd per dag, min wat al gefactureerd is. */
+  async _regiePreview({ base, before, row, deal, quotation, rg }) {
+    const out = { ...base, installment: { ...base.installment, label: 'Regiewerken: eindfactuur' }, regie: { hours: rg.hours, trips: rg.trips, km: rg.km, travel: rg.travel }, earlier: [], unclear: [], alreadyInvoiced: null, existingInvoices: [] };
+    const stop = (blocked) => ({ ...out, lines: [], totalExcl: 0, warnings: rg.warnings, blocked });
+    if (rg.blocked) return stop(rg.blocked);
+    if (!row.legacy_project_id && !row.local_only) return stop('Project niet gevonden in de projectmodule van Teamleader.');
+    const [taxRates, products] = await Promise.all([this._taxRates(), this._products()]);
+    const t = this._regieTax(rg, quotation, taxRates, products); if (t.error) return stop(t.error);
+    let existing;
+    try { existing = await this.teamleaderInvoices(row); } catch (err) { return stop(`Bestaande facturen konden niet opgehaald worden (${err.message}). Zonder die controle maken we geen factuur.`); }
+    const minus = existing.filter((i) => !rg.billedIds.includes(i.id) && i.totalExcl).map((i) => ({ description: `Reeds gefactureerd: ${i.number || 'concept'}${i.date ? ` van ${i.date.split('-').reverse().join('/')}` : ''}`, quantity: 1, amount: plan.round2(-i.totalExcl), rate: t.rate, taxRateId: t.taxRateId }));
+    const lines = [...t.lines, ...minus, ...t.extra]; const totalExcl = plan.round2(lines.reduce((s, l) => s + plan.round2(l.amount * l.quantity), 0));
+    const made = new Set((await this.listCockpitInvoices(row.project_id)).map((r) => r.installment));
+    return { ...out, lines, totalExcl, warnings: [...rg.warnings, ...t.warnings], existingInvoices: existing, deliveryDate: rg.lastDay, deliverySource: 'laatste werkdag in het regie-overzicht', deliveryUnsure: false,
+      quotationName: (quotation && quotation.name) || null, blocked: totalExcl <= 0 ? 'Er is al evenveel of meer gefactureerd dan de regie.' : null,
+      _ctx: { deal, quotation, row, absorbed: before.filter((i) => !made.has(i.key)), regie: rg } };
+  }
+
+  /** Aparte conceptfactuur voor regie bovenop de offerte. */
+  async draftRegie(projectId, rg) {
+    const row = await this.projectsRepo.getProjectRow(projectId); if (!row) throw Object.assign(new Error('Project niet gevonden.'), { status: 404 });
+    const { deal, quotation } = await this._dealWithAcceptedQuotation(row.deal_id); const customer = deal.lead && deal.lead.customer;
+    if (!customer) throw Object.assign(new Error('Deal heeft geen klant.'), { status: 409 });
+    const taxRates = await this._taxRates(); const t = this._regieTax(rg, quotation, taxRates); if (t.error) throw Object.assign(new Error(t.error), { status: 409 });
+    const { departmentId, paymentTerm, productCategoryId } = await this._draftBasics(deal, customer, taxRates);
+    const body = plan.toDraftBody({ customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: `Regiewerken ${deal.title || ''}`.trim(), lines: t.lines, paymentTerm, productCategoryId, deliveryDate: rg.lastDay,
+      invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()) });
+    const d = await this.delivery.draftWith({ customer, projectId }, () => this.client.call('invoices.draft', body));
+    if (this.financeService) this.financeService.refreshProject(projectId, row.legacy_project_id, row.local_only ? row.deal_id : null).catch(() => {});
+    return { invoiceId: d.result.data && d.result.data.id, warnings: d.warnings || [] };
+  }
+
+  async _draftBasics(deal, customer, taxRates) {
+    let paymentTerm = null;
+    try { const c = (await this.client.call(customer.type === 'company' ? 'companies.info' : 'contacts.info', { id: customer.id })).data; paymentTerm = (c && c.payment_term) || null; } catch (err) { /* Teamleader-standaard */ }
+    const departmentId = (deal.department && deal.department.id) || (taxRates[0] && taxRates[0].department && taxRates[0].department.id);
+    return { departmentId, paymentTerm, productCategoryId: await this._ledgerCategoryId(departmentId) };
   }
 
   /**
@@ -399,13 +458,18 @@ class BillingService {
     const { deal, row } = pv._ctx;
     // datum die in de cockpit nagekeken of aangepast werd, gaat voor
     if (pv.installment.final && plan.validDeliveryDate(deliveryDate)) pv.deliveryDate = deliveryDate;
-    const wanted = [...new Set(Array.isArray(include) ? include.map(String) : [])];
+    const asked = [...new Set(Array.isArray(include) ? include.map(String) : [])]; const wanted = asked.filter((k) => k !== 'regie');
+    // regie: volledig (al in de lijnen) of bovenop de offerte (enkel als het gevraagd is)
+    const rg = pv.regie ? pv._ctx.regie : asked.includes('regie') ? pv._ctx.regie : null;
+    if (asked.includes('regie') && !pv.regie && (!rg || !pv.regieExtra || pv.regieExtra.blocked)) return { created: false, reason: `Regie niet mee te factureren: ${(pv.regieExtra && pv.regieExtra.blocked) || 'geen openstaande uren'}`, installment: pv.installment };
+    const onTop = rg && !pv.regie ? rg : null;
     const extra = (pv.earlier || []).filter((i) => wanted.includes(i.key));
     // intussen toch gefactureerd, of niet na te kijken: liever niets maken dan een foute factuur
     if (extra.length !== wanted.length) return { created: false, reason: 'Een vorige schijf staat niet (meer) open of kon niet nagekeken worden. Maak de factuur vanop de projectpagina.', installment: pv.installment };
     const parts = [...extra, { ...pv.installment, totalExcl: pv.totalExcl }];
-    const label = parts.map((i) => i.label).join(' + ');
-    const totalExcl = plan.round2(parts.reduce((s, i) => s + i.totalExcl, 0));
+    const label = [...parts.map((i) => i.label), ...(onTop ? ['regiewerken'] : [])].join(' + ');
+    const totalExcl = plan.round2(parts.reduce((s, i) => s + i.totalExcl, 0) + (onTop ? onTop.total : 0));
+    for (const i of pv._ctx.absorbed || []) parts.unshift({ ...i, totalExcl: 0 }); // vorige schijven zitten in de eindafrekening
     const customer = deal.lead && deal.lead.customer;
     if (!customer) return { created: false, reason: 'Deal heeft geen klant.', installment: pv.installment };
     const taxRates = await this._taxRates();
@@ -436,7 +500,7 @@ class BillingService {
       if (!productCategoryId) pv.warnings = [...(pv.warnings || []), `Geen productcategorie met grootboekrekening ${plan.DEFAULT_LEDGER_ACCOUNT} gevonden in Teamleader: vul de rekening manueel in op het concept.`];
       const body = plan.toDraftBody({
         customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: deal.title || 'Project',
-        lines: [...extra.flatMap((i) => i.lines), ...pv.lines], paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
+        lines: [...extra.flatMap((i) => i.lines), ...(onTop ? [...pv.lines.filter((l) => !l.productId), ...onTop.lines, ...pv.lines.filter((l) => l.productId)] : pv.lines)], paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
       const drafted = await this.delivery.draftWith({ customer, projectId }, async () => {
@@ -455,6 +519,7 @@ class BillingService {
       const deliveryWarnings = drafted.warnings;
       const invoiceId = drafted.result.data && drafted.result.data.id;
       for (const id of reserved) await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [id, invoiceId]); // eslint-disable-line no-await-in-loop
+      if (rg) await this.regie.mark(projectId, invoiceId, rg.keys, rg.total, author).catch((err) => { pv.warnings = [...(pv.warnings || []), `Regie-uren konden niet als gefactureerd gemarkeerd worden: ${err.message}`]; });
       // financieel overzicht: facturen van dit project opnieuw ophalen
       if (this.financeService) {
         this.financeService.refreshProject(projectId, row.legacy_project_id, row.local_only ? row.deal_id : null)

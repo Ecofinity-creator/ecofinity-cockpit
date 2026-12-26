@@ -61,7 +61,7 @@ class TimeTrackingService {
                duration_seconds = EXCLUDED.duration_seconds, description = EXCLUDED.description, refs = EXCLUDED.refs,
                started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, invoiceable = EXCLUDED.invoiceable, work_type = EXCLUDED.work_type, fetched_at = now()`,
             [e.id, e.user && e.user.id, String(e.started_on || e.started_at || '').slice(0, 10) || null, Number(e.duration) || 0,
-              e.description ? String(e.description).slice(0, 500) : null, JSON.stringify(refsOf(e)),
+              e.description ? String(e.description).slice(0, 5000) : null, JSON.stringify(refsOf(e)),
               when(e.started_at), when(e.ended_at), typeof e.invoiceable === 'boolean' ? e.invoiceable : null, (e.work_type && e.work_type.id) || null]);
           seen.push(e.id);
         }
