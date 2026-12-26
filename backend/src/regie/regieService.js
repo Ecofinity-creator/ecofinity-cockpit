@@ -11,6 +11,7 @@ const { toItem } = require('../planning/agendaService');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ID_RE = /^[A-Za-z0-9-]{1,80}$/;
+const MODES = ['vast', 'bovenop', 'volledig'];
 const KEY_RE = /^[uw]:[A-Za-z0-9-]{1,64}$/;
 const DAY_RE = /^20\d\d-\d\d-\d\d$/;
 const TZ = 'Europe/Brussels';
@@ -28,24 +29,53 @@ function cleanState(b = {}) {
   for (const [k, v] of Object.entries(b.off || {}).slice(0, 2000)) if (KEY_RE.test(k) && typeof v === 'boolean') off[k] = v;
   for (const [d, n] of Object.entries(b.trips || {}).slice(0, 1000)) if (DAY_RE.test(d) && Number.isInteger(n) && n >= 0 && n <= 20) trips[d] = n;
   const price = (v) => (v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1000 ? r2(v) : null);
-  return { off, trips, rate: price(b.rate), tripPrice: price(b.tripPrice) };
+  const route = b.route && Number(b.route.km) >= 0 && Number(b.route.km) <= 500 && Number(b.route.min) >= 0 && Number(b.route.min) <= 600 && b.route.address
+    ? { address: String(b.route.address).slice(0, 300), km: Math.round(Number(b.route.km) * 10) / 10, min: Math.round(Number(b.route.min)) } : null;
+  return { off, trips, mode: MODES.includes(b.mode) ? b.mode : 'vast', rate: price(b.rate), kmPrice: price(b.kmPrice), travelRate: price(b.travelRate), perPerson: b.perPerson !== false,
+    vat: [0.06, 0.21].includes(Number(b.vat)) ? Number(b.vat) : null, route };
+}
+
+const fmtDate = (d) => d.split('-').reverse().join('/');
+const nl = (n) => String(r2(n)).replace('.', ',');
+
+/**
+ * Factuurlijnen per werkdag: arbeid, verplaatsing (km heen en terug) en rijtijd heen en terug (pure functie, getest).
+ * Wat al op een regiefactuur staat, komt niet terug. Materiaal komt aan € 0: prijs in te vullen op het concept.
+ */
+function regieLines(days, { rate, kmPrice, travelRate, perPerson, route }) {
+  const lines = []; const keys = []; let hours = 0; let km = 0; let travel = 0; let trips = 0; let materials = 0;
+  for (const d of days) {
+    const rows = d.rows.filter((r) => r.on && !r.billed); const h = r2(rows.reduce((s, r) => s + r.hours, 0)); const date = fmtDate(d.date);
+    const who = new Map(); rows.forEach((r) => who.set(r.user || 'Technieker', r2((who.get(r.user || 'Technieker') || 0) + r.hours)));
+    if (h > 0) { lines.push({ description: `Arbeid ${date} (${[...who].map(([n, x]) => `${n} ${nl(x)} u`).join(', ')})`, quantity: h, amount: r2(rate) }); hours += h; rows.forEach((r) => keys.push(r.key)); }
+    if (d.trips > 0 && !d.tripBilled) {
+      const dist = r2(d.trips * 2 * (route ? route.km : 0)); const people = perPerson ? Math.max(1, new Set([...who.keys()].flatMap((n) => n.split(/\s*,\s*/))).size) : 1;
+      // per man één keer heen en terug per dag; rijden ze apart (meer ritten), dan niet dubbel
+      const time = r2((Math.max(d.trips, people) * 2 * (route ? route.min : 0)) / 60); const n = d.trips > 1 ? `, ${d.trips} ritten` : '';
+      if (dist > 0) lines.push({ description: `Verplaatsing ${date}: heen en terug${n} (km)`, quantity: dist, amount: r2(kmPrice) });
+      if (time > 0) lines.push({ description: `Verplaatsingstijd ${date}: heen en terug${n}${people > 1 ? `, ${people} personen` : ''} (uur)`, quantity: time, amount: r2(travelRate == null ? rate : travelRate) });
+      km += dist; travel += time; trips += d.trips; keys.push(`t:${d.date}`);
+    }
+    for (const m of d.materials) if (!m.billed) { lines.push({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); }
+  }
+  return { lines, keys, hours: r2(hours), km: r2(km), travel: r2(travel), trips, materials, total: r2(lines.reduce((s, l) => s + r2(l.quantity * l.amount), 0)) };
 }
 
 /** Uren en werkbonnen -> dagen met totalen (pure functie, getest). */
-function buildDays({ entries = [], workOrders = [], state = {} }) {
+function buildDays({ entries = [], workOrders = [], state = {}, billed = new Set() }) {
   const off = state.off || {}; const tripSet = state.trips || {}; const days = new Map();
   const day = (d) => { if (!days.has(d)) days.set(d, { date: d, rows: [], materials: [], orders: [] }); return days.get(d); };
   for (const e of entries) {
     if (isCall(e.text)) continue;
     const key = `u:${e.id}`; // niet factureerbaar in Teamleader: staat uit, zelf aan te vinken
     day(e.date).rows.push({ key, kind: 'uren', user: e.user || null, start: e.start || null, end: e.end || null, hours: r2(e.hours), text: cleanText(e.text), workType: e.workType || null,
-      invoiceable: e.invoiceable == null ? null : !!e.invoiceable, on: key in off ? !off[key] : e.invoiceable !== false });
+      invoiceable: e.invoiceable == null ? null : !!e.invoiceable, on: key in off ? !off[key] : e.invoiceable !== false, billed: billed.has(key) });
   }
   const timed = new Set([...days.keys()]);
   for (const w of workOrders) {
     const d = day(w.date); const double = timed.has(w.date); const key = `w:${w.id}`;
-    d.orders.push(w); d.materials.push(...(w.materials || []).map((m) => ({ desc: m.desc, qty: Number(m.qty) || 1, ref: w.ref })));
-    if (w.hours > 0) d.rows.push({ key, kind: 'werkbon', ref: w.ref, workOrderId: w.id, user: w.technicians || w.createdBy || null, start: w.start, end: w.end, hours: r2(w.hours), text: w.text || '', invoiceable: null, double, on: key in off ? !off[key] : !double });
+    d.orders.push(w); d.materials.push(...(w.materials || []).map((m) => ({ desc: m.desc, qty: Number(m.qty) || 1, ref: w.ref, key: `m:${w.id}`, billed: billed.has(`m:${w.id}`) })));
+    if (w.hours > 0) d.rows.push({ key, kind: 'werkbon', ref: w.ref, workOrderId: w.id, user: w.technicians || w.createdBy || null, start: w.start, end: w.end, hours: r2(w.hours), text: w.text || '', invoiceable: null, double, on: key in off ? !off[key] : !double, billed: billed.has(key) });
   }
   const out = [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => {
     d.rows.sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')) || String(a.user || '').localeCompare(String(b.user || '')));
@@ -53,7 +83,7 @@ function buildDays({ entries = [], workOrders = [], state = {} }) {
     // voorstel: één verplaatsing per dag waarop gewerkt werd; zegt de werkbon zelf iets, dan telt dat
     const guess = d.orders.length ? (d.orders.some((w) => w.travel) ? 1 : 0) : 1;
     const trips = d.date in tripSet ? tripSet[d.date] : (hours > 0 || (d.orders.length && !d.rows.length) ? guess : 0);
-    return { date: d.date, rows: d.rows, materials: d.materials, orders: d.orders.map((w) => ({ id: w.id, ref: w.ref, text: w.text, travel: !!w.travel, technicians: w.technicians || null })), hours, trips };
+    return { date: d.date, rows: d.rows, materials: d.materials, orders: d.orders.map((w) => ({ id: w.id, ref: w.ref, text: w.text, travel: !!w.travel, technicians: w.technicians || null })), hours, trips, tripBilled: billed.has(`t:${d.date}`) };
   });
   const users = new Map(); out.forEach((d) => d.rows.filter((x) => x.on).forEach((x) => users.set(x.user || 'Onbekend', r2((users.get(x.user || 'Onbekend') || 0) + x.hours))));
   return { days: out, totals: { hours: r2(out.reduce((s, d) => s + d.hours, 0)), trips: out.reduce((s, d) => s + d.trips, 0), days: out.filter((d) => d.hours > 0).length, materials: out.reduce((s, d) => s + d.materials.length, 0),
@@ -73,7 +103,84 @@ function missingHours(events, entries, workOrders, today) {
 }
 
 class RegieService {
-  constructor({ pool, client, timeService, workOrders, looseOrders = null }) { this.pool = pool; this.client = client; this.time = timeService; this.workOrders = workOrders; this.looseOrders = looseOrders; }
+  constructor({ pool, client, timeService, workOrders, looseOrders = null, billing = null, routes = null, depot = async () => 'Riedeplein 15, 9660 Brakel' }) {
+    this.pool = pool; this.client = client; this.time = timeService; this.workOrders = workOrders; this.looseOrders = looseOrders; this.billing = billing; this.routes = routes; this.depot = depot; this._busy = new Set();
+  }
+
+  /** Wat al op een regiefactuur staat; een factuur die in Teamleader gewist is, komt weer vrij. */
+  async _billed(projectId) {
+    const rows = (await this.pool.query('SELECT id, invoice_id, keys, amount_excl, created_at FROM regie_invoices WHERE project_id = $1 ORDER BY id', [projectId])).rows; const keep = [];
+    for (const r of rows) {
+      let gone = false;
+      // eslint-disable-next-line no-await-in-loop
+      try { await this.client.call('invoices.info', { id: r.invoice_id }); } catch (e) { gone = e.status === 404; }
+      if (gone) await this.pool.query('DELETE FROM regie_invoices WHERE id = $1', [r.id]); else keep.push(r); // eslint-disable-line no-await-in-loop
+    }
+    return { set: new Set(keep.flatMap((r) => r.keys || [])), invoices: keep.map((r) => ({ id: r.invoice_id, amount: Number(r.amount_excl), at: r.created_at })) };
+  }
+
+  async mark(projectId, invoiceId, keys, amount, author) {
+    await this.pool.query('INSERT INTO regie_invoices (project_id, invoice_id, keys, amount_excl, author) VALUES ($1,$2,$3,$4,$5)', [projectId, invoiceId, JSON.stringify(keys), amount, author || null]);
+  }
+
+  /** Prijzen: van dit project, anders de laatst gebruikte, anders het uurtarief van de losse bestellingen. */
+  async _prices(state) {
+    const def = ((await this.pool.query("SELECT value FROM settings WHERE key = 'regie_defaults'")).rows[0] || {}).value || {};
+    let rate = state.rate != null ? state.rate : def.rate; if (rate == null && this.looseOrders) rate = (await this.looseOrders.getSettings().catch(() => ({}))).hourlyRate;
+    const pick = (k) => (state[k] != null ? state[k] : def[k] != null ? def[k] : null);
+    return { rate: rate == null ? null : rate, kmPrice: pick('kmPrice'), travelRate: state.travelRate, perPerson: state.perPerson };
+  }
+
+  /** Enkele rit van het magazijn naar de werf; aangepaste waarden gelden zolang het adres hetzelfde blijft. */
+  async _route(projectId, state) {
+    const from = await this.depot(); let address = null; let error = null;
+    try {
+      const i = this.billing ? await this.billing.deliveryInfo(projectId) : {}; const a = i.choice && !i.choice.same && i.choice.address;
+      address = a ? `${a.line_1}, ${a.postal_code} ${a.city}` : i.customerAddress || null; if (!address) error = i.error || 'Geen adres op de klantfiche.';
+    } catch (e) { error = e.message; }
+    const base = { from, address, mapsUrl: address ? `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(address)}&travelmode=driving` : null };
+    if (state.route && (!address || state.route.address === address)) return { ...base, address: address || state.route.address, km: state.route.km, min: state.route.min, source: 'zelf ingevuld', manual: true };
+    if (!address) return { ...base, km: null, min: null, error };
+    const c = (await this.pool.query('SELECT route FROM project_regie WHERE project_id = $1', [projectId])).rows[0]; const old = c && c.route;
+    if (old && old.address === address && old.from === from) return { ...base, km: old.km, min: old.min, source: old.source };
+    try {
+      const x = await this.routes.between(from, address);
+      await this.pool.query("INSERT INTO project_regie (project_id, data, route) VALUES ($1, '{}', $2) ON CONFLICT (project_id) DO UPDATE SET route = EXCLUDED.route", [projectId, JSON.stringify({ from, address, ...x })]);
+      return { ...base, ...x };
+    } catch (e) { return { ...base, km: null, min: null, error: `Afstand niet berekend: ${e.message}` }; }
+  }
+
+  /** Alles wat nog te factureren is, als factuurlijnen (zonder btw-tarief). */
+  _draft(days, prices, route) {
+    const x = regieLines(days, { ...prices, route: route.km != null ? route : null }); let blocked = null;
+    if (!x.lines.length) blocked = 'Er zijn geen regie-uren meer te factureren.';
+    else if (!(prices.rate > 0)) blocked = 'Vul het uurtarief in bij het regie-overzicht op de projectpagina.';
+    else if (x.trips && route.km == null) blocked = 'De afstand is niet gekend. Vul ze in bij het regie-overzicht op de projectpagina.';
+    else if (x.trips && prices.kmPrice == null) blocked = 'Vul de prijs per kilometer in bij het regie-overzicht op de projectpagina (0 mag ook).';
+    return { ...x, blocked, warnings: x.materials ? [`${x.materials} materiaallijn${x.materials === 1 ? '' : 'en'} aan € 0: vul de prijs in op het concept.`] : [], lastDay: days.filter((d) => d.hours > 0 || d.trips > 0).map((d) => d.date).pop() || null };
+  }
+
+  /** Voor de conceptfactuur bij het doorschuiven: null bij een project met vaste prijs. */
+  async part(projectId) {
+    const state = await this.state(projectId); if (state.mode === 'vast') return null;
+    const p = await this._project(projectId); const { entries, wos, open } = await this._load(p); const billed = await this._billed(p.project_id);
+    const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days, await this._prices(state), await this._route(p.project_id, state));
+    if (open.length) d.warnings.push(`${open.length} urenregistratie${open.length === 1 ? '' : 's'} van deze klant hoor${open.length === 1 ? 't' : 'en'} nog bij geen project: kijk dat na op de projectpagina.`);
+    return { ...d, mode: state.mode, vat: state.vat, billedIds: billed.invoices.map((i) => i.id) };
+  }
+
+  /** Aparte conceptfactuur voor de regie bovenop de offerte. */
+  async invoice(projectId, author) {
+    const p = await this._project(projectId); if (this._busy.has(p.project_id)) throw fail(409, 'Er wordt al een factuur gemaakt.');
+    this._busy.add(p.project_id);
+    try {
+      const d = await this.part(p.project_id); if (!d || d.mode !== 'bovenop') throw fail(409, 'Kies eerst "regie bovenop de offerte".');
+      if (d.blocked) throw fail(409, d.blocked);
+      const r = await this.billing.draftRegie(p.project_id, d);
+      await this.mark(p.project_id, r.invoiceId, d.keys, d.total, author);
+      return { created: true, ...r, totalExcl: d.total, warnings: [...d.warnings, ...(r.warnings || [])], overview: await this.get(p.project_id) };
+    } finally { this._busy.delete(p.project_id); }
+  }
 
   async _project(id) {
     if (!ID_RE.test(String(id || ''))) throw fail(400, 'Ongeldig project.');
@@ -114,14 +221,17 @@ class RegieService {
 
   async get(projectId) {
     const p = await this._project(projectId); const { entries, open, wos } = await this._load(p); const state = await this.state(p.project_id);
-    let rate = state.rate; if (rate == null && this.looseOrders) rate = (await this.looseOrders.getSettings().catch(() => ({}))).hourlyRate || null;
-    return { projectId: p.project_id, customer: p.customer, title: p.project_title || p.deal_title, ordered: p.ordered, ...buildDays({ entries, workOrders: wos, state }), rate, tripPrice: state.tripPrice, state,
+    const [prices, route, billed] = await Promise.all([this._prices(state), this._route(p.project_id, state), this._billed(p.project_id)]); const built = buildDays({ entries, workOrders: wos, state, billed: billed.set });
+    const { lines, keys, ...draft } = this._draft(built.days, prices, route);
+    return { projectId: p.project_id, customer: p.customer, title: p.project_title || p.deal_title, ordered: p.ordered, ...built, prices, route, draft, invoices: billed.invoices, state,
       open: open.filter((e) => !isCall(e.text)).map((e) => ({ id: e.id, date: e.date, user: e.user, start: e.start, end: e.end, hours: r2(e.hours), text: cleanText(e.text) })), refreshedAt: (this.time.lastRun && this.time.lastRun.at) || null };
   }
 
   async save(projectId, body, author) {
     const p = await this._project(projectId);
     await this.pool.query('INSERT INTO project_regie (project_id, data, updated_by, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (project_id) DO UPDATE SET data = EXCLUDED.data, updated_by = EXCLUDED.updated_by, updated_at = now()', [p.project_id, JSON.stringify(cleanState(body)), author || null]);
+    const s = cleanState(body); const def = {}; for (const k of ['rate', 'kmPrice']) if (s[k] != null) def[k] = s[k]; // onthouden voor het volgende project
+    if (Object.keys(def).length) await this.pool.query("INSERT INTO settings (key, value) VALUES ('regie_defaults', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [JSON.stringify(def)]);
     return this.get(projectId);
   }
 
@@ -140,4 +250,4 @@ class RegieService {
   }
 }
 
-module.exports = { RegieService, buildDays, missingHours, cleanState };
+module.exports = { RegieService, buildDays, regieLines, missingHours, cleanState };

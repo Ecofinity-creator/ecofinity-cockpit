@@ -153,6 +153,22 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   const odd = await svc.preview('p1', '06'); assert.deepEqual([odd.earlier.length, odd.unclear.map((i) => i.id)], [1, ['m1']]);
   tlInvoices = null;
 
+  // project volledig in regie: eindfactuur uit de uren, min wat al gefactureerd is; openstaande schijven gaan erin op
+  const marked = []; let mode = 'volledig'; const part = () => ({ mode, lines: [{ description: 'Arbeid', quantity: 10, amount: 65 }, { description: 'Verplaatsing', quantity: 24, amount: 0.5 }], keys: ['u:1', 't:d'], total: 662, hours: 10, trips: 1, km: 24, travel: 0.6, warnings: [], blocked: null, vat: null, billedIds: ['oud'], lastDay: '2026-12-17' });
+  svc.regie = { part: async () => part(), mark: async (...a) => { marked.push(a); } };
+  const inv = (id, amount) => ({ id, invoice_number: id, status: 'booked', invoice_date: '2026-11-04', total: { tax_exclusive: { amount } } });
+  db.inv = []; tlInvoices = [inv('v1', 200), inv('oud', 999)];
+  let rp = await svc.preview('p1', '06'); assert.deepEqual([rp.totalExcl, rp.deliveryDate, rp.blocked, rp.earlier.length], [462, '2026-12-17', null, 0]); assert.ok(rp.lines.every((x) => x.taxRateId === 't6v'));
+  let rc = await svc.createDraft('p1', '06', 'S'); assert.equal(rc.created, true, rc.reason);
+  const items = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1].grouped_lines[0].line_items; assert.deepEqual(items.map((x) => x.quantity * x.unit_price.amount), [650, 12, -200, 0, 0]);
+  assert.deepEqual(db.inv.map((x) => x.installment), ['bestelling', 'afwerking']); assert.deepEqual(marked[0].slice(1, 4), ['inv1', ['u:1', 't:d'], 662]);
+  db.inv = []; tlInvoices = [inv('v1', 5000)]; assert.match((await svc.preview('p1', '06')).blocked, /evenveel of meer/);
+  // regie bovenop de offerte: enkel mee als het gevraagd wordt
+  mode = 'bovenop'; tlInvoices = [inv('v1', 3300.78)]; rp = await svc.preview('p1', '06'); assert.equal(rp.regieExtra.totalExcl, 662); assert.equal(rp.totalExcl, 7701.81);
+  rc = await svc.createDraft('p1', '06', 'S', { include: ['regie'] }); assert.equal(rc.totalExcl, 8363.81); assert.equal(marked.length, 2); assert.match(rc.installment.label, /regiewerken/);
+  db.inv = []; rc = await svc.createDraft('p1', '06', 'S'); assert.equal(rc.totalExcl, 7701.81); assert.equal(marked.length, 2);
+  svc.regie = null; db.inv = []; tlInvoices = null;
+
   const fin = await svc.getFinancials('d1');
   assert.deepEqual([fin.totalExcl, fin.purchasePrice, fin.margin, fin.marginPct], [11002.59, 5863.81, 5138.78, 46.7]);
   console.log('BILLING TESTS OK');

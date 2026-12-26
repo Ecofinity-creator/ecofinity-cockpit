@@ -88,6 +88,9 @@ class InvoiceHoldService {
     // factuur intussen gewist in Teamleader? dan staat die schijf weer open
     if (this.billing._releaseIfDeletedInTeamleader) for (const i of passed) await this.billing._releaseIfDeletedInTeamleader(projectId, i.key); // eslint-disable-line no-await-in-loop
     const done = new Set((await this.pool.query('SELECT installment FROM cockpit_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.installment));
+    // volledig in regie: één eindfactuur uit de uren, geen aparte schijven
+    const rgMode = this.billing.regie ? (await this.billing.regie.state(projectId)).mode : 'vast';
+    if (rgMode === 'volledig') return { scheme, items: passed.filter((i) => i.final && !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: 'Regiewerken: eindfactuur', pct: 1 })), regie: true };
     const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct }));
     if (!items.length) return { scheme, items };
     // manueel in Teamleader gemaakte facturen tellen ook: anders zou dezelfde schijf twee keer gefactureerd worden

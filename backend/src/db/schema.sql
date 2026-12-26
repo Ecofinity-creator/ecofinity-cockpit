@@ -1686,3 +1686,15 @@ CREATE TABLE IF NOT EXISTS project_regie (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE project_regie ADD COLUMN IF NOT EXISTS route JSONB; -- berekende enkele rit van het magazijn naar de werf
+-- Welke uren, ritten en materialen al op een regiefactuur staan
+CREATE TABLE IF NOT EXISTS regie_invoices (
+  id          BIGSERIAL PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  invoice_id  TEXT NOT NULL,
+  keys        JSONB NOT NULL DEFAULT '[]',
+  amount_excl NUMERIC,
+  author      TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_regie_invoices_project ON regie_invoices(project_id);
