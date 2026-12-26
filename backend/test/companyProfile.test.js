@@ -40,6 +40,10 @@ assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual
   assert.strictEqual(b.financialDebt, 120); assert.strictEqual(b.netDebt, -80); assert.strictEqual(b.totalDebts, 210);
   await svc.save({ texts: { goals: 'groeien', 'x-y': 'nee', a: 5 }, team: [{ name: 'Jan', role: 'Technieker', extra: 1 }, {}], group: { name: 'B', years: {} } });
   const a = await svc.answers(); assert.deepStrictEqual(a.texts, { goals: 'groeien' }); assert.deepStrictEqual(a.team, [{ name: 'Jan', role: 'Technieker', form: '', time: '' }]);
+  // automatisch bewaren: enkel wat meegestuurd is wijzigt, ook als twee bewaringen tegelijk binnenkomen
+  await Promise.all([svc.save({ patch: true, texts: { usp: 'service' } }), svc.save({ patch: true, texts: { market: 'groeit' } })]);
+  const pt = await svc.answers(); assert.deepStrictEqual(pt.texts, { goals: 'groeien', usp: 'service', market: 'groeit' }); assert.strictEqual(pt.team.length, 1);
+  await svc.save({ patch: true, texts: { usp: ' ' }, team: [] }); assert.deepStrictEqual([(await svc.answers()).texts, (await svc.answers()).team], [{ goals: 'groeien', market: 'groeit' }, []]);
   // tweede vennootschap uit Yuki
   const { parseAdministrations } = require('../src/yuki/yukiClient');
   assert.deepStrictEqual(parseAdministrations('<x>&lt;Administrations&gt;&lt;Administration ID="a1"&gt;&lt;Name&gt;Hoofd &amp;amp; Co&lt;/Name&gt;&lt;/Administration&gt;&lt;/Administrations&gt;</x>').map((x) => x.id), ['a1']);
