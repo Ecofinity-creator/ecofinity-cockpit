@@ -395,6 +395,14 @@ CREATE TABLE IF NOT EXISTS yuki_balances (
   accounts   JSONB NOT NULL,
   fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Saldi van de tweede vennootschap (andere administratie in Yuki), voor de cijfers van de groep
+CREATE TABLE IF NOT EXISTS yuki_group_balances (
+  admin_id   TEXT NOT NULL,
+  as_of      DATE NOT NULL,
+  accounts   JSONB NOT NULL,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (admin_id, as_of)
+);
 -- Interventies: wanneer en door wie afgewerkt/geannuleerd (bestaande: laatste wijziging als beste schatting)
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_at TIMESTAMPTZ;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS done_by TEXT;

@@ -16,6 +16,18 @@ function envelope(method, params) {
   return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><${method} xmlns="${NS}">${body}</${method}></soap:Body></soap:Envelope>`;
 }
 
+/** Administraties waar de sleutel bij kan (antwoord van Administrations). */
+function parseAdministrations(xml) {
+  let s = String(xml || '');
+  if (/&lt;Administration\b/.test(s)) s = unesc(s);
+  const out = []; const re = /<(?:\w+:)?Administration\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?Administration>/g; let m;
+  while ((m = re.exec(s)) !== null) {
+    const id = (/\bID\s*=\s*"([^"]+)"/i.exec(m[1]) || [])[1]; const name = unesc(((/<(?:\w+:)?Name>([\s\S]*?)</.exec(m[2]) || [])[1] || '').trim());
+    if (id) out.push({ id: id.trim(), name });
+  }
+  return out;
+}
+
 /** Saldibalans uit het antwoord van GLAccountBalance (met of zonder namespace-prefixen, eventueel ge-escaped). */
 function parseBalances(xml) {
   let s = String(xml || '');
@@ -67,6 +79,8 @@ class YukiClient {
     return this.session;
   }
 
+  async administrations() { return parseAdministrations(await this.call('Administrations', { sessionID: await this.sessionId() })); }
+
   /** Saldi van alle grootboekrekeningen op datum (YYYY-MM-DD). */
   async balances(date) {
     const sid = await this.sessionId();
@@ -79,4 +93,4 @@ class YukiClient {
   }
 }
 
-module.exports = { YukiClient, parseBalances, envelope };
+module.exports = { YukiClient, parseBalances, parseAdministrations, envelope };

@@ -513,6 +513,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
   body.ag-print .ag-cell{break-inside:avoid;}
 }
 
+.cp-sec h4{margin:18px 0 6px;} .cp-sec .cp-t{margin-bottom:6px;}
 /* Planning: weergavekeuze, volledig scherm, week- en maandoverzicht */
 .ag-seg{display:inline-flex; border:1px solid var(--line-strong); border-radius:6px; overflow:hidden;}
 .ag-seg button{all:unset; cursor:pointer; padding:4px 12px; font-size:13px; color:var(--ink-soft); border-right:1px solid var(--line);}
@@ -1300,6 +1301,7 @@ const NAV = [
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
     {key:'margins', label:'Marge per project'},
+    {key:'profile', label:'Bedrijfsprofiel'},
   ]},
   {group:'docs', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>', label:'Documenten', items:[
     {key:'documents', label:'Klantdossiers'},
@@ -1317,12 +1319,12 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['mailings','finance','margins','nasmove','loose','premies']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['mailings','finance','margins','nasmove','loose','premies','profile']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
 /** Mag dit item in het menu van de aangemelde gebruiker staan? */
-const navSees = key => (roleSees(key, (auth.user||{}).role) || canFin()) && !userHides(key, auth.user);
+const navSees = key => (key!=='profile' || cpAdmin()) && (roleSees(key, (auth.user||{}).role) || canFin()) && !userHides(key, auth.user);
 const navKeys = () => NAV.flatMap(x=>x.group ? x.items.map(i=>i.key) : [x.key]);
 /** Startscherm staat uit voor deze gebruiker: eerste scherm nemen dat wel aan staat. */
 function navLand(){ if(userHides(state.view, auth.user)) state.view = navKeys().find(navSees) || state.view; }
@@ -11408,6 +11410,156 @@ function bindLedgerFix(main){
   main.querySelectorAll('[data-lfxpick]').forEach(el=>el.addEventListener('change', ()=>{ lfx.off[el.dataset.lfxpick] = !el.checked; render(); }));
   main.querySelectorAll('[data-lfxfix]').forEach(b=>b.addEventListener('click', ()=>lfxFix(b.dataset.lfxfix==='all')));
 }
+/** Correcties op de boekhouding uit de cockpit (voorschotten, concepten, uitgevoerd werk, voorraad); vraagt fin.data. */
+function finCorr(){
+  const nd = finRows(FIN_GROUPS.notDelivered), st = finRows(FIN_GROUPS.inStock), ex = finRows(FIN_GROUPS.executed), ys = fin.data && fin.data.yearSummary, pend = rows => rows.filter(r=>!r.known).length;
+  return {executedOpen: sumOf(ex,'open'), executedN: ex.filter(r=>r.open>0).length, drafts: ys ? ys.draftsExcl : 0, draftsN: ys ? ys.draftsCount : 0, advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), stockModule: stkFinValue(st), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pend(nd) + pend(st)};
+}
+
+/* ---------- Bedrijfsprofiel: naslagwerk met cijfers + eigen antwoorden (enkel beheerders) ---------- */
+const cp = {year:new Date().getFullYear(), d:null, loading:false, error:null, busy:false, dirty:false, msg:null, open:null};
+const cpAdmin = () => !auth.user || auth.user.role==='admin';
+async function cpCall(opt){ const r = await fetch(state.apiBase + '/api/finance/profiel?year=' + cp.year, opt); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; }
+async function cpLoad(){
+  if(cp.loading || !state.connected) return; cp.loading = true; const y = cp.year;
+  try{ const d = await cpCall(); if(cp.year===y){ if(cp.d && cp.dirty) Object.assign(d, {texts:cp.d.texts, team:cp.d.team, group:cp.d.group}); cp.d = d; cp.error = null; } }catch(err){ cp.error = err.message; }
+  cp.loading = false; if(state.view==='profile') render(); if(!cp.error) cpGroupLoad();
+}
+/** Tweede vennootschap rechtstreeks uit Yuki (apart geladen: de eerste keer duurt dat even). */
+async function cpGroupLoad(){
+  const y = cp.year; if(cp.gb && cp.gb.year===y && (cp.gb.loading || cp.gb.linked)) return; cp.gb = {year:y, loading:true}; if(state.view==='profile' && !cp.dirty) render();
+  try{ const r = await fetch(state.apiBase + '/api/finance/profiel/groep?year=' + y), d = await r.json(); if(cp.year===y) cp.gb = {year:y, linked:false, ...d, error: r.ok ? d.error : (d.error||'HTTP '+r.status)}; }catch(err){ if(cp.year===y) cp.gb = {year:y, linked:false, error:err.message}; }
+  if(state.view==='profile') render();
+}
+/** Wat we voor de tweede vennootschap tonen: Yuki als die gekoppeld is (onderlinge bedragen aan te passen), anders wat ingevuld werd. */
+function cpGroup(){
+  const g = cp.d.group || {name:'', years:{}}, gb = cp.gb; if(!gb || !gb.linked || gb.year!==cp.year) return {name:g.name, years:g.years||{}, linked:false};
+  const years = {}; Object.entries(gb.years).forEach(([y,v])=>{ const m = (g.years||{})[y]||{}, o = {...v}; CP_GX.forEach(([k])=>{ if(m[k]!=null) o[k] = m[k]; }); if(typeof m.tantiemesAsCost==='boolean') o.tantiemesAsCost = m.tantiemesAsCost; years[y] = o; });
+  return {name:gb.name, years, linked:true};
+}
+/** Cijfers van beide vennootschappen samen, zonder wat ze onderling betalen. E/I: revenue, gross, ebitda, net, cash, debt, equity, assets. */
+function cpConsolidate(E, I){
+  const n = v => Number(v)||0, t = n(I.tantiemes), dv = n(I.dividends), has = k => E[k]!=null && I[k]!=null;
+  // tantièmes via de resultaatverwerking staan bij de ene vennootschap NIET als kost, maar bij de andere wel als opbrengst
+  const twice = I.tantiemesAsCost ? 0 : t, sum = (k, off) => has(k) ? n(E[k]) + n(I[k]) - off : null;
+  return {revenue: sum('revenue', t), gross: sum('gross', t), ebitda: sum('ebitda', twice), net: sum('net', twice + dv), cash: sum('cash', 0), debt: sum('debt', 0),
+    equity: sum('equity', n(I.participation)), assets: sum('assets', n(I.participation) + n(I.interco))};
+}
+/** Ecofinity voor een jaar; het lopende jaar met de correcties van de cockpit zodra die geladen zijn. */
+function cpOwn(y){
+  const b = cp.d && cp.d.books.find(x=>x.year===y); if(!b) return null;
+  const p = b.pnl, o = {year:y, asOf:b.asOf, final:b.final, revenue:p.revenue, gross:p.gross, ebitda:p.ebitda, net:p.net, cash:b.balance.cash, debt:b.financialDebt, equity:b.balance.equity, assets:b.balance.total, corrected:false};
+  const now = new Date().getFullYear();
+  if(y!==now || fin.year!==now || !fin.data || !yk.fs || yk.fs.standardStock==null || (fin.data.pendingProjects||0)>0) return o;
+  const C = yukiCorrected(p, {openingStock:b.openingStock, stock:b.balance.stock}, finCorr(), yk.fs.standardStock), dn = C.net - p.net;
+  return {...o, revenue:C.revenue, gross:C.gross, ebitda:C.ebitda, net:C.net, equity:o.equity + dn, assets:o.assets + dn, corrected:true};
+}
+const CP_Q = {
+  1:['Over jouw onderneming',[['start','Hoe lang bestaat de onderneming? Waar is ze gevestigd?'],['origin','Gestart from scratch of overgenomen?'],['owners','Enige bestuurder of vennoten? Wie neemt welke rol op?']]],
+  2:['Resultaten en financiële situatie',[['cashflow','Toelichting bij cashflow, liquiditeit en schulden'],['package','Loonpakket van de bestuurder(s) per jaar, inclusief alle voordelen'],['hours','Hoeveel werk je per week? Hoeveel vrije tijd hou je over?']]],
+  3:['Positionering',[['target','Wie is jouw doelklant?'],['usp','Wat maakt de onderneming onderscheidend?'],['competitors','Concurrenten, sterktes en zwaktes'],['market','Opportuniteiten en obstakels in de markt']]],
+  4:['Producten en diensten',[['products','Hoofdproducten en aanvullende diensten']]],
+  5:['Team, organigram en verantwoordelijkheden',[['roles','Wie is verantwoordelijk voor marketing, verkoop, operations en finance? Wat doe jij zelf nog?']]],
+  6:['Marketing en verkoop',[['journey','De reis van de klant: van lead tot ambassadeur'],['actions','Marketingacties: jaarlijks, sporadisch en permanent'],['mkcost','Gemiddelde marketingkost per maand en wat die oplevert'],['channels','Website, e-mails, brochures en andere kanalen']]],
+  7:['Uitdagingen en doelstellingen',[['challenge','Grootste uitdaging vandaag'],['goals','Concrete doelstellingen voor volgend jaar: omzet, winst, vrije tijd, team']]],
+};
+const CP_GF = [['revenue','Omzet'],['gross','Brutomarge'],['ebitda','EBITDA'],['net','Winst of verlies'],['cash','Liquide middelen'],['debt','Bankschulden en leningen'],['equity','Eigen vermogen'],['assets','Balanstotaal']];
+const CP_GX = [['tantiemes','Tantièmes en vergoedingen ontvangen van Ecofinity'],['dividends','Dividenden ontvangen van Ecofinity'],['participation','Boekwaarde van de aandelen Ecofinity'],['interco','Openstaand tussen beide vennootschappen']];
+const cpPct = (a,b) => b>0 && a!=null ? (Math.round(a/b*1000)/10).toLocaleString('nl-BE')+'%' : '—';
+const cpNum = v => v==null ? '—' : Number(v).toLocaleString('nl-BE',{maximumFractionDigits:1});
+const cpT = (head, rows) => `<table class="ledger cp-t"><thead><tr>${head.map((h,i)=>`<th${i?' class="r"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr${r.b?' class="tot"':''}>${(r.c||r).map((c,i)=>`<td${i?' class="r"':''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+/** Cijfers per thema, gebruikt op het scherm en op de afdruk. */
+function cpFigures(n){
+  const d = cp.d, y = cp.year, b = d.books[0], s = d.sales, out = [], years = d.books.map(x=>cpOwn(x.year));
+  const tag = o => o.year + (o.final ? '' : ` <span class="sub">(voorlopig, t/m ${fmt(o.asOf).slice(0,5)})</span>`);
+  if(n===2){
+    if(d.booksError) out.push(`<div class="warnbox">${esc(d.booksError)}</div>`);
+    if(b){
+      out.push(`<h4>Resultaat</h4>` + cpT(['', ...years.map(tag)], [['Omzet',...years.map(o=>eur0(o.revenue))],['Brutomarge',...years.map(o=>`${eur0(o.gross)} <span class="sub">${cpPct(o.gross,o.revenue)}</span>`)],['EBITDA',...years.map(o=>`${eur0(o.ebitda)} <span class="sub">${cpPct(o.ebitda,o.revenue)}</span>`)],{b:1,c:['Winst of verlies',...years.map(o=>`${eur0(o.net)} <span class="sub">${cpPct(o.net,o.revenue)}</span>`)]}])
+        + `<div class="sub">${years[0].corrected ? `${y} is gecorrigeerd voor voorschotten, conceptfacturen, uitgevoerd werk en voorraad (Financieel → Overzicht). In de boekhouding staat nu ${eur0(b.pnl.revenue)} omzet en ${eur0(b.pnl.net)} resultaat.` : 'Rechtstreeks uit de boekhouding (Yuki).'}</div>`);
+      const g = cpGroup(), gy = years.filter(o=>g.years[o.year]);
+      if(gy.length){ const G = gy.map(o=>cpConsolidate(o, g.years[o.year])), nm = esc(g.name||'Tweede vennootschap');
+        out.push(`<h4>Groep: Ecofinity en ${nm} samen</h4>` + gy.map((o,i)=>{ const I = g.years[o.year], c = G[i]; return cpT([tag(o),'Ecofinity',nm,'Samen'], CP_GF.map(([k,l])=>({b:k==='net', c:[l, eur0(o[k]), I[k]==null?'—':eur0(I[k]), `<b>${c[k]==null?'—':eur0(c[k])}</b>`]})).concat([['Solvabiliteit',cpPct(o.equity,o.assets),cpPct(I.equity,I.assets),`<b>${cpPct(c.equity,c.assets)}</b>`]])); }).join('')
+          + `<div class="sub">Eigen samentelling, geen wettelijke consolidatie. Tantièmes, vergoedingen en dividenden tussen beide vennootschappen zijn eruit gehaald.</div>`); }
+      const bal = b.balance, e = years[0];
+      out.push(`<h4>Cash, schulden en solvabiliteit</h4>` + cpT([`Ecofinity op ${fmt(b.asOf)}`,''], [['Liquide middelen',eur0(bal.cash)],['Te ontvangen van klanten (incl. btw)',eur0(bal.receivables)],['Voorraad volgens de boekhouding',eur0(bal.stock)],...b.debts.map(x=>[esc(x.name),eur0(x.amount)]),{b:1,c:['Totale schulden',eur0(b.totalDebts)]},['Bankschulden min cash',`${eur0(b.netDebt)}${b.netDebt<0?' <span class="sub">(meer cash dan bankschuld)</span>':''}`],
+        ['Aantal jaren EBITDA om de bankschuld af te lossen', b.financialDebt<=0 ? 'geen bankschuld' : e.ebitda>0 ? cpNum(b.financialDebt/e.ebitda) : 'niet te berekenen: EBITDA is negatief'],['Liquiditeit (current ratio, gezond vanaf ± 1,2)',cpNum(bal.currentRatio)],['Eigen vermogen',eur0(bal.equity)],['Solvabiliteit',cpNum(bal.solvency)+'%']]));
+      if(b.fixed.length) out.push(`<h4>Vaste activa</h4>` + cpT(['Boekwaarde',''], b.fixed.map(x=>[esc(x.name),eur0(x.amount)])));
+      if(b.director.length) out.push(`<h4>Vergoeding bestuurder(s) in de boekhouding</h4>` + cpT([`${y}`,''], b.director.map(x=>[esc(x.name),eur0(x.amount)])));
+    }
+  }
+  if(n===4 && s.activities.length) out.push(`<h4>Bestellingen per activiteit in ${y}</h4>` + cpT(['','Aantal','Waarde excl. btw','Aandeel'], s.activities.map(a=>[esc(a.name),a.orders,eur0(a.value),a.pct==null?'—':cpNum(a.pct)+'%'])));
+  if(n===5 && b) out.push(`<h4>Loonkost</h4>` + cpT(['', ...d.books.map(x=>x.year + (x.final?'':' <span class="sub">(voorlopig)</span>'))], [{b:1,c:['Totale loonkost',...d.books.map(x=>eur0(x.pnl.wages))]},['Loonkost tegenover brutomarge',...years.map((o,i)=>cpPct(d.books[i].pnl.wages,o.gross))]]) + (b.wagesDetail.length ? `<div class="sub">${b.wagesDetail.map(x=>`${esc(x.name)} ${eur0(x.amount)}`).join(' · ')}</div>` : ''));
+  if(n===6){
+    out.push(`<h4>Klanten en verkoop in ${y}</h4>` + cpT(['Gemiddeld per maand','Nieuwe klanten','Terugkerende klanten'], [['Aantal klanten',cpNum(s.fresh.customersPerMonth),cpNum(s.returning.customersPerMonth)],['Bestelde omzet excl. btw',eur0(s.fresh.valuePerMonth),eur0(s.returning.valuePerMonth)],['Heel het jaar: klanten',s.fresh.customers,s.returning.customers],['Heel het jaar: bestellingen',s.orders ? s.fresh.orders : 0,s.returning.orders]])
+      + cpT(['Verkoop',String(y),String(y-1)], [['Gewonnen bestellingen',s.orders,d.prevSales.orders],['Waarde van de bestellingen',eur0(s.value),`${eur0(d.prevSales.value)}${d.prevSales.valueKnown<d.prevSales.orders?` <span class="sub">(bedrag gekend van ${d.prevSales.valueKnown})</span>`:''}`],['Klanten',s.customers,d.prevSales.customers],{b:1,c:['Gemiddelde verkoop per bestelling',s.avgOrder==null?'—':eur0(s.avgOrder),d.prevSales.valueKnown?eur0(d.prevSales.value/d.prevSales.valueKnown):'—']},['Gemiddelde verkoop per klant',s.avgCustomer==null?'—':eur0(s.avgCustomer),''],['Aandeel van de 5 grootste klanten',s.top5Pct==null?'—':cpNum(s.top5Pct)+'%','']])
+      + `<div class="sub">Een klant is terugkerend als hij meer dan 30 dagen na zijn eerste bestelling opnieuw bestelt. De cockpit kent bestellingen sinds ${fmt(s.historySince)}: wie daarvoor al klant was, telt bij zijn eerste latere bestelling als nieuw.${s.valueKnown<s.orders?` Van ${s.orders-s.valueKnown} bestelling${s.orders-s.valueKnown===1?'':'en'} is het bedrag niet gekend.`:''}</div>`);
+    if(b) out.push(`<h4>Marketing in de boekhouding</h4>` + (b.marketing.length ? cpT([`${y}`,'Totaal','Per maand'], b.marketing.map(x=>[esc(x.name),eur0(x.amount),eur0(x.amount/s.months)]).concat([{b:1,c:['Totaal',eur0(b.marketing.reduce((a,x)=>a+x.amount,0)),eur0(b.marketing.reduce((a,x)=>a+x.amount,0)/s.months)]}])) : '<div class="sub">Geen aparte rekening voor marketing gevonden. Vul het bedrag hieronder zelf in.</div>'));
+  }
+  return out.join('');
+}
+function cpTeamTable(edit){
+  const t = cp.d.team; if(!edit) return t.length ? cpT(['Naam','Functie','Vorm','Tijd'], t.map(x=>[esc(x.name),esc(x.role),esc(x.form),esc(x.time)])) : '';
+  return `<h4>Wie is wie?</h4><table class="ledger"><thead><tr><th>Naam</th><th>Functie</th><th>Vorm (loondienst, freelance, …)</th><th>Tijd</th><th></th></tr></thead><tbody>${t.map((x,i)=>`<tr>${['name','role','form','time'].map(k=>`<td><input type="text" data-cpteam="${i}:${k}" value="${esc(x[k]||'')}" aria-label="${k}" style="width:100%; box-sizing:border-box; padding:4px 6px;"></td>`).join('')}<td><button class="pill-btn" data-cpteamdel="${i}" aria-label="Verwijderen">✕</button></td></tr>`).join('')}</tbody></table><button class="q-btn ghost" data-cpteamadd style="margin-top:8px;">+ Medewerker</button>`;
+}
+function cpGroupForm(){
+  const g = cp.d.group, ys = cp.d.books.map(b=>b.year), gb = cp.gb && cp.gb.year===cp.year ? cp.gb : null, linked = !!(gb && gb.linked), eff = cpGroup();
+  if(!gb || gb.loading) return '<div class="sub" style="margin-top:14px;">Cijfers van de tweede vennootschap ophalen uit Yuki…</div>';
+  const show = v => v==null ? '' : String(v).replace('.',','), manual = (y,k) => (g.years[y]||{})[k], auto = (y,k) => linked && gb.years[y] ? gb.years[y][k] : null;
+  const unknown = linked ? ys.filter(y=>eff.years[y] && !gb.years[y].known && manual(y,'tantiemes')==null) : [];
+  const rows = linked ? CP_GX : [...CP_GF, ...CP_GX];
+  return `${linked ? `<div class="sub" style="margin-top:14px;">De cijfers van ${esc(gb.name)} komen rechtstreeks uit Yuki.</div>` : `<div class="warnbox" style="margin-top:14px;">Tweede vennootschap niet uit Yuki gelezen: ${esc(gb.error||'onbekende fout')} <button class="backlink" data-cpgretry>opnieuw proberen</button></div>`}
+    ${unknown.length?`<div class="warnbox" style="margin-top:8px;">Geen tantièmes herkend in ${unknown.join(', ')}. Klopt dat niet, vul het bedrag dan hieronder in.</div>`:''}
+    <details style="margin-top:10px;" data-cpgrp ${cp.open?'open':''}><summary style="cursor:pointer;"><b>${linked?'Onderlinge bedragen nakijken':'Tweede vennootschap zelf invullen'}</b> <span class="sub">${linked?'tantièmes, dividenden en openstaande bedragen':'voor de cijfers van de groep'}</span></summary>
+    ${linked?'':`<label style="display:block; margin:10px 0;"><div class="k">Naam</div><input type="text" data-cpgname value="${esc(g.name||'')}" style="padding:5px 8px; width:240px;"></label>`}
+    <table class="ledger" style="margin-top:8px;"><thead><tr><th>${linked?'Leeg = zoals herkend in Yuki (grijs)':'Uit de jaarrekening van deze vennootschap'}</th>${ys.map(y=>`<th class="r">${y}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(([k,l],i)=>`<tr${!linked && i===CP_GF.length?' style="border-top:2px solid var(--line-strong);"':''}><td>${esc(l)}</td>${ys.map(y=>`<td class="r">€ <input type="text" inputmode="decimal" data-cpg="${y}:${k}" value="${esc(show(manual(y,k)))}" placeholder="${esc(show(auto(y,k)))}" aria-label="${esc(l)} ${y}" style="width:100px; text-align:right; padding:3px 6px;"></td>`).join('')}</tr>`).join('')}
+    <tr><td>Zijn de tantièmes bij Ecofinity als <b>kost</b> geboekt?<div class="sub">Uit = via de resultaatverwerking (winstverdeling).</div></td>${ys.map(y=>`<td class="r"><input type="checkbox" data-cpgcost="${y}" ${(eff.years[y]||{}).tantiemesAsCost?'checked':''} aria-label="Als kost geboekt ${y}"></td>`).join('')}</tr></tbody></table>
+    ${linked ? ys.filter(y=>gb.years[y]).map(y=>`<div class="sub" style="margin-top:6px;"><b>${y}</b> · opbrengsten van ${esc(gb.name)}: ${gb.years[y].income.map(x=>`${esc(x.code)} ${esc(x.name)} ${eur0(x.amount)}`).join(' · ')||'geen'}${gb.years[y].found.length?`<br>Herkend: ${gb.years[y].found.map(x=>`${esc(x.label)}: ${esc(x.code)} ${esc(x.name)} ${eur0(x.amount)} (${x.where==='main'?'Ecofinity':esc(gb.name)})`).join(' · ')}`:''}</div>`).join('') : `<div class="sub" style="margin-top:6px;">Zet tantièmes in het jaar waarin de tweede vennootschap ze als opbrengst boekte. Gebruik voor omzet, EBITDA en winst de cijfers zoals ze in de jaarrekening staan, dus mét de tantièmes. De cockpit haalt ze er bij "Samen" zelf uit.</div>`}</details>`;
+}
+function viewProfile(){
+  const now = new Date().getFullYear();
+  const head = `<div class="pagehead"><h1>Bedrijfsprofiel</h1><div class="desc">Naslagwerk over de onderneming: de cijfers komen uit de boekhouding en de bestellingen, de rest vul je zelf aan. Enkel zichtbaar voor beheerders.</div></div>`;
+  if(!cpAdmin()) return head + '<div class="panel"><div class="sub">Enkel voor beheerders.</div></div>';
+  if(!state.connected) return head + '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
+  if((!cp.d || cp.d.year!==cp.year) && !cp.loading && !cp.error) setTimeout(cpLoad, 0);
+  // voor de correcties van het lopende jaar
+  if(cp.year===now){ if(fin.year===now && !fin.data && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false).then(()=>{ if(state.view==='profile') render(); }), 0); if(!yk.fs){ yk.fs = {loading:true}; setTimeout(()=>loadFinSettings().then(()=>{ if(state.view==='profile') render(); }), 0); } }
+  const bar = `<div style="display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap;"><select id="cpYear" style="padding:6px 8px;">${[now,now-1,now-2].map(y=>`<option value="${y}" ${cp.year===y?'selected':''}>${y}</option>`).join('')}</select>
+    <button class="q-btn" data-cpsave ${cp.busy||!cp.d||!cp.dirty?'disabled':''}>${cp.busy?'Bewaren…':'Bewaren'}</button><button class="q-btn ghost" data-cpprint ${cp.d?'':'disabled'}>Afdrukken als naslagwerk</button>${cp.dirty?'<span class="sub">niet bewaarde wijzigingen</span>':''}</div>
+    ${cp.msg?`<div class="q-msg ${cp.msg.ok?'ok':'err'}" style="margin-bottom:14px;">${esc(cp.msg.text)}</div>`:''}${cp.error?`<div class="warnbox crit" style="margin-bottom:14px;">${esc(cp.error)} <button class="backlink" data-cpretry>opnieuw proberen</button></div>`:''}`;
+  if(!cp.d || cp.d.year!==cp.year) return head + bar + (cp.error?'':'<div class="panel"><div class="sub">Cijfers ophalen uit de boekhouding… Dat kan de eerste keer een halve minuut duren.</div></div>');
+  return head + bar + Object.entries(CP_Q).map(([n,[title,qs]])=>`<div class="panel cp-sec" style="margin-bottom:16px;"><h3 style="margin-top:0;">${n}. ${esc(title)}</h3>${cpFigures(Number(n))}${n==='5'?cpTeamTable(true):''}
+    ${qs.map(([k,l])=>`<label style="display:block; margin-top:12px;"><div class="k">${esc(l)}</div><textarea data-cptext="${k}" rows="${Math.min(10, Math.max(2, String(cp.d.texts[k]||'').split('\n').length+1))}" style="width:100%; box-sizing:border-box; padding:7px 9px; font:inherit; font-size:13px;">${esc(cp.d.texts[k]||'')}</textarea></label>`).join('')}${n==='2'?cpGroupForm():''}</div>`).join('');
+}
+function cpPrint(){
+  const w = window.open('', '_blank'); if(!w){ cp.msg = {ok:false, text:'De browser blokkeert het afdrukvenster. Sta pop-ups toe voor de cockpit.'}; render(); return; }
+  const body = Object.entries(CP_Q).map(([n,[title,qs]])=>{ const fig = cpFigures(Number(n)) + (n==='5'?cpTeamTable(false):''), txt = qs.filter(([k])=>(cp.d.texts[k]||'').trim()).map(([k,l])=>`<div class="q"><b>${esc(l)}</b><p>${esc(cp.d.texts[k]).replace(/\n/g,'<br>')}</p></div>`).join(''); return fig||txt ? `<section><h2>${n}. ${esc(title)}</h2>${txt}${fig}</section>` : ''; }).join('');
+  w.document.write(`<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Ecofinity - Bedrijfsprofiel ${cp.year}</title><style>@page{size:A4; margin:16mm 15mm;} body{font:10.5pt/1.45 'Open Sans',Arial,sans-serif; color:#222; max-width:180mm; margin:0 auto;} h1{font-size:22pt; margin:0; color:#2f6417;} h2{font-size:14pt; color:#2f6417; border-bottom:2px solid #5a9a1f; padding-bottom:2mm; margin:9mm 0 3mm; break-after:avoid;} h4{margin:5mm 0 1.5mm; font-size:11pt; break-after:avoid;} table{width:100%; border-collapse:collapse; margin-bottom:2mm; break-inside:avoid;} th,td{text-align:left; padding:1.3mm 1.5mm; border-bottom:1px solid #ddd; font-size:9.5pt; vertical-align:top;} th{color:#555;} .r{text-align:right; white-space:nowrap;} .tot td{font-weight:bold; border-top:1.5px solid #888;} .sub{color:#666; font-size:8.5pt; font-weight:normal;} .q{break-inside:avoid;} .q p{margin:.5mm 0 3mm;} .warnbox{border:1px solid #c96; padding:2mm;} @media print{.np{display:none}}</style></head><body>
+    <div class="np" style="margin:4mm 0;"><button onclick="window.print()">Afdrukken of bewaren als pdf</button></div><h1>Ecofinity BV</h1><div>Bedrijfsprofiel ${cp.year} · opgemaakt op ${fmt(todayIso())} · vertrouwelijk</div>${body}</body></html>`); w.document.close();
+}
+function bindProfile(main){
+  if(state.view!=='profile') return;
+  const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  const dirty = ()=>{ if(!cp.dirty){ cp.dirty = true; const b = main.querySelector('[data-cpsave]'); if(b) b.disabled = false; } };
+  on('#cpYear','change', el=>{ cp.year = Number(el.value); cp.error = null; render(); });
+  on('[data-cpretry]','click', ()=>{ cp.error = null; render(); });
+  on('[data-cptext]','input', el=>{ cp.d.texts[el.dataset.cptext] = el.value; dirty(); });
+  on('[data-cpteam]','input', el=>{ const [i,k] = el.dataset.cpteam.split(':'); cp.d.team[i][k] = el.value; dirty(); });
+  on('[data-cpteamadd]','click', ()=>{ cp.d.team.push({name:'',role:'',form:'',time:''}); cp.dirty = true; render(); });
+  on('[data-cpteamdel]','click', el=>{ cp.d.team.splice(Number(el.dataset.cpteamdel),1); cp.dirty = true; render(); });
+  on('[data-cpgrp]','toggle', el=>{ cp.open = el.open; });
+  on('[data-cpgname]','input', el=>{ cp.d.group.name = el.value; dirty(); });
+  const row = y => (cp.d.group.years[y] = cp.d.group.years[y] || {});
+  on('[data-cpg]','change', el=>{ const [y,k] = el.dataset.cpg.split(':'), t = el.value.replace(/[€\s.]/g,'').replace(',','.'), v = Number(t); if(t && !Number.isFinite(v)){ cp.msg = {ok:false, text:'Dat is geen geldig bedrag.'}; render(); return; } if(t==='') delete row(y)[k]; else row(y)[k] = v; cp.dirty = true; cp.msg = null; render(); });
+  on('[data-cpgcost]','change', el=>{ row(el.dataset.cpgcost).tantiemesAsCost = el.checked; cp.dirty = true; render(); });
+  on('[data-cpgretry]','click', ()=>{ cp.gb = null; cpGroupLoad(); });
+  on('[data-cpprint]','click', cpPrint);
+  on('[data-cpsave]','click', async ()=>{ if(cp.busy) return; cp.busy = true; cp.msg = null; render();
+    try{ const r = await cpCall({method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({texts:cp.d.texts, team:cp.d.team, group:cp.d.group})}); Object.assign(cp.d, r); cp.dirty = false; cp.msg = {ok:true, text:'Bewaard.'}; if(cp.gb && !cp.gb.linked) setTimeout(cpGroupLoad, 0); }catch(err){ cp.msg = {ok:false, text:'Niet bewaard: '+err.message}; }
+    cp.busy = false; render(); });
+}
+
 function viewFinance(){
   if(!fin.loaded && !fin.loading && !fin.error) setTimeout(()=>loadFinance(false),0);
   const d = fin.data;
@@ -11452,7 +11604,7 @@ function viewFinance(){
       ${kpi(eur0(T.sell), 'Lopende orders (verkoop)', `kost ${eur0(T.cost)} · marge ${eur0(T.sell-T.cost)}${T.sell?` (${Math.round((T.sell-T.cost)/T.sell*100)}%)`:''}<br>nog te factureren ${eur0(T.open)}`)}
     </div>
 
-    ${yukiSection(d.year, {executedOpen: sumOf(ex,'open'), executedN: ex.filter(r=>r.open>0).length, drafts: ys ? ys.draftsExcl : 0, draftsN: ys ? ys.draftsCount : 0, advances: sumOf(nd,'invoiced'), stockProjects: sumOf(st,'cost'), stockModule: stkFinValue(st), advancesN: nd.filter(r=>r.invoiced).length, stockN: st.length, pending: pending(nd) + pending(st)})}
+    ${yukiSection(d.year, finCorr())}
     ${draftCheckSection(d)}
     <div class="fin-sec"><h2>Per fase</h2><span class="sub">dezelfde bedragen als bovenaan de Kanban-kolommen</span></div>
     <table class="ledger"><thead><tr><th>Fase</th><th class="r">Projecten</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Marge</th><th class="r">Gefactureerd</th><th class="r">Nog te factureren</th></tr></thead><tbody>
@@ -14184,6 +14336,7 @@ function render(){
       case 'deliveries': html = viewDeliveries(); break;
       case 'nasmove': html = viewNas(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
+      case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
       case 'mailings': html = viewMailings(); break;
@@ -14240,6 +14393,7 @@ function render(){
   bindInspDay(main);
   bindKvr(main);
   bindPremies(main);
+  bindProfile(main);
   bindLeverRappels(main);
   bindQf(main);
   bindIvSettings(main);
