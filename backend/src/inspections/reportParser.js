@@ -58,6 +58,36 @@ function parseDevices(raw) {
   return out.filter((d) => d.brand || d.model || d.serial || d.kva || d.kwh || d.wp);
 }
 
+/** Vaste opbouw van serienummers per merk (vastgesteld op kenplaatjes en verslagen). Onbekend merk: niet te beoordelen. */
+const SERIAL_RULES = [
+  { brand: /alpha\s*-?ess/i, role: 'omvormer', re: /^ALD\d{12}$/, len: 15 },
+  { brand: /alpha\s*-?ess/i, role: 'batterij', re: /^ALP\d{14}$/, len: 17 },
+  { brand: /marstek/i, start: /^HVE/, re: /^HVE\d{12}$/, len: 15 },
+  { brand: /easee/i, role: 'laadpaal', re: /^E[A-Z0-9]{7}$/, len: 8 },
+];
+const ROLE_NL = { omvormer: 'omvormer', batterij: 'batterij', laadpaal: 'laadpaal' };
+
+/** Serienummers op het verslag nakijken: { ok, issues: [{ role, brand, model, serial, text }] }; ok = minstens één nummer met bekende opbouw klopt. */
+function checkSerials({ kind, brand, model, serial, devices } = {}) {
+  const list = (Array.isArray(devices) ? devices : []).filter((d) => d.role !== 'panelen');
+  if (kind === 'laad' && !list.length) list.push({ role: 'laadpaal', brand, model, serial, count: 1 });
+  const issues = []; let good = 0;
+  for (const d of list) {
+    const what = `${ROLE_NL[d.role] || 'toestel'}${d.brand || d.model ? ` (${[d.brand, d.model].filter(Boolean).join(' ')})` : ''}`;
+    const add = (sn, text) => issues.push({ role: d.role, brand: d.brand || null, model: d.model || null, serial: sn, text });
+    const sns = String(d.serial || '').split(/\s*,\s*/).filter(Boolean);
+    if (!sns.length) { add(null, `Serienummer van de ${what} ontbreekt.`); continue; }
+    if (d.count > 1 && sns.length !== d.count) add(d.serial, `Bij de ${what} staan ${sns.length} serienummer(s) voor ${d.count} toestellen.`);
+    for (const sn of sns) {
+      const rule = SERIAL_RULES.find((r) => r.brand.test(d.brand || '') && (!r.role || r.role === d.role) && (!r.start || r.start.test(sn)));
+      if (!rule) continue;
+      if (rule.re.test(sn)) { good += 1; continue; }
+      add(sn, sn.length !== rule.len ? `Serienummer ${sn} van de ${what} telt ${sn.length} tekens in plaats van ${rule.len}.` : `Serienummer ${sn} van de ${what} heeft niet de gewone opbouw van dit merk.`);
+    }
+  }
+  return { ok: !issues.length && good > 0, issues };
+}
+
 /** Totaal vermogen van de omvormers (kVA); een hybride omvormer die bij batterij én panelen staat telt één keer. */
 function inverterKva(devices) {
   const seen = new Set(); let sum = 0;
@@ -194,4 +224,4 @@ function searchFamily(q, all, max = 15) {
   const last = searchProjects(w.slice(0, -1).join(' '), all, max);
   return last.length ? last : searchProjects(w.slice(1).join(' '), all, max);
 }
-module.exports = { parseDevices, inverterKva, searchFamily, addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
+module.exports = { checkSerials, parseDevices, inverterKva, searchFamily, addressKey, sameAddress, searchProjects, parseReport, schemaPages, pdfText, extractPages, matchProjects, kindOf };
