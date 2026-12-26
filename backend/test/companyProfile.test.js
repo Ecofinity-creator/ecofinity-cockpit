@@ -63,5 +63,9 @@ assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual
   const f1 = groupFigures(yr(acc({ 700000: ['Omzet', -226], 620000: ['Bezoldiging bestuurder', 60] })), mainY, 'Voorbeeld BV');
   assert.deepStrictEqual([f1.revenue, f1.fees, f1.tantiemes, f1.interco, f1.pay.length], [226, 180, 46, 145, 1]);
   assert.strictEqual(groupFigures(yr(acc({ 700000: ['Omzet', -180] })), mainY, 'Voorbeeld BV').tantiemes, 0, 'tantièmes nog niet ontvangen: niet aftrekken');
+  // huur tussen beide: hoogstens wat Ecofinity als huur boekte; tantièmes pas in het jaar dat ze ontvangen zijn
+  const mainH = yr(acc({ 618000: ['Bedrijfsleiderbezoldigingen', 180], 610000: ['Huur magazijn', 90], 695000: ['Tantièmes', 46] }));
+  const f2 = groupFigures(yr(acc({ 700000: ['Omzet', -180], 700004: ['Huuropbrengsten Magazijn', -56], 744002: ['Huuropbrengsten machines', -50], 741100: ['Meerwaarde', -57] })), mainH, 'Voorbeeld BV');
+  assert.deepStrictEqual([f2.revenue, f2.fees, f2.tantiemes], [286, 270, 0]);
   console.log('companyProfile.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
