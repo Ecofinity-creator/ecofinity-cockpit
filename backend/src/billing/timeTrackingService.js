@@ -19,6 +19,9 @@ const RUN_EVERY_MS = 60 * 60 * 1000;
 
 const refsOf = (e) => [e.subject, ...(Array.isArray(e.relates_to) ? e.relates_to : [])].filter((r) => r && r.id && r.type);
 
+/** Tijdstip uit Teamleader, enkel als het echt een tijdstip is. */
+const when = (v) => (typeof v === 'string' && v.includes('T') && !Number.isNaN(Date.parse(v)) ? v : null);
+
 class TimeTrackingService {
   constructor({ client, pool, projectsApi }) {
     this.client = client;
@@ -52,12 +55,14 @@ class TimeTrackingService {
         for (const e of data) {
           // eslint-disable-next-line no-await-in-loop
           await this.pool.query(
-            `INSERT INTO time_entries (id, user_id, started_on, duration_seconds, description, refs, fetched_at)
-             VALUES ($1,$2,$3,$4,$5,$6, now())
+            `INSERT INTO time_entries (id, user_id, started_on, duration_seconds, description, refs, started_at, ended_at, invoiceable, work_type, fetched_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
              ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, started_on = EXCLUDED.started_on,
-               duration_seconds = EXCLUDED.duration_seconds, description = EXCLUDED.description, refs = EXCLUDED.refs, fetched_at = now()`,
+               duration_seconds = EXCLUDED.duration_seconds, description = EXCLUDED.description, refs = EXCLUDED.refs,
+               started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, invoiceable = EXCLUDED.invoiceable, work_type = EXCLUDED.work_type, fetched_at = now()`,
             [e.id, e.user && e.user.id, String(e.started_on || e.started_at || '').slice(0, 10) || null, Number(e.duration) || 0,
-              e.description ? String(e.description).slice(0, 500) : null, JSON.stringify(refsOf(e))]);
+              e.description ? String(e.description).slice(0, 500) : null, JSON.stringify(refsOf(e)),
+              when(e.started_at), when(e.ended_at), typeof e.invoiceable === 'boolean' ? e.invoiceable : null, (e.work_type && e.work_type.id) || null]);
           seen.push(e.id);
         }
         if (data.length < 100) { complete = true; break; }

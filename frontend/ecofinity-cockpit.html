@@ -9132,6 +9132,56 @@ async function ihPost(p, path, body){
   const r = await fetch(state.apiBase + '/api/invoice-holds/' + encodeURIComponent(p.projectId) + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author: (typeof quoteAuthor==='function'?quoteAuthor():null)})});
   const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
 }
+/* ---------- Regie: gepresteerde uren, verplaatsingen en materialen per project ---------- */
+function rgState(p){ if(!state.rg || state.rg.projectId!==p.projectId) state.rg = {projectId:p.projectId, d:null, loading:false, error:null, open:false, busy:false, miss:null}; return state.rg; }
+const rgH = h => `${Number(h||0).toLocaleString('nl-BE',{minimumFractionDigits:0, maximumFractionDigits:2})} u`;
+async function rgCall(p, path, body){ const r = await fetch(state.apiBase + '/api/werk/regie/' + encodeURIComponent(p.projectId) + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d; }
+async function rgLoad(p){ const st = rgState(p); if(st.loading) return; st.loading = true; try{ st.d = await rgCall(p); st.error = null; }catch(err){ st.error = err.message; } st.loading = false; if(state.view==='detail') render(); }
+async function rgMissing(p){ const st = rgState(p); if(st.miss) return; st.miss = {loading:true}; render(); try{ st.miss = await rgCall(p, '/zonder-uren'); }catch(err){ st.miss = {error:err.message}; } if(state.view==='detail') render(); }
+function regieBlock(p){
+  if(!p.projectId || !state.connected) return '';
+  const st = rgState(p); if(!st.d && !st.loading && !st.error) setTimeout(()=>rgLoad(p), 0);
+  const head = '<h3>Regie: uren en verplaatsingen</h3>', wrap = x => `<div class="panel" style="margin-bottom:18px;">${head}${x}</div>`;
+  if(st.error && !st.d) return wrap(`<div class="warnbox">${esc(st.error)} <button class="backlink" data-rgretry>opnieuw proberen</button></div>`);
+  if(!st.d) return wrap('<div class="sub">Uren ophalen…</div>');
+  const d = st.d, T = d.totals, dis = st.busy?'disabled':'';
+  if(!d.days.length && !d.open.length) return wrap('<div class="sub">Nog geen geregistreerde uren of werkbonnen bij dit project.</div>');
+  const sum = `<div class="detail-grid" style="grid-template-columns:repeat(4,1fr); border:none; margin:0; padding:0;"><div><div class="k">GEPRESTEERD</div><div class="v">${rgH(T.hours)}</div></div><div><div class="k">WERKDAGEN</div><div class="v">${T.days}</div></div><div><div class="k">VERPLAATSINGEN</div><div class="v">${T.trips}</div></div><div><div class="k">PER MEDEWERKER</div><div class="v" style="font-size:13px;">${T.users.map(u=>`${esc(u.name)} ${rgH(u.hours)}`).join('<br>')||'—'}</div></div></div>`;
+  const openNote = d.open.length ? `<div class="warnbox" style="margin-top:10px;"><b>${d.open.length} registratie${d.open.length===1?'':'s'} van deze klant hoor${d.open.length===1?'t':'en'} nog bij geen project</b> (${rgH(d.open.reduce((s,x)=>s+x.hours,0))}), omdat er meerdere projecten liepen.${st.open?'':' Open de details om ze toe te wijzen.'}</div>` : '';
+  const btn = `<div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;"><button class="q-btn" data-rgopen>${st.open?'Details verbergen':'Details per dag'}</button><button class="q-btn ghost" data-rgprint>Afdrukken als bijlage</button><button class="q-btn ghost" data-rgcopy>Kopiëren voor de factuur</button>${st.msg?`<span class="sub" style="align-self:center;">✓ ${esc(st.msg)}</span>`:''}</div>`;
+  if(!st.open) return wrap(sum + openNote + btn);
+  const rows = d.days.map(x=>`<tr style="background:var(--paper-2, #f4f7ef);"><td colspan="4"><b>${dowDate(x.date)}</b> · ${rgH(x.hours)}</td><td class="r" colspan="2" style="white-space:nowrap;">verplaatsingen <input type="number" min="0" max="20" value="${x.trips}" data-rgtrips="${x.date}" ${dis} aria-label="Verplaatsingen op ${fmt(x.date)}" style="width:54px; text-align:right; padding:3px 5px;"></td></tr>`
+    + x.rows.map(r=>`<tr style="${r.on?'':'opacity:.5;'}"><td><input type="checkbox" data-rgon="${esc(r.key)}" ${r.on?'checked':''} ${dis} aria-label="Telt mee"></td><td>${esc(r.user||'—')}</td><td style="white-space:nowrap;">${r.start?`${esc(r.start)}–${esc(r.end||'')}`:'—'}</td><td class="r" style="white-space:nowrap;">${rgH(r.hours)}</td><td colspan="2">${esc(r.text)||'<span class="sub">geen omschrijving</span>'}${r.ref?` <span class="sub">(${esc(r.ref)})</span>`:''}${r.workType?` <span class="sub">· ${esc(r.workType)}</span>`:''}${r.invoiceable===false?' <span class="sub">· in Teamleader niet factureerbaar</span>':''}${r.double?'<div class="sub">Telt niet mee: die dag zijn er al uren uit Teamleader.</div>':''}</td></tr>`).join('')
+    + x.orders.filter(o=>!x.rows.some(r=>r.ref===o.ref)).map(o=>`<tr><td></td><td colspan="5">${esc(o.text)} <span class="sub">(${esc(o.ref)}${o.technicians?', '+esc(o.technicians):''})</span></td></tr>`).join('')
+    + (x.materials.length?`<tr><td></td><td colspan="5"><span class="sub">Materiaal:</span> ${x.materials.map(m=>`${esc(String(m.qty).replace('.',','))} × ${esc(m.desc)}`).join(', ')}</td></tr>`:'')).join('');
+  const openRows = d.open.length ? `<h4 style="margin:16px 0 6px;">Nog toe te wijzen</h4><table class="ledger"><tbody>${d.open.map(x=>`<tr><td>${dowDate(x.date)}</td><td>${esc(x.user||'—')}</td><td>${x.start?`${esc(x.start)}–${esc(x.end||'')}`:''}</td><td class="r">${rgH(x.hours)}</td><td>${esc(x.text)}</td><td class="r"><button class="pill-btn" data-rgassign="${esc(x.id)}" ${dis}>Hoort bij dit project</button></td></tr>`).join('')}</tbody></table>` : '';
+  const m = st.miss, miss = !m ? '' : m.loading ? '<div class="sub" style="margin-top:12px;">Afspraken zonder uren nakijken…</div>' : m.error ? `<div class="sub" style="margin-top:12px;">Afspraken konden niet nagekeken worden: ${esc(m.error)}</div>`
+    : m.items.length ? `<div class="warnbox" style="margin-top:12px;"><b>Afspraken zonder geregistreerde uren</b>${m.items.map(x=>`<div>${dowDate(x.date)} ${esc(x.start||'')}–${esc(x.end||'')} · ${esc(x.title)} · ${x.users.map(esc).join(', ')}</div>`).join('')}<div class="sub" style="margin-top:4px;">Werd er gewerkt, laat de uren dan nog registreren in Teamleader.</div></div>` : '<div class="sub" style="margin-top:12px;">✓ Voor alle afspraken zijn er uren geregistreerd.</div>';
+  const total = canFin() ? `<div style="margin-top:12px; display:flex; gap:14px; align-items:end; flex-wrap:wrap; font-size:13px;"><label><div class="k">UURTARIEF EXCL. BTW</div>€ <input type="text" inputmode="decimal" data-rgprice="rate" value="${d.rate==null?'':String(d.rate).replace('.',',')}" ${dis} style="width:80px; padding:4px 6px; text-align:right;"></label><label><div class="k">PER VERPLAATSING</div>€ <input type="text" inputmode="decimal" data-rgprice="tripPrice" value="${d.tripPrice==null?'':String(d.tripPrice).replace('.',',')}" ${dis} style="width:80px; padding:4px 6px; text-align:right;"></label><div><div class="k">SAMEN EXCL. BTW, ZONDER MATERIAAL</div><b>${eur2(T.hours*(d.rate||0) + T.trips*(d.tripPrice||0))}</b></div></div>` : '';
+  return wrap(sum + openNote + btn + (st.error?`<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>`:'') + miss + `<div style="overflow-x:auto; margin-top:12px;"><table class="ledger"><thead><tr><th style="width:30px;"></th><th>Wie</th><th>Van–tot</th><th class="r">Uren</th><th colspan="2">Wat</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    + openRows + total + `<div class="sub" style="margin-top:10px;">Uren komen uit de tijdsregistratie van Teamleader (elk uur ververst). Verplaatsingen zijn een voorstel: één per werkdag. Oude werkbonnen uit Teamleader zelf, met hun materiaal, kan de cockpit niet lezen.</div>`);
+}
+const dowDate = s => `${['zo','ma','di','wo','do','vr','za'][new Date(s+'T12:00:00').getDay()]} ${fmt(s)}`;
+function rgText(d){ return [`Regiewerken ${d.title||''}`.trim(), ...d.days.filter(x=>x.hours>0).map(x=>`${fmt(x.date)}: ${rgH(x.hours)}${x.trips?`, ${x.trips} verplaatsing${x.trips===1?'':'en'}`:''}${[...new Set(x.rows.filter(r=>r.on&&r.text).map(r=>r.text.replace(/\s+/g,' ').trim()))].length?' - '+[...new Set(x.rows.filter(r=>r.on&&r.text).map(r=>r.text.replace(/\s+/g,' ').trim()))].join('; '):''}`), `Totaal: ${rgH(d.totals.hours)} en ${d.totals.trips} verplaatsing${d.totals.trips===1?'':'en'}`].join('\n'); }
+function rgPrint(d){
+  const w = window.open('', '_blank'); if(!w){ alert('De browser blokkeert het afdrukvenster. Sta pop-ups toe voor de cockpit.'); return; }
+  const body = d.days.filter(x=>x.hours>0||x.trips||x.materials.length).map(x=>{ const on = x.rows.filter(r=>r.on), n = Math.max(1,on.length); return (on.length?on:[{user:'',hours:0,text:x.orders.map(o=>o.text).join('; ')}]).map((r,i)=>`<tr>${i===0?`<td rowspan="${n}">${dowDate(x.date)}</td>`:''}<td>${esc(r.user||'')}</td><td>${r.start?`${esc(r.start)}–${esc(r.end||'')}`:''}</td><td class="r">${r.hours?rgH(r.hours):''}</td><td>${esc(r.text||'')}${i===n-1&&x.materials.length?`<div class="s">Materiaal: ${x.materials.map(m=>`${esc(String(m.qty).replace('.',','))} × ${esc(m.desc)}`).join(', ')}</div>`:''}</td>${i===0?`<td rowspan="${n}" class="r">${x.trips||''}</td>`:''}</tr>`).join(''); }).join('');
+  w.document.write(`<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Regiewerken ${esc(d.customer||'')}</title><style>@page{size:A4; margin:15mm;} body{font:10pt/1.4 'Open Sans',Arial,sans-serif; color:#222; max-width:180mm; margin:0 auto;} h1{font-size:17pt; color:#2f6417; margin:0;} table{width:100%; border-collapse:collapse; margin-top:6mm;} th,td{border-bottom:1px solid #ddd; padding:1.5mm; text-align:left; vertical-align:top; font-size:9.5pt;} th{color:#555;} tr{break-inside:avoid;} .r{text-align:right; white-space:nowrap;} .s{color:#666; font-size:8.5pt;} tfoot td{font-weight:bold; border-top:2px solid #5a9a1f;} @media print{.np{display:none}}</style></head><body><div class="np" style="margin:4mm 0;"><button onclick="window.print()">Afdrukken of bewaren als pdf</button></div><h1>Overzicht regiewerken</h1><div>${esc(d.customer||'')} · ${esc(d.title||'')}</div>
+    <table><thead><tr><th>Datum</th><th>Wie</th><th>Van–tot</th><th class="r">Uren</th><th>Werkzaamheden</th><th class="r">Verpl.</th></tr></thead><tbody>${body}</tbody><tfoot><tr><td colspan="3">Totaal</td><td class="r">${rgH(d.totals.hours)}</td><td></td><td class="r">${d.totals.trips}</td></tr></tfoot></table><p class="s">Ecofinity BV · Riedeplein 15, 9660 Brakel</p></body></html>`); w.document.close();
+}
+function bindRegie(main){
+  const p = state.view==='detail' ? PROJECTS.find(x=>x.id===state.selectedId) : null; if(!p || !p.projectId) return;
+  const st = rgState(p), on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  const save = async ch => { if(st.busy) return; const s = st.d.state, body = {off:{...s.off, ...(ch.off||{})}, trips:{...s.trips, ...(ch.trips||{})}, rate:'rate' in ch ? ch.rate : s.rate, tripPrice:'tripPrice' in ch ? ch.tripPrice : s.tripPrice}; st.busy = true; st.msg = null; render(); try{ st.d = await rgCall(p, '', body); st.error = null; }catch(err){ st.error = 'Niet bewaard: ' + err.message; } st.busy = false; render(); };
+  on('[data-rgretry]','click', ()=>{ st.error = null; render(); });
+  on('[data-rgopen]','click', ()=>{ st.open = !st.open; render(); if(st.open) rgMissing(p); });
+  on('[data-rgon]','change', el=>save({off:{[el.dataset.rgon]: !el.checked}}));
+  on('[data-rgtrips]','change', el=>{ const n = Math.max(0, Math.min(20, Math.round(Number(el.value)||0))); save({trips:{[el.dataset.rgtrips]: n}}); });
+  on('[data-rgprice]','change', el=>{ const t = el.value.replace(/[€\s]/g,'').replace(',','.'); if(t && !(Number(t)>=0)){ st.error = 'Dat is geen geldig bedrag.'; render(); return; } save({[el.dataset.rgprice]: t===''?null:Number(t)}); });
+  on('[data-rgassign]','click', async el=>{ if(st.busy) return; st.busy = true; render(); try{ st.d = await rgCall(p, '/toewijzen', {entryId:el.dataset.rgassign}); st.error = null; }catch(err){ st.error = err.message; } st.busy = false; render(); });
+  on('[data-rgprint]','click', ()=>rgPrint(st.d));
+  on('[data-rgcopy]','click', async ()=>{ try{ await navigator.clipboard.writeText(rgText(st.d)); st.msg = 'gekopieerd'; }catch(err){ st.msg = null; st.error = 'Kopiëren lukt niet in deze browser.'; } render(); });
+}
 function bindInvoiceHold(main){
   const p = state.view==='detail' ? PROJECTS.find(x=>x.id===state.selectedId) : null;
   if(!p || !p.projectId) return;
@@ -12418,6 +12468,7 @@ function viewDetail(){
     ${!p.closed && p.projectId && (p.currentPhaseCode==='07' || !p.currentPhaseCode) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.${state.ih && state.ih.projectId===p.projectId && state.ih.pending && (state.ih.pending.items||[]).length ? `<div style="color:#b5502b; margin-top:4px;">⚠ Nog te factureren: ${state.ih.pending.items.map(i=>esc(i.label)).join(', ')}. Maak eerst de factuur hieronder.</div>` : ''}</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
     ${localProjectBlock(p)}
     ${invoiceHoldBlock(p)}
+    ${regieBlock(p)}
     ${agendaDiagBlock(p)}
     ${p.installation ? `
       <div class="panel" style="margin-bottom:18px;">
@@ -14440,6 +14491,7 @@ function render(){
   bindMailArchive(main);
   bindLocalProject(main);
   bindInvoiceHold(main);
+  bindRegie(main);
   bindProjectClose(main);
   bindExtraCost(main);
   bindCostInputs(main);

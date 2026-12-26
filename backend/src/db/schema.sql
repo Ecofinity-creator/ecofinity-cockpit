@@ -1674,3 +1674,15 @@ CREATE TABLE IF NOT EXISTS premium_signer (
 );
 INSERT INTO premium_devices (kind, brand, model, match_terms, thermal_kw, compressor_kw, label)
 SELECT * FROM (VALUES ('boiler','Atlantic','Calypso VM150','Calypso 150',2.15,0.35,'A+')) v WHERE NOT EXISTS (SELECT 1 FROM premium_devices);
+
+-- Regiewerk per project: begin/einde en soort werk van de uren, en per project wat meetelt, verplaatsingen en prijzen
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS ended_at TIMESTAMPTZ;
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS invoiceable BOOLEAN;
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS work_type TEXT;
+CREATE TABLE IF NOT EXISTS project_regie (
+  project_id TEXT PRIMARY KEY,
+  data       JSONB NOT NULL DEFAULT '{}',
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

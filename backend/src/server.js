@@ -334,6 +334,8 @@ async function main() {
     // losse klantbestellingen (zonder deal/offerte), facturatie als concept in Teamleader
     const { LooseOrderService } = require('./orders/looseOrderService');
     const looseOrders = new LooseOrderService({ pool, client, billing });
+    // regiewerk per project: uren, verplaatsingen, materialen (vóór /api/werk)
+    app.use('/api/werk/regie', require('./api/regieRoutes')({ regie: new (require('./regie/regieService').RegieService)({ pool, client, timeService, workOrders, looseOrders }), allowedOrigins: config.allowedOrigins }));
     app.use('/api/bestellingen', require('./api/looseOrderRoutes')({ orders: looseOrders, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
