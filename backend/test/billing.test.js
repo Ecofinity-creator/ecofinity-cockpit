@@ -59,6 +59,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   const db = { inv: [], fin: new Map() };
   const pool = { query: async (sql, p = []) => {
     if (/SELECT id, invoice_id FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
+    if (/SELECT installment, label/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0]) };
     if (/SELECT 1 FROM cockpit_invoices/.test(sql)) return { rows: db.inv.filter((i) => i.project_id === p[0] && i.installment === p[1]) };
     if (/INSERT INTO cockpit_invoices/.test(sql)) {
       if (db.inv.some((i) => i.project_id === p[0] && i.installment === p[2])) return { rows: [] };
@@ -70,7 +71,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
     if (/INSERT INTO deal_financials/.test(sql)) { db.fin.set(p[0], { deal_id: p[0], quotation_id: p[1], quotation_name: p[2], total_excl: p[3], purchase_price: p[4], taxes: p[5], scheme: p[6], fetched_at: new Date() }); return { rows: [] }; }
     return { rows: [] };
   } };
-  const calls = []; let failDraft = false; const deletedInTl = new Set(); let infoFails = false;
+  const calls = []; let failDraft = false; const deletedInTl = new Set(); let infoFails = false; let tlInvoices = null;
   const client = {
     listAll: async () => TAX,
     call: async (ep, b) => {
@@ -78,6 +79,7 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
       if (ep === 'deals.info') return { data: { id: 'd1', title: 'Lucht-water warmtepomp', lead: { customer: { type: 'contact', id: 'c1' } }, department: { id: 'dep' }, quotations: [{ id: 'q1' }], custom_fields: [] } };
       if (ep === 'quotations.info') return { data: quote([[0.06, 11002.59]]) };
       if (ep === 'contacts.info') return { data: { id: 'c1', payment_term: { type: 'end_of_month', days: 30 } } };
+      if (ep === 'invoices.list' && tlInvoices) return { data: tlInvoices };
       if (ep === 'invoices.list') return { data: [{ invoice_number: '2026/0412', status: 'booked', total: { tax_exclusive: { amount: 3300.78 } } }] };
       if (ep === 'products.list') return { data: [{ id: 'p-' + b.filter.term, name: b.filter.term }, { id: 'x', name: b.filter.term + ' ventilatie' }] };
       if (ep === 'invoices.info') {
@@ -124,6 +126,24 @@ assert.equal(body.project_id, 'L1'); assert.equal(body.grouped_lines[0].line_ite
   const lastDraft = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1];
   assert.equal(last.created, true);
   assert.deepEqual(lastDraft.grouped_lines[0].line_items.map((l) => l.product_id || null), [null, 'p-Documentatie', 'p-Onderhoud'], 'exacte artikelnaam, niet "Onderhoud ventilatie"');
+
+  // 70% maken terwijl de 30% nog openstaat: melden, en samen op één factuur kunnen zetten
+  db.inv = []; tlInvoices = [];
+  const open = await svc.preview('p1', '06');
+  assert.deepEqual(open.earlier.map((i) => [i.key, i.totalExcl]), [['bestelling', 3300.78]]);
+  failDraft = true; await assert.rejects(svc.createDraft('p1', '06', 'S', { include: ['bestelling'] })); assert.equal(db.inv.length, 0, 'beide reserveringen vrij na fout'); failDraft = false;
+  const both = await svc.createDraft('p1', '06', 'S', { include: ['bestelling'] });
+  const bothDraft = calls.filter((x) => x[0] === 'invoices.draft').at(-1)[1].grouped_lines[0].line_items;
+  assert.deepEqual([both.created, both.totalExcl, both.installment.label], [true, 11002.59, 'Voorschot 30% bij bestelling + Saldo 70% na afwerking']);
+  assert.deepEqual(bothDraft.map((l) => [l.description, l.unit_price.amount]), [['Voorschot 30% bij bestelling', 3300.78], ['Saldo 70% na afwerking', 7701.81], ['Documentatie', 0], ['Onderhoud', 0]]);
+  assert.deepEqual(db.inv.map((i) => [i.installment, i.invoice_id]), [['bestelling', 'inv1'], ['afwerking', 'inv1']], 'beide schijven staan als gefactureerd');
+  db.inv = []; const alone = await svc.createDraft('p1', '06', 'S'); assert.equal(alone.totalExcl, 7701.81, 'zonder keuze enkel de eigen schijf');
+  db.inv = [{ id: 90, project_id: 'p1', installment: 'bestelling', invoice_id: 'x' }];
+  const no = await svc.createDraft('p1', '06', 'S', { include: ['bestelling'] }); assert.equal(no.created, false, 'intussen al gefactureerd: niets maken'); assert.equal(db.inv.length, 1);
+  // manuele factuur met een ander bedrag: melden als onduidelijk
+  db.inv = []; tlInvoices = [{ id: 'm1', status: 'booked', invoice_date: '2026-10-01', total: { tax_exclusive: { amount: 500 } } }];
+  const odd = await svc.preview('p1', '06'); assert.deepEqual([odd.earlier.length, odd.unclear.map((i) => i.id)], [1, ['m1']]);
+  tlInvoices = null;
 
   const fin = await svc.getFinancials('d1');
   assert.deepEqual([fin.totalExcl, fin.purchasePrice, fin.margin, fin.marginPct], [11002.59, 5863.81, 5138.78, 46.7]);

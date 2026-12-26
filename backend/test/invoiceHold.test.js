@@ -32,10 +32,10 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
     return { rows: [] };
   } };
   const sent = [];
-  const created = [];
+  const created = []; const included = [];
   const holds = new InvoiceHoldService({
     pool, projectsRepo: { getProjectRow: async (id) => rows[id] || null },
-    billing: { coverage: async () => ({ covered: new Map(), unclear: [] }), createDraft: async (id, phase, a) => { created.push([id, phase, a]); return { created: true, installment: { label: 'Voorschot' } }; } },
+    billing: { coverage: async () => ({ covered: new Map(), unclear: [] }), createDraft: async (id, phase, a, o) => { included.push(o.include); created.push([id, phase, a]); return { created: true, installment: { label: 'Voorschot' } }; } },
     mailService: { configured: true, mailer: { send: async (m) => { sent.push(m); } } },
   });
   const r = await holds.set(['p1', 'p2', 'p1'], { until: '2027-01-15', reason: 'Wacht op goedkeuring verbouwlening' }, { name: 'Steven dG', email: 'steven@ecofinity.eu' });
@@ -47,6 +47,7 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
   assert.deepStrictEqual(pend.items.map((i) => i.key), ['bestelling']);
   await holds.createNow('p1', '01', { name: 'Steven dG' });
   assert.deepStrictEqual(created, [['p1', '01', 'Steven dG']]);
+  assert.deepStrictEqual(included, [[]]);
   await assert.rejects(() => holds.createNow('p1', '06', {}), /niet \(meer\) open/);
   // leveradres: ook zonder openstaande schijf op de projectpagina, en vooraf te bewaren
   rows.p3 = { project_id: 'p3', deal_id: 'd3', local_only: true, billing_scheme: '30/70', current_phase_code: '01', cockpit_phase_code: null, closed: false };

@@ -274,7 +274,8 @@ class BillingService {
     const installment = plan.installmentFor(closedPhaseCode, scheme);
     if (!installment) return null;
     const base = { scheme, installment: { key: installment.key, label: installment.label, pct: installment.pct, final: !!installment.final } };
-    await this._releaseIfDeletedInTeamleader(projectId, installment.key);
+    const before = plan.earlierInstallments(scheme, installment.key);
+    for (const i of [installment, ...before]) await this._releaseIfDeletedInTeamleader(projectId, i.key); // eslint-disable-line no-await-in-loop
     const done = (await this.pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installment.key])).rows.length > 0;
     if (done) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Deze schijf werd al gefactureerd via de cockpit.' };
     if (!quotation) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Geen aanvaarde offerte gevonden bij de deal.' };
@@ -283,10 +284,20 @@ class BillingService {
     const built = plan.buildInvoiceLines({ quotation, installment, taxRates, products });
     let existingInvoices = [];
     let alreadyInvoiced = null;
+    let earlier = []; // vorige schijven die nog niet gefactureerd zijn (cockpit noch Teamleader)
+    let unclear = [];
     try {
       existingInvoices = await this.teamleaderInvoices(row);
-      const { covered } = await this._covered(projectId, scheme, quotation.total && quotation.total.tax_exclusive ? quotation.total.tax_exclusive.amount : null, existingInvoices);
-      alreadyInvoiced = covered.get(installment.key) || null;
+      const cov = await this._covered(projectId, scheme, quotation.total && quotation.total.tax_exclusive ? quotation.total.tax_exclusive.amount : null, existingInvoices);
+      alreadyInvoiced = cov.covered.get(installment.key) || null;
+      if (before.length) {
+        const made = new Set((await this.listCockpitInvoices(projectId)).map((r) => r.installment));
+        earlier = before.filter((i) => !made.has(i.key) && !cov.covered.has(i.key)).map((i) => {
+          const b = plan.buildInvoiceLines({ quotation, installment: i, taxRates });
+          return { key: i.key, phase: i.phase, label: i.label, pct: i.pct, lines: b.lines, totalExcl: b.totalExcl };
+        });
+        if (earlier.length) unclear = cov.unclear;
+      }
     } catch (err) { built.warnings.push(`Bestaande facturen konden niet opgehaald worden: ${err.message}`); }
     const blocked = built.lines.some((l) => !l.taxRateId) ? 'Btw-tarief kon niet bepaald worden.' : (built.totalExcl <= 0 ? 'Bedrag is 0.' : null);
     // leverdatum enkel op de laatste factuur van het project; voorschotten laten ze leeg
@@ -297,7 +308,7 @@ class BillingService {
         if (!deliveryDate) built.warnings.push('Geen afspraak gevonden op de deal of de klant: leverdatum blijft leeg.');
       } catch (err) { built.warnings.push(`Leverdatum kon niet bepaald worden (${err.message}): veld blijft leeg.`); }
     }
-    return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, blocked, _ctx: { deal, quotation, row } };
+    return { ...base, ...built, deliveryDate, quotationName: quotation.name || null, existingInvoices, alreadyInvoiced, earlier, unclear, blocked, _ctx: { deal, quotation, row } };
   }
 
   /**
@@ -356,12 +367,22 @@ class BillingService {
     return date;
   }
 
-  /** Conceptfactuur aanmaken voor de schijf van `closedPhaseCode`. */
-  async createDraft(projectId, closedPhaseCode, author) {
+  /**
+   * Conceptfactuur aanmaken voor de schijf van `closedPhaseCode`.
+   * include: sleutels van vorige, nog openstaande schijven die mee op dezelfde factuur moeten.
+   */
+  async createDraft(projectId, closedPhaseCode, author, { include = [] } = {}) {
     const pv = await this.preview(projectId, closedPhaseCode);
     if (!pv) return null; // geen schijf bij deze fase
     if (pv.blocked) return { created: false, reason: pv.blocked, installment: pv.installment };
     const { deal, row } = pv._ctx;
+    const wanted = [...new Set(Array.isArray(include) ? include.map(String) : [])];
+    const extra = (pv.earlier || []).filter((i) => wanted.includes(i.key));
+    // intussen toch gefactureerd, of niet na te kijken: liever niets maken dan een foute factuur
+    if (extra.length !== wanted.length) return { created: false, reason: 'Een vorige schijf staat niet (meer) open of kon niet nagekeken worden. Maak de factuur vanop de projectpagina.', installment: pv.installment };
+    const parts = [...extra, { ...pv.installment, totalExcl: pv.totalExcl }];
+    const label = parts.map((i) => i.label).join(' + ');
+    const totalExcl = plan.round2(parts.reduce((s, i) => s + i.totalExcl, 0));
     const customer = deal.lead && deal.lead.customer;
     if (!customer) return { created: false, reason: 'Deal heeft geen klant.', installment: pv.installment };
     const taxRates = await this._taxRates();
@@ -373,17 +394,26 @@ class BillingService {
     } catch (err) { /* geen termijn -> Teamleader-standaard */ }
     const departmentId = (deal.department && deal.department.id) || (taxRates[0] && taxRates[0].department && taxRates[0].department.id);
     // eerst reserveren (UNIQUE): zo kan een dubbelklik nooit twee facturen maken
-    const ins = await this.pool.query(
-      `INSERT INTO cockpit_invoices (project_id, deal_id, installment, label, pct, amount_excl, author)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id, installment) DO NOTHING RETURNING id`,
-      [projectId, row.deal_id, pv.installment.key, pv.installment.label, pv.installment.pct, pv.totalExcl, author]);
-    if (!ins.rows.length) return { created: false, reason: 'Deze schijf werd al gefactureerd via de cockpit.', installment: pv.installment };
+    const reserved = [];
+    const release = async () => { for (const id of reserved) await this.pool.query('DELETE FROM cockpit_invoices WHERE id = $1', [id]); }; // eslint-disable-line no-await-in-loop
+    for (const i of parts) {
+      let ins;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        ins = await this.pool.query(
+          `INSERT INTO cockpit_invoices (project_id, deal_id, installment, label, pct, amount_excl, author)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (project_id, installment) DO NOTHING RETURNING id`,
+          [projectId, row.deal_id, i.key, i.label, i.pct, i.totalExcl, author]);
+      } catch (err) { await release(); throw err; } // eslint-disable-line no-await-in-loop
+      if (!ins.rows.length) { await release(); return { created: false, reason: 'Deze schijf werd al gefactureerd via de cockpit.', installment: pv.installment }; } // eslint-disable-line no-await-in-loop
+      reserved.push(ins.rows[0].id);
+    }
     try {
       const productCategoryId = await this._ledgerCategoryId(departmentId);
       if (!productCategoryId) pv.warnings = [...(pv.warnings || []), `Geen productcategorie met grootboekrekening ${plan.DEFAULT_LEDGER_ACCOUNT} gevonden in Teamleader: vul de rekening manueel in op het concept.`];
       const body = plan.toDraftBody({
         customer, departmentId, projectId: row.local_only ? undefined : row.legacy_project_id, sectionTitle: deal.title || 'Project',
-        lines: pv.lines, paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
+        lines: [...extra.flatMap((i) => i.lines), ...pv.lines], paymentTerm, deliveryDate: pv.deliveryDate, productCategoryId,
         invoiceDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date()),
       });
       const drafted = await this.delivery.draftWith({ customer, projectId }, async () => {
@@ -401,15 +431,15 @@ class BillingService {
       });
       const deliveryWarnings = drafted.warnings;
       const invoiceId = drafted.result.data && drafted.result.data.id;
-      await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [ins.rows[0].id, invoiceId]);
+      for (const id of reserved) await this.pool.query('UPDATE cockpit_invoices SET invoice_id = $2 WHERE id = $1', [id, invoiceId]); // eslint-disable-line no-await-in-loop
       // financieel overzicht: facturen van dit project opnieuw ophalen
       if (this.financeService) {
         this.financeService.refreshProject(projectId, row.legacy_project_id, row.local_only ? row.deal_id : null)
           .catch(() => this.financeService.invalidateProject(projectId).catch(() => {}));
       }
-      return { created: true, invoiceId, installment: pv.installment, totalExcl: pv.totalExcl, warnings: [...(pv.warnings || []), ...deliveryWarnings], deliveryAddress: drafted.deliveryAddress, deliveryWarnings };
+      return { created: true, invoiceId, installment: { ...pv.installment, label }, included: extra.map((i) => i.key), totalExcl, warnings: [...(pv.warnings || []), ...deliveryWarnings], deliveryAddress: drafted.deliveryAddress, deliveryWarnings };
     } catch (err) {
-      await this.pool.query('DELETE FROM cockpit_invoices WHERE id = $1', [ins.rows[0].id]); // reservering vrijgeven
+      await release(); // reservering vrijgeven
       throw err;
     }
   }
