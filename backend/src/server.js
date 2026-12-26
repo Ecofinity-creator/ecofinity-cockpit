@@ -58,6 +58,7 @@ async function main() {
   let inspections = null;
   let inspectionReports = null;
   let dataReminders = null;
+  let premiums = null;
   let fluviusMails = null;
   let loanReminders = null;
   let invoiceHolds = null;
@@ -357,7 +358,7 @@ async function main() {
       const { ContactFormService } = require('./mail/contactFormService');
       contactForms = new ContactFormService({ graph, client, pool, mailbox: config.mail.contactFormMailbox, senders: config.mail.contactFormSenders });
     }
-    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections, getReports: () => inspectionReports, getContactForms: () => contactForms }));
+    app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getPremiums: () => premiums, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections, getReports: () => inspectionReports, getContactForms: () => contactForms }));
     // Materiaalfiche (A5 op het geleverde materiaal) bij "Geleverd, wachten op OK"
     const { MaterialFicheService } = require('./projects/materialFicheService');
     app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins, documents }), allowedOrigins: config.allowedOrigins }));
@@ -405,6 +406,9 @@ async function main() {
     fluviusMails = new (require('./inspections/fluviusMail').FluviusMails)({ pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url), raw: (url) => graph.raw(url), reports: inspectionReports });
     // herinnering aan de klant als rijksregisternummer/EAN na enkele dagen nog ontbreekt
     dataReminders = new (require('./inspections/dataReminders').DataReminders)({ pool, inspections, mailService, ensureCustomer: (id) => inspectionReports._ensureCustomer(id) });
+    // premies warmtepomp(boiler): aannemersattest invullen, tekenen en met uitleg naar de klant mailen
+    premiums = new (require('./premiums/premiumService').PremiumService)({ pool, client, billing, inspections, documents });
+    app.use('/api/premies', requireFinance, require('./api/premiumRoutes')({ premiums, allowedOrigins: config.allowedOrigins }));
     app.use('/api/werk/keuringen', require('./api/inspectionRoutes')({ inspections, reports: inspectionReports, days: inspections.days, mailService, allowedOrigins: config.allowedOrigins }));
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
@@ -684,6 +688,7 @@ async function main() {
       if (inspections) { inspections.retryPending().catch(() => {}); inspections.advanceConfirmed().catch(() => {}); }
       if (fluviusMails) fluviusMails.run().catch((err) => console.warn(`[${source}] mails van Fluvius lezen mislukt:`, err.message));
       if (dataReminders) dataReminders.run().catch((err) => console.warn(`[${source}] herinneringen keuringsgegevens mislukt:`, err.message));
+      if (premiums) premiums.scan().catch((err) => console.warn(`[${source}] premies nakijken mislukt:`, err.message));
       if (inspectionReports) inspectionReports.fillDevices().catch((err) => console.warn(`[${source}] toestellen op keuringsverslagen:`, err.message));
       if (inspectionReports && inspectionReports.mailbox.configured) inspectionReports.scan().catch((err) => console.warn(`[${source}] keuringsverslagen lezen mislukt:`, err.message));
       if (appointmentNotices) appointmentNotices.runReminders().then((r) => { if (r && r.sent) console.log(`[whatsapp] ${r.sent} herinnering(en) verstuurd`); }).catch((err) => console.warn('[whatsapp]', err.message));

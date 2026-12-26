@@ -1620,3 +1620,49 @@ CREATE TABLE IF NOT EXISTS invoice_ledger_fixes (
   author     TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Mijn VerbouwPremie: toestellen (één keer per model), attest per project, en wie tekent
+CREATE TABLE IF NOT EXISTS premium_devices (
+  id            SERIAL PRIMARY KEY,
+  kind          TEXT NOT NULL,               -- boiler | ll | lw | geo | hybride
+  brand         TEXT NOT NULL,
+  model         TEXT NOT NULL,
+  match_terms   TEXT,                        -- extra zoekwoorden om het toestel in de offerte te herkennen
+  thermal_kw    NUMERIC(6,2),
+  compressor_kw NUMERIC(6,2),
+  label         TEXT,                        -- A+ | A++ | A+++
+  ns            NUMERIC(6,2),
+  refrigerant   TEXT,
+  can_cool      BOOLEAN,
+  smart_grid    BOOLEAN,
+  label_file    BYTEA,
+  label_name    TEXT,
+  label_type    TEXT,
+  created_by    TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_premium_devices_model ON premium_devices(kind, lower(brand), lower(model));
+CREATE TABLE IF NOT EXISTS premium_files (
+  project_id    TEXT PRIMARY KEY REFERENCES projects(project_id) ON DELETE CASCADE,
+  kind          TEXT NOT NULL,
+  state         TEXT NOT NULL,               -- wacht (nog niet volledig gefactureerd) | oud (vóór de start) | todo | klaar (getekend) | verstuurd | nvt
+  invoice_date  DATE,                        -- eindfactuur
+  invoice_number TEXT,
+  device_id     INTEGER REFERENCES premium_devices(id) ON DELETE SET NULL,
+  form          JSONB,
+  answers       JSONB,
+  pdf           BYTEA,
+  signed_at     TIMESTAMPTZ,
+  signed_by     TEXT,
+  sent_at       TIMESTAMPTZ,
+  checked_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS premium_signer (
+  id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  user_id    TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  rescert    TEXT NOT NULL,
+  signature  BYTEA NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO premium_devices (kind, brand, model, match_terms, thermal_kw, compressor_kw, label)
+SELECT * FROM (VALUES ('boiler','Atlantic','Calypso VM150','Calypso 150',2.15,0.35,'A+')) v WHERE NOT EXISTS (SELECT 1 FROM premium_devices);

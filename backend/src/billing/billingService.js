@@ -224,6 +224,7 @@ class BillingService {
     return all.map((i) => ({
       id: i.id || null, number: i.invoice_number || null, status: i.status,
       totalExcl: i.total && i.total.tax_exclusive ? Number(i.total.tax_exclusive.amount) : null,
+      totalIncl: i.total && i.total.tax_inclusive ? Number(i.total.tax_inclusive.amount) : null,
       date: i.invoice_date || null,
     }));
   }

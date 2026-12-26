@@ -11,7 +11,7 @@ const signaturePreview = (settings) => Sig.signatureHtml(settings.signature, `da
  * Alles enkel vanuit de cockpit-origins (zelfde regel als de andere schrijfacties).
  * Versturen zelf gebeurt samen met de faseovergang (phaseAdvanceRoutes).
  */
-function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null, getReplyWatcher = () => null, getInspections = () => null, getReports = () => null, getContactForms = () => null }) {
+function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null, getFolderMover = () => null, getReplyWatcher = () => null, getInspections = () => null, getReports = () => null, getPremiums = () => null, getContactForms = () => null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -88,6 +88,11 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
       if (!getReports()) return res.status(503).json({ error: 'Keuringsverslagen zijn niet beschikbaar.' });
       Object.assign(extra, await (phase === 'kr' ? getReports().askExtra(projectId) : getReports().mailExtra(projectId)));
     }
+    if (phase === 'pa') {
+      if (!getPremiums()) return res.status(503).json({ error: 'Premies zijn niet beschikbaar.' });
+      await getPremiums().mailAttachments(projectId); // ontbreekt het attest of het label, dan nu al melden
+      Object.assign(extra, await getPremiums().mailExtra(projectId));
+    }
     res.json({ ...(await mailService.preview(projectId, phase, typeKeys, extra)), attachmentNames: extra.attachmentNames || [] });
   }));
 
@@ -97,10 +102,11 @@ function buildMailRouter({ mailService, allowedOrigins, getWatcher = () => null,
     if (!idOk(projectId)) return res.status(400).json({ error: 'Ongeldig project-ID.' });
     const b = req.body || {};
     const phaseCode = String(b.phaseCode || '');
-    if (!['lev', 'levw', 'kp', 'ku', 'kv', 'kr'].includes(phaseCode) || (phaseCode === 'kv' && !getReports())) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
+    if (!['lev', 'levw', 'kp', 'ku', 'kv', 'kr', 'pa'].includes(phaseCode) || (phaseCode === 'kv' && !getReports()) || (phaseCode === 'pa' && !getPremiums())) return res.status(400).json({ error: 'Deze mail kan hier niet verstuurd worden.' });
     // keuringsverslag: de pdf uit het dossier gaat mee; lukt dat niet, dan vertrekt er niets
-    const attachments = phaseCode === 'kv' ? await getReports().mailAttachments(projectId) : [];
+    const attachments = phaseCode === 'kv' ? await getReports().mailAttachments(projectId) : phaseCode === 'pa' ? await getPremiums().mailAttachments(projectId) : [];
     const out = await mailService.send(projectId, { attachments, phaseCode, to: b.to, subject: b.subject, body: b.body, author: (req.user && req.user.name) || author(b) });
+    if (phaseCode === 'pa' && !(out && out.sent === false)) await getPremiums().markSent(projectId);
     // voorstel keuringsdag verstuurd vanuit de keuringspopup -> aanvraag actief (formulier), kaart "wacht op klant"
     if (phaseCode === 'kp' && getInspections() && !(out && out.sent === false)) await getInspections().markSent(projectId);
     // uur van de keuring gemaild (dagfiche) -> fiche toont "uur gemaild"

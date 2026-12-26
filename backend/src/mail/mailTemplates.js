@@ -25,6 +25,8 @@ const MAIL_PHASES = [
   { code: 'kh', label: 'Herinnering rijksregisternummer/EAN (automatisch)' },
   // geen fase: goedgekeurd keuringsverslag naar de klant (pdf in bijlage)
   { code: 'kv', label: 'Keuringsverslag + review (Verslagen & Fluvius)' },
+  // geen fase: aannemersattest + productlabel, met uitleg hoe de klant de premie zelf aanvraagt
+  { code: 'pa', label: 'Premieattest warmtepomp(boiler) (Premies)' },
   { code: '07', label: 'Administratie afgewerkt' },
   // geen fase: mail bij het invullen of wijzigen van de leverdatum op de Kanban
   { code: 'lev', label: 'Leverdatum doorgegeven (Kanban)' },
@@ -58,6 +60,11 @@ const PLACEHOLDERS = [
   { key: 'fluviuszin', help: 'zin dat de installatie aangemeld is bij Fluvius (leeg zolang dat niet aangeduid is)' },
   { key: 'herinneringszin', help: 'in "Herinnering rijksregisternummer/EAN": waarvoor we de gegevens vragen (keuring gepland, dag nog te bevestigen of aanmelding bij Fluvius)' },
   { key: 'ontbrekend', help: 'in "Herinnering rijksregisternummer/EAN": lijst van wat nog ontbreekt' },
+  { key: 'premietoestel', help: 'in "Premieattest": "warmtepomp" of "warmtepompboiler"' },
+  { key: 'facturenlijst', help: 'in "Premieattest": alle geboekte facturen van het project, onder elkaar' },
+  { key: 'eanzin', help: 'in "Premieattest": de EAN-code van de klant, of waar hij ze vindt' },
+  { key: 'fossielzin', help: 'in "Premieattest": extra bewijs bij een lucht-luchtwarmtepomp die kan koelen (anders leeg)' },
+  { key: 'uiterstedatum', help: 'in "Premieattest": 2 jaar na de eindfactuur' },
   { key: 'uur', help: 'uur van de uitvoering, bv. "van 8:00 tot 16:00" (leeg als niet gekend)' },
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'afspraak', help: 'waarvoor we komen: titel van de afspraak zonder klantnaam, anders de titel van de deal, anders "een bezoek ter plaatse" (mails afspraak Planning)' },
@@ -148,6 +155,21 @@ const DEFAULT_TEMPLATES = {
       + '[Gegevens doorgeven]({keuringslink})\n\n'
       + 'Lukt het niet of hebt u vragen? Antwoord gerust op deze mail of bel 055 49 58 65. Heeft u de gegevens intussen al bezorgd, dan mag u deze mail als niet verzonden beschouwen.\n\nAlvast bedankt!' + SIGNATURE,
   },
+  pa: {
+    subject: 'Uw premie aanvragen voor uw {premietoestel}',
+    body: '{aanspreking},\n\nUw {premietoestel} is geplaatst en gefactureerd. U kunt nu zelf **Mijn VerbouwPremie** aanvragen bij de Vlaamse overheid. '
+      + 'In bijlage vindt u ons aannemersattest en het Europees productlabel. U heeft ze allebei nodig.\n\n'
+      + '**Zo vraagt u de premie aan**\n'
+      + '1. Ga naar [Mijn VerbouwLoket](https://loket.mijnverbouwpremie.be) en meld u aan met itsme of uw identiteitskaart.\n'
+      + '2. Kies "Mijn VerbouwPremie start nieuwe aanvraag".\n'
+      + '3. Vul de gegevens van uw woning in. {eanzin}\n'
+      + '4. Duid de categorie "{premietoestel}" aan.\n'
+      + '5. Laad het attest, het productlabel en onze facturen op. Elke factuur apart:\n{facturenlijst}\n'
+      + '6. Vul uw rekeningnummer in en klik in de laatste stap op "Indienen". Pas dan is uw aanvraag verstuurd.\n\n'
+      + '{fossielzin}\n\n'
+      + '**Wacht niet te lang:** u kunt aanvragen tot 2 jaar na onze eindfactuur, dus uiterlijk {uiterstedatum}. Voor sommige aanvragers stopt deze premie al eind 2027.\n\n'
+      + 'De Vlaamse overheid beslist of u de premie krijgt en hoeveel ze bedraagt. Hulp nodig bij de aanvraag? Bel gratis 1700 of ga langs bij het woonloket van uw gemeente.' + SIGNATURE,
+  },
   kv: {
     subject: 'Uw installatie is goedgekeurd – {projecttype}',
     body: '{aanspreking},\n\nGoed nieuws: uw installatie ({projecttype}) werd op {keuringsdatum} gekeurd en **goedgekeurd**. '
@@ -233,7 +255,7 @@ function resolveTemplate(templates, phaseCode, typeKeys = []) {
 /** Velden die leeg mogen blijven (dan verdwijnen ze gewoon uit de tekst). */
 /** Vroegere vaste tekst in "Voorstel keuringsdatum" (opgeslagen kopieën): wordt vervangen door {keuringsvraag}. */
 const OLD_KP_ASK = ' Daar vragen we ook:\n- uw rijksregisternummer: nodig om uw installatie na de keuring aan te melden;\n- de EAN-code van uw elektriciteitsaansluiting (op uw energiefactuur, begint met 54): de keurder heeft die nodig voor het keuringsverslag.';
-const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak', 'keuringsvraag', 'fluviuszin'];
+const OPTIONAL_FIELDS = ['uur', 'keuringsgegevens', 'vorigeafspraak', 'keuringsvraag', 'fluviuszin', 'fossielzin'];
 
 /** Vul {invulvelden} in. Onbekend of leeg -> "[... invullen]". */
 function render(text, vars) {
