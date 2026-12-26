@@ -99,6 +99,12 @@ function installmentFor(closedPhaseCode, scheme) {
   return (SCHEMES[scheme] || SCHEMES[DEFAULT_SCHEME]).find((i) => i.phase === closedPhaseCode) || null;
 }
 
+/** Schijven van het schema die vóór deze schijf komen. */
+function earlierInstallments(scheme, key) {
+  const list = SCHEMES[scheme] || [];
+  return list.slice(0, Math.max(0, list.findIndex((i) => i.key === key)));
+}
+
 /**
  * Welke schijven zijn al gedekt door facturen die NIET via de cockpit gemaakt zijn (manueel in Teamleader)?
  * De facturen worden in volgorde van het schema verdeeld over de schijven die de cockpit zelf nog niet factureerde;
@@ -259,4 +265,4 @@ function toDraftBody({ customer, departmentId, projectId, sectionTitle, lines, p
   };
 }
 
-module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, coveredInstallments, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };
+module.exports = { SCHEMES, DEFAULT_SCHEME, FINAL_PRODUCTS, detectScheme, detectSchemeStrict, normalizeScheme, detectSchemeFromQuotation, resolveProjectScheme, installmentFor, earlierInstallments, coveredInstallments, pickAcceptedQuotation, buildInvoiceLines, toDraftBody, pickDeliveryDate, pickLedgerCategory, DEFAULT_LEDGER_ACCOUNT, round2 };

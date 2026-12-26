@@ -23,7 +23,7 @@ function buildInvoiceHoldRouter({ holds, allowedOrigins }) {
   router.post('/:projectId/clear', wrap((req) => holds.clear(req.params.projectId, user(req))));
   router.get('/:projectId/pending', wrap((req) => holds.pendingWithAddress(req.params.projectId)));
   router.post('/:projectId/delivery-address', wrap((req) => holds.saveAddress(req.params.projectId, (req.body || {}).deliveryAddress, user(req))));
-  router.post('/:projectId/invoice', wrap((req) => holds.createNow(req.params.projectId, String((req.body || {}).phaseCode || ''), user(req), (req.body || {}).deliveryAddress || null)));
+  router.post('/:projectId/invoice', wrap((req) => holds.createNow(req.params.projectId, String((req.body || {}).phaseCode || ''), user(req), (req.body || {}).deliveryAddress || null, (req.body || {}).include || [])));
   return router;
 }
 

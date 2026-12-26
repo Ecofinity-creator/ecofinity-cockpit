@@ -5707,7 +5707,8 @@ async function loadInvoicePreview(a){
   a.previewLoading = true; render();
   try{
     if(!state.connected){
-      a.preview = a.from==='01' ? {installment:{label:'Voorschot 30% bij bestelling'}, lines:[{description:'Voorschot 30% bij bestelling', amount:3000.78, rate:0.06}], totalExcl:3000.78, existingInvoices:[], warnings:[], blocked:null, scheme:'30/70'} : {installment:null};
+      a.preview = a.from==='01' ? {installment:{label:'Voorschot 30% bij bestelling'}, lines:[{description:'Voorschot 30% bij bestelling', amount:3000.78, rate:0.06}], totalExcl:3000.78, existingInvoices:[], warnings:[], blocked:null, scheme:'30/70'}
+        : a.from==='06' ? {installment:{label:'Saldo 70% na afwerking'}, lines:[{description:'Saldo 70% na afwerking', amount:7001.82, rate:0.06}], totalExcl:7001.82, existingInvoices:[], warnings:[], blocked:null, scheme:'30/70', unclear:[], earlier:[{key:'bestelling', label:'Voorschot 30% bij bestelling', totalExcl:3000.78}]} : {installment:null};
     }else{
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId) + '/invoice-preview?fromPhaseCode=' + encodeURIComponent(a.from));
       const data = await res.json().catch(()=>({}));
@@ -5715,6 +5716,8 @@ async function loadInvoicePreview(a){
       a.preview = data;
     }
     a.invoiceOn = !!(a.preview && a.preview.installment && !a.preview.blocked);
+    // vorige schijven die nog openstaan: standaard mee, tenzij er een factuur hangt die we niet kunnen plaatsen
+    const er = (a.preview && a.preview.earlier) || []; a.include = er.length && !((a.preview.unclear||[]).length) ? er.map(i=>i.key) : [];
     // één keer invullen: wat al ingetikt is blijft staan als het schema gekozen wordt
     if(!a.da && a.preview && a.preview.installment) a.da = daFrom(state.connected ? a.preview.deliveryAddress : DA_DEMO);
     const ihp = PROJECTS.find(x=>x.projectId===a.projectId);
@@ -5738,7 +5741,19 @@ function alreadyInvoicedNote(a){
   const l = !a.previewLoading && a.preview && !a.preview.blocked && a.preview.alreadyInvoiced;
   return l ? `<div class="warnbox" style="margin-top:10px;">✓ <b>${esc(a.preview.installment.label)}</b> is al gefactureerd in Teamleader (${l.map(invLabel).join(', ')}). Het vinkje staat daarom uit.</div>` : '';
 }
-function invoicePreviewBlock(a){ return invoiceHoldNote(a) + alreadyInvoicedNote(a) + invoicePreviewBlockInner(a) + (kNeedsAddress(a) && !a.previewLoading ? deliveryAddressBlock(a.da, a.busy) : ''); }
+/** Waarschuwing: vorige schijven nog niet gefactureerd, met de keuze om ze op dezelfde factuur te zetten. */
+function kEarlier(a){ const pv = a && a.preview; return pv && pv.installment && !pv.blocked && !pv.error && !pv.alreadyInvoiced ? pv.earlier||[] : []; }
+function earlierInvoicesNote(a){
+  const er = a.previewLoading ? [] : kEarlier(a); if(!er.length) return '';
+  const un = a.preview.unclear||[], one = er.length===1, sum = er.filter(i=>(a.include||[]).includes(i.key)).reduce((s,i)=>s+i.totalExcl,0);
+  return `<div class="warnbox" style="margin-top:10px;"><b>⚠ Nog niet gefactureerd: ${er.map(i=>esc(i.label)).join(', ')}</b>
+    ${er.map(i=>`<label style="display:flex; gap:8px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-kinclude="${esc(i.key)}" ${(a.include||[]).includes(i.key)?'checked':''} ${a.busy||!a.invoiceOn?'disabled':''}><span>${esc(i.label)}${canFin()?` · <b>${eur2(i.totalExcl)}</b> excl. btw`:''} mee op deze factuur zetten</span></label>`).join('')}
+    ${!a.invoiceOn ? '<div class="sub" style="margin-top:6px;">Er wordt nu geen factuur gemaakt, want het vinkje "Conceptfactuur aanmaken" staat uit.</div>'
+      : sum && canFin() ? `<div style="margin-top:6px;">Totaal van de factuur: <b>${eur2(a.preview.totalExcl + sum)}</b> excl. btw</div>`
+      : sum ? '' : `<div class="sub" style="margin-top:6px;">Zonder vinkje blijft ${one?'deze schijf':'dit'} open. Je kan ze later factureren vanop de projectpagina.</div>`}
+    ${un.length ? `<div class="sub" style="margin-top:6px;">Er hang${un.length===1?'t een factuur':'en facturen'} aan dit project met een ander bedrag: ${un.map(invLabel).join(', ')}. Kijk dat eerst na.</div>` : ''}</div>`;
+}
+function invoicePreviewBlock(a){ return invoiceHoldNote(a) + alreadyInvoicedNote(a) + invoicePreviewBlockInner(a) + earlierInvoicesNote(a) + (kNeedsAddress(a) && !a.previewLoading ? deliveryAddressBlock(a.da, a.busy) : ''); }
 function invoicePreviewBlockInner(a){
   if(!canFin()){
     const pv = a.preview;
@@ -8298,7 +8313,7 @@ async function confirmKanbanAdvance(){
     if(state.connected){
       const res = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(a.projectId), {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: makesInvoice, invoiceDespiteHold: makesInvoice && !!(a.preview && a.preview.invoiceHold), deliveryAddress: kNeedsAddress(a) && !daMissing(a.da) ? daPayload(a.da) : undefined, mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
+        body: JSON.stringify({fromPhaseCode:a.from, confirm:true, author, invoice: makesInvoice, invoiceInclude: makesInvoice && kEarlier(a).length ? a.include : undefined, invoiceDespiteHold: makesInvoice && !!(a.preview && a.preview.invoiceHold), deliveryAddress: kNeedsAddress(a) && !daMissing(a.da) ? daPayload(a.da) : undefined, mail: mailPayload || undefined, appointment: appointmentPayload || undefined, keuring: !!(a.mode==='advance' && a.from==='05' && a.keuring)}),
       });
       const data = await res.json().catch(()=>({}));
       if(!res.ok){
@@ -8673,7 +8688,8 @@ function bindKanban(main){
   main.querySelectorAll('[data-kconfirm]').forEach(el=>el.addEventListener('click', confirmKanbanAdvance));
   main.querySelectorAll('[data-fintodo]').forEach(el=>el.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); fin.open.todo = true; state.view='finance'; render(); setTimeout(()=>{ const t=document.getElementById('finTodo'); if(t) t.scrollIntoView({behavior:'smooth'}); }, 300); }));
   if(state.kAdvance) bindDeliveryAddress(main, state.kAdvance.da);
-  main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ if(state.kAdvance) state.kAdvance.invoiceOn = el.checked; }));
+  main.querySelectorAll('[data-kinvoice]').forEach(el=>el.addEventListener('change', ()=>{ const ka = state.kAdvance; if(!ka) return; ka.invoiceOn = el.checked; if(kEarlier(ka).length) render(); }));
+  main.querySelectorAll('[data-kinclude]').forEach(el=>el.addEventListener('change', ()=>{ const ka = state.kAdvance; if(!ka) return; const k = el.dataset.kinclude; ka.include = (ka.include||[]).filter(x=>x!==k).concat(el.checked?[k]:[]); render(); }));
   // facturatieschema meteen in de popup bevestigen (cockpit-project zonder schema)
   main.querySelectorAll('[data-kscheme]').forEach(el=>el.addEventListener('click', async ()=>{
     const a = state.kAdvance; if(!a) return;
@@ -9097,6 +9113,7 @@ function invoiceHoldBlock(p){
           <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
           ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
             <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
+          ${items.length>1 ? `<button class="q-btn" data-ihinvoice="${esc(items[items.length-1].phase)}" data-ihall ${st.busy?'disabled':''} style="margin:4px 0 8px;">Alles samen op één factuur</button>` : ''}
           <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
       : (st.pending && (st.pending.error || (st.pending.scheme && st.pending.note)) ? `<div class="sub" style="margin-top:8px;">⚠ ${esc(st.pending.error || st.pending.note)}</div>` : '')}
     ${st.pendingLoading ? '' : ((st.pending && st.pending.invoiced) || []).map(i=>`<div class="sub" style="margin-top:8px;">✓ ${esc(i.label)}: al gefactureerd in Teamleader (${i.by.map(invLabel).join(', ')})</div>`).join('')}
@@ -9150,11 +9167,12 @@ function bindInvoiceHold(main){
   }));
   q('[data-ihinvoice]').forEach(b=>b.addEventListener('click', async ()=>{
     if(daMissing(st.da)){ st.error = 'Vul het leveradres voor de factuur volledig in, of vink "Leveradres = facturatieadres" aan.'; return render(); }
-    const it = ((st.pending||{}).items||[]).find(i=>i.phase===b.dataset.ihinvoice);
+    const all = (st.pending||{}).items||[], one = all.find(i=>i.phase===b.dataset.ihinvoice), rest = b.hasAttribute('data-ihall') ? all.filter(i=>i!==one) : [];
+    const it = one ? {label:[...rest, one].map(i=>i.label).join(' + ')} : null;
     if(!confirm(`Conceptfactuur maken in Teamleader: ${it ? it.label : ''}?`)) return;
     st.busy = true; st.error = null; render();
     try{
-      const r = state.connected ? await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice, deliveryAddress: daPayload(st.da)}) : {};
+      const r = state.connected ? await ihPost(p, '/invoice', {phaseCode: b.dataset.ihinvoice, include: rest.map(i=>i.key), deliveryAddress: daPayload(st.da)}) : {};
       st.msg = `Conceptfactuur gemaakt: ${it ? it.label : ''}.${r.deliveryAddress ? ` Leveradres: ${r.deliveryAddress}.` : ''}${(r.deliveryWarnings||[]).map(w=>' ⚠ '+w).join('')}`; st.pending = null;
     }catch(err){ st.error = 'Factuur maken mislukt: ' + err.message; }
     st.busy = false; render();
@@ -12383,7 +12401,7 @@ function viewDetail(){
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
-    ${!p.closed && p.projectId && (p.currentPhaseCode==='07' || !p.currentPhaseCode) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
+    ${!p.closed && p.projectId && (p.currentPhaseCode==='07' || !p.currentPhaseCode) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.${state.ih && state.ih.projectId===p.projectId && state.ih.pending && (state.ih.pending.items||[]).length ? `<div style="color:#b5502b; margin-top:4px;">⚠ Nog te factureren: ${state.ih.pending.items.map(i=>esc(i.label)).join(', ')}. Maak eerst de factuur hieronder.</div>` : ''}</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
     ${localProjectBlock(p)}
     ${invoiceHoldBlock(p)}
     ${agendaDiagBlock(p)}
