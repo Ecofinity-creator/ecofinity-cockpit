@@ -31,6 +31,6 @@ assert.deepStrictEqual(l.keys, ['u:b', 'w:8'], 'al gefactureerd komt niet terug'
 (async () => {
   const { RouteService } = require('../src/geo/routeService'); const seen = [];
   const mk = (ok) => new RouteService({ googleKey: 'k', osrmUrl: 'https://o', geo: { locate: async () => ({ lat: 1, lng: 2 }) }, fetchImpl: async (u) => { seen.push(u); return u.includes('google') ? { ok, status: ok ? 200 : 403, json: async () => (ok ? { routes: [{ distanceMeters: 12440, duration: '1021s' }] } : { error: { message: 'nee' } }) } : { ok: true, json: async () => ({ routes: [{ distance: 13000, duration: 900 }] }) }; } });
-  assert.deepStrictEqual(await mk(true).between('a', 'b'), { km: 12.4, min: 18, source: 'Google Maps' }); assert.deepStrictEqual(await mk(false).between('a', 'b'), { km: 13, min: 15, source: 'OpenStreetMap' });
+  assert.deepStrictEqual(await mk(true).between('a', 'b'), { km: 12.4, min: 18, source: 'Google Maps' }); assert.deepStrictEqual(await mk(false).between('a', 'b'), { km: 13, min: 15, source: 'OpenStreetMap', note: 'nee' });
   console.log('regie.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

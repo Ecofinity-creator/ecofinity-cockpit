@@ -30,10 +30,11 @@ class RouteService {
 
   /** @returns {{km, min, source}} enkele rit: km op 0,1 en minuten naar boven afgerond */
   async between(from, to) {
-    let x = null;
-    if (this.googleKey) x = await this._google(from, to).catch((e) => { console.warn('[route] Google:', e.message); return null; });
+    let x = null; let note = this.googleKey ? null : 'Er is geen Google-sleutel ingesteld.';
+    // reden tonen (sleutel nooit): zo zie je in de cockpit wat er nog ontbreekt in Google Cloud
+    if (this.googleKey) x = await this._google(from, to).catch((e) => { note = String(e.message).split(this.googleKey).join('…').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 220); console.warn('[route] Google:', note); return null; });
     if (!x) x = await this._osrm(from, to);
-    return { km: Math.round(x.meters / 100) / 10, min: Math.ceil(x.seconds / 60), source: x.source };
+    return { km: Math.round(x.meters / 100) / 10, min: Math.ceil(x.seconds / 60), source: x.source, ...(x.source === 'Google Maps' ? {} : { note }) };
   }
 }
 
