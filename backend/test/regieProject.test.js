@@ -21,7 +21,7 @@ const { RegieProjectService } = require('../src/regie/regieProjectService');
   await c.call('deals.info', { id: 'D9' });
   assert.deepStrictEqual(calls, [['deals.list', { filter: { ids: ['D2'] } }], ['events.create', { title: 'x', links: [{ type: 'contact', id: 'C1' }] }], ['notes.create', { subject: { type: 'contact', id: 'C1' }, content: 'y' }], ['deals.info', { id: 'D9' }]]);
 
-  const s = new RegieProjectService({ pool: { connect: () => { throw new Error('geen db nodig'); } } }); const ok = { customerId: 'C1', entryIds: ['e1'], title: 'Regie', vat: 0.06, stage: 'klaar' };
-  for (const bad of [{ entryIds: [] }, { title: ' ' }, { vat: 0.12 }, { stage: 'constructor' }, { customerId: "x'" }]) await assert.rejects(s.create({ ...ok, ...bad }), (e) => e.status === 400); // eslint-disable-line no-await-in-loop
+  const s = new RegieProjectService({ pool: { connect: () => { throw new Error('geen db nodig'); } } }); const ok = { customerId: 'C1', title: 'Regie', vat: 0.06, stage: 'klaar' };
+  for (const bad of [{ ticketId: 'x' }, { title: ' ' }, { vat: 0.12 }, { stage: 'constructor' }, { customerId: "x'" }]) await assert.rejects(s.create({ ...ok, ...bad }), (e) => e.status === 400); // eslint-disable-line no-await-in-loop
   console.log('regieProject.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

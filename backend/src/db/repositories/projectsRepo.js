@@ -46,6 +46,8 @@ class ProjectsRepo {
     if (!row) return false;
     if (isRegieDeal(row.deal_id)) return new RegieProjectService({ pool: this.pool }).remove(projectId);
     await this.pool.query(`INSERT INTO deal_no_project (deal_id, author) VALUES ($1,$2) ON CONFLICT (deal_id) DO NOTHING`, [row.deal_id, author || null]);
+    // uren die hier manueel op gezet werden, komen terug bij "toe te wijzen"
+    await this.pool.query(`UPDATE time_entries SET manual_project_id = NULL, ambiguous = TRUE WHERE manual_project_id = $1`, [projectId]);
     await this.pool.query(`DELETE FROM project_phase_history WHERE project_id = $1`, [projectId]);
     await this.pool.query(`DELETE FROM local_phase_done WHERE project_id = $1`, [projectId]);
     await this.pool.query(`DELETE FROM projects WHERE project_id = $1`, [projectId]);

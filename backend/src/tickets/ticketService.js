@@ -345,7 +345,8 @@ class TicketService {
       this.pool.query('SELECT id, number, subject, created_at, merged_at, merged_by FROM tickets WHERE merged_into_id = $1 ORDER BY id', [t.id]).then((r) => r.rows).catch(() => []),
       t.merged_into_id ? this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [t.merged_into_id]).then((r) => r.rows[0] || null).catch(() => null) : null,
     ]);
-    return { ...t, salutation, quickMails: t.customer_email ? quickMailsFor(t, s.templates, salutation) : [], duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
+    const regie = this.ticketBilling ? await this.ticketBilling.projects(t.id).catch((e) => { console.warn('[tickets] regieprojecten:', e.message); return null; }) : null;
+    return { ...t, regie, salutation, quickMails: t.customer_email ? quickMailsFor(t, s.templates, salutation) : [], duplicates, mergedFrom, mergedInto, messages: messages.rows, parties: parties.rows.map((p) => ({ ...p, nextReminderAt: p.waiting && !p.gave_up_at ? new Date(new Date(p.last_reminder_at || p.waiting_since).getTime() + s.partyReminderDays * 864e5).toISOString() : null })), interventions: ivs.rows, looseOrders: looseOrders.rows.map((o) => ({ ...o, total: Number(o.total) })), deadlines, mailbox: s.mailbox };
   }
 
   async _log(ticketId, m) {
@@ -820,6 +821,8 @@ class TicketService {
       }
       await db.query('UPDATE ticket_messages SET ticket_id = $2 WHERE ticket_id = $1', [src.id, target.id]);
       await db.query('UPDATE interventions SET ticket_id = $2 WHERE ticket_id = $1', [src.id, target.id]);
+      await db.query('UPDATE loose_orders SET ticket_id = $2 WHERE ticket_id = $1', [src.id, target.id]);
+      await db.query('UPDATE projects SET ticket_id = $2 WHERE ticket_id = $1', [src.id, target.id]);
       // ontbrekende klantgegevens overnemen, dringend blijft dringend, recentste activiteit telt
       const reopen = target.status === 'gesloten' && src.status !== 'gesloten';
       await db.query(

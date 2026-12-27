@@ -93,6 +93,10 @@ assert.ok(m.body.includes('https://cockpit-api.ecofinity.eu/uitschrijven/TOKEN12
   assert.deepEqual(autoTagsFor('Warmtepomp Daikin', 'Lucht-water', map).tags, ['Warmtepomp lucht-water'], 'Type offerte beslist de soort');
   assert.match(autoTagsFor('Warmtepomp Daikin', '', map).doubt, /zonder soort/);
   assert.deepEqual(autoTagsFor('Reinigen zonnepanelen', '', map), { tags: [], doubt: null });
+  assert.deepEqual(autoTagsFor('Zonnepanelen', 'Laadpunt', map), { tags: ['Zonnepanelen'], doubt: null }, 'verkeerd dealveld geeft geen extra tag');
+  assert.deepEqual(autoTagsFor('Rainwater station UV', 'Laadpunt', { ...map, waterbehandeling: 'Waterbehandeling' }).tags, ['Waterbehandeling']);
+  assert.deepEqual(autoTagsFor('Vloerverwarming', 'Laadpunt', map).tags, []); assert.match(autoTagsFor('Vloerverwarming', 'Laadpunt', map).doubt, /niet overgenomen/);
+  assert.deepEqual(autoTagsFor('Laadpaal Easee', 'Laadpunt', { ...map, laadpunt: 'Laadpunt' }).tags, ['Laadpunt']);
 
   (async () => {
     const db = { settings: { mailing_config: { autoTag: true, autoTagSince: '2026-12-20' } }, log: [] };

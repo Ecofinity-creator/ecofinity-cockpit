@@ -152,12 +152,13 @@ class LooseOrderService {
     if (!o) throw fail(404, 'Bestelling niet gevonden.');
     const lines = (await this.pool.query('SELECT * FROM loose_order_lines WHERE order_id = $1 ORDER BY position, id', [n])).rows
       .map((l) => ({ id: l.id, kind: l.kind, productId: l.product_id, description: l.description, quantity: Number(l.quantity), unitPrice: l.unit_price == null ? null : Number(l.unit_price) }));
-    let ticket = null; let withIntervention = null;
+    let ticket = null; let withIntervention = null; let withRegie = false;
     if (o.ticket_id) {
       ticket = (await this.pool.query('SELECT id, number, subject FROM tickets WHERE id = $1', [o.ticket_id]).catch(() => ({ rows: [] }))).rows[0] || null;
       withIntervention = await this.pendingIntervention(o.ticket_id);
+      withRegie = (await require('../tickets/ticketBilling').pendingRegie(this.pool, o.ticket_id)).length > 0;
     }
-    return { ...o, vat_rate: o.vat_rate == null ? null : Number(o.vat_rate), lines, total: totalOf(lines), ticket, withIntervention };
+    return { ...o, vat_rate: o.vat_rate == null ? null : Number(o.vat_rate), lines, total: totalOf(lines), ticket, withIntervention, withRegie };
   }
 
   /** Interventie van hetzelfde ticket die nog gefactureerd moet worden (betalend of nog te bepalen). */
@@ -291,6 +292,7 @@ class LooseOrderService {
     const o = await this.get(id);
     if (o.status !== 'klaar') throw fail(409, 'Zet de bestelling eerst op "klaar om te factureren".');
     if (o.withIntervention && !separate) throw fail(409, `Deze bestelling wordt samen met interventie ${o.withIntervention.number} van het ticket gefactureerd. Kies "toch apart factureren" als dat niet de bedoeling is.`);
+    if (o.withRegie && !separate) throw fail(409, 'Deze bestelling wordt samen met het regieproject van het ticket gefactureerd. Maak de factuur in het ticket.');
     if (!o.customer_id) throw fail(400, 'De klant staat niet in Teamleader: maak de factuur manueel en zet de bestelling daarna op gefactureerd.');
     if (!o.lines.length) throw fail(400, 'Er zijn geen lijnen om te factureren.');
     if (o.lines.some((l) => l.unitPrice == null)) throw fail(400, 'Vul eerst bij elke lijn een prijs in.');

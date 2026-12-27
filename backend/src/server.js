@@ -280,7 +280,7 @@ async function main() {
     timeService = new TimeTrackingService({ client, pool, projectsApi });
     timeService.stock = stockService;
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
-      regieProjects: new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine }),
+      regieProjects: new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client }),
       profile: new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService }),
       ledgerFix: new (require('./billing/ledgerFixService').LedgerFixService)({ client, pool, billing }) }));
     const GraphMailer = require('./mail/graphMailer');
@@ -346,6 +346,7 @@ async function main() {
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
     tickets = new (require('./tickets/ticketService').TicketService)({ pool, client, mailService, mailConfig: config.mail, defaultMailbox: process.env.TICKET_MAILBOX || 'tickets@ecofinity.eu' });
     tickets.interventions = interventions;
+    tickets.ticketBilling = new (require('./tickets/ticketBilling').TicketBilling)({ pool, client, billing, interventions });
     app.use('/api/tickets', require('./api/ticketRoutes')({ tickets, allowedOrigins: config.allowedOrigins }));
     const { RepairService } = require('./repairs/repairService');
     repairService = new RepairService({ pool, mailService });

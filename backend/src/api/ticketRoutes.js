@@ -28,6 +28,10 @@ function buildTicketRouter({ tickets, allowedOrigins }) {
   router.post('/settings', wrap((req) => { manager(req); return tickets.saveSettings(req.body || {}); }));
   router.post('/run', wrap((req) => { manager(req); return tickets.runDue({ force: true }); }));
   router.post('/', wrap((req) => tickets.create(req.body || {}, who(req))));
+  router.get('/voor-klant', wrap((req) => { manager(req); return tickets.ticketBilling.forCustomer(req.query.klant); }));
+  router.get('/:id/factuur', wrap((req) => { manager(req); return tickets.ticketBilling.preview(req.params.id); }));
+  router.post('/:id/factuur', wrap((req) => { manager(req); return tickets.ticketBilling.invoice(req.params.id, req.body || {}, who(req)); }));
+  router.post('/:id/regie', wrap((req) => { manager(req); return tickets.ticketBilling.link((req.body || {}).projectId, (req.body || {}).unlink === true ? null : req.params.id, who(req)); }));
   router.get('/:id', wrap((req) => tickets.detail(req.params.id)));
   router.post('/:id/reply', wrap((req) => tickets.reply(req.params.id, req.body || {}, who(req))));
   router.post('/:id/note', wrap((req) => tickets.note(req.params.id, (req.body || {}).text, who(req))));

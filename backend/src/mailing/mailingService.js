@@ -28,6 +28,7 @@ const CATEGORIES = [
   { key: 'zonneboiler', label: 'Zonneboiler', tag: 'Zonneboiler', re: /zonneboiler/ },
   { key: 'ventilatie', label: 'Ventilatie', tag: 'Ventilatie', re: /ventilatie|\bwtw\b|systeem d\b/ },
   { key: 'cv-ketel', label: 'CV ketel', tag: 'CV ketel', re: /cv[\s-]*ketel|condensatieketel|gasketel|stookolieketel/ },
+  { key: 'waterbehandeling', label: 'Waterbehandeling', tag: 'Waterbehandeling', re: /waterverzacht|waterontharder|waterfilter|water[\s-]*station|water[\s-]*behandel/ },
   { key: 'sanitair', label: 'Sanitair', tag: 'Sanitair', re: /sanitair|badkamer/ },
   { key: 'domotica', label: 'Domotica', tag: 'Domotica', re: /domotica|loxone|\bknx\b/ },
   { key: 'elektriciteit', label: 'Elektriciteit', tag: 'Elektriciteit', re: /elektri/ },
@@ -46,15 +47,25 @@ const DEFAULTS = {
 
 /**
  * Welke tags zet de cockpit automatisch bij een gewonnen deal? Pure functie, getest.
- * Enkel wat duidelijk is; "warmtepomp" zonder soort = twijfel (komt in de voorstellenlijst niet terecht, wel in het logboek).
+ * De titel beslist. Het veld "Type offerte" stuurt de offertemails en staat soms op een ander product: het vult enkel
+ * de soort warmtepomp aan. Zegt de titel niets, of "warmtepomp" zonder soort: twijfel, enkel in het logboek.
  */
 function autoTagsFor(title, typeValue, tagMap) {
-  const cats = detectCategories(title, typeValue);
+  const cats = purchased(title, typeValue);
   const tags = [...new Set(cats.map((c) => tagMap[c]).filter(Boolean))];
-  const t = `${title || ''} ${typeValue || ''}`.toLowerCase();
-  const wpOnly = /warmtepomp(?!boiler)/.test(t) && !cats.some((c) => ['lucht-water', 'geothermie', 'lucht-lucht'].includes(c));
-  const doubt = wpOnly && !SERVICE_RE.test(t) ? 'warmtepomp zonder soort (lucht-water, geothermie of lucht-lucht?)' : null;
-  return { tags, doubt };
+  const low = String(title || '').toLowerCase();
+  if (SERVICE_RE.test(low)) return { tags, doubt: null };
+  if (/warmtepomp(?!boiler)/.test(low) && !cats.some((c) => WP_KINDS.includes(c))) return { tags, doubt: 'warmtepomp zonder soort (lucht-water, geothermie of lucht-lucht?)' };
+  if (!cats.length && detectCategories(typeValue).length) return { tags, doubt: `titel niet herkend; "Type offerte" staat op "${typeValue}", dat is niet overgenomen` };
+  return { tags, doubt: null };
+}
+
+const WP_KINDS = ['lucht-water', 'geothermie', 'lucht-lucht'];
+/** Productgroepen volgens de titel; "Type offerte" telt enkel voor de soort bij een warmtepomp. Pure functie, getest. */
+function purchased(title, typeValue) {
+  const cats = detectCategories(title);
+  if (/warmtepomp(?!boiler)/i.test(title || '') && !SERVICE_RE.test(String(title).toLowerCase()) && !cats.some((c) => WP_KINDS.includes(c))) cats.push(...detectCategories(typeValue).filter((c) => WP_KINDS.includes(c)));
+  return cats;
 }
 
 const PLACEHOLDERS = [
@@ -120,7 +131,7 @@ function computeProposals(deals, current, tagMap) {
   const per = new Map();
   for (const d of deals) {
     if (!d.customer || !d.customer.id) continue;
-    const cats = detectCategories(d.title, d.typeValue);
+    const cats = purchased(d.title, d.typeValue);
     for (const cat of cats) {
       const tag = tagMap[cat];
       if (!tag) continue;

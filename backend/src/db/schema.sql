@@ -1698,3 +1698,6 @@ CREATE TABLE IF NOT EXISTS regie_invoices (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_regie_invoices_project ON regie_invoices(project_id);
+-- Regieproject dat bij een ticket hoort: samen gefactureerd met de interventies en losse bestellingen van dat ticket
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
+CREATE INDEX IF NOT EXISTS idx_projects_ticket ON projects(ticket_id) WHERE ticket_id IS NOT NULL;
