@@ -1,5 +1,6 @@
 const { isRegieDeal } = require('../regie/regieDeal');
 const { addCost } = require('./extraCost');
+const { suggestHours } = require('./hourSuggest');
 
 /**
  * Geregistreerde uren (Teamleader-app -> timeTracking.list) per project, voor de marge per project.
@@ -338,6 +339,31 @@ TimeTrackingService.prototype.assignEntry = async function assignEntry(entryId, 
   if (!r.rowCount) throw Object.assign(new Error('Dit project hoort niet bij die klant.'), { status: 400 });
   await this._regieDate(projectId);
   return { assigned: 1 };
+};
+
+/** Per nog toe te wijzen registratie een projectvoorstel; titles komt van EntryTitles. Schrijft niets. */
+TimeTrackingService.prototype.suggest = async function suggest(customerId, titles, excludedUsers = []) {
+  const entries = await this.entriesFor(customerId, excludedUsers); if (!entries.length) return {};
+  const projects = (await this.pool.query(`SELECT p.project_id AS "projectId", p.deal_id AS "dealId", COALESCE(p.project_title, d.title) AS title, d.deal_closed_at::text AS "orderedOn", f.planned_hours::float8 AS "estHours",
+      COALESCE((SELECT sum(e.duration_seconds) FROM time_entries e WHERE e.customer_id = $1 AND COALESCE(e.manual_project_id, e.project_id) = p.project_id), 0)::float8 / 3600 AS hours
+    FROM projects p JOIN deals d ON d.deal_id = p.deal_id LEFT JOIN deal_financials f ON f.deal_id = p.deal_id WHERE d.customer_id = $1`, [customerId])).rows;
+  return suggestHours(entries, titles, projects);
+};
+
+/** Meerdere registraties in één keer toewijzen; wat niet klopt wordt overgeslagen. items: [{ entryId, projectId }] */
+TimeTrackingService.prototype.assignEntries = async function assignEntries(items) {
+  const r = await this.pool.query(`UPDATE time_entries e SET manual_project_id = x.project_id
+      FROM unnest($1::text[], $2::text[]) AS x(entry_id, project_id)
+     WHERE e.id = x.entry_id AND e.project_id IS NULL AND e.manual_project_id IS NULL
+       AND EXISTS (SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = x.project_id AND d.customer_id = e.customer_id) RETURNING e.id`, [items.map((i) => i.entryId), items.map((i) => i.projectId)]);
+  for (const id of new Set(items.map((i) => i.projectId))) await this._regieDate(id); // eslint-disable-line no-await-in-loop
+  return { assigned: r.rows.map((x) => x.id) };
+};
+
+/** Toewijzing ongedaan maken: de registraties komen terug in "Uren toe te wijzen". */
+TimeTrackingService.prototype.unassignEntries = async function unassignEntries(ids) {
+  const r = await this.pool.query('UPDATE time_entries SET manual_project_id = NULL WHERE id = ANY($1::text[]) AND manual_project_id IS NOT NULL AND project_id IS NULL AND ambiguous', [ids]);
+  return { undone: r.rowCount };
 };
 
 module.exports = { TimeTrackingService, refsOf };

@@ -145,7 +145,9 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       const customerId = String(req.query.customerId || '');
       if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(customerId)) return res.status(400).json({ error: 'Ongeldige klant.' });
       titles = titles || new EntryTitles({ client: timeService.client, pool: timeService.pool });
-      res.set('Cache-Control', 'no-store').json({ titles: await titles.forCustomer(customerId, { all: req.query.alles === '1' }) });
+      const found = await titles.forCustomer(customerId, { all: req.query.alles === '1' });
+      const suggestions = req.query.alles === '1' ? {} : await timeService.suggest(customerId, found, await defaultExcluded((await getFs()).excludedUsers)).catch((e) => { console.warn('[uren] voorstellen mislukt:', e.message); return {}; });
+      res.set('Cache-Control', 'no-store').json({ titles: found, suggestions });
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
   router.get('/margins/customer-deals', async (req, res) => {
@@ -154,6 +156,22 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(customerId)) return res.status(400).json({ error: 'Ongeldige klant.' });
       res.set('Cache-Control', 'no-store').json({ deals: await timeService.customerDeals(customerId) });
     } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+  // Voorstellen goedkeuren (meerdere registraties tegelijk), en dat ongedaan maken
+  const ID = /^[A-Za-z0-9-]{1,64}$/;
+  router.post('/margins/assign-entries', express.json({ limit: '500kb' }), async (req, res) => {
+    try {
+      const items = Array.isArray((req.body || {}).items) ? req.body.items : [];
+      if (!timeService || !items.length || items.length > 1000 || !items.every((i) => i && ID.test(String(i.entryId || '')) && ID.test(String(i.projectId || '')))) return res.status(400).json({ error: 'Ongeldige gegevens.' });
+      res.json(await timeService.assignEntries(items.map((i) => ({ entryId: String(i.entryId), projectId: String(i.projectId) }))));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  });
+  router.post('/margins/unassign-entries', express.json({ limit: '500kb' }), async (req, res) => {
+    try {
+      const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.map(String) : [];
+      if (!timeService || !ids.length || ids.length > 1000 || !ids.every((i) => ID.test(i))) return res.status(400).json({ error: 'Ongeldige gegevens.' });
+      res.json(await timeService.unassignEntries(ids));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
   });
   router.post('/margins/assign-entry', express.json(), async (req, res) => {
     try {
