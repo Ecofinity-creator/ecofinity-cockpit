@@ -145,7 +145,7 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       const customerId = String(req.query.customerId || '');
       if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(customerId)) return res.status(400).json({ error: 'Ongeldige klant.' });
       titles = titles || new EntryTitles({ client: timeService.client, pool: timeService.pool });
-      res.set('Cache-Control', 'no-store').json({ titles: await titles.forCustomer(customerId) });
+      res.set('Cache-Control', 'no-store').json({ titles: await titles.forCustomer(customerId, { all: req.query.alles === '1' }) });
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
   router.get('/margins/customer-deals', async (req, res) => {
