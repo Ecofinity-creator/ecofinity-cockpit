@@ -185,7 +185,7 @@ class TimeTrackingService {
 TimeTrackingService.prototype.margins = async function margins({ status = 'all', laborCostPerHour = 30, excludedUsers = [] } = {}) {
   const rows = (await this.pool.query(`
     SELECT p.project_id, p.deal_id, p.project_title, p.current_phase_code, p.closed, p.local_only,
-           d.customer, d.title AS deal_title, d.deal_closed_at::text AS deal_closed_at, d.web_url AS deal_web_url,
+           d.customer, d.customer_id, d.title AS deal_title, d.deal_closed_at::text AS deal_closed_at, d.web_url AS deal_web_url,
            f.total_excl, f.purchase_price, f.quotation_id, x.amount AS extra_cost,
            t.invoiced_excl, t.drafts_excl,
            (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done,
@@ -212,7 +212,7 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
     const margin = sale != null && cost != null ? sale - cost : null;
     const quoteMargin = sale != null && material != null ? sale - material : null;
     return {
-      projectId: r.project_id, dealId: r.deal_id, customer: r.customer, title: r.project_title || r.deal_title,
+      projectId: r.project_id, dealId: r.deal_id, customer: r.customer, customerId: r.customer_id || null, title: r.project_title || r.deal_title,
       phaseCode: r.current_phase_code, closed: r.closed, localOnly: r.local_only,
       orderedOn: r.deal_closed_at, finishedOn: r.closed && r.last_done ? r.last_done : null, dealWebUrl: r.deal_web_url,
       sale, material, extraCost, stockGain, hours, estHours: r.est_seconds ? Math.round((Number(r.est_seconds) / 3600) * 10) / 10 : null,
