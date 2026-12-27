@@ -11699,9 +11699,9 @@ function viewMargins(){
           ${sel(`data-mgassign="${esc(u.customerId)}"`, '— alles naar project —')}
         </div>
         ${det ? (det.loading ? '<div class="sub" style="margin:6px 0 0 12px;">Laden…</div>' : det.error ? `<div class="warnbox crit">${esc(det.error)}</div>` : `
-          <table class="ledger" style="margin-top:6px; font-size:13px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Omschrijving</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
-          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${esc(e.description||'—')}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
-          </tbody></table>`) : ''}
+          <table class="ledger" style="margin-top:6px; font-size:13px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Werkbon</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
+          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${(t=>{ const own = e.description && !/^werkbon$/i.test(e.description.trim()) ? e.description : ''; return `${t ? `<b>${esc(t.title)}</b>${t.sure?'':' <span class="sub" title="Deze medewerker stond niet op de afspraak; dit is de afspraak van die dag bij deze klant">(afspraak van die dag)</span>'}` : ''}${own ? `<div${t?' class="sub"':''} style="white-space:pre-line;">${esc(own)}</div>` : t ? '' : state.connected && det.titles===null ? '<span class="sub">titel ophalen…</span>' : '<span class="sub">geen titel gevonden</span>'}`; })((det.titles||{})[e.id])}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
+          </tbody></table>${det.titleErr?`<div class="sub">⚠ Titels van de werkbonnen niet opgehaald: ${esc(det.titleErr)}</div>`:''}`) : ''}
       </div>`; }).join('')}
     </div>` : ''}
     ${mg.group!=='project' ? groupTable() : `<div class="panel" style="padding:0; overflow:auto;"><table class="ledger">
@@ -11775,6 +11775,9 @@ function bindMargins(main){
       else mg.detail.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:['afspraak']}];
     }catch(err){ mg.detail.error = err.message; }
     mg.detail.loading = false; render();
+    const det = mg.detail; if(!state.connected || !det || det.error) return; det.titles = null; // titels volgen: de lijst wacht er niet op
+    try{ const r = await fetch(state.apiBase + '/api/finance/margins/entry-titles?customerId=' + encodeURIComponent(c)); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); det.titles = j.titles || {}; }catch(err){ det.titles = {}; det.titleErr = err.message; }
+    if(mg.detail===det && state.view==='margins') render();
   }));
   if(mg.regie){ const g = mg.regie, on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
     on('[data-mgrtitle]','input', el=>{ g.title = el.value; }); on('[data-mgr]','change', el=>{ g[el.dataset.mgr] = el.value; });
