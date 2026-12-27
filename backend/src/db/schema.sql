@@ -399,6 +399,19 @@ CREATE TABLE IF NOT EXISTS yuki_balances (
   accounts   JSONB NOT NULL,
   fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Aankopen per leverancier en maand uit Yuki (excl. btw); grp = 60 handelsgoederen | 61 diensten; contact '' = geen leverancier
+CREATE TABLE IF NOT EXISTS yuki_supplier_months (
+  month    DATE NOT NULL,
+  contact  TEXT NOT NULL,
+  grp      TEXT NOT NULL,
+  amount   NUMERIC(14,2) NOT NULL,
+  n        INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (month, grp, contact)
+);
+CREATE TABLE IF NOT EXISTS yuki_supplier_fetch (
+  month      DATE PRIMARY KEY,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- Saldi van de tweede vennootschap (andere administratie in Yuki), voor de cijfers van de groep
 CREATE TABLE IF NOT EXISTS yuki_group_balances (
   admin_id   TEXT NOT NULL,

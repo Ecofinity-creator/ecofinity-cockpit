@@ -199,9 +199,23 @@ class BillingService {
   }
 
   /** Voorziene uren aanvullen voor offertes die al bekend waren (ook afgewerkte projecten); de andere cijfers blijven ongemoeid. */
+  /** Alles inhalen, los van de rondes (die lopen in het weekend maar om de 30 min): telkens 60 offertes, dan een minuut pauze voor Teamleader. */
+  async catchUpPlannedHours({ pauseMs = 60000 } = {}) {
+    if (this._plannedRunning) return { skipped: true };
+    this._plannedRunning = true; let total = 0;
+    try {
+      for (;;) {
+        const r = await this.fillPlannedHours(); total += r.done; // eslint-disable-line no-await-in-loop
+        if (!r.more) return { done: total };
+        await new Promise((ok) => { const t = setTimeout(ok, pauseMs); if (t.unref) t.unref(); }); // eslint-disable-line no-await-in-loop
+      }
+    } finally { this._plannedRunning = false; }
+  }
+
   async fillPlannedHours(max = 60) {
-    const rows = (await this.pool.query(`SELECT f.deal_id FROM deal_financials f JOIN projects p ON p.deal_id = f.deal_id
-       WHERE f.quotation_id IS NOT NULL AND f.planned_at IS NULL ORDER BY p.closed, f.fetched_at DESC LIMIT $1`, [max])).rows;
+    const rows = (await this.pool.query(`SELECT f.deal_id FROM deal_financials f JOIN deals d ON d.deal_id = f.deal_id
+       WHERE f.quotation_id IS NOT NULL AND f.planned_at IS NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = f.deal_id)
+       ORDER BY d.deal_closed_at DESC NULLS LAST LIMIT $1`, [max])).rows;
     let done = 0;
     for (const { deal_id: id } of rows) {
       let ph = { hours: null, unclear: [] };
@@ -210,7 +224,7 @@ class BillingService {
       } catch (e) { if (e.status === 429) break; console.warn(`[voorziene uren] deal ${id}: ${e.message}`); }
       await this.pool.query('UPDATE deal_financials SET planned_hours = $2, planned_unclear = $3, planned_at = now() WHERE deal_id = $1', [id, ph.hours, ph.unclear.join('; ') || null]); // eslint-disable-line no-await-in-loop
     }
-    return { done };
+    return { done, more: rows.length === max };
   }
 
   _finOut(r, extra = null) {

@@ -1308,6 +1308,7 @@ const NAV = [
     {key:'stock', label:'Voorraad'},
     {key:'returns', label:'Retours'},
     {key:'materials', label:'Materiaal & leveranciers'},
+    {key:'supturn', label:'Omzet per leverancier'},
   ]},
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
@@ -1330,7 +1331,7 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['mailings','finance','margins','nasmove','loose','premies','profile']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['mailings','finance','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
@@ -11547,6 +11548,58 @@ function yukiSection(year, corr){
       <tr class="tot"><td>${D.year} tot nu</td><td class="r">${eur0(y.revenue)}</td><td class="r">${eur0(y.gross)}</td><td class="r">${pct(y.grossPct)}</td><td class="r">${eur0(y.ebitda)}</td><td class="r">${pct(y.ebitdaPct)}</td><td class="r">${eur0(y.net)}</td><td class="r"><b>${pct(y.netPct)}</b></td></tr>
     </tbody></table>`;
 }
+/* ---------- Omzet per leverancier: aankopen uit Yuki, excl. btw, laatste jaren ---------- */
+const sup = {data:null, loading:false, error:null, q:'', grp:'60', sort:null, dir:-1, open:null, poll:null};
+async function supLoad(force){
+  if(sup.loading || !state.connected) return; sup.loading = true; clearTimeout(sup.poll);
+  try{ const r = await fetch(state.apiBase + '/api/finance/leveranciers' + (force?'?opnieuw=1':'')); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); sup.data = d; sup.error = null; }catch(err){ sup.error = err.message; }
+  sup.loading = false; if(state.view!=='supturn') return;
+  if(sup.data && sup.data.waiting && !sup.data.error) sup.poll = setTimeout(()=>{ if(state.view==='supturn') supLoad(); }, 6000);
+  render();
+}
+/** Rijen per leverancier: { name, y:{2026:…}, prev (zelfde periode vorig jaar), delta }. Pure functie. */
+function supRows(d, grp){
+  const now = d.years[0], upto = d.today.slice(5,7), groups = grp==='all' ? ['60','61'] : [grp];
+  return d.suppliers.map(s=>{ const y = {}, months = {}; let prev = 0;
+    for(const g of groups) for(const [m,v] of Object.entries(s.months[g]||{})){ months[m] = (months[m]||0)+v; const yr = Number(m.slice(0,4)); y[yr] = (y[yr]||0)+v; if(yr===now-1 && m.slice(5,7)<=upto) prev += v; }
+    return {name:s.name, y, months, prev, delta: prev>0 ? (y[now]||0)/prev-1 : null, total:Object.values(y).reduce((a,b)=>a+b,0)}; }).filter(r=>Object.keys(r.y).length && Object.values(r.y).some(v=>Math.abs(v)>=0.5));
+}
+function viewSupTurn(){
+  const head = `<div class="pagehead"><h1>Omzet per leverancier</h1><div class="desc">Wat jullie aankopen bij elke leverancier, uit de boekhouding (Yuki). Alle bedragen excl. btw, creditnota's zijn er al af. Enkel wat al geboekt is.</div></div>`;
+  if(!state.connected) return head + '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
+  if(!sup.data && !sup.loading && !sup.error) setTimeout(()=>{ if(!sup.data && !sup.loading) supLoad(); }, 0);
+  const d = sup.data; if(!d) return head + `<div class="panel">${sup.error?`<div class="warnbox crit">${esc(sup.error)}</div><button class="q-btn ghost" data-supretry>Opnieuw proberen</button>`:'<div class="sub">Laden…</div>'}</div>`;
+  if(!d.configured) return head + '<div class="panel"><div class="sub">De koppeling met Yuki is niet ingesteld.</div></div>';
+  const now = d.years[0], pct = v => v==null ? '—' : (v>0?'+':'') + Math.round(v*100).toLocaleString('nl-BE') + '%', partial = d.today.slice(5) !== '12-31';
+  const all = supRows(d, sup.grp), sum = (l,yr) => l.reduce((t,r)=>t+(r.y[yr]||0),0), tot = sum(all, now), q = sup.q.trim().toLowerCase();
+  const years = d.years.filter(yr=>all.some(r=>r.y[yr])), key = sup.sort || 'y'+now;
+  const val = r => key==='name' ? r.name : key==='delta' ? r.delta : key==='share' ? r.y[now]||0 : r.y[Number(key.slice(1))]||0;
+  const rows = all.filter(r=>!q || r.name.toLowerCase().includes(q)).sort((a,b)=>{ if(!a.name!==!b.name) return a.name?-1:1; const x=val(a), y=val(b); if(x==null||y==null) return x==null?(y==null?0:1):-1; return (typeof x==='string'?x.localeCompare(y,'nl'):x-y)*sup.dir; });
+  const T = {prev:rows.reduce((t,r)=>t+r.prev,0)}, th = (k,l,r) => `<th ${r?'class="r"':''} data-supsort="${k}" style="cursor:pointer;">${l}${key===k?(sup.dir>0?' ▲':' ▼'):''}</th>`;
+  const mon = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'], cols = years.length+3;
+  const detail = r => `<tr><td colspan="${cols}" style="background:var(--panel-2,#f7f9f5); white-space:normal;"><table class="ledger" style="font-size:12px;"><thead><tr><th>Per maand</th>${mon.map(m=>`<th class="r">${m}</th>`).join('')}</tr></thead><tbody>${years.map(yr=>`<tr><td><b>${yr}</b></td>${mon.map((_,i)=>{ const v = r.months[`${yr}-${String(i+1).padStart(2,'0')}`]; return `<td class="r">${v?eur0(v):'<span class="sub">·</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></td></tr>`;
+  const top5 = [...all].filter(r=>r.name).sort((a,b)=>(b.y[now]||0)-(a.y[now]||0)).slice(0,5).reduce((t,r)=>t+(r.y[now]||0),0), prevAll = all.reduce((t,r)=>t+r.prev,0);
+  const kpi = (n,l,s) => `<div class="kpi"><div class="num">${n}</div><div class="lbl">${l}</div>${s?`<div class="sub2">${s}</div>`:''}</div>`;
+  return head + `${d.waiting && !d.error ? `<div class="warnbox" style="margin-bottom:12px;">De cockpit haalt de boekingen op uit Yuki: nog ${d.waiting} maand${d.waiting===1?'':'en'}. De cijfers groeien vanzelf aan.</div>` : ''}${d.error?`<div class="warnbox crit" style="margin-bottom:12px;">Yuki antwoordt niet zoals verwacht: ${esc(d.error)} <button class="pill-btn" data-supretry>Opnieuw proberen</button></div>`:''}
+    <div class="panel" style="margin-bottom:14px; display:flex; gap:14px 22px; flex-wrap:wrap; align-items:flex-end; font-size:13px;">
+      <div><div class="k" style="margin-bottom:4px;">Leverancier zoeken</div><input type="search" id="supSearch" value="${esc(sup.q)}" placeholder="Typ een naam…" style="font-size:13px; padding:7px 8px; border:1px solid var(--line-strong); width:220px;"></div>
+      <div><div class="k" style="margin-bottom:4px;">Soort aankoop</div><div style="display:flex; gap:6px; flex-wrap:wrap;">${[['60','Materiaal (rekening 60)'],['61','Diensten en kosten (61)'],['all','Alles']].map(([k,l])=>`<button class="pill-btn" data-supgrp="${k}" style="${sup.grp===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${l}</button>`).join('')}</div></div>
+      <button class="pill-btn" data-supcsv>Export (CSV)</button></div>
+    <div class="kpi-grid fin-kpis">${kpi(eur0(tot), `Aankopen ${now}`, `${all.filter(r=>r.name && r.y[now]).length} leveranciers`)}${kpi(prevAll>0?pct(tot/prevAll-1):'—', `Tegenover ${now-1}`, `zelfde maanden: ${eur0(prevAll)}`)}${kpi(tot>0?Math.round(top5/tot*100)+'%':'—', 'Bij de 5 grootste leveranciers', eur0(top5))}</div>
+    <div class="panel mg-table"><table class="ledger"><thead><tr>${th('name','Leverancier')}${years.map(yr=>th('y'+yr, yr===now && partial ? `${yr} tot nu` : String(yr), 1)).join('')}${th('delta',`t.o.v. ${now-1}`,1)}${th('share','Aandeel',1)}</tr></thead><tbody>
+      ${rows.map(r=>`<tr class="clickrow" data-supopen="${esc(r.name)}" title="Toon per maand"><td><b>${r.name?esc(r.name):'<span class="sub">Boekingen zonder leverancier</span>'}</b></td>${years.map(yr=>`<td class="r">${r.y[yr]?eur0(r.y[yr]):'<span class="sub">—</span>'}</td>`).join('')}<td class="r">${pct(r.delta)}</td><td class="r sub">${tot>0&&r.y[now]?(Math.round(r.y[now]/tot*1000)/10).toLocaleString('nl-BE')+'%':'—'}</td></tr>${sup.open===r.name?detail(r):''}`).join('') || `<tr><td colspan="${cols}" class="sub">${d.waiting?'Nog aan het laden…':'Geen leveranciers gevonden.'}</td></tr>`}</tbody>
+      ${rows.length?`<tfoot><tr style="font-weight:600;"><td>Totaal (${rows.length})</td>${years.map(yr=>`<td class="r">${eur0(sum(rows,yr))}</td>`).join('')}<td class="r">${T.prev>0?pct(sum(rows,now)/T.prev-1):'—'}</td><td></td></tr></tfoot>`:''}</table></div>
+    <div class="sub" style="margin-top:8px;">"t.o.v. ${now-1}" vergelijkt dezelfde maanden. Voorraadwijzigingen (609) tellen niet mee, investeringen (rekening 2) ook niet.${d.fetchedAt?` Laatst bijgewerkt: ${fmtDateTime(d.fetchedAt)}.`:''}</div>`;
+}
+function bindSupTurn(main){
+  if(state.view!=='supturn') return; const on = (s,ev,fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  on('#supSearch','input', el=>{ sup.q = el.value; const at = el.selectionStart; render(); const n = document.getElementById('supSearch'); if(n){ n.focus(); n.setSelectionRange(at,at); } });
+  on('[data-supgrp]','click', el=>{ sup.grp = el.dataset.supgrp; render(); }); on('[data-supretry]','click', ()=>supLoad(true));
+  on('[data-supsort]','click', el=>{ const k = el.dataset.supsort, cur = sup.sort || 'y'+sup.data.years[0]; if(cur===k) sup.dir *= -1; else { sup.sort = k; sup.dir = k==='name'?1:-1; } render(); });
+  on('[data-supopen]','click', el=>{ sup.open = sup.open===el.dataset.supopen ? null : el.dataset.supopen; render(); });
+  on('[data-supcsv]','click', ()=>{ const d = sup.data, ys = [...d.years].reverse(), c = v => '"'+String(v).replace(/"/g,'""').replace(/^([=+@-])/,"'$1")+'"', lines = [['Leverancier',...ys].join(';')].concat(supRows(d,sup.grp).sort((a,b)=>(b.y[d.years[0]]||0)-(a.y[d.years[0]]||0)).map(r=>[c(r.name||'Zonder leverancier'),...ys.map(y=>(Math.round((r.y[y]||0)*100)/100).toString().replace('.',','))].join(';')));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')], {type:'text/csv;charset=utf-8'})); a.download = 'omzet-per-leverancier.csv'; document.body.appendChild(a); a.click(); a.remove(); });
+}
 /* ---------- Marge per project (verkoop − materiaal − uren x interne uurkost) ---------- */
 const mg = {detail:null, status:'open', data:null, loading:false, error:null, sort:'orderedOn', dir:-1, q:'', kind:'', year:'', group:'project', gsort:'margin', gdir:-1, busy:false, rateDraft:null, msg:null};
 const MG_DEMO = (()=>{ const rows=[['Familie De Smet','Warmtepomp lucht/water',12400,7100,26,40,false],['Peeters','Zonnepanelen 12 st.',8900,5200,18,16,false],['Janssens','Thuisbatterij',6200,4300,6,6,true],['Claeys','Airco 3 units',7600,4100,31,24,true],['Vermeulen','Laadpaal',1900,950,4,4,false]];
@@ -14832,6 +14885,7 @@ function render(){
       case 'openpoints': html = viewOpenPoints(); break;
       case 'deliveries': html = viewDeliveries(); break;
       case 'nasmove': html = viewNas(); break;
+      case 'supturn': html = canFin() ? viewSupTurn() : viewDashboard(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
@@ -14913,6 +14967,7 @@ function render(){
   bindRepairs(main);
   bindReturns(main);
   bindReorders(main);
+  bindSupTurn(main);
   bindStock(main);
   bindLoose(main);
   bindWorkOrders(main);
