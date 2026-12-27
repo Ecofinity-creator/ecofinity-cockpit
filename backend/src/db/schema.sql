@@ -1701,3 +1701,9 @@ CREATE INDEX IF NOT EXISTS idx_regie_invoices_project ON regie_invoices(project_
 -- Regieproject dat bij een ticket hoort: samen gefactureerd met de interventies en losse bestellingen van dat ticket
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS ticket_id INTEGER;
 CREATE INDEX IF NOT EXISTS idx_projects_ticket ON projects(ticket_id) WHERE ticket_id IS NOT NULL;
+-- Projecten waarbij geen (volledige) kostprijs hoort, bv. enkel programmatie: niet meer melden bij "Ontbrekende bedragen"
+CREATE TABLE IF NOT EXISTS deal_no_cost (
+  deal_id    TEXT PRIMARY KEY,
+  author     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

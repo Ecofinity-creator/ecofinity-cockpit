@@ -8876,7 +8876,7 @@ function finGap(p){
   const f = canFin() ? projectFin(p) : null;
   if(!f) return null;
   if(f.totalExcl == null) return f.costPending ? null : 'bedrag';
-  return !f.purchasePrice && !f.costPending ? 'kostprijs' : null;
+  return !f.purchasePrice && !f.costPending && !p.costIgnored ? 'kostprijs' : null;
 }
 function kanbanGapButton(live){
   const n = live.filter(p=>finGap(p)==='kostprijs' && PHASES.some(ph=>ph.code===p.currentPhaseCode)).length;
@@ -8893,7 +8893,7 @@ function kanbanTotals(items){
     sell += f.totalExcl || 0;
     if(f.purchasePrice) cost += f.purchasePrice;
     else if(f.costPending) costPending++;
-    else noCost++;
+    else if(!p.costIgnored) noCost++;
   }
   const k = v => v>=1000 ? '€ '+(v/1000).toLocaleString('nl-BE',{maximumFractionDigits:1})+'k' : '€ '+Math.round(v);
   const full = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v);
@@ -9445,6 +9445,48 @@ function bindLocalProject(main){
   }));
 }
 
+/* ---------- Kanban: gewonnen deals zonder project, zodat de facturatie niet vergeten wordt ---------- */
+const npj = {d:null, loading:false, error:null, at:0, open:false, all:false, busy:null, pick:null, msg:null};
+async function npjLoad(){
+  if(npj.loading) return; npj.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/finance/deals-zonder-project'); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); npj.d = j; npj.error = null; }catch(err){ npj.error = err.message; }
+  npj.loading = false; npj.at = Date.now();
+  if(state.view==='kanban' && !formOpen()) render();
+  if(npj.d && npj.d.loading && !npj.d.error && !npj.error) setTimeout(()=>{ if(state.view==='kanban') npjLoad(); }, 8000);
+}
+function noProjPanel(){
+  if(!state.connected || !canFin()) return '';
+  if(!npj.loading && Date.now()-npj.at > 10*60000) setTimeout(npjLoad, 0);
+  if(npj.error && !npj.d) return `<div class="panel" style="margin-bottom:12px; font-size:13px;">Gewonnen deals zonder project konden niet geladen worden: ${esc(npj.error)}</div>`;
+  const hit = x => matchesSearch({customer:x.customer, type:x.title, projectTitle:x.title, dealTitle:x.title}), items = ((npj.d||{}).items||[]).filter(hit); if(!items.length && !npj.msg) return '';
+  const todo = items.filter(x=>x.state!=='klaar'), list = npj.all ? items : todo, open = npj.open || !!state.search;
+  const sum = todo.reduce((s,x)=>s+(x.open||0),0), load = (npj.d||{}).loading;
+  const st = x => x.state==='laden' ? '<span class="sub">nakijken…</span>' : x.state==='onbekend' ? '<span style="color:#b5502b;">geen bedrag, niets gefactureerd</span>' : x.state==='klaar' ? '✓ gefactureerd' : `<b style="color:#b5502b;">${eur0(x.open)}</b> open${x.invoiced?` <span class="sub">· ${eur0(x.invoiced)} gefactureerd</span>`:''}${x.drafts?` <span class="sub">· ${eur0(x.drafts)} in concept</span>`:''}`;
+  return `<div class="panel" style="margin-bottom:12px; font-size:13px; border-left:4px solid #e08a3c;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><span>⚠ <b>${todo.length} gewonnen deal${todo.length===1?'':'s'} zonder project</b> nog niet (volledig) gefactureerd${sum?`, samen ${eur0(sum)} excl. btw`:''}.${load?` <span class="sub">Facturen nakijken, nog ${load}…</span>`:''}</span>
+      <button class="pill-btn" data-npjopen style="margin-left:auto;">${open?'Verbergen':'Tonen'}</button></div>
+    ${npj.msg?`<div class="sub" style="margin-top:6px;">${esc(npj.msg)}</div>`:''}${(npj.d||{}).error?`<div class="sub" style="color:#b5502b;">Facturen konden niet allemaal nagekeken worden: ${esc(npj.d.error)}</div>`:''}
+    ${open ? `<div class="sub" style="margin:8px 0;">Besteld sinds 1 januari vorig jaar. Zet een deal op het bord om ze op te volgen en te factureren. Een factuur telt enkel mee als ze in Teamleader aan de deal hangt. <label style="cursor:pointer;"><input type="checkbox" data-npjall ${npj.all?'checked':''}> ook volledig gefactureerde deals tonen</label></div>
+      <div style="max-height:420px; overflow:auto;"><table class="ledger"><thead><tr><th>Klant</th><th>Besteld</th><th class="r">Verkoop</th><th>Facturatie</th><th></th></tr></thead><tbody>${list.map(x=>`<tr><td style="white-space:normal;"><b>${esc(x.customer)}</b><div class="sub">${esc(x.title||'')} · <a href="${esc(dealTlUrl({dealId:x.dealId, dealWebUrl:x.webUrl}))}" target="teamleader">Teamleader ↗</a></div></td><td>${fmt(x.orderedOn)}</td><td class="r">${eur0(x.value)}</td><td>${st(x)}</td>
+        <td class="r" style="white-space:nowrap;">${npj.busy===x.dealId ? '<span class="sub">Bezig…</span>' : `<select data-npjact="${esc(x.dealId)}" ${npj.busy?'disabled':''} aria-label="Actie voor ${esc(x.customer)}" style="font-size:13px; padding:3px;"><option value="">Kies…</option><option value="klaar">Op het bord: uitgevoerd, te factureren</option><option value="bezig">Op het bord: nog in uitvoering</option><option value="skip">Geen project nodig, uit deze lijst</option></select>`}</td></tr>`).join('') || '<tr><td colspan="5" class="sub">Niets te doen.</td></tr>'}</tbody></table></div>` : ''}</div>`;
+}
+function bindNoProj(main){
+  const on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  on('[data-npjopen]','click', ()=>{ npj.open = !npj.open; render(); }); on('[data-npjall]','change', el=>{ npj.all = el.checked; render(); });
+  on('[data-npjact]','change', async el=>{
+    const a = el.value, x = npj.d.items.find(i=>i.dealId===el.dataset.npjact); if(!a || !x || npj.busy) return;
+    if(a==='skip' && !confirm(`${x.customer}: "${x.title}" uit deze lijst halen? Er wordt dan geen project voor gemaakt.`)){ el.value = ''; return; }
+    npj.busy = x.dealId; npj.msg = null; render();
+    try{
+      const r = await fetch(state.apiBase + '/api/finance/' + (a==='skip' ? 'deals-zonder-project/overslaan' : 'margins/deal-project'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(a==='skip' ? {dealId:x.dealId} : {customerId:x.customerId, dealId:x.dealId, stage:a})});
+      const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+      npj.d.items = npj.d.items.filter(i=>i!==x); mg.data = null;
+      npj.msg = a==='skip' ? `"${x.title}" van ${x.customer} uit de lijst gehaald.` : `"${x.title}" van ${x.customer} staat op het bord bij "${a==='klaar'?'Uitvoering afgewerkt':'In uitvoering'}".${j.scheme?'':' Bevestig nog het facturatieschema op de projectpagina.'}`;
+      if(a!=='skip') await refreshCockpitData();
+    }catch(err){ npj.msg = 'Niet gelukt: ' + err.message; }
+    npj.busy = null; render();
+  });
+}
 function kanbanOffBoard(live){
   const off = live.filter(p=>matchesSearch(p) && !PHASES.some(ph=>ph.code===p.currentPhaseCode));
   if(!off.length) return '';
@@ -9471,6 +9513,7 @@ function viewKanban(){
     ${kanbanModal()}${closeModal()}${stockModal()}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
+    ${noProjPanel()}
     ${kanbanOffBoard(live)}
     ${kLegend()}
     <div class="kanban">
@@ -11182,7 +11225,7 @@ function finRows(codes, list){
     const invoiced = i ? i.invoicedExcl + i.draftsExcl : null;
     return {p, sell, cost, invoiced, booked: i ? i.invoicedExcl : null, drafts: i ? i.draftsExcl : null,
       open: sell!=null && invoiced!=null ? Math.max(0, sell - invoiced) : null, known: !!i,
-      fromDeal: f.source==='deal', noSell: sell==null, noCost: sell!=null && !cost};
+      fromDeal: f.source==='deal', noSell: sell==null, noCost: sell!=null && !cost && !p.costIgnored};
   }).sort((a,b)=>a.p.priority-b.p.priority);
 }
 const sumOf = (rows, k) => rows.reduce((t,r)=>t+(r[k]||0),0);
@@ -11234,7 +11277,17 @@ async function saveCostInput(dealId){
   render();
   if(keep){ const el = document.querySelector(`[data-ci="${CSS.escape(keep)}"]`); if(el){ el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){} } }
 }
+async function costIgnore(dealId, on){
+  const p = PROJECTS.find(x=>x.dealId===dealId); if(!p || fin.ignBusy) return;
+  fin.ignBusy = true; fin.ignErr = null; render();
+  try{
+    if(state.connected){ const r = await fetch(state.apiBase + '/api/finance/cost-ignore', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dealId, ignore:on})}); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); }
+    p.costIgnored = on;
+  }catch(err){ fin.ignErr = 'Niet bewaard: ' + err.message; }
+  fin.ignBusy = false; render();
+}
 function bindCostInputs(main){
+  main.querySelectorAll('[data-costign]').forEach(b=>b.addEventListener('click', ()=>costIgnore(b.dataset.costign, b.dataset.on==='1')));
   main.querySelectorAll('[data-ci]').forEach(i=>{
     i.addEventListener('input', ()=>{ costDraft[i.dataset.ci] = {v:i.value}; });
     i.addEventListener('keydown', e=>{ if(e.key==='Enter') saveCostInput(i.dataset.ci); });
@@ -11252,8 +11305,8 @@ function finTodoClosed(all){
   const closed = finRows(null, PROJECTS.filter(p=>p.closed && p.projectId && !isRegieProject(p) && String(p.dealClosedAt||'') >= `${y-1}-01-01` && (!state.connected || (p.financials && !p.financials.costPending))));
   const bySale = (a,b)=>(b.sell||0)-(a.sell||0);
   // vorig jaar: enkel met een verkoopbedrag; dit jaar alles
-  return {done: closed.filter(r=>!r.cost && (r.sell || String(r.p.dealClosedAt) >= `${y}-01-01`)).sort(bySale),
-    low: [...all, ...closed.filter(r=>String(r.p.dealClosedAt) >= `${y}-01-01`)].filter(r=>r.sell>500 && r.cost>1 && r.cost/r.sell<0.15).sort(bySale)};
+  return {done: closed.filter(r=>!r.cost && !r.p.costIgnored && (r.sell || String(r.p.dealClosedAt) >= `${y}-01-01`)).sort(bySale),
+    low: [...all, ...closed.filter(r=>String(r.p.dealClosedAt) >= `${y}-01-01`)].filter(r=>r.sell>500 && !r.p.costIgnored && r.cost>1 && r.cost/r.sell<0.15).sort(bySale)};
 }
 /** Projecten waarvan in Teamleader gegevens ontbreken (blijvend, tot ze aangevuld worden). */
 function finTodoSection(all){
@@ -11262,18 +11315,21 @@ function finTodoSection(all){
   const loading = !state.connected ? 0 : all.filter(r=>{ const f = r.p.financials; return !f || f.costPending; }).length;
   const reason = r => r.noSell ? 'Geen bedrag: geen aanvaarde offerte en geen dealwaarde' : r.fromDeal && !r.noCost ? 'Geen aanvaarde offerte: verkoop = dealwaarde' : r.fromDeal ? 'Geen aanvaarde offerte: verkoop = dealwaarde, geen kostprijs' : 'Aanvaarde offerte zonder aankoopprijzen';
   const isOpen = !!fin.open.todo, {done, low} = finTodoClosed(all);
+  const ignored = PROJECTS.filter(p=>p.costIgnored && p.projectId);
   const row = (r, why, input) => `<tr><td class="mono">${prioNr(r.p.priority)}</td><td><a href="#" data-xcproject="${esc(r.p.id)}" style="color:inherit;">${esc(r.p.customer)}</a><div class="sub">${esc(r.p.projectTitle||r.p.type||'')}${r.p.closed?` · besteld ${fmt(r.p.dealClosedAt)}`:''}</div></td>
         <td>${r.p.closed ? 'Afgewerkt' : esc(phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '')}</td><td>${esc(why)}</td><td class="r">${eur0(r.sell)}</td>
         <td class="r" style="white-space:nowrap;">${input && !r.cost && state.connected ? costInput(r.p) : eur0(r.cost)}</td>
-        <td>${dealTlUrl(r.p) ? `<a href="${esc(dealTlUrl(r.p))}" target="teamleader" data-qtl title="Open de deal in Teamleader om de offerte aan te vullen">Teamleader ↗</a>` : ''}</td></tr>`;
-  const table = (rows) => `<table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th class="r">Kostprijs</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="sub">Niets aan te vullen.</td></tr>'}</tbody></table>`;
+        <td>${dealTlUrl(r.p) ? `<a href="${esc(dealTlUrl(r.p))}" target="teamleader" data-qtl title="Open de deal in Teamleader om de offerte aan te vullen">Teamleader ↗</a>` : ''}</td>
+        <td class="r">${r.p.costIgnored || r.p.closed || r.noCost || !input ? `<button class="pill-btn" data-costign="${esc(r.p.dealId)}" data-on="${r.p.costIgnored?0:1}" ${fin.ignBusy?'disabled':''} title="${r.p.costIgnored?'Terug in de lijst':'Kostprijs is hier niet nodig, bv. enkel programmatie'}">${r.p.costIgnored?'Terugzetten':'Negeren'}</button>` : ''}</td></tr>`;
+  const table = (rows) => `<table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th class="r">Kostprijs</th><th></th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="sub">Niets aan te vullen.</td></tr>'}</tbody></table>`;
   return `<div class="fin-sec" id="finTodo"><h2>Ontbrekende bedragen</h2><span class="sub">${todo.length} lopend · ${done.length} afgewerkt zonder kostprijs · ${low.length} met een opvallend lage kostprijs${loading?` · ${loading} nog aan het laden (niet in deze lijst)`:''}</span>
       <button class="pill-btn" data-fintoggle="todo" style="margin-left:auto;">${isOpen?'Verbergen':'Toon projecten'}</button></div>
     ${isOpen ? `<div class="sub" style="margin-bottom:6px;">Vul de kostprijs (excl. btw) hier in: ze wordt enkel in de cockpit bewaard, de offerte in Teamleader blijft ongewijzigd. Ontbreekt de aanvaarde offerte, zet die dan in Teamleader op "aanvaard".</div>
-      <div class="sub" style="margin-bottom:8px;">Enkel werkuren en geen materiaal? Vul dan 1 in, dan verdwijnt het project uit de lijst.</div>
+      <div class="sub" style="margin-bottom:8px;">Is het normaal dat er geen kostprijs is, bv. bij enkel programmatie? Klik dan op <b>Negeren</b>.</div>${fin.ignErr?`<div class="warnbox crit">${esc(fin.ignErr)}</div>`:''}
       <h4 style="margin:10px 0 6px;">Lopende projecten (${todo.length})</h4>${table(todo.map(r=>row(r, reason(r), true)).join(''))}
       <h4 style="margin:16px 0 6px;">Afgewerkte projecten zonder kostprijs (${done.length})</h4><div class="sub" style="margin-bottom:6px;">Besteld sinds 1 januari ${finTodoYear()-1}.</div>${table(done.map(r=>row(r, r.sell ? 'Geen kostprijs' : 'Geen kostprijs, en geen verkoopbedrag', true)).join(''))}
-      <h4 style="margin:16px 0 6px;">Opvallend lage kostprijs (${low.length})</h4><div class="sub" style="margin-bottom:6px;">Minder dan 15% van de verkoop: mogelijk is maar een deel van het materiaal ingevuld. Klik op de klant om op de projectpagina een bijkomende kostprijs in te geven.</div>${table(low.map(r=>row(r, `Kostprijs is ${Math.round(r.cost/r.sell*100)}% van de verkoop`, false)).join(''))}` : ''}`;
+      <h4 style="margin:16px 0 6px;">Opvallend lage kostprijs (${low.length})</h4><div class="sub" style="margin-bottom:6px;">Minder dan 15% van de verkoop: mogelijk is maar een deel van het materiaal ingevuld. Klik op de klant om op de projectpagina een bijkomende kostprijs in te geven.</div>${table(low.map(r=>row(r, `Kostprijs is ${Math.round(r.cost/r.sell*100)}% van de verkoop`, false)).join(''))}
+      ${ignored.length ? `<div style="margin-top:14px;"><button class="pill-btn" data-fintoggle="ignored">${fin.open.ignored?'Verberg':'Toon'} genegeerde projecten (${ignored.length})</button></div>${fin.open.ignored ? table(finRows(null, ignored).map(r=>row(r, 'Genegeerd', false)).join('')) : ''}` : ''}` : ''}`;
 }
 /* Diagnose agenda-koppeling (supervisor/beheerder): waarom wordt er geen afspraak gevonden? */
 const agendaDiag = {};
@@ -14748,6 +14804,7 @@ function render(){
   bindLocalProject(main);
   bindInvoiceHold(main);
   bindRegie(main);
+  bindNoProj(main);
   bindProjectClose(main);
   bindExtraCost(main);
   bindCostInputs(main);
