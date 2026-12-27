@@ -7,7 +7,7 @@ const { parseAmount, setExtraCost, setCostIgnored } = require('../billing/extraC
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null, supplierTurnover = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -207,12 +207,17 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     try {
       const { dealId, amount, note, author } = req.body || {};
       if (!/^[A-Za-z0-9-]{1,64}$/.test(String(dealId || ''))) return res.status(400).json({ error: 'Ongeldige deal.' });
-      const n = parseAmount(amount);
-      if (n === null) return res.status(400).json({ error: 'Geef een geldig bedrag in, bijvoorbeeld 1250,50.' });
+      const n = parseAmount(amount, { signed: true });
+      if (n === null) return res.status(400).json({ error: 'Geef een geldig bedrag in, bijvoorbeeld 1250,50 of -500.' });
       const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) || null : null);
       const extraCost = await setExtraCost(financeService.pool, dealId, { amount: n, note: text(note, 300), author: (req.user && req.user.name) || text(author, 80) });
       return res.json({ ok: true, extraCost });
     } catch (err) { return res.status(err.status || 502).json({ error: err.message }); }
+  });
+
+  // Aankopen per leverancier, laatste jaren (Yuki)
+  router.get('/leveranciers', async (req, res) => {
+    try { res.set('Cache-Control', 'no-store').json(supplierTurnover ? await supplierTurnover.overview({ force: req.query.opnieuw === '1' }) : { configured: false }); } catch (err) { res.status(502).json({ error: err.message }); }
   });
 
   // Bedrijfscijfers uit Yuki (week / maand / jaar + balansratio's)

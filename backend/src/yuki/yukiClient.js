@@ -45,6 +45,19 @@ function parseBalances(xml) {
   return out;
 }
 
+/** Boekingen uit het antwoord van GLAccountTransactions: [{ id, date, description, amount, contact, code }]. */
+function parseTransactions(xml) {
+  let s = String(xml || '');
+  if (/&lt;GLAccountTransaction\b/.test(s)) s = unesc(s);
+  const out = []; const re = /<(?:\w+:)?GLAccountTransaction\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?GLAccountTransaction>/g; let m;
+  const field = (body, name) => unesc(((new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${name}>`).exec(body) || [])[1] || '').trim());
+  while ((m = re.exec(s)) !== null) {
+    out.push({ id: (/\bID\s*=\s*"([^"]*)"/i.exec(m[1]) || [])[1] || null, date: field(m[2], 'Date').slice(0, 10), description: field(m[2], 'Description'),
+      amount: Number(field(m[2], 'Amount').replace(',', '.')) || 0, contact: field(m[2], 'Contact'), code: field(m[2], 'GLAccountCode') });
+  }
+  return out;
+}
+
 class YukiClient {
   constructor({ accessKey, administrationId, baseUrl = 'https://api.yukiworks.be', http = axios } = {}) {
     this.accessKey = accessKey;
@@ -81,6 +94,15 @@ class YukiClient {
 
   async administrations() { return parseAdministrations(await this.call('Administrations', { sessionID: await this.sessionId() })); }
 
+  /** Alle boekingen in een periode (YYYY-MM-DD, beide inbegrepen); code leeg = alle rekeningen. */
+  async transactions(from, to, code = '') {
+    const ask = async () => this.call('GLAccountTransactions', { sessionID: await this.sessionId(), administrationID: this.administrationId, GLAccountCode: code, StartDate: from, EndDate: to });
+    let xml;
+    try { xml = await ask(); } catch (e) { if (!/session/i.test(e.message)) throw e; this.session = null; xml = await ask(); }
+    if (!/GLAccountTransactions/.test(xml)) throw new Error('Yuki GLAccountTransactions: onverwacht antwoord');
+    return parseTransactions(xml);
+  }
+
   /** Saldi van alle grootboekrekeningen op datum (YYYY-MM-DD). */
   async balances(date) {
     const sid = await this.sessionId();
@@ -93,4 +115,4 @@ class YukiClient {
   }
 }
 
-module.exports = { YukiClient, parseBalances, parseAdministrations, envelope };
+module.exports = { YukiClient, parseTransactions, parseBalances, parseAdministrations, envelope };

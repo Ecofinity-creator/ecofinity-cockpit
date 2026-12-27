@@ -283,6 +283,7 @@ async function main() {
       noProject: new (require('./projects/dealsWithoutProject').DealsWithoutProject)({ pool, client }),
       regieProjects: new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client }),
       profile: new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService }),
+      supplierTurnover: new (require('./yuki/supplierTurnover').SupplierTurnoverService)({ pool, client: yukiService.client }),
       ledgerFix: new (require('./billing/ledgerFixService').LedgerFixService)({ client, pool, billing }) }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');
@@ -671,7 +672,7 @@ async function main() {
         billing.fillDealValues()
           .catch((err) => console.warn(`[${source}] dealwaarden ophalen mislukt:`, err.message))
           .then(() => billing.refreshFinancialsBatch())
-          .then(() => billing.fillPlannedHours())
+          .then(() => { billing.catchUpPlannedHours().catch((err) => console.warn(`[${source}] voorziene uren:`, err.message)); })
           .catch((err) => console.warn(`[${source}] financieel bijwerken mislukt:`, err.message))
           .then(() => financeService.snapshotIfDue(dataProvider))
           .catch((err) => console.warn(`[${source}] financiële stand bewaren mislukt:`, err.message))
