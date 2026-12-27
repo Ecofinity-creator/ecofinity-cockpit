@@ -253,6 +253,25 @@ TimeTrackingService.prototype.assignCustomer = async function assignCustomer(cus
   return { assigned: r.rowCount };
 };
 
+/** Deals van een klant rechtstreeks uit Teamleader, met waarom ze (niet) in de keuzelijst staan. Schrijft niets. */
+TimeTrackingService.prototype.customerDeals = async function customerDeals(customerId) {
+  const ref = (await this.pool.query('SELECT refs FROM time_entries WHERE customer_id = $1 AND refs IS NOT NULL LIMIT 1', [customerId])).rows[0];
+  const refs = ref ? (typeof ref.refs === 'string' ? JSON.parse(ref.refs) : ref.refs) : [];
+  const type = (refs.find((x) => x.id === customerId) || {}).type === 'company' ? 'company' : 'contact';
+  const all = await this.client.listAll('deals', { filter: { customer: { type, id: customerId } }, maxPages: 5 });
+  // Teamleader negeert onbekende filters stil: zelf nakijken
+  const deals = all.filter((d) => d.lead && [d.lead.customer, d.lead.contact_person].some((c) => c && c.id === customerId));
+  const rows = (await this.pool.query(`SELECT d.deal_id, d.customer_id, d.reopened_at, p.project_id, n.deal_id AS skipped FROM deals d
+    LEFT JOIN projects p ON p.deal_id = d.deal_id LEFT JOIN deal_no_project n ON n.deal_id = d.deal_id WHERE d.deal_id = ANY($1::text[])`, [deals.map((d) => d.id)])).rows;
+  const own = new Map(rows.map((r) => [r.deal_id, r]));
+  return deals.map((d) => {
+    const r = own.get(d.id);
+    const reason = d.status !== 'won' ? `deal staat op "${d.status}"` : !r ? 'gewonnen deal is niet gekend in de cockpit' : r.project_id ? (r.customer_id === customerId ? null : 'project hangt aan een andere klant')
+      : r.skipped ? 'gemarkeerd als "geen project nodig"' : 'gewonnen deal zonder project';
+    return { dealId: d.id, title: d.title || '', reference: d.reference || null, status: d.status || null, closedOn: d.closed_at ? String(d.closed_at).slice(0, 10) : null, projectId: (r && r.project_id) || null, reason };
+  });
+};
+
 /** Detail van de toe te wijzen registraties van één klant (datum, medewerker, omschrijving, koppelingen). */
 TimeTrackingService.prototype.entriesFor = async function entriesFor(customerId, excludedUsers = []) {
   const rows = (await this.pool.query(
