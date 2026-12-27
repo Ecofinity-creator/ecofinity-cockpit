@@ -11570,7 +11570,7 @@ function supFrom(d){
 }
 /** Eerste maand in een jaar met een echte leverancier (niet enkel een overgenomen totaal), of null. */
 function supFirst(d, yr){
-  const m = {}; for(const s of d.suppliers) if(s.name) for(const e of supEnts(s)) for(const g of Object.values(e)) for(const [k,v] of Object.entries(g)) if(k.startsWith(yr+'-')) m[k] = (m[k]||0) + Math.abs(v);
+  const m = {}; for(const s of d.suppliers) if(s.name) for(const e of supEnts(s)) for(const [grp,g] of Object.entries(e)) if(sup.grp==='all' || grp===sup.grp) for(const [k,v] of Object.entries(g)) if(k.startsWith(yr+'-')) m[k] = (m[k]||0) + Math.abs(v);
   return Object.keys(m).filter(k=>m[k]>=1000).sort()[0] || null; // losse correcties van enkele euro tellen niet
 }
 /** Rijen per leverancier: { name, y:{2026:…}, prev (zelfde periode vorig jaar), delta }. Pure functie. */
