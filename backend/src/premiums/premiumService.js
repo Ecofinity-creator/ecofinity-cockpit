@@ -22,6 +22,7 @@ const str = (v, max = 200) => String(v == null ? '' : v).replace(/\s+/g, ' ').tr
 const num = (v) => { if (v == null || v === '') return null; const n = Number(String(v).replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) && n >= 0 && n < 1e7 ? n : NaN; };
 const bool = (v) => (v === true || v === false ? v : null);
 const KINDS = ['boiler', 'll', 'lw', 'geo', 'hybride'];
+const NVT = ['epb', 'anders'];
 const COMPANY = { company: 'Ecofinity BV', vat: 'BE1025223583', stamp: ['Riedeplein 15, 9660 Brakel', 'BE 1025.223.583', 'info@ecofinity.eu'] };
 const fmt = (d) => (d ? d.split('-').reverse().join('/') : '');
 
@@ -83,13 +84,14 @@ class PremiumService {
 
   _view(r) {
     return { projectId: r.project_id, customer: r.customer, title: r.project_title, kind: r.kind, kindLabel: R.KIND_LABEL[r.kind] || r.kind, state: r.state,
-      invoiceDate: iso(r.invoice_date), invoiceNumber: r.invoice_number, signedAt: r.signed_at, signedBy: r.signed_by, sentAt: r.sent_at };
+      invoiceDate: iso(r.invoice_date), invoiceNumber: r.invoice_number, signedAt: r.signed_at, signedBy: r.signed_by, sentAt: r.sent_at,
+      nvtReason: r.nvt_reason || null, nvtBy: r.nvt_by || null, nvtAt: r.nvt_at || null };
   }
 
   async list(user) {
-    const rows = (await this.pool.query(`SELECT f.project_id, f.kind, f.state, f.invoice_date, f.invoice_number, f.signed_at, f.signed_by, f.sent_at, p.project_title, d.customer
+    const rows = (await this.pool.query(`SELECT f.project_id, f.kind, f.state, f.invoice_date, f.invoice_number, f.signed_at, f.signed_by, f.sent_at, f.nvt_reason, f.nvt_by, f.nvt_at, p.project_title, d.customer
         FROM premium_files f JOIN projects p ON p.project_id = f.project_id JOIN deals d ON d.deal_id = p.deal_id
-       WHERE f.state IN ('todo','klaar','verstuurd') ORDER BY f.invoice_date DESC NULLS LAST`)).rows;
+       WHERE f.state IN ('todo','klaar','verstuurd','nvt') ORDER BY f.invoice_date DESC NULLS LAST`)).rows;
     return { files: rows.map((r) => this._view(r)), devices: await this.devices(), signer: await this.signer(user), waiting: (await this._candidates()).length };
   }
 
@@ -104,13 +106,33 @@ class PremiumService {
   async open(projectId) {
     const row = await this._project(projectId);
     await this._checkInvoiced(row);
-    await this.pool.query("UPDATE premium_files SET state = 'todo' WHERE project_id = $1 AND state IN ('oud','wacht','nvt')", [projectId]);
+    await this.pool.query("UPDATE premium_files SET state = 'todo', nvt_reason = NULL, nvt_by = NULL, nvt_at = NULL WHERE project_id = $1 AND state IN ('oud','wacht','nvt')", [projectId]);
     return { ok: true };
   }
 
   async setState(projectId, state) {
-    if (!['nvt', 'todo'].includes(state)) throw fail(400, 'Ongeldige keuze.');
-    await this.pool.query("UPDATE premium_files SET state = $2, pdf = CASE WHEN $2 = 'todo' THEN NULL ELSE pdf END, signed_at = CASE WHEN $2 = 'todo' THEN NULL ELSE signed_at END WHERE project_id = $1", [projectId, state]);
+    if (state !== 'todo') throw fail(400, 'Ongeldige keuze.');
+    await this.pool.query("UPDATE premium_files SET state = 'todo', pdf = NULL, signed_at = NULL WHERE project_id = $1", [projectId]);
+    return { ok: true };
+  }
+
+  /** Geen premie voor dit project (reden: epb of anders). Kan ook al vóór de eindfactuur; een getekend attest blijft staan. */
+  async exempt(projectId, reason, author) {
+    if (!NVT.includes(reason)) throw fail(400, 'Kies een reden.');
+    const row = await this._project(projectId);
+    const r = await this.pool.query(`INSERT INTO premium_files (project_id, kind, state, nvt_reason, nvt_by, nvt_at) VALUES ($1,$2,'nvt',$3,$4,now())
+      ON CONFLICT (project_id) DO UPDATE SET state = 'nvt', nvt_reason = $3, nvt_by = $4, nvt_at = now() WHERE premium_files.state NOT IN ('klaar','verstuurd') RETURNING nvt_reason, nvt_by, nvt_at`,
+    [projectId, R.kindOf(row.project_title) || 'wp', reason, author || null]);
+    if (!r.rows.length) throw fail(409, 'Voor dit project is al een attest getekend. Klik eerst op "Opnieuw maken".');
+    return { reason: r.rows[0].nvt_reason, by: r.rows[0].nvt_by, at: r.rows[0].nvt_at };
+  }
+
+  /** Toch wel premie: het project volgt opnieuw de gewone weg (in de lijst zodra alles gefactureerd is). */
+  async unexempt(projectId) {
+    const row = await this._project(projectId);
+    const r = await this.pool.query("UPDATE premium_files SET state = CASE WHEN invoice_number IS NULL THEN 'wacht' ELSE 'todo' END, nvt_reason = NULL, nvt_by = NULL, nvt_at = NULL WHERE project_id = $1 AND state = 'nvt' RETURNING state", [projectId]);
+    // nog geen eindfactuur gekend: meteen nakijken; lukt dat nu niet, dan doet de gewone ronde het
+    if (r.rows.length && r.rows[0].state === 'wacht') await this._checkInvoiced(row).catch((e) => console.warn(`[premie] ${projectId}:`, e.message));
     return { ok: true };
   }
 

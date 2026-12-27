@@ -55,6 +55,7 @@ class LiveDataProvider {
       : { noQuote: true }]));
 
     ctx._noCostDeals = new Set((await this.pool.query('SELECT deal_id FROM deal_no_cost').catch(() => ({ rows: [] }))).rows.map((x) => x.deal_id));
+    ctx._noPremium = new Map((await this.pool.query("SELECT project_id, nvt_reason, nvt_by, nvt_at FROM premium_files WHERE state = 'nvt'").catch(() => ({ rows: [] }))).rows.map((x) => [x.project_id, { reason: x.nvt_reason || null, by: x.nvt_by || null, at: x.nvt_at || null }]));
     const xcRes = await this.pool.query('SELECT deal_id, amount FROM deal_extra_cost').catch(() => ({ rows: [] }));
     ctx._extraByDeal = new Map(xcRes.rows.map((x) => [x.deal_id, Number(x.amount)]));
 
@@ -229,6 +230,7 @@ class LiveDataProvider {
       customer: deal.customer,
       type: project.project_title || deal.title,
       premiumKind: premiumKindOf(project.project_title || ''),
+      noPremium: (ctx._noPremium || this._noPremium || new Map()).get(project.project_id) || null,
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
       financials: this._financialsFor(deal, ctx),
