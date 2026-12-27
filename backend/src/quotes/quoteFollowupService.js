@@ -529,7 +529,7 @@ class QuoteFollowupService {
     const won = (await this.pool.query(
       `SELECT deal_id, customer_tl_id, customer, to_char(deal_closed_at, 'YYYY-MM-DD') AS closed, estimated_value
          FROM deals WHERE (customer_tl_id = ANY($1::text[]) OR COALESCE(customer_tl_id, '') = '')
-          AND deal_closed_at >= $3::date AND NOT (deal_id = ANY($2::text[]))`,
+          AND deal_closed_at >= $3::date AND deal_id NOT LIKE 'regie-%' AND NOT (deal_id = ANY($2::text[]))`,
       [[...firstByCust.keys()], ids, new Date(Math.min(...firstByCust.values())).toISOString().slice(0, 10)])).rows;
     const out = [];
     for (const w of won) {

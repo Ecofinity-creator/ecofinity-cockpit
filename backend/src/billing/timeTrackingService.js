@@ -1,3 +1,4 @@
+const { isRegieDeal } = require('../regie/regieDeal');
 const { addCost } = require('./extraCost');
 
 /**
@@ -107,7 +108,7 @@ class TimeTrackingService {
   /** Project voor elke registratie bepalen (zonder manuele toewijzing). */
   async resolveAll() {
     const projects = (await this.pool.query(`
-      SELECT p.project_id, p.deal_id, p.legacy_project_id, p.closed, d.customer_id, d.deal_closed_at,
+      SELECT p.project_id, p.deal_id, p.legacy_project_id, p.closed, d.customer_id, d.deal_closed_at, p.created_in_cockpit_at,
              (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done
         FROM projects p JOIN deals d ON d.deal_id = p.deal_id`)).rows;
     const byDeal = new Map(projects.map((p) => [p.deal_id, p.project_id]));
@@ -157,7 +158,9 @@ class TimeTrackingService {
           if (new Date(p.deal_closed_at) > day) return false; // uren vóór de bestelling = verkoop, geen project
           if (!p.closed) return true;
           return p.last_done && new Date(p.last_done) >= day;
-        });
+        // regieproject uit de urenlijst: enkel kandidaat voor uren van na het aanmaken, zodat wat eerder
+        // automatisch juist gekoppeld werd zo blijft
+        }).filter((p) => !isRegieDeal(p.deal_id) || !p.created_in_cockpit_at || day >= new Date(p.created_in_cockpit_at));
         if (candidates.length === 1) { projectId = candidates[0].project_id; via = 'klant'; }
       }
       // twijfel: meerdere projecten van de klant liepen op die dag -> in de cockpit laten kiezen

@@ -207,7 +207,7 @@ class CompanyProfileService {
 
   async _deals() {
     return (await this.pool.query(`SELECT d.deal_id AS id, d.customer, d.title, to_char(d.deal_closed_at, 'YYYY-MM-DD') AS date, COALESCE(f.total_excl, d.estimated_value) AS value
-        FROM deals d LEFT JOIN deal_financials f ON f.deal_id = d.deal_id WHERE d.reopened_at IS NULL`)).rows;
+        FROM deals d LEFT JOIN deal_financials f ON f.deal_id = d.deal_id WHERE d.reopened_at IS NULL AND d.deal_id NOT LIKE 'regie-%'`)).rows;
   }
 
   /** Verkoop van het gekozen jaar en van de jaren ervoor (nieuwste eerst, hoogstens vijf volledige jaren). */

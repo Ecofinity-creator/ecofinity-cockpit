@@ -147,7 +147,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if ((req.body || {}).confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
       const row = await projectsRepo.getProjectRow(projectId);
       if (!row || !row.local_only) throw fail(404, 'Enkel voor projecten die in de cockpit aangemaakt werden.');
-      const invoiced = (await pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 LIMIT 1', [projectId])).rows.length > 0;
+      const invoiced = (await pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 UNION ALL SELECT 1 FROM regie_invoices WHERE project_id = $1 LIMIT 1', [projectId])).rows.length > 0;
       if (invoiced) throw fail(409, 'Er werd al een factuur gemaakt voor dit project; het kan niet verwijderd worden.');
       await projectsRepo.deleteLocalProject(projectId, (req.body || {}).author || null);
       console.log(`[projecten] ${projectId}: verwijderd, geen project nodig (${(req.body || {}).author || 'onbekend'})`);

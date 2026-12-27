@@ -201,7 +201,7 @@ async function main() {
     }
 
     const tokenStore = new TokenStore(settingsRepo);
-    const client = new TeamleaderClient(tokenStore);
+    const client = require('./regie/regieDeal').attachRegieDeals(new TeamleaderClient(tokenStore), pool); // regieprojecten zonder deal
     // na een adreswissel (PUBLIC_BASE_URL) de Teamleader-webhooks mee verhuizen
     require('./teamleader/webhooksApi').syncWebhooksAfterMove(client, settingsRepo)
       .catch((err) => console.error('Webhooks verhuizen mislukt:', err.message));
@@ -280,6 +280,7 @@ async function main() {
     timeService = new TimeTrackingService({ client, pool, projectsApi });
     timeService.stock = stockService;
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
+      regieProjects: new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine }),
       profile: new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService }),
       ledgerFix: new (require('./billing/ledgerFixService').LedgerFixService)({ client, pool, billing }) }));
     const GraphMailer = require('./mail/graphMailer');
