@@ -196,13 +196,15 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
            d.customer, d.customer_id, d.title AS deal_title, d.deal_closed_at::text AS deal_closed_at, d.web_url AS deal_web_url,
            f.total_excl, f.purchase_price, f.quotation_id, f.planned_hours, f.planned_unclear, f.planned_at, x.amount AS extra_cost,
            t.invoiced_excl, t.drafts_excl,
-           (SELECT max(h.completed_at) FROM project_phase_history h WHERE h.project_id = p.project_id) AS last_done,
-           COALESCE((SELECT sum(e.duration_seconds) FROM time_entries e WHERE COALESCE(e.manual_project_id, e.project_id) = p.project_id AND NOT (COALESCE(e.user_id, '') = ANY($2::text[]))), 0) AS seconds,
-           (SELECT sum(h.time_estimated_seconds) FROM project_phase_history h WHERE h.project_id = p.project_id) AS est_seconds
+           h.last_done, COALESCE(e.seconds, 0) AS seconds, h.est_seconds
       FROM projects p JOIN deals d ON d.deal_id = p.deal_id
       LEFT JOIN deal_financials f ON f.deal_id = p.deal_id
       LEFT JOIN deal_extra_cost x ON x.deal_id = p.deal_id
       LEFT JOIN project_invoice_totals t ON t.project_id = p.project_id
+      -- één keer optellen per project; per project apart opzoeken duurde een halve minuut
+      LEFT JOIN (SELECT project_id, max(completed_at) AS last_done, sum(time_estimated_seconds) AS est_seconds FROM project_phase_history GROUP BY project_id) h ON h.project_id = p.project_id
+      LEFT JOIN (SELECT COALESCE(manual_project_id, project_id) AS project_id, sum(duration_seconds) AS seconds FROM time_entries
+                  WHERE NOT (COALESCE(user_id, '') = ANY($2::text[])) GROUP BY 1) e ON e.project_id = p.project_id
      WHERE ($1::text = 'all' OR ($1::text = 'open' AND NOT p.closed) OR ($1::text = 'closed' AND p.closed))
      ORDER BY d.deal_closed_at DESC`, [status, excludedUsers])).rows;
   const num = (x) => (x == null ? null : Number(x));

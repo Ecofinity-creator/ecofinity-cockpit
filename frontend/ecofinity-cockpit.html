@@ -11636,10 +11636,11 @@ async function mgAssignEntry(entryId, projectId){
   const e = det.entries[i], u = ((mg.data||{}).unassigned||[]).find(x=>x.customerId===det.customerId);
   const count = (n) => { if(u){ u.entries += n; u.hours = Math.max(0, u.hours + n*(e.hours||0)); } };
   det.entries.splice(i, 1); count(-1);
+  const gone = u && !det.entries.length; if(gone){ mg.data.unassigned = mg.data.unassigned.filter(x=>x!==u); mg.detail = null; } // alles toegewezen: klant meteen uit de lijst
   mg.newId = null; mg.msg = 'Registratie toegewezen.'; mg.seq = (mg.seq||0) + 1; mg.saving = (mg.saving||0) + 1; clearTimeout(mg.later); render();
   try{
     if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign-entry', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({entryId, projectId})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
-  }catch(err){ det.entries.splice(Math.min(i, det.entries.length), 0, e); if((((mg.data||{}).unassigned)||[]).includes(u)) count(1); mg.msg = `Toewijzen mislukt (${fmt(e.date)}, ${e.user||'—'}): ${err.message}`; render(); }
+  }catch(err){ det.entries.splice(Math.min(i, det.entries.length), 0, e); if(gone && !mg.data.unassigned.some(x=>x.customerId===u.customerId)) mg.data.unassigned.unshift(u); if((((mg.data||{}).unassigned)||[]).includes(u)) count(1); mg.msg = `Toewijzen mislukt (${fmt(e.date)}, ${e.user||'—'}): ${err.message}`; render(); }
   mg.saving--; if(state.connected && !mg.saving){ clearTimeout(mg.later); mg.later = setTimeout(()=>loadMargins(true), 3000); }
 }
 /* Uren die eigenlijk regie zijn: nieuw regieproject met die uren erop. */
@@ -11879,10 +11880,10 @@ function bindMargins(main){
     mg.newId = null;
     mg.busy = true; render();
     try{
-      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({customerId: sel.dataset.mgassign, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = `${j.assigned} registratie(s) toegewezen.`; }
+      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({customerId: sel.dataset.mgassign, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = `${j.assigned} registratie(s) toegewezen.`; mg.data.unassigned = (mg.data.unassigned||[]).filter(u=>u.customerId!==sel.dataset.mgassign); if(mg.detail && mg.detail.customerId===sel.dataset.mgassign) mg.detail = null; }
       else { mg.data.unassigned = mg.data.unassigned.filter(u=>u.customerId!==sel.dataset.mgassign); mg.msg = 'Demo: toegewezen.'; }
     }catch(err){ mg.msg = 'Toewijzen mislukt: ' + err.message; }
-    mg.busy = false; if(state.connected) await loadMargins(); else render();
+    mg.busy = false; if(state.connected){ mg.seq = (mg.seq||0) + 1; clearTimeout(mg.later); mg.later = setTimeout(()=>loadMargins(true), 1500); } render(); // meteen verder kunnen kiezen
   }));
 }
 
