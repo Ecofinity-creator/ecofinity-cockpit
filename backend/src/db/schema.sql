@@ -1664,6 +1664,10 @@ CREATE TABLE IF NOT EXISTS premium_files (
   sent_at       TIMESTAMPTZ,
   checked_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- state nvt = geen premie voor dit project; reden: epb (EPB-plichtige nieuwbouw of verbouwing) of anders
+ALTER TABLE premium_files ADD COLUMN IF NOT EXISTS nvt_reason TEXT;
+ALTER TABLE premium_files ADD COLUMN IF NOT EXISTS nvt_by TEXT;
+ALTER TABLE premium_files ADD COLUMN IF NOT EXISTS nvt_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS premium_signer (
   id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   user_id    TEXT NOT NULL,
