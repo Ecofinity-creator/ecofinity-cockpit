@@ -11568,6 +11568,11 @@ function supFrom(d){
   const y = d.years[0]-1, ms = d.suppliers.filter(s=>s.name).flatMap(s=>supEnts(s).flatMap(e=>Object.values(e).flatMap(g=>Object.keys(g)))).sort();
   return ms.length && ms[0].startsWith(y+'-') && ms[0].slice(5)!=='01' ? ms[0] : '';
 }
+/** Eerste maand in een jaar met een echte leverancier (niet enkel een overgenomen totaal), of null. */
+function supFirst(d, yr){
+  const m = {}; for(const s of d.suppliers) if(s.name) for(const e of supEnts(s)) for(const [grp,g] of Object.entries(e)) if(sup.grp==='all' || grp===sup.grp) for(const [k,v] of Object.entries(g)) if(k.startsWith(yr+'-')) m[k] = (m[k]||0) + Math.abs(v);
+  return Object.keys(m).filter(k=>m[k]>=1000).sort()[0] || null; // losse correcties van enkele euro tellen niet
+}
 /** Rijen per leverancier: { name, y:{2026:…}, prev (zelfde periode vorig jaar), delta }. Pure functie. */
 function supRows(d, grp){
   const now = d.years[0], upto = d.today.slice(5,7), from = supFrom(d).slice(5) || '01', groups = grp==='all' ? ['60','61'] : [grp];
@@ -11583,7 +11588,10 @@ function viewSupTurn(){
   if(!d.configured) return head + '<div class="panel"><div class="sub">De koppeling met Yuki is niet ingesteld.</div></div>';
   const now = d.years[0], pct = v => v==null ? '—' : (v>0?'+':'') + Math.round(v*100).toLocaleString('nl-BE') + '%', partial = d.today.slice(5) !== '12-31';
   const all = supRows(d, sup.grp), sum = (l,yr) => l.reduce((t,r)=>t+(r.y[yr]||0),0), tot = sum(all, now), q = sup.q.trim().toLowerCase();
-  const years = d.years.filter(yr=>all.some(r=>r.y[yr])), key = sup.sort || 'y'+now;
+  const years = d.years.filter(yr=>all.some(r=>r.y[yr])), first = Object.fromEntries(years.map(yr=>[yr, supFirst(d,yr)])), monthName = m => new Date(m+'-15').toLocaleDateString('nl-BE',{month:'long'});
+  const lumps = years.filter(yr=>yr!==now && (!first[yr] || first[yr].slice(5)!=='01') && Math.abs((all.find(r=>!r.name)||{y:{}}).y[yr]||0)>=1000);
+  const yearLabel = yr => yr===now && partial ? `${yr} tot nu` : lumps.includes(yr) ? `${yr} *` : String(yr);
+  const key = sup.sort || 'y'+now;
   const val = r => key==='name' ? r.name : key==='delta' ? r.delta : key==='share' ? r.y[now]||0 : r.y[Number(key.slice(1))]||0;
   const rows = all.filter(r=>!q || r.name.toLowerCase().includes(q)).sort((a,b)=>{ if(!a.name!==!b.name) return a.name?-1:1; const x=val(a), y=val(b); if(x==null||y==null) return x==null?(y==null?0:1):-1; return (typeof x==='string'?x.localeCompare(y,'nl'):x-y)*sup.dir; });
   const named = l => l.filter(r=>r.name), T = {prev:named(rows).reduce((t,r)=>t+r.prev,0), cur:named(rows).reduce((t,r)=>t+r.cur,0)}, th = (k,l,r) => `<th ${r?'class="r"':''} data-supsort="${k}" style="cursor:pointer;">${l}${key===k?(sup.dir>0?' ▲':' ▼'):''}</th>`;
@@ -11599,7 +11607,8 @@ function viewSupTurn(){
       <div><div class="k" style="margin-bottom:4px;">Soort aankoop</div><div style="display:flex; gap:6px; flex-wrap:wrap;">${[['60','Materiaal (rekening 60)'],['61','Diensten en kosten (61)'],['all','Alles']].map(([k,l])=>`<button class="pill-btn" data-supgrp="${k}" style="${sup.grp===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${l}</button>`).join('')}</div></div>
       <button class="pill-btn" data-supcsv>Export (CSV)</button></div>
     <div class="kpi-grid fin-kpis">${kpi(eur0(tot), `Aankopen ${now}`, `${all.filter(r=>r.name && r.y[now]).length} leveranciers`)}${kpi(prevAll>0?pct(curAll/prevAll-1):'—', `Tegenover ${now-1}`, `${start?`vanaf ${startTxt}`:'zelfde maanden'}: ${eur0(curAll)} tegen ${eur0(prevAll)}`)}${kpi(tot>0?Math.round(top5/tot*100)+'%':'—', 'Bij de 5 grootste leveranciers', eur0(top5))}</div>
-    <div class="panel mg-table"><table class="ledger"><thead><tr>${th('name','Leverancier')}${years.map(yr=>th('y'+yr, yr===now && partial ? `${yr} tot nu` : String(yr), 1)).join('')}${th('delta',`t.o.v. ${now-1}`,1)}${th('share','Aandeel',1)}</tr></thead><tbody>
+    ${lumps.length ? `<div class="sub" style="margin:-6px 0 12px;">${lumps.map(yr=>`* <b>${yr}</b>: ${first[yr] ? `per leverancier pas vanaf ${monthName(first[yr])}` : 'geen cijfers per leverancier'}; ${eur0(all.find(r=>!r.name).y[yr])} staat in Yuki als één totaal (onderste rij).`).join('<br>')}</div>` : ''}
+    <div class="panel mg-table"><table class="ledger"><thead><tr>${th('name','Leverancier')}${years.map(yr=>th('y'+yr, yearLabel(yr), 1)).join('')}${th('delta',`t.o.v. ${now-1}`,1)}${th('share','Aandeel',1)}</tr></thead><tbody>
       ${rows.map(r=>`<tr class="clickrow" data-supopen="${esc(r.name)}" title="Toon per maand"><td><b>${r.name?esc(r.name):'<span class="sub">Boekingen zonder leverancier</span>'}</b></td>${years.map(yr=>`<td class="r">${r.y[yr]?eur0(r.y[yr]):'<span class="sub">—</span>'}</td>`).join('')}<td class="r">${pct(r.delta)}</td><td class="r sub">${tot>0&&r.y[now]?(Math.round(r.y[now]/tot*1000)/10).toLocaleString('nl-BE')+'%':'—'}</td></tr>${sup.open===r.name?detail(r):''}`).join('') || `<tr><td colspan="${cols}" class="sub">${d.waiting?'Nog aan het laden…':'Geen leveranciers gevonden.'}</td></tr>`}</tbody>
       ${rows.length?`<tfoot><tr style="font-weight:600;"><td>Totaal (${rows.length})</td>${years.map(yr=>`<td class="r">${eur0(sum(rows,yr))}</td>`).join('')}<td class="r">${T.prev>0?pct(T.cur/T.prev-1):'—'}</td><td></td></tr></tfoot>`:''}</table></div>
     <div class="sub" style="margin-top:8px;">${d.group && sup.ent==='all' ? `De activiteit zat tot de splitsing in 2025 in ${esc(d.group)}; "Samen" telt beide vennootschappen op, zonder wat ze elkaar factureren. ` : ''}${d.groupError?`<span style="color:#b5502b;">De tweede vennootschap is niet bereikbaar in Yuki: ${esc(d.groupError)}</span> `:''}"t.o.v. ${now-1}" vergelijkt dezelfde maanden${start?` (${startTxt} tot nu)`:''}. ${start?`<b>In Yuki staan leveranciers pas vanaf ${startTxt} ${now-1}</b>, dus het cijfer van ${now-1} is geen volledig jaar.${loose>1?` ${eur0(loose)} van ${now-1} is er zonder leverancier geboekt (onderaan in de lijst).`:''} `:''}Voorraadwijzigingen (609) tellen niet mee, investeringen (rekening 2) ook niet.${d.fetchedAt?` Laatst bijgewerkt: ${fmtDateTime(d.fetchedAt)}.`:''}</div>`;
