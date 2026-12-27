@@ -11545,18 +11545,32 @@ const mg = {detail:null, status:'open', data:null, loading:false, error:null, so
 const MG_DEMO = (()=>{ const rows=[['Familie De Smet','Warmtepomp lucht/water',12400,7100,26,40,false],['Peeters','Zonnepanelen 12 st.',8900,5200,18,16,false],['Janssens','Thuisbatterij',6200,4300,6,6,true],['Claeys','Airco 3 units',7600,4100,31,24,true],['Vermeulen','Laadpaal',1900,950,4,4,false]];
   return {laborCostPerHour:30, users:[{id:'u1',name:'Isabel Menschaert'},{id:'u2',name:'Jeffrey Vanderheyden'},{id:'u3',name:'Matthias Lepez'},{id:'u4',name:'Steven De Guchteneire'}], excludedUsers:['u1','u4'], projects: rows.map((x,i)=>{ const labor=x[4]*30, cost=x[3]+labor, m=x[2]-cost; return {projectId:'demo'+i, customer:x[0], title:x[1], sale:x[2], material:x[3], hours:x[4], estHours:x[5], labor, cost, margin:m, marginPct:m/x[2], quoteMargin:x[2]-x[3], quoteMarginPct:(x[2]-x[3])/x[2], closed:x[6], orderedOn:'2026-0'+(9-i)+'-1'+i, invoiced: x[6]?x[2]:x[2]*0.3, phaseCode:x[6]?'07':'05'}; }),
     unassigned:[{customerId:'c9', customer:'Familie Maes', entries:3, hours:7.5, firstOn:'2026-11-02', lastOn:'2026-11-12', projects:[{projectId:'m1', title:'Zonnepanelen', orderedOn:'2026-09-01'},{projectId:'m2', title:'Thuisbatterij', orderedOn:'2026-10-01'}]}], lastRun:null}; })();
-async function loadMargins(){
-  mg.loading = true; mg.error = null; if(state.view==='margins') render();
+async function loadMargins(quiet){
+  const seq = mg.seq = (mg.seq||0) + 1;
+  if(!quiet){ mg.loading = true; mg.error = null; if(state.view==='margins') render(); }
   try{
     if(!state.connected){ mg.data = {...MG_DEMO, projects: MG_DEMO.projects.filter(p=>mg.status==='all' || (mg.status==='closed') === !!p.closed)}; }
     else{
       const res = await fetch(state.apiBase + '/api/finance/margins?status=' + mg.status);
       const d = await res.json().catch(()=>({}));
+      if(seq!==mg.seq) return; // intussen iets toegewezen of opnieuw geladen: dit is al verouderd
       if(!res.ok) throw new Error(d.error || ('HTTP '+res.status));
-      mg.data = d;
+      mg.data = d; mg.error = null;
     }
-  }catch(err){ mg.error = err.message; }
+  }catch(err){ if(seq!==mg.seq) return; if(quiet) console.warn('marges verversen:', err.message); else mg.error = err.message; }
   mg.loading = false; if(state.view==='margins') render();
+}
+/** Eén registratie toewijzen: de rij verdwijnt meteen, de totalen volgen in één keer zodra je even stopt met kiezen. */
+async function mgAssignEntry(entryId, projectId){
+  const det = mg.detail, i = det && det.entries ? det.entries.findIndex(e=>e.id===entryId) : -1; if(i<0) return;
+  const e = det.entries[i], u = ((mg.data||{}).unassigned||[]).find(x=>x.customerId===det.customerId);
+  const count = (n) => { if(u){ u.entries += n; u.hours = Math.max(0, u.hours + n*(e.hours||0)); } };
+  det.entries.splice(i, 1); count(-1);
+  mg.newId = null; mg.msg = 'Registratie toegewezen.'; mg.seq = (mg.seq||0) + 1; mg.saving = (mg.saving||0) + 1; clearTimeout(mg.later); render();
+  try{
+    if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign-entry', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({entryId, projectId})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
+  }catch(err){ det.entries.splice(Math.min(i, det.entries.length), 0, e); if((((mg.data||{}).unassigned)||[]).includes(u)) count(1); mg.msg = `Toewijzen mislukt (${fmt(e.date)}, ${e.user||'—'}): ${err.message}`; render(); }
+  mg.saving--; if(state.connected && !mg.saving){ clearTimeout(mg.later); mg.later = setTimeout(()=>loadMargins(true), 3000); }
 }
 /* Uren die eigenlijk regie zijn: nieuw regieproject met die uren erop. */
 function mgRegieModal(){
@@ -11595,7 +11609,7 @@ async function mgRegieSave(){
   if(state.connected) await Promise.all([loadMargins(), refreshCockpitData()]);
 }
 function viewMargins(){
-  if(!mg.data && !mg.loading && !mg.error) setTimeout(loadMargins, 0);
+  if(!mg.data && !mg.loading && !mg.error) setTimeout(()=>{ if(!mg.data && !mg.loading) loadMargins(); }, 0);
   const d = mg.data;
   const pc = v => v==null ? '—' : (Math.round(v*1000)/10).toLocaleString('nl-BE') + '%';
   const hrs = v => v==null ? '—' : (Math.round(v*10)/10).toLocaleString('nl-BE') + ' u';
@@ -11726,13 +11740,7 @@ function bindMargins(main){
     if(!sel.value) return;
     if(sel.value==='__regie') return mgRegieOpen(mg.detail.customerId);
     if(sel.value.startsWith('deal:')) return mgRegieOpen(mg.detail.customerId, sel.value.slice(5));
-    mg.newId = null;
-    try{
-      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign-entry', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({entryId: sel.dataset.mgentry, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
-      if(mg.detail && mg.detail.entries) mg.detail.entries = mg.detail.entries.filter(e=>e.id!==sel.dataset.mgentry);
-      mg.msg = 'Registratie toegewezen.';
-    }catch(err){ mg.msg = 'Toewijzen mislukt: ' + err.message; }
-    const keep = mg.detail; if(state.connected) await loadMargins(); mg.detail = keep; render();
+    mgAssignEntry(sel.dataset.mgentry, sel.value);
   }));
   main.querySelectorAll('[data-mgassign]').forEach(sel=>sel.addEventListener('change', async ()=>{
     if(!sel.value) return;
@@ -14709,7 +14717,11 @@ function bindAgenda(main){
   agBindCust();
 }
 
+/** Staat er een keuzelijst open? Hertekenen zou ze dichtklappen voor er gekozen is: wachten tot ze dicht is. */
+let RENDER_WAIT = null;
+const selectOpen = () => { try{ return !!document.querySelector('#main select:open'); }catch(e){ return false; } }; // oudere browser: gewoon hertekenen
 function render(){
+  if(selectOpen()){ if(!RENDER_WAIT) RENDER_WAIT = setInterval(()=>{ if(selectOpen()) return; clearInterval(RENDER_WAIT); RENDER_WAIT = null; render(); }, 150); return; }
   renderNav();
   renderConnectionBadge();
   renderUserBox();
