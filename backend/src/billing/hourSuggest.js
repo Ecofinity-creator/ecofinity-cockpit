@@ -44,7 +44,12 @@ function suggestHours(entries, titles, projects) {
     if (isCall(e.description)) continue; // volgt hieronder
     const t = (titles || {})[e.id] || {}; const day = t.day || e.date; const cands = list.filter((p) => p.orderedOn && days(day, p.orderedOn) >= 0);
     const deal = t.dealId && list.find((p) => p.dealId === t.dealId);
-    if (deal) { out[e.id] = { projectId: deal.projectId, level: 'zeker', reason: 'de afspraak hangt aan deze deal' }; continue; }
+    if (deal) {
+      // spreekt de titel de deal tegen ("Plaatsen batterij" op de deal van de omvormer) en past precies één ander project? Dan dat, ter controle.
+      const want = themes(t.title); const other = want.size && !hits(want, deal.th).length ? cands.filter((p) => hits(want, p.th).length && days(day, p.orderedOn) <= 365) : [];
+      const p = other.length === 1 ? other[0] : deal; used.set(p.projectId, (used.get(p.projectId) || 0) + (e.hours || 0));
+      out[e.id] = { projectId: p.projectId, level: other.length ? 'waarschijnlijk' : 'zeker', reason: p === deal ? `de afspraak hangt aan deze deal${other.length ? ', maar de titel zegt iets anders' : ''}` : `werkbon "${t.title.slice(0, 60)}", al hangt de afspraak aan ${deal.title}` }; continue;
+    }
     if (!cands.length) continue;
     const title = t.title || ''; const tt = themes(title); const tw = new Set([...words(title)].filter((w) => tt.size < 2 || !themes(w).size)); const td = themes(e.description); const crew = team(e.user);
     const rows = cands.map((p) => {
