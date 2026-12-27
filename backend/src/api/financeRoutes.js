@@ -207,8 +207,8 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     try {
       const { dealId, amount, note, author } = req.body || {};
       if (!/^[A-Za-z0-9-]{1,64}$/.test(String(dealId || ''))) return res.status(400).json({ error: 'Ongeldige deal.' });
-      const n = parseAmount(amount);
-      if (n === null) return res.status(400).json({ error: 'Geef een geldig bedrag in, bijvoorbeeld 1250,50.' });
+      const n = parseAmount(amount, { signed: true });
+      if (n === null) return res.status(400).json({ error: 'Geef een geldig bedrag in, bijvoorbeeld 1250,50 of -500.' });
       const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) || null : null);
       const extraCost = await setExtraCost(financeService.pool, dealId, { amount: n, note: text(note, 300), author: (req.user && req.user.name) || text(author, 80) });
       return res.json({ ok: true, extraCost });
