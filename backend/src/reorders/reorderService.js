@@ -4,6 +4,8 @@
  * (leverancier, anders groothandel). Is er geen, dan krijgt kantoor een melding en kiest het er een
  * — eventueel meteen gekoppeld aan het materiaal, zodat het de volgende keer vanzelf gaat.
  */
+const { suggestSupplier, nameKey } = require('./suggestSupplier');
+
 const OPEN = ['te_bestellen', 'besteld'];
 const STATUS = ['te_bestellen', 'besteld', 'ontvangen', 'geannuleerd'];
 
@@ -44,8 +46,32 @@ class ReorderService {
       vals.push(`%${term.toLowerCase()}%`);
       where.push(`(lower(r.description) LIKE $1 OR lower(coalesce(m.name,'')) LIKE $1 OR lower(coalesce(s.name,'')) LIKE $1 OR lower(coalesce(r.order_ref,'')) LIKE $1)`);
     }
-    return (await this.pool.query(`${SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    const rows = (await this.pool.query(`${SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY CASE r.status WHEN 'te_bestellen' THEN 0 WHEN 'besteld' THEN 1 ELSE 2 END, r.requested_at ASC LIMIT 500`, vals)).rows;
+    return this._suggest(rows).catch((e) => { console.warn('[bestellen] leverancier voorstellen mislukt:', e.message); return rows; });
+  }
+
+  /** Aankopen (rekening 60) per naam in de boekhouding, laatste 12 maanden. */
+  async _purchases() {
+    return (await this.pool.query(`SELECT contact, sum(amount)::float8 AS amount FROM yuki_supplier_months
+      WHERE grp = '60' AND contact <> '' AND month > (now() - interval '12 months') GROUP BY contact HAVING sum(amount) > 0 ORDER BY 2 DESC`)).rows;
+  }
+
+  /** Voorstel bij te bestellen materiaal zonder leverancier; enkel een voorstel, kantoor bevestigt. */
+  async _suggest(rows) {
+    const todo = rows.filter((r) => r.status === 'te_bestellen' && !r.eff_supplier_id); if (!todo.length) return rows;
+    const suppliers = new Map((await this.pool.query('SELECT id, name FROM suppliers')).rows.map((s) => [s.id, s.name]));
+    const known = (await this.pool.query(`SELECT name, COALESCE(wholesaler_id, supplier_id) AS "supplierId" FROM material_items WHERE COALESCE(wholesaler_id, supplier_id) IS NOT NULL
+      UNION ALL SELECT description, supplier_id FROM reorder_requests WHERE supplier_id IS NOT NULL AND status IN ('besteld','ontvangen')`)).rows;
+    const keys = new Map([...suppliers].map(([id, name]) => [nameKey(name), id])); const turnover = new Map();
+    for (const p of await this._purchases()) { const id = keys.get(nameKey(p.contact)); if (id) turnover.set(id, (turnover.get(id) || 0) + p.amount); }
+    return rows.map((r) => (todo.includes(r) ? { ...r, suggestion: suggestSupplier(r.material_name || r.description, known, suppliers, turnover) } : r));
+  }
+
+  /** Leveranciers uit de boekhouding die nog niet in de cockpit staan; enkel namen, grootste eerst (geen bedragen). */
+  async knownFromBooks() {
+    const have = new Set((await this.pool.query('SELECT name FROM suppliers')).rows.map((s) => nameKey(s.name)));
+    return (await this._purchases()).filter((p) => !have.has(nameKey(p.contact))).slice(0, 60).map((p) => p.contact);
   }
 
   async get(id) {
