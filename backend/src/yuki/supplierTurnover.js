@@ -31,7 +31,7 @@ function dueMonths(fetched, today, now = Date.now()) {
   return out;
 }
 
-const ALIAS = { 'oeg hessisch o': 'oeg' }; // zelfde leverancier, andere naam in de boekhouding
+const ALIAS = { 'oeg hessisch o': 'oeg', 'q cells benelux': 'hanwha q cells' }; // zelfde leverancier, andere naam in de boekhouding
 /** Zelfde leverancier in twee boekhoudingen: rechtsvorm, leestekens en hoofdletters tellen niet mee. */
 const keyOf = (name) => { const k = String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f.]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\b(nv|bv|bvba|srl|sprl|sa|cv|cvba|vof|gmbh|ltd)\b/g, ' ').replace(/\s+/g, ' ').trim(); return ALIAS[k] || k || String(name || '').toLowerCase().trim(); };
 
