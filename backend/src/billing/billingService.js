@@ -198,7 +198,6 @@ class BillingService {
     }
   }
 
-  /** Voorziene uren aanvullen voor offertes die al bekend waren (ook afgewerkte projecten); de andere cijfers blijven ongemoeid. */
   /** Alles inhalen, los van de rondes (die lopen in het weekend maar om de 30 min): telkens 60 offertes, dan een minuut pauze voor Teamleader. */
   async catchUpPlannedHours({ pauseMs = 60000 } = {}) {
     if (this._plannedRunning) return { skipped: true };
@@ -212,6 +211,7 @@ class BillingService {
     } finally { this._plannedRunning = false; }
   }
 
+  /** Voorziene uren aanvullen voor offertes die al bekend waren (ook afgewerkte projecten); de andere cijfers blijven ongemoeid. */
   async fillPlannedHours(max = 60) {
     const rows = (await this.pool.query(`SELECT f.deal_id FROM deal_financials f JOIN deals d ON d.deal_id = f.deal_id
        WHERE f.quotation_id IS NOT NULL AND f.planned_at IS NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = f.deal_id)

@@ -10,6 +10,6 @@ a.strictEqual(plannedHours(Q(['Installatiemateriaal', L('Klem', 10, 50)])).hours
   const Bi = require('../src/billing/billingService'); const sets = []; const s = Object.create((Bi.BillingService || Bi).prototype);
   s.pool = { query: async (q, p) => { if (/^\s*SELECT/.test(q)) return { rows: [{ deal_id: 'A' }, { deal_id: 'B' }, { deal_id: 'C' }] }; sets.push(p); return { rows: [] }; } };
   s._dealWithAcceptedQuotation = async (id) => { if (id === 'B') throw new Error('weg'); if (id === 'C') throw Object.assign(new Error('druk'), { status: 429 }); return { quotation: Q(['Werk', L('x', 8, 55)]) }; };
-  a.deepStrictEqual(await s.fillPlannedHours(), { done: 1 }); a.deepStrictEqual(sets, [['A', 8, null], ['B', null, null]], 'fout: niet eindeloos opnieuw; druk: stoppen');
+  a.deepStrictEqual(await s.fillPlannedHours(), { done: 1, more: false }); a.deepStrictEqual(sets, [['A', 8, null], ['B', null, null]], 'fout: niet eindeloos opnieuw; druk: stoppen');
   console.log('plannedHours.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
