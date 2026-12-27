@@ -21,6 +21,7 @@ function buildReorderRouter({ reorders, allowedOrigins }) {
   };
   const who = (req) => (req.user && req.user.name) || (typeof (req.body || {}).author === 'string' ? req.body.author.trim().slice(0, 80) || null : null);
 
+  router.get('/boekhouding', wrap(() => reorders.knownFromBooks()));
   router.get('/counts', wrap(() => reorders.counts()));
   router.get('/requests', wrap((req) => reorders.list({ all: req.query.status === 'all', q: req.query.q })));
   router.post('/requests', wrap((req) => reorders.create(req.body || {}, who(req))));

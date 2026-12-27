@@ -1,0 +1,11 @@
+const a = require('assert');
+const { suggestSupplier: S, nameKey: k } = require('../src/reorders/suggestSupplier');
+a.strictEqual(k('G.A.F.'), k('GAF')); a.strictEqual(k('Rexel Belgium'), k('Rexel')); a.strictEqual(k('OEG gmbh'), k('OEG')); a.strictEqual(k('EET Belgium'), k('EET Group')); a.strictEqual(k('IINNO BENELUX'), k('Iinno Energy'));
+a.strictEqual(k('HomeWizard B.V.'), k('Homewizard')); a.strictEqual(k('Mitsubishi Electric Europe'), k('Mitsubishi Electric')); a.notStrictEqual(k('Cebeo'), k('Facq')); a.notStrictEqual(k('E-Ctrl'), k('EET Group'));
+const sup = new Map([[1, 'Cebeo'], [2, 'Rexel'], [3, 'OEG'], [4, 'GAF']]);
+const known = [['Schakelaars, stopcontacten, afwerkingen,...', 1], ['Zekeringen', 1], ['Buizen M25', 2], ['Vijzen plat dak systeem', 2], ['Muurbochten afvoer 50', 3], ['Alpex 26', 3], ['Uv bestendige tape koelleiding', 4]].map(([name, supplierId]) => ({ name, supplierId }));
+a.deepStrictEqual(S('Schroeven 4,0x50', known, sup), { supplierId: 2, name: 'Rexel', reason: 'daar kochten jullie ook "Vijzen plat dak systeem"' });
+a.strictEqual(S('Lampino 36W lampen', known, sup).name, 'Cebeo'); a.strictEqual(S('Afvoer 40', known, sup).name, 'OEG'); a.strictEqual(S('Uv tape', known, sup).name, 'GAF');
+a.strictEqual(S('Houtbladjes voor mutli tool', known, sup), null, 'geen aanwijzing = geen voorstel'); a.strictEqual(S('', known, sup), null);
+a.strictEqual(S('LED spot', [{ name: 'Zekeringen', supplierId: 1 }, { name: 'Wago klem', supplierId: 2 }], sup, new Map([[2, 900], [1, 100]])).name, 'Rexel', 'gelijke stand: grootste aankoop');
+console.log('suggestSupplier.test.js OK');

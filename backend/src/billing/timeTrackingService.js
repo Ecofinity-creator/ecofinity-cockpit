@@ -12,9 +12,12 @@ const { addCost } = require('./extraCost');
  *     3. gekoppeld aan een (oud of nieuw) Teamleader-project of een fase (milestone) daarvan;
  *     4. enkel de klant: het project van die klant dat op de werkdatum liep (deal gewonnen vóór of op
  *        die dag en nog niet afgewerkt, of afgewerkt na die dag). Precies één -> dat project;
- *        meerdere of geen -> "toe te wijzen" (de cockpit vraagt het).
+ *        meerdere -> "toe te wijzen" (de cockpit vraagt het). Van de meeste afgewerkte projecten kent
+ *        Teamleader geen afwerkdatum: die tellen mee tot CLOSED_DAYS na de bestelling.
  */
 const WINDOW_DAYS = 550;
+const CLOSED_DAYS = 180; // afgewerkt zonder datum, geen ander lopend project
+const CLOSED_DAYS_DOUBT = 90; // idem, maar de klant heeft ook een lopend project: dan vragen
 const MAX_PAGES = 120;
 const RUN_EVERY_MS = 60 * 60 * 1000;
 
@@ -154,7 +157,8 @@ class TimeTrackingService {
       }
       if (!projectId && customerId) {
         const day = e.started_on ? new Date(e.started_on) : null;
-        candidates = (byCustomer.get(customerId) || []).filter((p) => {
+        const mine = byCustomer.get(customerId) || [];
+        candidates = mine.filter((p) => {
           if (!day || !p.deal_closed_at) return false;
           if (new Date(p.deal_closed_at) > day) return false; // uren vóór de bestelling = verkoop, geen project
           if (!p.closed) return true;
@@ -162,6 +166,10 @@ class TimeTrackingService {
         // regieproject uit de urenlijst: enkel kandidaat voor uren van na het aanmaken, zodat wat eerder
         // automatisch juist gekoppeld werd zo blijft
         }).filter((p) => !isRegieDeal(p.deal_id) || !p.created_in_cockpit_at || day >= new Date(p.created_in_cockpit_at));
+        if (day) {
+          const max = candidates.length ? CLOSED_DAYS_DOUBT : CLOSED_DAYS;
+          candidates = candidates.concat(mine.filter((p) => { const age = p.deal_closed_at ? (day - new Date(p.deal_closed_at)) / 86400000 : -1; return p.closed && !p.last_done && !isRegieDeal(p.deal_id) && age >= 0 && age <= max; }));
+        }
         if (candidates.length === 1) { projectId = candidates[0].project_id; via = 'klant'; }
       }
       // twijfel: meerdere projecten van de klant liepen op die dag -> in de cockpit laten kiezen
@@ -229,7 +237,7 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
            array_agg(e.id) AS ids
       FROM time_entries e
      WHERE e.project_id IS NULL AND e.manual_project_id IS NULL AND e.ambiguous AND NOT (COALESCE(e.user_id, '') = ANY($1::text[]))
-     GROUP BY e.customer_id ORDER BY max(e.started_on) DESC LIMIT 100`, [excludedUsers])).rows;
+     GROUP BY e.customer_id ORDER BY max(e.started_on) DESC LIMIT 400`, [excludedUsers])).rows;
   const custProjects = (await this.pool.query(`
     SELECT d.customer_id, d.customer, p.project_id, COALESCE(p.project_title, d.title) AS title, d.deal_closed_at::text AS deal_closed_at, p.closed
       FROM deals d JOIN projects p ON p.deal_id = d.deal_id WHERE d.customer_id = ANY($1::text[])
