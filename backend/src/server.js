@@ -279,11 +279,12 @@ async function main() {
     const { TimeTrackingService } = require('./billing/timeTrackingService');
     timeService = new TimeTrackingService({ client, pool, projectsApi });
     timeService.stock = stockService;
+    const companyProfile = new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService });
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
       noProject: new (require('./projects/dealsWithoutProject').DealsWithoutProject)({ pool, client }),
       regieProjects: new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client }),
-      profile: new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService }),
-      supplierTurnover: new (require('./yuki/supplierTurnover').SupplierTurnoverService)({ pool, client: yukiService.client }),
+      profile: companyProfile,
+      supplierTurnover: new (require('./yuki/supplierTurnover').SupplierTurnoverService)({ pool, client: yukiService.client, group: () => companyProfile.groupClient() }),
       ledgerFix: new (require('./billing/ledgerFixService').LedgerFixService)({ client, pool, billing }) }));
     const GraphMailer = require('./mail/graphMailer');
     const CustomerMailService = require('./mail/customerMailService');

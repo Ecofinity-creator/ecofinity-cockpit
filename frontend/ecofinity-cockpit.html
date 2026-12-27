@@ -11553,7 +11553,7 @@ function yukiSection(year, corr){
     </tbody></table>`;
 }
 /* ---------- Omzet per leverancier: aankopen uit Yuki, excl. btw, laatste jaren ---------- */
-const sup = {data:null, loading:false, error:null, q:'', grp:'60', sort:null, dir:-1, open:null, poll:null};
+const sup = {data:null, loading:false, error:null, q:'', ent:'all', grp:'60', sort:null, dir:-1, open:null, poll:null};
 async function supLoad(force){
   if(sup.loading || !state.connected) return; sup.loading = true; clearTimeout(sup.poll);
   try{ const r = await fetch(state.apiBase + '/api/finance/leveranciers' + (force?'?opnieuw=1':'')); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); sup.data = d; sup.error = null; }catch(err){ sup.error = err.message; }
@@ -11561,16 +11561,18 @@ async function supLoad(force){
   if(sup.data && sup.data.waiting && !sup.data.error) sup.poll = setTimeout(()=>{ if(state.view==='supturn') supLoad(); }, 6000);
   render();
 }
+/** Boekingen van de gekozen vennootschap(pen); samen = zonder wat ze elkaar factureren. */
+const supEnts = s => sup.ent==='all' ? (s.interco ? [] : Object.values(s.months)) : s.months[sup.ent] ? [s.months[sup.ent]] : [];
 /** Eerste maand van vorig jaar met leveranciers in Yuki (''= heel het jaar): enkel vanaf dan is vergelijken eerlijk. */
 function supFrom(d){
-  const y = d.years[0]-1, ms = d.suppliers.filter(s=>s.name).flatMap(s=>Object.values(s.months).flatMap(g=>Object.keys(g))).sort();
+  const y = d.years[0]-1, ms = d.suppliers.filter(s=>s.name).flatMap(s=>supEnts(s).flatMap(e=>Object.values(e).flatMap(g=>Object.keys(g)))).sort();
   return ms.length && ms[0].startsWith(y+'-') && ms[0].slice(5)!=='01' ? ms[0] : '';
 }
 /** Rijen per leverancier: { name, y:{2026:…}, prev (zelfde periode vorig jaar), delta }. Pure functie. */
 function supRows(d, grp){
   const now = d.years[0], upto = d.today.slice(5,7), from = supFrom(d).slice(5) || '01', groups = grp==='all' ? ['60','61'] : [grp];
   return d.suppliers.map(s=>{ const y = {}, months = {}; let prev = 0, cur = 0;
-    for(const g of groups) for(const [m,v] of Object.entries(s.months[g]||{})){ months[m] = (months[m]||0)+v; const yr = Number(m.slice(0,4)); y[yr] = (y[yr]||0)+v; if(m.slice(5,7)>=from && m.slice(5,7)<=upto){ if(yr===now-1) prev += v; else if(yr===now) cur += v; } }
+    for(const e of supEnts(s)) for(const g of groups) for(const [m,v] of Object.entries(e[g]||{})){ months[m] = (months[m]||0)+v; const yr = Number(m.slice(0,4)); y[yr] = (y[yr]||0)+v; if(m.slice(5,7)>=from && m.slice(5,7)<=upto){ if(yr===now-1) prev += v; else if(yr===now) cur += v; } }
     return {name:s.name, y, months, prev, cur, delta: s.name && prev>0 ? cur/prev-1 : null, total:Object.values(y).reduce((a,b)=>a+b,0)}; }).filter(r=>Object.keys(r.y).length && Object.values(r.y).some(v=>Math.abs(v)>=0.5));
 }
 function viewSupTurn(){
@@ -11593,18 +11595,19 @@ function viewSupTurn(){
   return head + `${d.waiting && !d.error ? `<div class="warnbox" style="margin-bottom:12px;">De cockpit haalt de boekingen op uit Yuki: nog ${d.waiting} maand${d.waiting===1?'':'en'}. De cijfers groeien vanzelf aan.</div>` : ''}${d.error?`<div class="warnbox crit" style="margin-bottom:12px;">Yuki antwoordt niet zoals verwacht: ${esc(d.error)} <button class="pill-btn" data-supretry>Opnieuw proberen</button></div>`:''}
     <div class="panel" style="margin-bottom:14px; display:flex; gap:14px 22px; flex-wrap:wrap; align-items:flex-end; font-size:13px;">
       <div><div class="k" style="margin-bottom:4px;">Leverancier zoeken</div><input type="search" id="supSearch" value="${esc(sup.q)}" placeholder="Typ een naam…" style="font-size:13px; padding:7px 8px; border:1px solid var(--line-strong); width:220px;"></div>
+      ${d.group?`<div><div class="k" style="margin-bottom:4px;">Vennootschap</div><div style="display:flex; gap:6px; flex-wrap:wrap;">${[['all','Samen'],['main','Ecofinity'],['group',d.group]].map(([k,l])=>`<button class="pill-btn" data-supent="${k}" style="${sup.ent===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${esc(l)}</button>`).join('')}</div></div>`:''}
       <div><div class="k" style="margin-bottom:4px;">Soort aankoop</div><div style="display:flex; gap:6px; flex-wrap:wrap;">${[['60','Materiaal (rekening 60)'],['61','Diensten en kosten (61)'],['all','Alles']].map(([k,l])=>`<button class="pill-btn" data-supgrp="${k}" style="${sup.grp===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${l}</button>`).join('')}</div></div>
       <button class="pill-btn" data-supcsv>Export (CSV)</button></div>
     <div class="kpi-grid fin-kpis">${kpi(eur0(tot), `Aankopen ${now}`, `${all.filter(r=>r.name && r.y[now]).length} leveranciers`)}${kpi(prevAll>0?pct(curAll/prevAll-1):'—', `Tegenover ${now-1}`, `${start?`vanaf ${startTxt}`:'zelfde maanden'}: ${eur0(curAll)} tegen ${eur0(prevAll)}`)}${kpi(tot>0?Math.round(top5/tot*100)+'%':'—', 'Bij de 5 grootste leveranciers', eur0(top5))}</div>
     <div class="panel mg-table"><table class="ledger"><thead><tr>${th('name','Leverancier')}${years.map(yr=>th('y'+yr, yr===now && partial ? `${yr} tot nu` : String(yr), 1)).join('')}${th('delta',`t.o.v. ${now-1}`,1)}${th('share','Aandeel',1)}</tr></thead><tbody>
       ${rows.map(r=>`<tr class="clickrow" data-supopen="${esc(r.name)}" title="Toon per maand"><td><b>${r.name?esc(r.name):'<span class="sub">Boekingen zonder leverancier</span>'}</b></td>${years.map(yr=>`<td class="r">${r.y[yr]?eur0(r.y[yr]):'<span class="sub">—</span>'}</td>`).join('')}<td class="r">${pct(r.delta)}</td><td class="r sub">${tot>0&&r.y[now]?(Math.round(r.y[now]/tot*1000)/10).toLocaleString('nl-BE')+'%':'—'}</td></tr>${sup.open===r.name?detail(r):''}`).join('') || `<tr><td colspan="${cols}" class="sub">${d.waiting?'Nog aan het laden…':'Geen leveranciers gevonden.'}</td></tr>`}</tbody>
       ${rows.length?`<tfoot><tr style="font-weight:600;"><td>Totaal (${rows.length})</td>${years.map(yr=>`<td class="r">${eur0(sum(rows,yr))}</td>`).join('')}<td class="r">${T.prev>0?pct(T.cur/T.prev-1):'—'}</td><td></td></tr></tfoot>`:''}</table></div>
-    <div class="sub" style="margin-top:8px;">"t.o.v. ${now-1}" vergelijkt dezelfde maanden${start?` (${startTxt} tot nu)`:''}. ${start?`<b>In Yuki staan leveranciers pas vanaf ${startTxt} ${now-1}</b>, dus het cijfer van ${now-1} is geen volledig jaar.${loose>1?` ${eur0(loose)} van ${now-1} is er zonder leverancier geboekt (onderaan in de lijst).`:''} `:''}Voorraadwijzigingen (609) tellen niet mee, investeringen (rekening 2) ook niet.${d.fetchedAt?` Laatst bijgewerkt: ${fmtDateTime(d.fetchedAt)}.`:''}</div>`;
+    <div class="sub" style="margin-top:8px;">${d.group && sup.ent==='all' ? `De activiteit zat tot de splitsing in 2025 in ${esc(d.group)}; "Samen" telt beide vennootschappen op, zonder wat ze elkaar factureren. ` : ''}${d.groupError?`<span style="color:#b5502b;">De tweede vennootschap is niet bereikbaar in Yuki: ${esc(d.groupError)}</span> `:''}"t.o.v. ${now-1}" vergelijkt dezelfde maanden${start?` (${startTxt} tot nu)`:''}. ${start?`<b>In Yuki staan leveranciers pas vanaf ${startTxt} ${now-1}</b>, dus het cijfer van ${now-1} is geen volledig jaar.${loose>1?` ${eur0(loose)} van ${now-1} is er zonder leverancier geboekt (onderaan in de lijst).`:''} `:''}Voorraadwijzigingen (609) tellen niet mee, investeringen (rekening 2) ook niet.${d.fetchedAt?` Laatst bijgewerkt: ${fmtDateTime(d.fetchedAt)}.`:''}</div>`;
 }
 function bindSupTurn(main){
   if(state.view!=='supturn') return; const on = (s,ev,fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
   on('#supSearch','input', el=>{ sup.q = el.value; const at = el.selectionStart; render(); const n = document.getElementById('supSearch'); if(n){ n.focus(); n.setSelectionRange(at,at); } });
-  on('[data-supgrp]','click', el=>{ sup.grp = el.dataset.supgrp; render(); }); on('[data-supretry]','click', ()=>supLoad(true));
+  on('[data-supent]','click', el=>{ sup.ent = el.dataset.supent; sup.open = null; render(); }); on('[data-supgrp]','click', el=>{ sup.grp = el.dataset.supgrp; render(); }); on('[data-supretry]','click', ()=>supLoad(true));
   on('[data-supsort]','click', el=>{ const k = el.dataset.supsort, cur = sup.sort || 'y'+sup.data.years[0]; if(cur===k) sup.dir *= -1; else { sup.sort = k; sup.dir = k==='name'?1:-1; } render(); });
   on('[data-supopen]','click', el=>{ sup.open = sup.open===el.dataset.supopen ? null : el.dataset.supopen; render(); });
   on('[data-supcsv]','click', ()=>{ const d = sup.data, ys = [...d.years].reverse(), c = v => '"'+String(v).replace(/"/g,'""').replace(/^([=+@-])/,"'$1")+'"', lines = [['Leverancier',...ys].join(';')].concat(supRows(d,sup.grp).sort((a,b)=>(b.y[d.years[0]]||0)-(a.y[d.years[0]]||0)).map(r=>[c(r.name||'Zonder leverancier'),...ys.map(y=>(Math.round((r.y[y]||0)*100)/100).toString().replace('.',','))].join(';')));

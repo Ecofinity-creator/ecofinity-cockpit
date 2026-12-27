@@ -399,18 +399,24 @@ CREATE TABLE IF NOT EXISTS yuki_balances (
   accounts   JSONB NOT NULL,
   fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- Aankopen per leverancier en maand uit Yuki (excl. btw); grp = 60 handelsgoederen | 61 diensten; contact '' = geen leverancier
-CREATE TABLE IF NOT EXISTS yuki_supplier_months (
+-- Aankopen per leverancier en maand uit Yuki (excl. btw); entity = main (Ecofinity) | group (ISJA, de activiteit van vóór de
+-- splitsing in 2025); grp = 60 handelsgoederen | 61 diensten; contact '' = geen leverancier. Kopie van Yuki, vult zichzelf opnieuw.
+DROP TABLE IF EXISTS yuki_supplier_months;
+DROP TABLE IF EXISTS yuki_supplier_fetch;
+CREATE TABLE IF NOT EXISTS yuki_purchase_months (
+  entity   TEXT NOT NULL,
   month    DATE NOT NULL,
   contact  TEXT NOT NULL,
   grp      TEXT NOT NULL,
   amount   NUMERIC(14,2) NOT NULL,
   n        INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (month, grp, contact)
+  PRIMARY KEY (entity, month, grp, contact)
 );
-CREATE TABLE IF NOT EXISTS yuki_supplier_fetch (
-  month      DATE PRIMARY KEY,
-  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS yuki_purchase_fetch (
+  entity     TEXT NOT NULL,
+  month      DATE NOT NULL,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (entity, month)
 );
 -- Saldi van de tweede vennootschap (andere administratie in Yuki), voor de cijfers van de groep
 CREATE TABLE IF NOT EXISTS yuki_group_balances (

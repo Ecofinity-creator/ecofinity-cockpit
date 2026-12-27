@@ -190,6 +190,9 @@ class CompanyProfileService {
     client.administrationId = pick.id; return { client, name: pick.name };
   }
 
+  /** { client, name } van de tweede vennootschap, voor andere onderdelen. */
+  async groupClient() { return this._groupClient((await this.answers()).group.name); }
+
   /** Cijfers van de tweede vennootschap over drie jaar, met wat de cockpit herkent als onderlinge verrichtingen. */
   async group(year) {
     if (!this.yuki || !this.yuki.configured) return { linked: false, error: 'Yuki is niet gekoppeld.' };
