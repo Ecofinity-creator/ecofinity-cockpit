@@ -7804,13 +7804,58 @@ function prmDevModal(){
     ${v.error?`<div class="warnbox crit">${esc(v.error)}</div>`:''}
     <div class="row"><button class="q-btn ghost" data-prdx>Annuleren</button><button class="q-btn" data-prdsave ${v.busy?'disabled':''}>${v.busy?'Bewaren…':'Bewaren'}</button></div></div></div>`;
 }
+/* Haalt de inkt uit een scan of foto: papier (ook met schaduw) wordt doorzichtig, stofjes vallen weg. Geeft null als er geen handtekening te vinden is. */
+function prmInk(px, w, h){
+  const n = w*h, v = new Uint8Array(n), B = Math.max(8, Math.ceil(Math.max(w,h)/12)), gw = Math.ceil(w/B), gh = Math.ceil(h/B), grid = new Float32Array(gw*gh);
+  for(let i=0;i<n;i++) v[i] = Math.min(px[i*4], px[i*4+1], px[i*4+2]);
+  const pct = (hist, tot, p) => { let s = 0; for(let i=0;i<256;i++){ s += hist[i]; if(s>=tot*p) return i; } return 255; };
+  for(let gy=0;gy<gh;gy++) for(let gx=0;gx<gw;gx++){ const hist = new Uint32Array(256); let c = 0;
+    for(let y=gy*B;y<Math.min(h,(gy+1)*B);y++) for(let x=gx*B;x<Math.min(w,(gx+1)*B);x++){ hist[v[y*w+x]]++; c++; }
+    grid[gy*gw+gx] = pct(hist, c, 0.85); }
+  const diff = new Uint8Array(n), dh = new Uint32Array(256);
+  for(let y=0;y<h;y++){ const fy = Math.min(gh-1, Math.max(0, (y+0.5)/B-0.5)), y0 = Math.floor(fy), y1 = Math.min(gh-1,y0+1), ty = fy-y0;
+    for(let x=0;x<w;x++){ const fx = Math.min(gw-1, Math.max(0, (x+0.5)/B-0.5)), x0 = Math.floor(fx), x1 = Math.min(gw-1,x0+1), tx = fx-x0;
+      const bg = (grid[y0*gw+x0]*(1-tx)+grid[y0*gw+x1]*tx)*(1-ty) + (grid[y1*gw+x0]*(1-tx)+grid[y1*gw+x1]*tx)*ty;
+      const d = Math.max(0, Math.round(bg - v[y*w+x])); diff[y*w+x] = d; dh[d]++; } }
+  const top = pct(dh, n, 0.998); if(top < 40) return null;
+  const lo = top*0.3, hi = top*0.65, seen = new Uint8Array(n), stack = new Int32Array(n), parts = [];
+  for(let i=0;i<n;i++){ if(seen[i] || diff[i]<=lo) continue;
+    let sp = 0; const part = []; stack[sp++] = i; seen[i] = 1;
+    while(sp){ const p = stack[--sp], x = p%w, y = (p-x)/w; part.push(p);
+      for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++) for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){ const q = yy*w+xx; if(!seen[q] && diff[q]>lo){ seen[q] = 1; stack[sp++] = q; } } }
+    parts.push(part); }
+  const big = parts.reduce((m,p)=>Math.max(m,p.length), 0), keep = parts.filter(p=>p.length>=Math.max(6, big*0.01));
+  const total = keep.reduce((s,p)=>s+p.length, 0); if(!total || total > n*0.4) return null;
+  let r = 0, g = 0, b = 0, c = 0, minX = w, minY = h, maxX = 0, maxY = 0;
+  for(const p of keep) for(const i of p){ if(diff[i]>=hi){ r += px[i*4]; g += px[i*4+1]; b += px[i*4+2]; c++; } const x = i%w, y = (i-x)/w; if(x<minX) minX = x; if(x>maxX) maxX = x; if(y<minY) minY = y; if(y>maxY) maxY = y; }
+  if(!c) return null;
+  const W = maxX-minX+1, H = maxY-minY+1, out = new Uint8ClampedArray(W*H*4);
+  for(const p of keep) for(const i of p){ const x = i%w, y = (i-x)/w, o = ((y-minY)*W + x-minX)*4; out[o] = r/c; out[o+1] = g/c; out[o+2] = b/c; out[o+3] = 255*Math.min(1, (diff[i]-lo)/(hi-lo)); }
+  return {data:out, w:W, h:H};
+}
+async function prmSignFromFile(file){
+  const url = URL.createObjectURL(file), mk = (w,h) => Object.assign(document.createElement('canvas'), {width:w, height:h});
+  try{
+    const img = new Image(); img.src = url;
+    try{ await img.decode(); }catch(e){ throw new Error('Dit bestand kan niet gelezen worden als afbeelding. Kies een png of jpg.'); }
+    const s = Math.min(1, 1200/Math.max(img.naturalWidth, img.naturalHeight)), a = mk(Math.max(1,Math.round(img.naturalWidth*s)), Math.max(1,Math.round(img.naturalHeight*s))), ac = a.getContext('2d');
+    ac.fillStyle = '#fff'; ac.fillRect(0,0,a.width,a.height); ac.imageSmoothingQuality = 'high'; ac.drawImage(img,0,0,a.width,a.height);
+    const ink = prmInk(ac.getImageData(0,0,a.width,a.height).data, a.width, a.height);
+    if(!ink) throw new Error('Geen duidelijke handtekening gevonden. Gebruik donkere inkt op wit papier en snijd de foto bij tot enkel het papier.');
+    const b = mk(ink.w, ink.h); b.getContext('2d').putImageData(new ImageData(ink.data, ink.w, ink.h), 0, 0);
+    const out = mk(640,200), oc = out.getContext('2d'), k = Math.min(624/ink.w, 188/ink.h); oc.imageSmoothingQuality = 'high';
+    oc.drawImage(b, (640-ink.w*k)/2, (200-ink.h*k)/2, ink.w*k, ink.h*k);
+    return out.toDataURL('image/png');
+  } finally { URL.revokeObjectURL(url); }
+}
 function prmSignModal(){
   const s = prm.sign; if(!s) return '';
   return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Handtekening"><h3>Wie tekent de attesten?</h3>
     <div class="sub" style="margin-bottom:10px;">Je handtekening wordt bewaard bij je eigen account. Enkel jij kan er daarna attesten mee tekenen.</div>
     <label style="display:block; margin-bottom:8px;"><div class="k">Voor- en achternaam</div><input type="text" id="prsName" value="${esc(s.name)}" style="width:100%; box-sizing:border-box; padding:6px 8px;"></label>
     <label style="display:block; margin-bottom:8px;"><div class="k">RESCert-nummer (zonder de 0 die al op het formulier staat)</div><input type="text" id="prsNr" value="${esc(s.rescert)}" style="width:160px; padding:6px 8px;"></label>
-    <div class="k">Handtekening (teken met de muis of je vinger)</div><canvas id="prsCanvas" width="640" height="200" style="width:100%; height:auto; border:1px solid var(--line-strong); background:#fff; touch-action:none; cursor:crosshair;"></canvas>
+    <div class="k">Handtekening: kies een bestand, of teken met de muis of je vinger</div>
+    <div style="margin:4px 0 8px;"><input type="file" id="prsFile" aria-label="Handtekening uit een bestand" accept="image/png,image/jpeg,image/webp"><div class="sub">Een scan of foto (png of jpg) op wit papier. De cockpit haalt de achtergrond weg en snijdt bij.</div></div><canvas id="prsCanvas" width="640" height="200" style="width:100%; height:auto; border:1px solid var(--line-strong); background:#fff; touch-action:none; cursor:crosshair;"></canvas>
     <button class="backlink" data-prsclear>Wissen</button>${s.error?`<div class="warnbox crit">${esc(s.error)}</div>`:''}
     <div class="row"><button class="q-btn ghost" data-prsx>Annuleren</button><button class="q-btn" data-prssave>Bewaren</button></div></div></div>`;
 }
@@ -7877,14 +7922,17 @@ function bindPremies(main){
   on('[data-prsx]','click', ()=>{ prm.sign = null; render(); });
   const cv = main.querySelector('#prsCanvas');
   if(cv){
-    const c = cv.getContext('2d'); let down = false, used = false; c.lineWidth = 4; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#00005a';
+    const c = cv.getContext('2d'); let down = false; const s = prm.sign; c.lineWidth = 4; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#00005a';
+    if(s.png){ const im = new Image(); im.onload = ()=>c.drawImage(im,0,0); im.src = s.png; }
+    on('#prsName','input', el=>{ s.name = el.value; }); on('#prsNr','input', el=>{ s.rescert = el.value; });
+    on('#prsFile','change', async el=>{ const f = el.files[0]; if(!f) return; try{ s.png = await prmSignFromFile(f); s.error = null; }catch(err){ s.error = err.message; } if(prm.sign===s) render(); });
     const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX-r.left)*cv.width/r.width, (e.clientY-r.top)*cv.height/r.height]; };
-    cv.addEventListener('pointerdown', e=>{ down = true; used = true; cv.setPointerCapture(e.pointerId); c.beginPath(); c.moveTo(...at(e)); });
+    cv.addEventListener('pointerdown', e=>{ down = true; cv.setPointerCapture(e.pointerId); c.beginPath(); c.moveTo(...at(e)); });
     cv.addEventListener('pointermove', e=>{ if(!down) return; c.lineTo(...at(e)); c.stroke(); });
-    ['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t, ()=>{ down = false; }));
-    on('[data-prsclear]','click', ()=>{ c.clearRect(0,0,cv.width,cv.height); used = false; });
-    on('[data-prssave]','click', async el=>{ const s = prm.sign; s.name = main.querySelector('#prsName').value; s.rescert = main.querySelector('#prsNr').value; el.disabled = true;
-      try{ if(!used) throw new Error('Teken eerst je handtekening.'); await prmPost('/ondertekenaar', {name:s.name, rescert:s.rescert, signature:cv.toDataURL('image/png')}); prm.sign = null; prm.data = await prmFetch('/'); prm.msg = {ok:true, text:'Handtekening bewaard.'}; }
+    ['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t, ()=>{ if(down) s.png = cv.toDataURL('image/png'); down = false; }));
+    on('[data-prsclear]','click', ()=>{ c.clearRect(0,0,cv.width,cv.height); s.png = null; main.querySelector('#prsFile').value = ''; });
+    on('[data-prssave]','click', async el=>{ el.disabled = true;
+      try{ if(!s.png) throw new Error('Kies een bestand met je handtekening of teken ze.'); await prmPost('/ondertekenaar', {name:s.name, rescert:s.rescert, signature:s.png}); prm.sign = null; prm.data = await prmFetch('/'); prm.msg = {ok:true, text:'Handtekening bewaard.'}; }
       catch(err){ s.error = err.message; } render(); });
   }
 }
