@@ -172,14 +172,14 @@ class FinanceService {
       const byDeal = d.dealRef ? projs.filter((p) => p.deal_id === d.dealRef) : [];
       let r = null;
       if (byProj && !byProj.closed) { r = { linkedProjectId: byProj.project_id }; stale.add(byProj.project_id); }
-      else if (c && c.closed) r = { reason: `hangt aan ${title(c)}, dat in de cockpit al afgesloten is` };
-      else if (byProj && byProj.closed) r = { reason: `hangt aan ${title(byProj)}, dat in de cockpit al afgesloten is` };
+      else if (c && c.closed) r = { closed: true, reason: `hangt aan ${title(c)}, dat in de cockpit al afgesloten is` };
+      else if (byProj && byProj.closed) r = { closed: true, reason: `hangt aan ${title(byProj)}, dat in de cockpit al afgesloten is` };
       else if (d.projectRef && !byProj) r = { reason: 'hangt aan een project in Teamleader dat niet in de cockpit staat (afgesloten of oud project)' };
       else if (byDeal.length) {
         const open = byDeal.find((p) => !p.closed);
         if (open && !open.legacy_project_id && !open.local_only) r = { reason: `hangt aan de deal van ${title(open)}, maar dat project is niet gekoppeld aan de Teamleader-projectmodule` };
         else if (open) r = { reason: `hangt enkel aan de deal, niet aan het project ${title(open)}` };
-        else r = { reason: 'hangt aan een deal waarvan het project in de cockpit al afgesloten is' };
+        else r = { closed: true, reason: 'hangt aan een deal waarvan het project in de cockpit al afgesloten is' };
       }
       if (r) out[d.id] = r;
     }
