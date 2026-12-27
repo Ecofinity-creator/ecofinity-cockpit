@@ -11642,12 +11642,51 @@ async function loadMargins(quiet){
   }catch(err){ if(seq!==mg.seq) return; if(quiet) console.warn('marges verversen:', err.message); else mg.error = err.message; }
   mg.loading = false; if(state.view==='margins') render();
 }
+/* ---------- Voorstellen voor uren (backend: hourSuggest): zeker/waarschijnlijk staat vooraf aangevinkt, een gok niet ---------- */
+const SUG_LVL = {zeker:['zeker','#2f7d1c'], waarschijnlijk:['waarschijnlijk','#8a6d0f'], gok:['gok, kijk na','#b5502b']};
+const sugRows = c => { const s = (mg.sug||{})[c]; return s ? s.entries.filter(e=>s.sug[e.id]) : []; };
+const sugOn = (c, id) => { const s = mg.sug[c]; return id in s.on ? s.on[id] : s.sug[id].level!=='gok'; };
+const sugPicked = c => sugRows(c).filter(e=>sugOn(c, e.id));
+const sugStrong = c => sugRows(c).filter(e=>mg.sug[c].sug[e.id].level==='zeker');
+const sumH = l => l.reduce((t,e)=>t+(e.hours||0),0);
+async function mgPost(path, body){ const r = await fetch(state.apiBase + '/api/finance/margins/' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; }
+/** Registraties, titels en voorstellen van één klant ophalen. */
+async function mgSugLoad(c){
+  const get = async p => { const r = await fetch(state.apiBase + '/api/finance/margins/' + p + '?customerId=' + encodeURIComponent(c)); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; };
+  const [e, t] = await Promise.all([get('entries'), get('entry-titles')]);
+  return (mg.sug = mg.sug||{})[c] = {entries:e.entries||[], titles:t.titles||{}, sug:t.suggestions||{}, on:{}};
+}
+/** Voorstellen voor alle klanten in de lijst, één na één (Teamleader niet overbelasten). */
+async function mgSugAll(){
+  if(mg.sugRun) return; const ids = ((mg.data||{}).unassigned||[]).map(u=>u.customerId), run = mg.sugRun = {i:0, n:ids.length, fail:0}; render();
+  for(const c of ids){ if(state.view!=='margins') break; if(!(mg.sug||{})[c]) try{ await mgSugLoad(c); }catch(e){ run.fail++; } run.i++; if(run.i%5===0) render(); }
+  mg.sugRun = null; if(run.fail) mg.msg = `Voor ${run.fail} klant${run.fail===1?'':'en'} konden geen voorstellen opgehaald worden. Klik opnieuw om het nog eens te proberen.`; render();
+}
+/** Goedgekeurde voorstellen bewaren. rows: [{c, e}] */
+async function mgSugApprove(rows){
+  if(!rows.length || mg.sugBusy) return; mg.sugBusy = true; mg.msg = null; mg.seq = (mg.seq||0) + 1; clearTimeout(mg.later); render();
+  try{
+    const j = await mgPost('assign-entries', {items: rows.map(({c,e})=>({entryId:e.id, projectId:mg.sug[c].sug[e.id].projectId}))}), ok = new Set(j.assigned);
+    for(const c of new Set(rows.map(r=>r.c))){
+      const s = mg.sug[c], gone = s.entries.filter(e=>ok.has(e.id)), u = (mg.data.unassigned||[]).find(x=>x.customerId===c); s.entries = s.entries.filter(e=>!ok.has(e.id));
+      if(mg.detail && mg.detail.customerId===c && mg.detail.entries) mg.detail.entries = mg.detail.entries.filter(e=>!ok.has(e.id));
+      if(u){ u.entries -= gone.length; u.hours = Math.max(0, u.hours - sumH(gone)); if(u.entries<=0){ mg.data.unassigned = mg.data.unassigned.filter(x=>x!==u); if(mg.detail && mg.detail.customerId===c) mg.detail = null; } }
+    }
+    mg.undo = [...ok]; mg.msg = `✓ ${ok.size} registratie${ok.size===1?'':'s'} toegewezen.` + (ok.size<rows.length ? ` ${rows.length-ok.size} niet: die waren intussen al toegewezen.` : '');
+  }catch(err){ mg.msg = 'Toewijzen mislukt: ' + err.message; }
+  mg.sugBusy = false; mg.later = setTimeout(()=>loadMargins(true), 1500); render();
+}
+async function mgSugUndo(){
+  const ids = mg.undo; if(!ids || mg.sugBusy) return; mg.sugBusy = true; render();
+  try{ const j = await mgPost('unassign-entries', {ids}); mg.undo = null; mg.sug = {}; mg.detail = null; mg.msg = `${j.undone} toewijzing${j.undone===1?'':'en'} ongedaan gemaakt.`; }catch(err){ mg.msg = 'Ongedaan maken mislukt: ' + err.message; }
+  mg.sugBusy = false; await loadMargins(true);
+}
 /** Eén registratie toewijzen: de rij verdwijnt meteen, de totalen volgen in één keer zodra je even stopt met kiezen. */
 async function mgAssignEntry(entryId, projectId){
   const det = mg.detail, i = det && det.entries ? det.entries.findIndex(e=>e.id===entryId) : -1; if(i<0) return;
   const e = det.entries[i], u = ((mg.data||{}).unassigned||[]).find(x=>x.customerId===det.customerId);
   const count = (n) => { if(u){ u.entries += n; u.hours = Math.max(0, u.hours + n*(e.hours||0)); } };
-  det.entries.splice(i, 1); count(-1);
+  det.entries.splice(i, 1); count(-1); { const s = (mg.sug||{})[det.customerId]; if(s && s.entries!==det.entries) s.entries = s.entries.filter(x=>x.id!==entryId); }
   const gone = u && !det.entries.length; if(gone){ mg.data.unassigned = mg.data.unassigned.filter(x=>x!==u); mg.detail = null; } // alles toegewezen: klant meteen uit de lijst
   mg.newId = null; mg.msg = 'Registratie toegewezen.'; mg.seq = (mg.seq||0) + 1; mg.saving = (mg.saving||0) + 1; clearTimeout(mg.later); render();
   try{
@@ -11774,18 +11813,24 @@ function viewMargins(){
       <h3>Uren toe te wijzen (${un.length} klant${un.length===1?'':'en'})</h3>
       <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe. Horen de uren bij geen enkele offerte, kies dan <b>+ Nieuw regieproject…</b> Een gewonnen deal zonder project kan je ook kiezen: de cockpit maakt het project dan aan.</div>
       ${d.lastRun && d.lastRun.why ? `<div class="sub" style="margin-bottom:8px;">Laatste ophaling — gekoppeld via: ${Object.entries(d.lastRun.why).filter(([,n])=>n).map(([k,n])=>esc(k)+' '+n).join(' · ')}. Registraties hangen in Teamleader aan: ${Object.entries(d.lastRun.types||{}).map(([k,n])=>esc(k)+' '+n).join(' · ')}.</div>` : ''}
-      ${un.map(u=>{ const det = mg.detail && mg.detail.customerId===u.customerId ? mg.detail : null;
-        const sel = (attr, val) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}${(u.deals||[]).length?`<optgroup label="Gewonnen deals zonder project">${u.deals.map(o=>`<option value="deal:${esc(o.dealId)}">+ ${esc(o.title)} (besteld ${fmt(o.orderedOn)})</option>`).join('')}</optgroup>`:''}<option value="__regie">+ Nieuw regieproject…</option></select>`;
+      ${state.connected ? (()=>{ const cs = un.map(u=>u.customerId), have = cs.filter(c=>(mg.sug||{})[c]), strong = have.flatMap(sugStrong);
+        return `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:8px 0; font-size:13px;">
+          ${mg.sugRun ? `<span class="sub">Voorstellen maken… ${mg.sugRun.i} van ${mg.sugRun.n} klanten</span>` : have.length<cs.length ? `<button class="q-btn" data-mgsugall>💡 Voorstellen maken${have.length?` (nog ${cs.length-have.length})`:''}</button>${have.length?'':'<span class="sub">Vergelijkt de werkbontitels en de medewerker met de projecten van de klant. Er wordt niets toegewezen voor jij het goedkeurt.</span>'}` : ''}
+          ${strong.length && !mg.sugRun ? `<button class="q-btn ghost" data-mgsugstrong ${mg.sugBusy?'disabled':''}>✓ Alle zekere goedkeuren (${strong.length} registraties, ${hrs(sumH(strong))})</button>` : ''}
+          ${mg.undo ? `<button class="pill-btn" data-mgsugundo ${mg.sugBusy?'disabled':''}>↶ Laatste goedkeuring ongedaan maken (${mg.undo.length})</button>` : ''}</div>`; })() : ''}
+      ${un.map(u=>{ const det = mg.detail && mg.detail.customerId===u.customerId ? mg.detail : null, sg = (mg.sug||{})[u.customerId], sr = sugRows(u.customerId), sp = sr.length ? sugPicked(u.customerId) : [];
+        const sel = (attr, val, cur) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}" ${cur===o.projectId?'selected':''}>${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}${(u.deals||[]).length?`<optgroup label="Gewonnen deals zonder project">${u.deals.map(o=>`<option value="deal:${esc(o.dealId)}">+ ${esc(o.title)} (besteld ${fmt(o.orderedOn)})</option>`).join('')}</optgroup>`:''}<option value="__regie">+ Nieuw regieproject…</option></select>`;
         return `<div style="padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
           <button class="pill-btn" data-mgdetail="${esc(u.customerId)}">${det?'Details ▴':'Details ▾'}</button>
           ${sel(`data-mgassign="${esc(u.customerId)}"`, '— alles naar project —')}
+          ${sg ? (sr.length ? `<span class="sub">💡 ${['zeker','waarschijnlijk','gok'].map(l=>[l,sr.filter(e=>sg.sug[e.id].level===l).length]).filter(x=>x[1]).map(([l,n])=>`<span style="color:${SUG_LVL[l][1]};">${n} ${l}</span>`).join(' · ')}</span>${det?'':sp.length?` <button class="pill-btn" data-mgsugok="${esc(u.customerId)}" ${mg.sugBusy?'disabled':''} title="Klik eerst op Details om ze na te kijken">✓ Keur ${sp.length} goed</button>`:''}` : '<span class="sub">geen voorstel</span>') : ''}
         </div>
         ${det ? (det.loading ? '<div class="sub" style="margin:6px 0 0 12px;">Laden…</div>' : det.error ? `<div class="warnbox crit">${esc(det.error)}</div>` : `
           <table class="ledger" style="margin-top:6px; font-size:13px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Werkbon</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
-          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${(t=>{ const own = e.description && !/^werkbon$/i.test(e.description.trim()) ? e.description : ''; return `${t ? `${t.title?`<b>${esc(t.title)}</b>`:''}${t.day?` <span class="ap-badge ap-wait" title="Op de dag van de registratie was er geen afspraak. De duur past bij deze eerdere afspraak: de werkbon is wellicht later gemaakt.">werk van ${fmt(t.day)}?</span>`:t.title&&!t.sure?' <span class="sub" title="Deze medewerker stond niet op de afspraak; dit is de afspraak van die dag bij deze klant">(afspraak van die dag)</span>':''}${t.check?`<div class="sub" style="color:#8a4b0f;">⚠ ${t.title?'De uren verschillen van de afspraak op die dag':'Geen afspraak op die dag'}. Werkbon misschien later gemaakt?</div>`:''}${(t.others||[]).length?`<div class="sub">Eerder bij deze klant: ${t.others.map(o=>`${fmt(o.day)} ${esc(o.title)}${o.fits?' (zelfde uren)':''}`).join(' · ')}</div>`:''}` : ''}${own ? `<div${t?' class="sub"':''} style="white-space:pre-line;">${esc(own)}</div>` : t ? '' : state.connected && det.titles===null ? '<span class="sub">titel ophalen…</span>' : '<span class="sub">geen titel gevonden</span>'}`; })((det.titles||{})[e.id])}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
-          </tbody></table>${det.titleErr?`<div class="sub">⚠ Titels van de werkbonnen niet opgehaald: ${esc(det.titleErr)}</div>`:''}`) : ''}
+          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${(t=>{ const own = e.description && !/^werkbon$/i.test(e.description.trim()) ? e.description : ''; return `${t ? `${t.title?`<b>${esc(t.title)}</b>`:''}${t.day?` <span class="ap-badge ap-wait" title="Op de dag van de registratie was er geen afspraak. De duur past bij deze eerdere afspraak: de werkbon is wellicht later gemaakt.">werk van ${fmt(t.day)}?</span>`:t.title&&!t.sure?' <span class="sub" title="Deze medewerker stond niet op de afspraak; dit is de afspraak van die dag bij deze klant">(afspraak van die dag)</span>':''}${t.check?`<div class="sub" style="color:#8a4b0f;">⚠ ${t.title?'De uren verschillen van de afspraak op die dag':'Geen afspraak op die dag'}. Werkbon misschien later gemaakt?</div>`:''}${(t.others||[]).length?`<div class="sub">Eerder bij deze klant: ${t.others.map(o=>`${fmt(o.day)} ${esc(o.title)}${o.fits?' (zelfde uren)':''}`).join(' · ')}</div>`:''}` : ''}${own ? `<div${t?' class="sub"':''} style="white-space:pre-line;">${esc(own)}</div>` : t ? '' : state.connected && det.titles===null ? '<span class="sub">titel ophalen…</span>' : '<span class="sub">geen titel gevonden</span>'}`; })((det.titles||{})[e.id])}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${(s=>s ? `<div style="display:flex; gap:6px; align-items:flex-start;"><input type="checkbox" data-mgsugon="${esc(e.id)}" ${sugOn(u.customerId, e.id)?'checked':''} title="Aangevinkt = mee goedkeuren" style="margin-top:5px;"><div>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —', s.projectId)}<div class="sub" style="white-space:normal; max-width:320px;"><b style="color:${SUG_LVL[s.level][1]};">${SUG_LVL[s.level][0]}</b>: ${esc(s.reason)}</div></div></div>` : sel(`data-mgentry="${esc(e.id)}"`, '— kies —'))(sg && sg.sug[e.id])}</td></tr>`).join('')}
+          </tbody></table>${sr.length ? `<div style="display:flex; gap:10px; justify-content:flex-end; align-items:center; margin:8px 0; font-size:13px;"><span class="sub">Een ander project kiezen wijst die registratie meteen toe.</span><button class="q-btn" data-mgsugok="${esc(u.customerId)}" ${sp.length && !mg.sugBusy?'':'disabled'}>✓ Keur ${sp.length} aangevinkte goed (${hrs(sumH(sp))})</button></div>` : ''}${det.titleErr?`<div class="sub">⚠ Titels van de werkbonnen niet opgehaald: ${esc(det.titleErr)}</div>`:''}`) : ''}
       </div>`; }).join('')}
     </div>` : ''}
     ${filterBar()}
@@ -11864,16 +11909,20 @@ function bindMargins(main){
   main.querySelectorAll('[data-mgdetail]').forEach(b=>b.addEventListener('click', async ()=>{
     const c = b.dataset.mgdetail;
     if(mg.detail && mg.detail.customerId===c){ mg.detail = null; render(); return; }
-    mg.detail = {customerId:c, loading:true}; render();
-    try{
-      if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/entries?customerId=' + encodeURIComponent(c)); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.detail.entries = j.entries; }
-      else mg.detail.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:['afspraak']}];
-    }catch(err){ mg.detail.error = err.message; }
-    mg.detail.loading = false; render();
-    const det = mg.detail; if(!state.connected || !det || det.error) return; det.titles = null; // titels volgen: de lijst wacht er niet op
-    try{ const r = await fetch(state.apiBase + '/api/finance/margins/entry-titles?customerId=' + encodeURIComponent(c)); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); det.titles = j.titles || {}; }catch(err){ det.titles = {}; det.titleErr = err.message; }
-    if(mg.detail===det && state.view==='margins') render();
+    const known = (mg.sug||{})[c]; if(known){ mg.detail = {customerId:c, entries:known.entries, titles:known.titles}; render(); return; }
+    const det = mg.detail = {customerId:c, loading:true}; render();
+    if(!state.connected){ det.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:['afspraak']}]; det.loading = false; render(); return; }
+    try{ const s = await mgSugLoad(c); det.entries = s.entries; det.titles = s.titles; }catch(err){
+      // zonder titels verder: zelf kiezen moet altijd kunnen
+      try{ const r = await fetch(state.apiBase + '/api/finance/margins/entries?customerId=' + encodeURIComponent(c)); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); det.entries = j.entries; det.titles = {}; det.titleErr = err.message; }catch(e2){ det.error = e2.message; }
+    }
+    det.loading = false; if(mg.detail===det && state.view==='margins') render();
   }));
+  main.querySelectorAll('[data-mgsugall]').forEach(b=>b.addEventListener('click', mgSugAll));
+  main.querySelectorAll('[data-mgsugundo]').forEach(b=>b.addEventListener('click', mgSugUndo));
+  main.querySelectorAll('[data-mgsugstrong]').forEach(b=>b.addEventListener('click', ()=>{ const rows = (mg.data.unassigned||[]).flatMap(u=>sugStrong(u.customerId).filter(e=>sugOn(u.customerId, e.id)).map(e=>({c:u.customerId, e}))); if(rows.length && confirm(`${rows.length} zekere voorstellen goedkeuren (${(Math.round(sumH(rows.map(r=>r.e))*10)/10).toLocaleString('nl-BE')} u)?\n\nJe kan dit daarna nog ongedaan maken.`)) mgSugApprove(rows); }));
+  main.querySelectorAll('[data-mgsugok]').forEach(b=>b.addEventListener('click', ()=>mgSugApprove(sugPicked(b.dataset.mgsugok).map(e=>({c:b.dataset.mgsugok, e})))));
+  main.querySelectorAll('[data-mgsugon]').forEach(b=>b.addEventListener('change', ()=>{ mg.sug[mg.detail.customerId].on[b.dataset.mgsugon] = b.checked; render(); }));
   if(mg.regie){ const g = mg.regie, on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
     on('[data-mgrtitle]','input', el=>{ g.title = el.value; }); on('[data-mgr]','change', el=>{ g[el.dataset.mgr] = el.value; });
     on('[data-mgrticket]','change', el=>{ g.ticketId = el.value || null; render(); });

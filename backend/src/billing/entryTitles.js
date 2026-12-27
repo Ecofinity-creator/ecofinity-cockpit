@@ -19,23 +19,23 @@ const back = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(
  */
 function matchTitles(entries, events) {
   const evs = (events || []).filter((e) => e && e.title && e.starts_at).map((e) => ({ title: String(e.title).trim(), from: dayOf(e.starts_at), to: dayOf(e.ends_at) || dayOf(e.starts_at), a: Date.parse(e.starts_at), b: Date.parse(e.ends_at || e.starts_at),
-    users: (e.attendees || []).filter((x) => x && x.type === 'user').map((x) => String(x.id)), id: e.id })).filter((e) => e.from);
+    users: (e.attendees || []).filter((x) => x && x.type === 'user').map((x) => String(x.id)), id: e.id, deal: ((e.links || []).find((l) => l.type === 'deal') || {}).id || null })).filter((e) => e.from);
   const names = (l) => [...new Set(l.map((e) => e.title))].join(' / ');
-  const out = {};
+  const out = {}; const dealOf = (l) => { const d = [...new Set(l.map((e) => e.deal))]; return d.length === 1 && d[0] ? { dealId: d[0] } : {}; };
   for (const en of entries) {
     const direct = evs.find((e) => (en.refs || []).some((r) => r.type === 'event' && r.id === e.id));
-    if (direct) { out[en.id] = { title: direct.title, sure: true }; continue; }
+    if (direct) { out[en.id] = { title: direct.title, sure: true, ...dealOf([direct]) }; continue; }
     const fits = (e) => Math.abs((e.b - e.a) / 1000 - (en.seconds || 0)) <= 180;
     const day = evs.filter((e) => e.from <= en.date && e.to >= en.date);
     const mine = (e) => e.users.includes(String(en.userId));
     const own = day.filter(mine); const pool = own.length ? own : day;
     const exact = pool.filter(fits);
-    if (exact.length) { out[en.id] = { title: names(exact), sure: !!own.length }; continue; }
+    if (exact.length) { out[en.id] = { title: names(exact), sure: !!own.length, ...dealOf(exact) }; continue; }
     const before = evs.filter((e) => mine(e) && e.to < en.date && e.to >= back(en.date, LOOK_BACK)).sort((x, y) => y.a - x.a);
     const s = Date.parse(en.startedAt || ''); const f = Date.parse(en.endedAt || '') || (s + (en.seconds || 0) * 1000);
     const later = before.filter(fits);
     // enkel als er die dag geen afspraak was: anders beslist de gebruiker
-    if (!own.length && later.length) { out[en.id] = { title: later[0].title, sure: true, day: later[0].from, others: later.slice(1, 4).map((e) => ({ day: e.from, title: e.title })) }; continue; }
+    if (!own.length && later.length) { out[en.id] = { title: later[0].title, sure: true, day: later[0].from, ...dealOf([later[0]]), others: later.slice(1, 4).map((e) => ({ day: e.from, title: e.title })) }; continue; }
     const others = before.slice(0, 4).map((e) => ({ day: e.from, title: e.title, fits: fits(e) }));
     if (!pool.length) { if (others.length) out[en.id] = { title: null, sure: false, check: true, others }; continue; }
     const overlap = (e) => (Number.isNaN(s) ? 0 : Math.max(0, Math.min(e.b, f) - Math.max(e.a, s)));
@@ -43,7 +43,7 @@ function matchTitles(entries, events) {
     // meerdere afspraken op één dag: die met de meeste overlapping in uren; helpt dat niet, dan allemaal
     const pick = pool.length > 1 && best > 0 ? pool.filter((e) => overlap(e) === best) : pool;
     // een afspraak over meerdere dagen heeft geen dagduur om mee te vergelijken
-    out[en.id] = { title: names(pick), sure: !!own.length, ...(pick.every((e) => e.from === e.to) ? { check: true, others } : {}) };
+    out[en.id] = { title: names(pick), sure: !!own.length, ...dealOf(pick), ...(pick.every((e) => e.from === e.to) ? { check: true, others } : {}) };
   }
   return out;
 }
