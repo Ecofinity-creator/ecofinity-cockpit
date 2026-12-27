@@ -137,6 +137,13 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       res.json({ entries: await timeService.entriesFor(customerId, await defaultExcluded((await getFs()).excludedUsers)) });
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
+  router.get('/margins/customer-deals', async (req, res) => {
+    try {
+      const customerId = String(req.query.customerId || '');
+      if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(customerId)) return res.status(400).json({ error: 'Ongeldige klant.' });
+      res.set('Cache-Control', 'no-store').json({ deals: await timeService.customerDeals(customerId) });
+    } catch (err) { res.status(502).json({ error: err.message }); }
+  });
   router.post('/margins/assign-entry', express.json(), async (req, res) => {
     try {
       const { entryId, projectId } = req.body || {};
