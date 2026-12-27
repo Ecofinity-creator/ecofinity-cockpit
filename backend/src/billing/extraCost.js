@@ -33,4 +33,13 @@ async function setExtraCost(pool, dealId, { amount, note, author }) {
   return getExtraCost(pool, dealId);
 }
 
-module.exports = { parseAmount, addCost, getExtraCost, setExtraCost };
+/** Kostprijs niet nodig (bv. enkel programmatie), of terug wel. */
+async function setCostIgnored(pool, dealId, ignored, author) {
+  if (!ignored) { await pool.query('DELETE FROM deal_no_cost WHERE deal_id = $1', [dealId]); return { ignored: false }; }
+  const r = await pool.query(`INSERT INTO deal_no_cost (deal_id, author) SELECT deal_id, $2 FROM deals WHERE deal_id = $1
+    ON CONFLICT (deal_id) DO UPDATE SET author = EXCLUDED.author RETURNING deal_id`, [dealId, author || null]);
+  if (!r.rowCount) throw Object.assign(new Error('Deal niet gevonden.'), { status: 404 });
+  return { ignored: true };
+}
+
+module.exports = { parseAmount, addCost, getExtraCost, setExtraCost, setCostIgnored };

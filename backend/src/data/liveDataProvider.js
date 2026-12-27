@@ -53,6 +53,7 @@ class LiveDataProvider {
       ? { totalExcl: f.total_excl != null ? Number(f.total_excl) : null, purchasePrice: f.purchase_price != null ? Number(f.purchase_price) : null }
       : { noQuote: true }]));
 
+    ctx._noCostDeals = new Set((await this.pool.query('SELECT deal_id FROM deal_no_cost').catch(() => ({ rows: [] }))).rows.map((x) => x.deal_id));
     const xcRes = await this.pool.query('SELECT deal_id, amount FROM deal_extra_cost').catch(() => ({ rows: [] }));
     ctx._extraByDeal = new Map(xcRes.rows.map((x) => [x.deal_id, Number(x.amount)]));
 
@@ -229,6 +230,7 @@ class LiveDataProvider {
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
       financials: this._financialsFor(deal, ctx),
+      costIgnored: !!(ctx._noCostDeals || this._noCostDeals || new Set()).has(deal.deal_id),
       delivery: project.delivery_date || project.delivery_note || project.delivery_supplier_id || project.delivery_status
         ? { date: toDateStr(project.delivery_date), note: project.delivery_note || null, by: project.followup_by || null, at: project.followup_at || null,
           supplierId: project.delivery_supplier_id || null, ref: project.delivery_order_ref || null,

@@ -1,12 +1,12 @@
 const express = require('express');
 const cors = require('cors');
-const { parseAmount, setExtraCost } = require('../billing/extraCost');
+const { parseAmount, setExtraCost, setCostIgnored } = require('../billing/extraCost');
 
 /**
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -165,11 +165,30 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       res.json(await regieProjects.createForDeal(req.body || {}, (req.user && req.user.name) || null));
     } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
   });
+  // Gewonnen deals zonder project, met wat er al gefactureerd is (Kanban)
+  router.get('/deals-zonder-project', async (req, res) => {
+    try { res.set('Cache-Control', 'no-store').json(noProject ? await noProject.list() : { items: [], loading: 0 }); } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+  router.post('/deals-zonder-project/overslaan', express.json(), async (req, res) => {
+    try {
+      if (!noProject) return res.status(503).json({ error: 'Niet beschikbaar.' });
+      res.json(await noProject.skip((req.body || {}).dealId, (req.user && req.user.name) || null));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  });
   router.post('/margins/refresh', async (req, res) => {
     try {
       if (!timeService) return res.json({ skipped: true });
       res.json(await timeService.run({ force: true }));
     } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+
+  // Kostprijs niet nodig: niet meer melden bij "Ontbrekende bedragen"
+  router.post('/cost-ignore', express.json(), async (req, res) => {
+    try {
+      const { dealId, ignore } = req.body || {};
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(String(dealId || '')) || typeof ignore !== 'boolean') return res.status(400).json({ error: 'Ongeldige gegevens.' });
+      return res.json(await setCostIgnored(financeService.pool, dealId, ignore, (req.user && req.user.name) || null));
+    } catch (err) { return res.status(err.status || 502).json({ error: err.message }); }
   });
 
   // Bijkomende kostprijs van een deal (leeg of 0 = wissen)
