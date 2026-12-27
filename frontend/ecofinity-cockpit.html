@@ -132,6 +132,11 @@ main.wide{max-width:none; padding-left:24px; padding-right:24px;} /* Kanban: vol
 .pagehead .desc{color:var(--ink-soft); font-size:13px; margin-top:4px; max-width:640px;}
 
 /* Financieel */
+/* lange lijst: kolomtitels blijven bovenaan staan, het totaal onderaan */
+.panel.mg-table{padding:0; overflow:clip;} .mg-table table.ledger{overflow:visible; border:none;}
+.mg-table table.ledger thead th{position:sticky; top:0; z-index:3; background:#F1F6EC; box-shadow:0 1px 0 var(--line-strong);}
+.mg-table table.ledger tfoot td{position:sticky; bottom:0; z-index:3; background:#F1F6EC; box-shadow:0 -1px 0 var(--line-strong);}
+@media (max-width:1000px){ .panel.mg-table{overflow:auto; max-height:80vh;} }
 .fin-kpis{grid-template-columns:repeat(auto-fit,minmax(210px,1fr));}
 .fin-kpis .kpi{cursor:default;}
 .fin-kpis .kpi .num{font-size:21px;}
@@ -11218,7 +11223,9 @@ function draftCheckSection(d){
   for(const pr of Object.values(d.projects || {})) for(const i of (pr.invoices || [])) if(i.status==='draft') linked.add(i.id);
   const today = new Date(todayIso()+'T12:00:00');
   const ageOf = x => { const dt = x.date || x.createdAt; return dt ? Math.floor((today - new Date(dt+'T12:00:00'))/86400000) : null; };
-  const rows = ys.draftList.map(x => {
+  // afgesloten project met een concept = factuur die nog verstuurd moet worden, geen fout: niet tonen
+  const closedOnes = ys.draftList.filter(x=>((d.draftDiagnosis||{})[x.id]||{}).closed);
+  const rows = ys.draftList.filter(x=>!closedOnes.includes(x)).map(x => {
     const age = ageOf(x), reasons = [];
     const dg = (d.draftDiagnosis || {})[x.id];
     if(!linked.has(x.id) && !(dg && dg.linkedProjectId)) reasons.push(dg && dg.reason ? dg.reason : 'niet gekoppeld aan een lopend project');
@@ -11228,7 +11235,7 @@ function draftCheckSection(d){
   const sum = rows.reduce((t,r)=>t+(r.x.totalExcl||0),0);
   const fmtD = v => v ? v.split('-').reverse().join('/') : '—';
   const note = d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald, de lijst kan nog korter worden` : '';
-  const head = `<div class="fin-sec"><h2>Controle conceptfacturen</h2><span class="sub">${ys.draftList.length} concepten in Teamleader · ${rows.length} na te kijken${note}</span></div>`;
+  const head = `<div class="fin-sec"><h2>Controle conceptfacturen</h2><span class="sub">${ys.draftList.length} concepten in Teamleader · ${rows.length} na te kijken${closedOnes.length?` · ${closedOnes.length} van afgesloten projecten niet getoond (${eur0(closedOnes.reduce((t,x)=>t+(x.totalExcl||0),0))}, nog te versturen)`:''}${note}</span></div>`;
   if(!rows.length) return head + `<div class="sub" style="margin-bottom:8px;">✓ Alle concepten hangen aan een lopend project en zijn recent (max. ${DRAFT_MAX_AGE_DAYS} dagen).</div>`;
   return head + `
     <div class="warnbox" style="margin-bottom:8px;">Deze concepten tellen mee in de gecorrigeerde omzet (${eur0(sum)} excl. btw).
@@ -11636,16 +11643,6 @@ function viewMargins(){
   const head = `<div class="pagehead"><h1>Marge per project</h1>
       <div class="desc">Alle bedragen excl. btw. <b>Verkoop</b> en <b>materiaal</b> (kostprijs) komen uit de aanvaarde offerte; <b>arbeid</b> = geregistreerde uren in de Teamleader-app × interne uurkost. Marge = verkoop − materiaal − arbeid. "Offertemarge" = verkoop − materiaal (zonder arbeid), om te vergelijken.</div></div>
     <div style="display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap; font-size:13px;">
-      ${['open','closed','all'].map(k=>`<button class="pill-btn ${mg.status===k?'on':''}" data-mgstatus="${k}" style="${mg.status===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${{open:'Lopend',closed:'Afgewerkt',all:'Alle'}[k]}</button>`).join('')}
-      <span style="border-left:1px solid var(--line-strong); height:22px;"></span>
-      ${[['project','Per project'],['customer','Per klant'],['kind','Per soort']].map(([k,l])=>`<button class="pill-btn" data-mggroup="${k}" style="${mg.group===k?'background:var(--green,#5a9a2a); color:#fff;':''}">${l}</button>`).join('')}
-    </div>
-    <div style="display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap; font-size:13px;">
-      <input id="mgSearch" value="${esc(mg.q)}" placeholder="Zoek klant of project…" style="font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong); min-width:200px;">
-      ${d ? (()=>{ const kinds = {}; d.projects.forEach(p=>{ const k = mgKind(p.title); kinds[k] = (kinds[k]||0)+1; }); const years = [...new Set(d.projects.map(p=>String(p.orderedOn||'').slice(0,4)).filter(Boolean))].sort().reverse(); const st = 'style="font-family:\'Open Sans\'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);"';
-        return `<select data-mgkind aria-label="Soort project" ${st}><option value="">Alle soorten</option>${MG_KINDS.filter(([k])=>kinds[k] || mg.kind===k).map(([k,l])=>`<option value="${k}" ${mg.kind===k?'selected':''}>${esc(l)} (${kinds[k]||0})</option>`).join('')}</select>
-      <select data-mgyear aria-label="Besteljaar" ${st}><option value="">Alle jaren</option>${years.map(y=>`<option value="${y}" ${mg.year===y?'selected':''}>Besteld in ${y}</option>`).join('')}</select>
-      <label style="cursor:pointer;" title="Enkel projecten waarop uren geregistreerd zijn: de echte marge na arbeid"><input type="checkbox" data-mghours ${mg.hoursOnly?'checked':''}> enkel met uren</label>${mg.q||mg.kind||mg.year||mg.hoursOnly?'<button class="backlink" data-mgclear>filters wissen</button>':''}`; })() : ''}
       <span>Interne uurkost <input id="mgRate" value="${esc(mg.rateDraft!=null ? mg.rateDraft : (d ? d.laborCostPerHour : ''))}" style="width:60px; font-size:13px; padding:5px 6px; border:1px solid var(--line-strong);"> €/u <button class="pill-btn" data-mgrate ${mg.busy?'disabled':''}>Opslaan</button></span>
       <button class="pill-btn" data-mgrefresh ${mg.busy?'disabled':''}>${mg.busy?'Bezig…':'Uren nu ophalen'}</button>
       ${d && d.lastRun ? `<span class="sub">uren opgehaald ${fmtDateTime(d.lastRun.at)} · ${d.lastRun.entries||0} registraties, ${d.lastRun.assigned||0} aan een project${d.lastRun.error?' · ⚠ '+esc(d.lastRun.error):''}</span>` : d && state.connected ? '<span class="sub">uren nog niet opgehaald sinds de herstart (gebeurt elk uur)</span>' : ''}
@@ -11668,24 +11665,28 @@ function viewMargins(){
   const over = known.filter(p=>p.estHours && p.hours > p.estHours*1.15).length;
   const th = (k,label,align) => `<th data-mgsort="${k}" style="cursor:pointer; ${align?'text-align:right;':''}">${label}${mg.sort===k?(mg.dir>0?' ▲':' ▼'):''}</th>`;
   const mcol = v => v==null ? '—' : `<span style="color:${v<0.1?'#b5502b':v<0.2?'#c97a1c':'inherit'}; font-weight:600;">${pc(v)}</span>`;
-  const un = mg.group==='project' ? d.unassigned || [] : [];
+  const un = d.unassigned || [];
   const warn = [skipped ? `${skipped} project${skipped===1?' telt':'en tellen'} niet mee: geen verkoopprijs of geen kostprijs gekend.` : '', T.noHours ? `Bij ${T.noHours} van de ${T.count} getelde projecten staan geen uren: daar is de marge zonder arbeid, en dus te hoog.` : '', mg.status!=='closed' && known.some(p=>!p.closed) ? 'Er zitten lopende projecten bij: daar kunnen nog uren en kosten bijkomen. Voor definitieve cijfers kies je "Afgewerkt".' : ''].filter(Boolean);
+  // vlak boven de lijst, zodat duidelijk is wat je kan kiezen
+  const fl = (label, html) => `<div><div class="k" style="margin-bottom:4px;">${label}</div><div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">${html}</div></div>`;
+  const filterBar = () => { const kinds = {}; d.projects.forEach(p=>{ const k = mgKind(p.title); kinds[k] = (kinds[k]||0)+1; }); const years = [...new Set(d.projects.map(p=>String(p.orderedOn||'').slice(0,4)).filter(Boolean))].sort().reverse();
+    const st = 'style="font-family:\'Open Sans\'; font-size:13px; padding:7px 8px; border:1px solid var(--line-strong); max-width:260px;"', on = v => v ? 'background:var(--green,#5a9a2a); color:#fff;' : '';
+    return `<div class="panel" id="mgFilters" style="margin:14px 0; font-size:13px; display:flex; gap:14px 22px; flex-wrap:wrap; align-items:flex-end;">
+      ${fl('Klant of project zoeken', `<input id="mgSearch" type="search" value="${esc(mg.q)}" placeholder="Typ een naam…" style="font-family:'Open Sans'; font-size:13px; padding:7px 8px; border:1px solid var(--line-strong); width:220px;">`)}
+      ${fl('Soort project', `<select data-mgkind aria-label="Soort project" ${st}><option value="">Alle soorten</option>${MG_KINDS.filter(([k])=>kinds[k] || mg.kind===k).map(([k,l])=>`<option value="${k}" ${mg.kind===k?'selected':''}>${esc(l)} (${kinds[k]||0})</option>`).join('')}</select>`)}
+      ${fl('Besteld in', `<select data-mgyear aria-label="Besteljaar" ${st}><option value="">Alle jaren</option>${years.map(y=>`<option value="${y}" ${mg.year===y?'selected':''}>${y}</option>`).join('')}</select>`)}
+      ${fl('Stand', ['open','closed','all'].map(k=>`<button class="pill-btn" data-mgstatus="${k}" style="${on(mg.status===k)}">${{open:'Lopend',closed:'Afgewerkt',all:'Alle'}[k]}</button>`).join(''))}
+      ${fl('Tonen', [['project','Per project'],['customer','Per klant'],['kind','Per soort']].map(([k,l])=>`<button class="pill-btn" data-mggroup="${k}" style="${on(mg.group===k)}">${l}</button>`).join(''))}
+      ${fl('Uren', `<label style="cursor:pointer; padding:5px 0;" title="Enkel projecten waarop uren geregistreerd zijn: de echte marge na arbeid"><input type="checkbox" data-mghours ${mg.hoursOnly?'checked':''}> enkel met uren</label>`)}
+      ${mg.q||mg.kind||mg.year||mg.hoursOnly?'<button class="pill-btn" data-mgclear>✕ Filters wissen</button>':''}</div>`; };
   const gth = (k,label,align) => `<th data-mggsort="${k}" style="cursor:pointer; ${align?'text-align:right;':''}">${label}${mg.gsort===k?(mg.gdir>0?' ▲':' ▼'):''}</th>`;
   const gcells = g => `<td class="r">${g.count}</td><td class="r">${eur0(g.sale)}</td><td class="r">${eur0(g.material)}</td><td class="r">${eur0(g.labor)}</td><td class="r"><b>${eur0(g.margin)}</b></td><td class="r">${mcol(g.pct)}</td><td class="r">${eur0(g.avg)}</td><td class="r sub">${g.noHours||'—'}</td>`;
   const groups = mg.group==='project' ? [] : mgGroups(known, mg.group).sort((a,b)=>{ const x=a[mg.gsort], y=b[mg.gsort]; return (typeof x==='string' ? x.localeCompare(y,'nl') : (x||0)-(y||0))*mg.gdir; });
-  const groupTable = () => `<div class="panel" style="padding:0; overflow:auto;"><table class="ledger">
+  const groupTable = () => `<div class="panel mg-table"><table class="ledger">
       <thead><tr>${gth('name', mg.group==='kind'?'Soort project':'Klant')}${gth('count','Projecten',1)}${gth('sale','Verkoop',1)}${gth('material','Materiaal',1)}${gth('labor','Arbeid',1)}${gth('margin','Totale marge',1)}${gth('pct','Marge %',1)}${gth('avg','Gem. per project',1)}${gth('noHours','Zonder uren',1)}</tr></thead>
       <tbody>${groups.map(g=>`<tr data-mgpick="${esc(mg.group==='kind'?g.key:g.name)}" style="cursor:pointer;" title="Toon de projecten"><td><b>${esc(g.name)}</b></td>${gcells(g)}</tr>`).join('') || '<tr><td colspan="9" class="sub">Geen projecten in deze selectie.</td></tr>'}</tbody>
       ${groups.length ? `<tfoot><tr style="border-top:2px solid var(--line-strong); font-weight:600;"><td>Totaal (${groups.length} ${mg.group==='kind'?`soort${groups.length===1?'':'en'}`:`klant${groups.length===1?'':'en'}`})</td>${gcells(T)}</tr></tfoot>` : ''}</table></div>`;
   return head + `
-    <div class="kpi-grid fin-kpis">
-      ${kpi(eur0(tSale), 'Verkoop', `${known.length} project${known.length===1?'':'en'} geteld`)}
-      ${kpi(eur0(tMargin), 'Totale marge na arbeid', tSale ? pc(tMargin/tSale) + ' van de verkoop · gemiddeld ' + eur0(T.avg) + ' per project' : '')}
-      ${kpi(hrs(tHours), 'Geregistreerde uren', eur0(tHours*(d.laborCostPerHour||0)) + ' arbeidskost')}
-      ${kpi(String(low), 'Marge onder 20%', 'na arbeid')}
-      ${kpi(String(over), 'Meer uren dan begroot', '> 15% boven de geschatte tijd')}
-    </div>
-    ${warn.length ? `<div class="sub" style="margin:-14px 0 16px;">${warn.map(w=>'⚠ '+w).join('<br>')}</div>` : ''}
     ${un.length ? `<div class="panel" style="margin:14px 0; border-left:4px solid #e08a3c;">
       <h3>Uren toe te wijzen (${un.length} klant${un.length===1?'':'en'})</h3>
       <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe. Horen de uren bij geen enkele offerte, kies dan <b>+ Nieuw regieproject…</b> Een gewonnen deal zonder project kan je ook kiezen: de cockpit maakt het project dan aan.</div>
@@ -11699,12 +11700,21 @@ function viewMargins(){
           ${sel(`data-mgassign="${esc(u.customerId)}"`, '— alles naar project —')}
         </div>
         ${det ? (det.loading ? '<div class="sub" style="margin:6px 0 0 12px;">Laden…</div>' : det.error ? `<div class="warnbox crit">${esc(det.error)}</div>` : `
-          <table class="ledger" style="margin-top:6px; font-size:13px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Omschrijving</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
-          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${esc(e.description||'—')}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
-          </tbody></table>`) : ''}
+          <table class="ledger" style="margin-top:6px; font-size:13px;"><thead><tr><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Werkbon</th><th>Ook gekoppeld aan</th><th>Project</th></tr></thead><tbody>
+          ${det.entries.map(e=>`<tr><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${hrs(e.hours)}</td><td>${(t=>{ const own = e.description && !/^werkbon$/i.test(e.description.trim()) ? e.description : ''; return `${t ? `<b>${esc(t.title)}</b>${t.sure?'':' <span class="sub" title="Deze medewerker stond niet op de afspraak; dit is de afspraak van die dag bij deze klant">(afspraak van die dag)</span>'}` : ''}${own ? `<div${t?' class="sub"':''} style="white-space:pre-line;">${esc(own)}</div>` : t ? '' : state.connected && det.titles===null ? '<span class="sub">titel ophalen…</span>' : '<span class="sub">geen titel gevonden</span>'}`; })((det.titles||{})[e.id])}</td><td class="sub">${e.links.length?e.links.map(esc).join('<br>'):'enkel de klant'}</td><td>${sel(`data-mgentry="${esc(e.id)}"`, '— kies —')}</td></tr>`).join('')}
+          </tbody></table>${det.titleErr?`<div class="sub">⚠ Titels van de werkbonnen niet opgehaald: ${esc(det.titleErr)}</div>`:''}`) : ''}
       </div>`; }).join('')}
     </div>` : ''}
-    ${mg.group!=='project' ? groupTable() : `<div class="panel" style="padding:0; overflow:auto;"><table class="ledger">
+    ${filterBar()}
+    <div class="kpi-grid fin-kpis">
+      ${kpi(eur0(tSale), 'Verkoop', `${known.length} project${known.length===1?'':'en'} geteld`)}
+      ${kpi(eur0(tMargin), 'Totale marge na arbeid', tSale ? pc(tMargin/tSale) + ' van de verkoop · gemiddeld ' + eur0(T.avg) + ' per project' : '')}
+      ${kpi(hrs(tHours), 'Geregistreerde uren', eur0(tHours*(d.laborCostPerHour||0)) + ' arbeidskost')}
+      ${kpi(String(low), 'Marge onder 20%', 'na arbeid')}
+      ${kpi(String(over), 'Meer uren dan begroot', '> 15% boven de geschatte tijd')}
+    </div>
+    ${warn.length ? `<div class="sub" style="margin:-14px 0 16px;">${warn.map(w=>'⚠ '+w).join('<br>')}</div>` : ''}
+    ${mg.group!=='project' ? groupTable() : `<div class="panel mg-table"><table class="ledger">
       <thead><tr>${th('customer','Klant / project')}${th('orderedOn','Besteld')}${th('sale','Verkoop',1)}${th('material','Materiaal',1)}${th('hours','Uren',1)}${th('labor','Arbeid',1)}${th('margin','Marge',1)}${th('marginPct','Marge %',1)}${th('quoteMarginPct','Offertemarge',1)}${th('invoiced','Gefactureerd',1)}</tr></thead>
       <tbody>${rows.map(p=>`<tr ${PROJECTS.some(x=>x.projectId===p.projectId)?`data-mgopen="${esc(p.projectId)}" style="cursor:pointer;"`:''}>
         <td><b>${esc(p.customer||'')}</b><div class="sub">${esc(p.title||'')}${p.closed?' · afgewerkt':''}</div></td>
@@ -11775,6 +11785,9 @@ function bindMargins(main){
       else mg.detail.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:['afspraak']}];
     }catch(err){ mg.detail.error = err.message; }
     mg.detail.loading = false; render();
+    const det = mg.detail; if(!state.connected || !det || det.error) return; det.titles = null; // titels volgen: de lijst wacht er niet op
+    try{ const r = await fetch(state.apiBase + '/api/finance/margins/entry-titles?customerId=' + encodeURIComponent(c)); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); det.titles = j.titles || {}; }catch(err){ det.titles = {}; det.titleErr = err.message; }
+    if(mg.detail===det && state.view==='margins') render();
   }));
   if(mg.regie){ const g = mg.regie, on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
     on('[data-mgrtitle]','input', el=>{ g.title = el.value; }); on('[data-mgr]','change', el=>{ g[el.dataset.mgr] = el.value; });
