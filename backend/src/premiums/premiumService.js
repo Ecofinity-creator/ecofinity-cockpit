@@ -25,6 +25,13 @@ const KINDS = ['boiler', 'll', 'lw', 'geo', 'hybride'];
 const COMPANY = { company: 'Ecofinity BV', vat: 'BE1025223583', stamp: ['Riedeplein 15, 9660 Brakel', 'BE 1025.223.583', 'info@ecofinity.eu'] };
 const fmt = (d) => (d ? d.split('-').reverse().join('/') : '');
 
+/** Bewaarde invoer gaat voor, maar een leeg factuur- of plaatsingsveld wordt aangevuld zodra Teamleader het kent. */
+function mergeForm(live, saved) {
+  const out = { ...live, ...(saved || {}) };
+  for (const k of ['placedOn', 'invoiceDate', 'invoiceNumber', 'amountIncl']) if (out[k] == null || out[k] === '') out[k] = live[k];
+  return out;
+}
+
 class PremiumService {
   constructor({ pool, client, billing, inspections = null, documents = null }) {
     this.pool = pool; this.client = client; this.billing = billing; this.inspections = inspections; this.documents = documents; this._running = false;
@@ -218,7 +225,7 @@ class PremiumService {
     const best = devices.map((d) => [R.matches(d, g.lines), d]).filter(([n, d]) => n && (f.kind === 'wp' || d.kind === f.kind)).sort((a, b) => b[0] - a[0])[0];
     const device = devices.find((d) => d.id === f.device_id) || (best && best[1]) || null;
     const kind = f.kind === 'wp' && device ? device.kind : f.kind;
-    const form = { ...g.form, ...(f.form || {}) }; const answers = f.answers || (kind === 'lw' ? { soleHeating: true } : {});
+    const form = mergeForm(g.form, f.form); const answers = f.answers || (kind === 'lw' ? { soleHeating: true } : {});
     return { ...this._view({ ...f, customer: row.customer, project_title: row.project_title }), kind, form, answers, deviceId: device ? device.id : null, recognised: !!best,
       guess: device ? null : R.guessDevice(kind, g.lines), offer: g.lines.filter((l) => /warmtepomp|boiler|unit|toestel|kW|MXZ|PUZ|SUZ|MUZ|VW[FL]/i.test(l)).slice(0, 4).map((l) => l.slice(0, 260)),
       invoices: g.invoices, others: g.others, allBooked: g.allBooked, check: R.check({ kind, device, form, answers, totalExcl: g.totalExcl, company: g.company, siblings: g.siblings, today: today() }) };
@@ -318,4 +325,4 @@ class PremiumService {
   async markSent(projectId) { await this.pool.query("UPDATE premium_files SET state = 'verstuurd', sent_at = now() WHERE project_id = $1", [projectId]); }
 }
 
-module.exports = { PremiumService, REFRIGERANTS };
+module.exports = { PremiumService, REFRIGERANTS, mergeForm };

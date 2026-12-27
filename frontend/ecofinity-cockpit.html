@@ -7776,6 +7776,13 @@ async function prmDo(fn, ok){
   try{ const t = await fn(); if(ok) prm.msg = {ok:true, text: typeof ok==='function' ? ok(t) : ok}; }catch(err){ prm.msg = {ok:false, text: err.message}; }
   prm.busy = false; render();
 }
+/** Vanaf de projectpagina: het premiedossier van dit project openen (of aanmaken). */
+async function prmOpenFor(projectId, from){
+  Object.assign(prm, {open:projectId, from:{projectId, id:from}, d:null, dev:null, sign:null, found:null, tab:'todo'});
+  state.view = 'premies'; window.scrollTo(0,0);
+  await prmDo(async ()=>{ await prmPost('/'+encodeURIComponent(projectId)+'/open'); prm.data = await prmFetch('/'); prm.d = await prmFetch('/'+encodeURIComponent(projectId)); if(['klaar','verstuurd'].includes(prm.d.state)) prm.tab = prm.d.state; });
+  if(!prm.d && prm.open===projectId){ prm.open = null; render(); }
+}
 /** Pdf of afbeelding openen: via fetch, want de aanmelding zit niet in een gewone link. */
 async function prmShow(path){
   const w = window.open('', '_blank');
@@ -7893,13 +7900,14 @@ function prmSignModal(){
     <div class="row"><button class="q-btn ghost" data-prsx>Annuleren</button><button class="q-btn" data-prssave>Bewaren</button></div></div></div>`;
 }
 function viewPremies(){
-  const head = `<div class="pagehead"><h1>Premies</h1><div class="desc">Aannemersattesten voor Mijn VerbouwPremie (warmtepompen en warmtepompboilers). De klant vraagt de premie zelf aan; wij bezorgen het attest, het productlabel en de uitleg.</div></div>`;
+  const head = `${prm.from && (prm.open===prm.from.projectId || prm.busy || prm.msg) ? `<button class="backlink" data-prback="${esc(prm.from.id)}">← Terug naar project</button>` : ''}<div class="pagehead"><h1>Premies</h1><div class="desc">Aannemersattesten voor Mijn VerbouwPremie (warmtepompen en warmtepompboilers). De klant vraagt de premie zelf aan; wij bezorgen het attest, het productlabel en de uitleg.</div></div>`;
   if(!state.connected) return head + '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
   if(!prm.data && !prm.loading && !prm.error) setTimeout(prmLoad, 0);
   const d = prm.data; if(!d) return head + `<div class="panel">${prm.error?`<div class="warnbox crit">${esc(prm.error)}</div>`:'<div class="sub">Laden…</div>'}</div>`;
   const n = s => d.files.filter(f=>f.state===s).length;
   const tabs = [['todo',`Te doen (${n('todo')})`],['klaar',`Te mailen (${n('klaar')})`],['verstuurd','Verstuurd'],['toestellen',`Toestellen (${d.devices.length})`]];
-  const files = d.files.filter(f=>f.state===prm.tab || f.projectId===prm.open);
+  const files = d.files.filter(f=>f.state===prm.tab || f.projectId===prm.open)
+    .sort((a,b)=>prm.from ? (b.projectId===prm.from.projectId)-(a.projectId===prm.from.projectId) : 0); // vanaf de projectpagina: dat dossier bovenaan
   const body = prm.tab==='toestellen' ? `<div class="panel" style="overflow-x:auto;"><button class="q-btn" data-prdnew>+ Nieuw toestel</button>
       <table class="ledger" style="margin-top:10px;"><thead><tr><th>Soort</th><th>Merk en type</th><th>Gegevens</th><th></th></tr></thead><tbody>${d.devices.map(x=>`<tr><td>${esc((PRM_KINDS.find(k=>k[0]===x.kind)||[])[1]||x.kind)}</td><td><b>${esc(x.brand)} ${esc(x.model)}</b></td><td style="white-space:normal;">${esc(prmDevLine(x))}</td>
         <td style="white-space:nowrap;">${x.hasLabelFile?`<button class="pill-btn" data-prlabel="${x.id}">Label</button> `:''}<button class="pill-btn" data-prdedit="${x.id}">Wijzigen</button></td></tr>`).join('') || '<tr><td colspan="4" class="sub">Nog geen toestellen.</td></tr>'}</tbody></table></div>`
@@ -7919,7 +7927,8 @@ function bindPremies(main){
   const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, e=>fn(el, e)));
   const reload = async id => { prm.d = await prmFetch('/'+encodeURIComponent(id)); };
   const openFile = id => { prm.open = id; prm.d = null; prm.msg = null; render(); prmDo(()=>reload(id)); };
-  on('[data-prtab]','click', el=>{ prm.tab = el.dataset.prtab; prm.open = null; prm.d = null; prm.msg = null; render(); });
+  on('[data-prback]','click', el=>{ const id = el.dataset.prback; prm.open = null; prm.d = null; prm.from = null; prm.msg = null; openProject(id); });
+  on('[data-prtab]','click', el=>{ prm.from = null; prm.tab = el.dataset.prtab; prm.open = null; prm.d = null; prm.msg = null; render(); });
   on('[data-propen]','click', el=>{ const id = el.dataset.propen; if(prm.open===id){ prm.open = null; prm.d = null; render(); } else openFile(id); });
   on('[data-prf]','input', el=>{ prm.d.form[el.dataset.prf] = el.value; });
   const saveNow = async ()=>{ prm.d = await prmPost('/'+encodeURIComponent(prm.open), prmPayload()); };
@@ -9949,6 +9958,7 @@ async function docsUploadFiles(files){
 }
 function bindDocs(main){
   if(state.view!=='documents' && state.view!=='detail') return;
+  main.querySelectorAll('[data-premie]').forEach(b=>b.addEventListener('click', ()=>prmOpenFor(b.dataset.premie, b.dataset.from)));
   main.querySelectorAll('[data-fiche]').forEach(b=>b.addEventListener('click', ()=>ficheOpen(b.getAttribute('data-fiche'))));
   main.querySelectorAll('[data-opendocs]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-opendocs'))));
   if(state.view!=='documents') return;
@@ -12771,7 +12781,7 @@ function viewDetail(){
       <div class="type">${p.type}</div>
       <div class="detail-grid">
         <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${dealTlUrl(p) ? `<a href="${esc(dealTlUrl(p))}" target="teamleader" class="tl-name" data-qtl title="Open deal in Teamleader">${esc(p.dealTitle || p.type || 'deal')} ↗</a>` : isRegieProject(p) ? 'geen (regie)' : esc(p.dealTitle || p.type || 'deal')}<div class="sub" style="font-weight:400;">${isRegieProject(p)?'eerste uren':'gewonnen'} ${fmt(p.dealClosedAt)}</div></div></div>
-        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button><button class="pill-btn" data-fiche="${esc(p.projectId)}" style="float:right; margin-left:8px;" title="A5 om op het materiaal in het magazijn te hangen">🏷 Materiaalfiche</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.localOnly ? `${esc(p.projectTitle || p.type || 'project')} <span class="sub">(cockpit-project)</span>` : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
+        <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${!p.projectId ? '⚠ geen koppeling' : p.localOnly ? `${esc(p.projectTitle || p.type || 'project')} <span class="sub">(cockpit-project)</span>` : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}${p.projectId ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;"><button class="pill-btn" data-opendocs="${esc(p.projectId)}">📁 Documenten</button><button class="pill-btn" data-fiche="${esc(p.projectId)}" title="A5 om op het materiaal in het magazijn te hangen">🏷 Materiaalfiche</button>${p.premiumKind && canFin() ? `<button class="pill-btn" data-premie="${esc(p.projectId)}" data-from="${esc(p.id)}" title="Aannemersattest voor Mijn VerbouwPremie">🏠 Premiedocument</button>` : ''}</div>` : ''}</div></div>
         <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${prioNr(p.priority)}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
