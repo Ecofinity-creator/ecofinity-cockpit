@@ -671,6 +671,7 @@ async function main() {
         billing.fillDealValues()
           .catch((err) => console.warn(`[${source}] dealwaarden ophalen mislukt:`, err.message))
           .then(() => billing.refreshFinancialsBatch())
+          .then(() => billing.fillPlannedHours())
           .catch((err) => console.warn(`[${source}] financieel bijwerken mislukt:`, err.message))
           .then(() => financeService.snapshotIfDue(dataProvider))
           .catch((err) => console.warn(`[${source}] financiële stand bewaren mislukt:`, err.message))

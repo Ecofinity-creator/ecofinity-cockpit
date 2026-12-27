@@ -346,6 +346,10 @@ ALTER TABLE project_invoice_totals ADD COLUMN IF NOT EXISTS error TEXT;
 ALTER TABLE project_invoice_totals ALTER COLUMN invoices DROP NOT NULL;
 -- Fout bij het ophalen van de offertebedragen (blokkeert de volgende deals niet meer).
 ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS error TEXT;
+-- voorziene uren uit de werklijnen van de aanvaarde offerte; planned_unclear = werklijnen zonder herkenbare uren
+ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS planned_hours NUMERIC(9,2);
+ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS planned_unclear TEXT;
+ALTER TABLE deal_financials ADD COLUMN IF NOT EXISTS planned_at TIMESTAMPTZ;
 
 -- Nuttige links: gevonden icoontje (data-URI) + wanneer gezocht
 ALTER TABLE useful_links ADD COLUMN IF NOT EXISTS icon TEXT;

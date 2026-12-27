@@ -1,5 +1,6 @@
 const { addCost, getExtraCost } = require('./extraCost');
 const { DeliveryAddressService, parseChoice } = require('./deliveryAddress');
+const { plannedHours } = require('./plannedHours');
 const plan = require('./billingPlan');
 
 const CACHE_MS = 60 * 60 * 1000;
@@ -115,13 +116,14 @@ class BillingService {
       taxes: quotation && quotation.total ? JSON.stringify((quotation.total.taxes || []).map((t) => ({ rate: Number(t.rate), taxable: Number(t.taxable.amount) }))) : '[]',
       scheme: plan.detectScheme(deal),
     };
+    const ph = plannedHours(quotation);
     await this.pool.query(
-      `INSERT INTO deal_financials (deal_id, quotation_id, quotation_name, total_excl, purchase_price, taxes, scheme, fetched_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+      `INSERT INTO deal_financials (deal_id, quotation_id, quotation_name, total_excl, purchase_price, taxes, scheme, fetched_at, planned_hours, planned_unclear, planned_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now(), $8, $9, now())
        ON CONFLICT (deal_id) DO UPDATE SET quotation_id = EXCLUDED.quotation_id, quotation_name = EXCLUDED.quotation_name,
          total_excl = EXCLUDED.total_excl, purchase_price = EXCLUDED.purchase_price, taxes = EXCLUDED.taxes, error = NULL,
-         scheme = EXCLUDED.scheme, fetched_at = now()`,
-      [row.deal_id, row.quotation_id, row.quotation_name, row.total_excl, row.purchase_price, row.taxes, row.scheme]);
+         scheme = EXCLUDED.scheme, fetched_at = now(), planned_hours = EXCLUDED.planned_hours, planned_unclear = EXCLUDED.planned_unclear, planned_at = now()`,
+      [row.deal_id, row.quotation_id, row.quotation_name, row.total_excl, row.purchase_price, row.taxes, row.scheme, ph.hours, ph.unclear.join('; ') || null]);
     return this._finOut({ ...row, taxes: JSON.parse(row.taxes), fetched_at: new Date() }, extra);
   }
 
@@ -194,6 +196,21 @@ class BillingService {
     } finally {
       this._finRunning = false;
     }
+  }
+
+  /** Voorziene uren aanvullen voor offertes die al bekend waren (ook afgewerkte projecten); de andere cijfers blijven ongemoeid. */
+  async fillPlannedHours(max = 60) {
+    const rows = (await this.pool.query(`SELECT f.deal_id FROM deal_financials f JOIN projects p ON p.deal_id = f.deal_id
+       WHERE f.quotation_id IS NOT NULL AND f.planned_at IS NULL ORDER BY p.closed, f.fetched_at DESC LIMIT $1`, [max])).rows;
+    let done = 0;
+    for (const { deal_id: id } of rows) {
+      let ph = { hours: null, unclear: [] };
+      try {
+        ph = plannedHours((await this._dealWithAcceptedQuotation(id)).quotation); done += 1; // eslint-disable-line no-await-in-loop
+      } catch (e) { if (e.status === 429) break; console.warn(`[voorziene uren] deal ${id}: ${e.message}`); }
+      await this.pool.query('UPDATE deal_financials SET planned_hours = $2, planned_unclear = $3, planned_at = now() WHERE deal_id = $1', [id, ph.hours, ph.unclear.join('; ') || null]); // eslint-disable-line no-await-in-loop
+    }
+    return { done };
   }
 
   _finOut(r, extra = null) {
