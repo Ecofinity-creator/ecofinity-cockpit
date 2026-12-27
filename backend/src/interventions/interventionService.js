@@ -314,6 +314,7 @@ class InterventionService {
     if (!iv.workorder) throw fail(400, 'Er is nog geen werkbon.');
     if (!(iv.customer_type && iv.customer_id)) throw fail(400, 'De klant staat niet in Teamleader: maak de factuur manueel.');
     if (!this.billing) throw fail(400, 'Facturatie is niet beschikbaar.');
+    if ((await require('../tickets/ticketBilling').pendingRegie(this.pool, iv.ticket_id)).length) return { created: false, reason: 'Wordt samen met het regieproject van het ticket gefactureerd, vanuit het ticket.' };
     // reserveren: nooit twee concepten (dubbelklik, app + cockpit)
     const res = await this.pool.query(`UPDATE interventions SET invoice_state = 'bezig' WHERE id = $1 AND invoice_id IS NULL AND (invoice_state IS NULL OR invoice_state = 'fout') RETURNING id`, [iv.id]);
     if (!res.rows.length) return { created: false, reason: iv.invoice_id ? 'Er werd al een conceptfactuur gemaakt.' : 'Er wordt al een conceptfactuur gemaakt.' };

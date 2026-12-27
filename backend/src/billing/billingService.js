@@ -265,7 +265,7 @@ class BillingService {
    * Wat zou er gefactureerd worden als `closedPhaseCode` op klaar gaat? Schrijft niets.
    * @returns {null | {installment, lines, totalExcl, warnings, blocked, existingInvoices, scheme}}
    */
-  async preview(projectId, closedPhaseCode) {
+  async preview(projectId, closedPhaseCode, { ticket = false } = {}) {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) return null;
     const { deal, quotation } = await this._dealWithAcceptedQuotation(row.deal_id);
@@ -282,6 +282,11 @@ class BillingService {
     for (const i of [installment, ...before]) await this._releaseIfDeletedInTeamleader(projectId, i.key); // eslint-disable-line no-await-in-loop
     const done = (await this.pool.query('SELECT 1 FROM cockpit_invoices WHERE project_id = $1 AND installment = $2', [projectId, installment.key])).rows.length > 0;
     if (done) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: 'Deze schijf werd al gefactureerd via de cockpit.' };
+    // hangt aan een ticket: alles van dat ticket op één factuur, vanuit het ticket (tickets/ticketBilling.js)
+    if (row.ticket_id && !ticket) {
+      const tk = (await this.pool.query('SELECT number FROM tickets WHERE id = $1', [row.ticket_id])).rows[0];
+      if (tk) return { ...base, lines: [], totalExcl: 0, warnings: [], blocked: `Wordt samen gefactureerd met ticket ${tk.number}: maak de factuur in het ticket.` };
+    }
     // project in regie: de slotfactuur komt uit de gepresteerde uren
     const rg = installment.final && this.regie ? await this.regie.part(projectId) : null;
     if (rg && rg.mode === 'volledig') return this._regiePreview({ base, before, row, deal, quotation, rg });

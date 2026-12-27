@@ -87,10 +87,11 @@ class TimeTrackingService {
     return stats;
   }
 
-  /** Klant-ID van de deals van alle projecten (deals.list met ids, 100 per call). */
+  /** Klant-ID van de deals van alle projecten, en van recente gewonnen deals zonder project (deals.list met ids, 100 per call). */
   async _fillCustomerIds() {
     const ids = (await this.pool.query(
-      `SELECT d.deal_id FROM deals d JOIN projects p ON p.deal_id = d.deal_id WHERE d.customer_id IS NULL`)).rows.map((r) => r.deal_id);
+      `SELECT d.deal_id FROM deals d WHERE d.customer_id IS NULL
+        AND (d.deal_closed_at >= (now() - interval '24 months')::date OR EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id))`)).rows.map((r) => r.deal_id);
     for (let i = 0; i < ids.length; i += 100) {
       const chunk = ids.slice(i, i + 100);
       const wanted = new Set(chunk);
@@ -232,12 +233,18 @@ TimeTrackingService.prototype.margins = async function margins({ status = 'all',
     SELECT d.customer_id, d.customer, p.project_id, COALESCE(p.project_title, d.title) AS title, d.deal_closed_at::text AS deal_closed_at, p.closed
       FROM deals d JOIN projects p ON p.deal_id = d.deal_id WHERE d.customer_id = ANY($1::text[])
      ORDER BY d.deal_closed_at DESC`, [un.map((u) => u.customer_id)])).rows;
+  // gewonnen deals waarvoor nooit een project gemaakt werd: ook te kiezen, het project wordt dan aangemaakt
+  const custDeals = (await this.pool.query(`
+    SELECT d.customer_id, d.customer, d.deal_id, d.title, d.deal_closed_at::text AS deal_closed_at FROM deals d
+     WHERE d.customer_id = ANY($1::text[]) AND d.reopened_at IS NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = d.deal_id)
+     ORDER BY d.deal_closed_at DESC`, [un.map((u) => u.customer_id)])).rows;
   const unassigned = un.map((u) => {
     const options = custProjects.filter((c) => c.customer_id === u.customer_id);
     return {
       customerId: u.customer_id, customer: options[0] ? options[0].customer : '?', entries: Number(u.n),
       hours: Math.round((Number(u.seconds) / 3600) * 100) / 100, firstOn: u.first_on, lastOn: u.last_on,
       projects: options.map((o) => ({ projectId: o.project_id, title: o.title, orderedOn: o.deal_closed_at, closed: o.closed })),
+      deals: custDeals.filter((c) => c.customer_id === u.customer_id).map((o) => ({ dealId: o.deal_id, title: o.title, orderedOn: o.deal_closed_at })),
     };
   });
   return { laborCostPerHour, excludedUsers, users: await this.userList(), projects, unassigned, lastRun: this.lastRun };
@@ -250,6 +257,7 @@ TimeTrackingService.prototype.assignCustomer = async function assignCustomer(cus
   if (!ok) throw Object.assign(new Error('Dit project hoort niet bij die klant.'), { status: 400 });
   const r = await this.pool.query(
     `UPDATE time_entries SET manual_project_id = $2 WHERE customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous`, [customerId, projectId]);
+  await this._regieDate(projectId);
   return { assigned: r.rowCount };
 };
 
@@ -304,6 +312,12 @@ TimeTrackingService.prototype.userList = async function userList() {
   return [...this._users.map].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 };
 
+/** Regieproject zonder deal: de datum is de dag van de eerste uren. */
+TimeTrackingService.prototype._regieDate = async function regieDate(projectId) {
+  await this.pool.query(`UPDATE deals d SET deal_closed_at = x.day FROM (SELECT min(started_on) AS day FROM time_entries WHERE COALESCE(manual_project_id, project_id) = $1) x, projects p
+    WHERE p.project_id = $1 AND d.deal_id = p.deal_id AND d.deal_id LIKE 'regie-%' AND x.day IS NOT NULL`, [projectId]);
+};
+
 /** Eén registratie manueel aan een project hangen. */
 TimeTrackingService.prototype.assignEntry = async function assignEntry(entryId, projectId) {
   const r = await this.pool.query(
@@ -311,6 +325,7 @@ TimeTrackingService.prototype.assignEntry = async function assignEntry(entryId, 
       WHERE e.id = $1 AND EXISTS (SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $2 AND d.customer_id = e.customer_id)`,
     [entryId, projectId]);
   if (!r.rowCount) throw Object.assign(new Error('Dit project hoort niet bij die klant.'), { status: 400 });
+  await this._regieDate(projectId);
   return { assigned: 1 };
 };
 

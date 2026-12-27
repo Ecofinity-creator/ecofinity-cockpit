@@ -2418,6 +2418,7 @@ function tkDetailModal(){
       <button class="q-btn ghost" data-tklonew ${dis}>📦 Losse bestelling (materiaal)</button>
       ${(t.looseOrders||[]).some(o=>['open','klaar'].includes(o.status)) && (t.interventions||[]).some(i=>['betalend','te_bepalen'].includes(i.billing)) ? '<span class="sub">wordt samen met de interventie gefactureerd</span>' : ''}
     </div>` : ''}
+    ${tkRegieHtml(t, dis)}
     ${tkMergeHtml(t, dis, st)}
     <div id="tkThread" style="margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:4px 10px; max-height:46vh; overflow:auto; background:#FAFAF8;">
       ${(t.messages||[]).map(tkMsgHtml).join('') || '<div class="sub" style="padding:10px;">Nog geen berichten.</div>'}
@@ -2436,6 +2437,27 @@ function tkDetailModal(){
       ${tk.dmsg ? `<div class="q-msg ${tk.dmsg.ok?'ok':'err'}" style="margin-top:8px;">${esc(tk.dmsg.text)}</div>` : ''}
     </div>
   </div></div>`;
+}
+/* Regieprojecten bij een ticket, en alles van het ticket samen factureren. */
+function tkRegieHtml(t, dis){
+  const r = t.regie; if(!canFin() || !r || !(r.linked.length || r.free.length)) return '';
+  const todo = r.linked.some(x=>!x.invoiced), f = tk.inv && tk.inv.id===t.id ? tk.inv : null, n = v=>String(v).replace('.',',');
+  return `<div style="margin-top:8px; font-size:13px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <span class="k" style="margin:0;">REGIEPROJECTEN</span>
+      ${r.linked.map(x=>`<span class="op-chip">${esc(x.title)}${x.invoiced?' · ✓ gefactureerd':` <button class="backlink" data-tkrgoff="${esc(x.projectId)}" ${dis} style="margin:0 0 0 6px; font-family:inherit; font-size:12px;">losmaken</button>`}</span>`).join('') || '<span class="sub">geen</span>'}
+      ${r.free.length ? `<select data-tkrgadd ${dis} style="font-size:13px; padding:3px;"><option value="">+ regieproject koppelen…</option>${r.free.map(x=>`<option value="${esc(x.projectId)}">${esc(x.title)}</option>`).join('')}</select>` : ''}
+      ${todo && !f ? `<button class="q-btn ${t.status==='gesloten'?'':'ghost'}" data-tkinv ${dis}>€ Alles samen factureren…</button>` : ''}
+    </div>
+    ${f ? `<div class="panel" style="margin:8px 0 0; padding:10px 12px; font-size:13px;"><b>Alles van dit ticket op één conceptfactuur</b>
+      ${f.loading ? '<div class="sub">Overzicht maken…</div>' : f.error ? `<div class="warnbox crit">${esc(f.error)}</div>` : `
+      ${f.d.parts.map(p=>`<div style="margin-top:8px; display:flex; justify-content:space-between; gap:10px;"><b>${esc(p.label)}</b><span>${p.blocked?'':loEur(p.total)}</span></div>${p.blocked?`<div class="sub" style="color:#b5502b;">⚠ ${esc(p.blocked)}</div>`:p.lines.map(l=>`<div class="sub" style="display:flex; justify-content:space-between; gap:10px;"><span>${n(l.quantity)} × ${esc(l.description)}</span><span>${loEur(l.quantity*l.amount)}</span></div>`).join('')}`).join('')}
+      <div style="margin-top:8px; border-top:1px solid var(--line); padding-top:6px; display:flex; justify-content:space-between;"><b>Totaal excl. btw</b><b>${loEur(f.d.total)}</b></div>
+      ${f.d.warnings.map(w=>`<div class="sub">⚠ ${esc(w)}</div>`).join('')}`}
+      <div style="display:flex; gap:8px; margin-top:10px;"><button class="q-btn ghost" data-tkinvx ${dis}>Annuleren</button>${f.d ? `<button class="q-btn" data-tkinvgo ${dis || (f.d.blocked?'disabled':'')}>Conceptfactuur maken</button>` : ''}</div></div>` : ''}`;
+}
+async function tkInvOpen(){
+  const id = tk.detail.id, f = tk.inv = {id, loading:true, d:null, error:null}; render();
+  try{ f.d = await tkApi(`/${id}/factuur`); }catch(e){ f.error = e.message; } f.loading = false; render();
 }
 function tkMergeHtml(t, dis, st){
   if(t.mergedInto) return `<div class="warnbox" style="margin-top:10px;">Dit ticket werd samengevoegd met <b>${esc(t.mergedInto.number)}</b>${t.merged_by?' door '+esc(t.merged_by):''}. Alle berichten staan daar. <button class="backlink" data-tkgo="${t.mergedInto.id}" style="font-family:inherit; font-size:12px;">Open ${esc(t.mergedInto.number)}</button></div>`;
@@ -2508,6 +2530,11 @@ async function tkMakeIntervention(){
 
 function bindTickets(main){
   if(state.view!=='tickets') return;
+  main.querySelectorAll('[data-tkrgadd]').forEach(s=>s.addEventListener('change', ()=>{ if(s.value){ tk.inv = null; tkAction(()=>tkApi(`/${tk.detail.id}/regie`, {projectId:s.value}), 'Regieproject gekoppeld.'); } }));
+  main.querySelectorAll('[data-tkrgoff]').forEach(b=>b.addEventListener('click', ()=>{ tk.inv = null; tkAction(()=>tkApi(`/${tk.detail.id}/regie`, {projectId:b.dataset.tkrgoff, unlink:true}), 'Regieproject losgemaakt.'); }));
+  main.querySelectorAll('[data-tkinv]').forEach(b=>b.addEventListener('click', tkInvOpen));
+  main.querySelectorAll('[data-tkinvx]').forEach(b=>b.addEventListener('click', ()=>{ tk.inv = null; render(); }));
+  main.querySelectorAll('[data-tkinvgo]').forEach(b=>b.addEventListener('click', ()=>{ const f = tk.inv; tkAction(async ()=>{ const r = await tkApi(`/${f.id}/factuur`, {expected:f.d.total}); tk.inv = null; return r; }, r=>'Conceptfactuur gemaakt in Teamleader.'+(r.warnings||[]).map(w=>' ⚠ '+w).join('')); }));
   main.querySelectorAll('[data-tklonew]').forEach(b=>b.addEventListener('click', ()=>{
     const t = tk.detail; if(!t) return;
     const d = loNewDlg();
@@ -11407,43 +11434,37 @@ async function loadMargins(){
 /* Uren die eigenlijk regie zijn: nieuw regieproject met die uren erop. */
 function mgRegieModal(){
   const g = mg.regie; if(!g) return '';
-  const E = g.entries||[], on = E.filter(e=>g.on[e.id]), h = on.reduce((s,e)=>s+e.hours,0), dis = g.busy?'disabled':'';
+  const dis = g.busy?'disabled':'';
   const radio = (k, v, label) => `<label style="cursor:pointer; margin-right:16px;"><input type="radio" name="mgr_${k}" data-mgr="${k}" value="${v}" ${String(g[k])===v?'checked':''} ${dis}> ${label}</label>`;
-  return `<div class="modal-back"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nieuw regieproject"><h3>Nieuw regieproject voor ${esc(g.customer)}</h3>
-    ${g.loading ? '<div class="sub">Uren laden…</div>' : `
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Nieuw project"><h3>${g.deal ? `Project aanmaken: ${esc(g.deal.title)}` : `Nieuw regieproject voor ${esc(g.customer)}`}</h3>
+    ${g.deal ? `<div class="sub" style="margin-bottom:10px;">${esc(g.customer)} · besteld ${fmt(g.deal.orderedOn)}. Deze deal is gewonnen, maar er werd nooit een project voor gemaakt.</div>` : ''}
+    ${g.deal ? `<div style="margin-bottom:10px; font-size:13px;"><div class="k">Hoe ver staat het project?</div>${radio('stage','dicht','Volledig afgewerkt en gefactureerd')}${radio('stage','klaar','Uitgevoerd, nog te factureren')}${radio('stage','bezig','Nog in uitvoering')}</div>` : `
     <label style="display:block; margin-bottom:10px;"><div class="k">Naam van het project</div><input type="text" data-mgrtitle maxlength="150" value="${esc(g.title)}" placeholder="bv. Regiewerken elektriciteit" ${dis} style="width:100%; box-sizing:border-box; padding:6px 8px;"></label>
     <div style="margin-bottom:10px; font-size:13px;"><div class="k">Btw-tarief</div>${radio('vat','0.06','6%')}${radio('vat','0.21','21%')}</div>
-    <div style="margin-bottom:10px; font-size:13px;"><div class="k">Is het werk klaar?</div>${radio('stage','klaar','Ja, te factureren')}${radio('stage','bezig','Nee, nog in uitvoering')}</div>
-    <div class="k">Uren op dit project</div>
-    <div style="max-height:240px; overflow:auto;"><table class="ledger" style="font-size:13px;"><tbody>${E.map(e=>`<tr><td><input type="checkbox" data-mgron="${esc(e.id)}" ${g.on[e.id]?'checked':''} ${dis} aria-label="${esc(fmt(e.date)+' '+(e.user||''))}"></td><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${String(e.hours).replace('.',',')} u</td><td style="white-space:normal;">${esc(e.description||'—')}</td></tr>`).join('')}</tbody></table></div>
-    <div class="sub" style="margin-top:6px;">${on.length} registratie${on.length===1?'':'s'}, ${String(Math.round(h*100)/100).replace('.',',')} u. Uurtarief en kilometerprijs kijk je daarna na op de projectpagina.</div>`}
+    <div style="margin-bottom:10px; font-size:13px;"><div class="k">Is het werk klaar?</div>${radio('stage','klaar','Ja, te factureren')}${radio('stage','bezig','Nee, nog in uitvoering')}</div>`}
+    ${g.deal || !(g.tickets||[]).length ? '' : `<label style="display:block; margin-bottom:10px;"><div class="k">Hoort bij een ticket? (optioneel)</div><select data-mgrticket ${dis} style="max-width:100%; padding:5px;"><option value="">— geen ticket —</option>${g.tickets.map(x=>`<option value="${x.id}" ${String(g.ticketId)===String(x.id)?'selected':''}>${esc(x.number)} · ${esc(x.subject)}${x.status==='gesloten'?' (gesloten)':''}</option>`).join('')}</select>${g.ticketId?'<div class="sub" style="margin-top:3px;">Regie, interventies en losse bestellingen komen dan samen op één factuur, die je in het ticket maakt.</div>':''}</label>`}
+    <div class="sub">Daarna staat het project in de keuzelijst en wijs je de uren toe.${g.deal ? '' : ' Uurtarief en kilometerprijs kijk je na op de projectpagina.'}</div>
     ${g.error ? `<div class="warnbox crit">${esc(g.error)}</div>` : ''}
-    <div class="row"><button class="q-btn ghost" data-mgrx ${dis}>Annuleren</button><button class="q-btn" data-mgrsave ${g.busy||g.loading||!on.length?'disabled':''}>${g.busy?'Bezig…':'Project aanmaken'}</button></div></div></div>`;
+    <div class="row"><button class="q-btn ghost" data-mgrx ${dis}>Annuleren</button><button class="q-btn" data-mgrsave ${dis}>${g.busy?'Bezig…':'Project aanmaken'}</button></div></div></div>`;
 }
-async function mgRegieOpen(customerId, entryId){
-  const u = (mg.data.unassigned||[]).find(x=>x.customerId===customerId) || {}, g = mg.regie = {customerId, customer:u.customer||'', title:'Regiewerken', vat:null, stage:'klaar', entries:null, on:{}, loading:true, busy:false, error:null};
+async function mgRegieOpen(customerId, dealId){
+  const u = (mg.data.unassigned||[]).find(x=>x.customerId===customerId) || {}, g = mg.regie = {customerId, customer:u.customer||'', deal: dealId ? (u.deals||[]).find(x=>x.dealId===dealId) : null, title:'Regiewerken', vat:null, stage: dealId ? null : 'klaar', busy:false, error:null};
   mg.newId = null; render();
-  try{
-    if(mg.detail && mg.detail.customerId===customerId && mg.detail.entries) g.entries = mg.detail.entries;
-    else if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/entries?customerId=' + encodeURIComponent(customerId)); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); g.entries = j.entries; }
-    else g.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:[]}];
-    g.entries.forEach(e=>{ g.on[e.id] = !entryId || e.id===entryId; });
-  }catch(err){ g.error = err.message; }
-  g.loading = false; if(mg.regie===g) render();
+  if(state.connected && !g.deal){ g.tickets = await tkApi('/voor-klant?klant=' + encodeURIComponent(customerId)).catch(()=>[]); if(mg.regie===g && g.tickets.length) render(); }
 }
 async function mgRegieSave(){
   const g = mg.regie; if(!g || g.busy) return;
-  g.error = !g.title.trim() ? 'Geef het project een naam.' : !g.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render();
-  const entryIds = g.entries.filter(e=>g.on[e.id]).map(e=>e.id); g.busy = true; render();
+  g.error = g.deal ? (g.stage ? null : 'Kies hoe ver het project staat.') : !g.title.trim() ? 'Geef het project een naam.' : !g.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render();
+  g.busy = true; render(); const name = g.deal ? g.deal.title : g.title.trim();
   try{
     if(state.connected){
-      const res = await fetch(state.apiBase + '/api/finance/margins/regie-project', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({customerId:g.customerId, entryIds, title:g.title.trim(), vat:Number(g.vat), stage:g.stage})});
+      const res = await fetch(state.apiBase + '/api/finance/margins/' + (g.deal ? 'deal-project' : 'regie-project'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(g.deal ? {customerId:g.customerId, dealId:g.deal.dealId, stage:g.stage} : {customerId:g.customerId, title:name, vat:Number(g.vat), stage:g.stage, ticketId:g.ticketId||null})});
       const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status));
       mg.newId = j.dealId;
-    }else mg.data.unassigned = mg.data.unassigned.filter(u=>u.customerId!==g.customerId);
+    }else{ const u = mg.data.unassigned.find(x=>x.customerId===g.customerId); u.projects.unshift({projectId:'demo-regie', title:name, orderedOn:u.firstOn}); }
   }catch(err){ g.error = 'Niet aangemaakt: ' + err.message; g.busy = false; return render(); }
-  mg.msg = `Regieproject "${g.title.trim()}" aangemaakt voor ${g.customer} met ${entryIds.length} registratie${entryIds.length===1?'':'s'}.`;
-  mg.regie = null; mg.detail = null; render();
+  mg.msg = `Project "${name}" aangemaakt voor ${g.customer}. Kies het nu in de keuzelijst bij de uren.`;
+  mg.regie = null; render(); // de details blijven open
   if(state.connected) await Promise.all([loadMargins(), refreshCockpitData()]);
 }
 function viewMargins(){
@@ -11489,10 +11510,10 @@ function viewMargins(){
     </div>
     ${un.length ? `<div class="panel" style="margin:14px 0; border-left:4px solid #e08a3c;">
       <h3>Uren toe te wijzen (${un.length} klant${un.length===1?'':'en'})</h3>
-      <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe. Horen de uren bij geen enkele offerte, kies dan <b>+ Nieuw regieproject…</b></div>
+      <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe. Horen de uren bij geen enkele offerte, kies dan <b>+ Nieuw regieproject…</b> Een gewonnen deal zonder project kan je ook kiezen: de cockpit maakt het project dan aan.</div>
       ${d.lastRun && d.lastRun.why ? `<div class="sub" style="margin-bottom:8px;">Laatste ophaling — gekoppeld via: ${Object.entries(d.lastRun.why).filter(([,n])=>n).map(([k,n])=>esc(k)+' '+n).join(' · ')}. Registraties hangen in Teamleader aan: ${Object.entries(d.lastRun.types||{}).map(([k,n])=>esc(k)+' '+n).join(' · ')}.</div>` : ''}
       ${un.map(u=>{ const det = mg.detail && mg.detail.customerId===u.customerId ? mg.detail : null;
-        const sel = (attr, val) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}<option value="__regie">+ Nieuw regieproject…</option></select>`;
+        const sel = (attr, val) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}${(u.deals||[]).length?`<optgroup label="Gewonnen deals zonder project">${u.deals.map(o=>`<option value="deal:${esc(o.dealId)}">+ ${esc(o.title)} (besteld ${fmt(o.orderedOn)})</option>`).join('')}</optgroup>`:''}<option value="__regie">+ Nieuw regieproject…</option></select>`;
         return `<div style="padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
@@ -11571,12 +11592,13 @@ function bindMargins(main){
   }));
   if(mg.regie){ const g = mg.regie, on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
     on('[data-mgrtitle]','input', el=>{ g.title = el.value; }); on('[data-mgr]','change', el=>{ g[el.dataset.mgr] = el.value; });
-    on('[data-mgron]','change', el=>{ g.on[el.dataset.mgron] = el.checked; render(); });
+    on('[data-mgrticket]','change', el=>{ g.ticketId = el.value || null; render(); });
     on('[data-mgrx]','click', ()=>{ mg.regie = null; render(); }); on('[data-mgrsave]','click', mgRegieSave); }
   main.querySelectorAll('[data-mgnew]').forEach(b=>b.addEventListener('click', async ()=>{ const id = b.dataset.mgnew; if(!PROJECTS.some(x=>x.id===id)) await refreshCockpitData(); if(PROJECTS.some(x=>x.id===id)) openProject(id); }));
   main.querySelectorAll('[data-mgentry]').forEach(sel=>sel.addEventListener('change', async ()=>{
     if(!sel.value) return;
-    if(sel.value==='__regie') return mgRegieOpen(mg.detail.customerId, sel.dataset.mgentry);
+    if(sel.value==='__regie') return mgRegieOpen(mg.detail.customerId);
+    if(sel.value.startsWith('deal:')) return mgRegieOpen(mg.detail.customerId, sel.value.slice(5));
     mg.newId = null;
     try{
       if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign-entry', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({entryId: sel.dataset.mgentry, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
@@ -11587,7 +11609,8 @@ function bindMargins(main){
   }));
   main.querySelectorAll('[data-mgassign]').forEach(sel=>sel.addEventListener('change', async ()=>{
     if(!sel.value) return;
-    if(sel.value==='__regie') return mgRegieOpen(sel.dataset.mgassign, null);
+    if(sel.value==='__regie') return mgRegieOpen(sel.dataset.mgassign);
+    if(sel.value.startsWith('deal:')) return mgRegieOpen(sel.dataset.mgassign, sel.value.slice(5));
     mg.newId = null;
     mg.busy = true; render();
     try{

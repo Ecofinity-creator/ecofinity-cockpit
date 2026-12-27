@@ -151,11 +151,18 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       res.json(await timeService.assignEntry(entryId, projectId));
     } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
   });
-  // Uren die bij geen offerte horen: meteen een regieproject maken met die uren erop
+  // Uren die bij geen offerte horen: regieproject maken, daarna te kiezen in de lijst
   router.post('/margins/regie-project', express.json({ limit: '200kb' }), async (req, res) => {
     try {
       if (!regieProjects) return res.status(503).json({ error: 'Niet beschikbaar.' });
       res.json(await regieProjects.create(req.body || {}, (req.user && req.user.name) || null));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  });
+  // Gewonnen deal zonder project: project aanmaken, daarna te kiezen in de lijst
+  router.post('/margins/deal-project', express.json({ limit: '200kb' }), async (req, res) => {
+    try {
+      if (!regieProjects) return res.status(503).json({ error: 'Niet beschikbaar.' });
+      res.json(await regieProjects.createForDeal(req.body || {}, (req.user && req.user.name) || null));
     } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
   });
   router.post('/margins/refresh', async (req, res) => {
