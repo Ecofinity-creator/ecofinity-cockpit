@@ -1,6 +1,6 @@
 const assert = require('assert');
 const { PDFDocument } = require('pdf-lib');
-const { buildAttest, values, split2, eanRest } = require('../src/premiums/attest');
+const { buildAttest, values, strikes, split2, eanRest } = require('../src/premiums/attest');
 const R = require('../src/premiums/premiumRules');
 const T = require('../src/mail/mailTemplates');
 const { PremiumService } = require('../src/premiums/premiumService');
@@ -41,6 +41,12 @@ const c = { company: 'Ecofinity BV', vat: 'BE1025223583', name: 'Jan Tekenaar', 
 const v = values('ll', { contractor: c, ...form, device: ll, answers: { ...yes }, signedOn: '2026-12-26' });
 assert.deepStrictEqual(v.checks, ['A++_3', 'R32', 'nee', 'ja_2', 'ja_3', 'ja_4', 'ja_5']); assert.strictEqual(v.text.kW_13, '9'); assert.strictEqual(v.text.kW_16, '70'); assert.strictEqual(v.text['EAN-code'], '8820000000001');
 assert.deepStrictEqual(values('lw', { contractor: c, ...form, device: { ...ll, kind: 'lw' }, answers: yes }).checks, ['A++_2', 'R32', 'nee', 'ja_2', 'ja_4'], 'koelen en fossielvrij enkel bij lucht-lucht');
+
+// niet van toepassing = doorstreept; wat ingevuld is nooit
+const st = (k, dev) => strikes(k, values(k, { contractor: c, ...form, device: dev, answers: yes, signedOn: '2026-12-26' }));
+assert.deepStrictEqual(st('geo', ll), { blocks: ['lw', 'll', 'hybride'], rows: [['kW_5', 'kW_6'], ['Minimale energie-efficiëntie (Ns)_1', 'Minimale energie-efficiëntie (Ns)_2'], ['andere', 'koelvloeistof in de warmtepomp'], ['ja_3', 'nee_3'], ['ja_5', 'nee_5']] });
+assert.deepStrictEqual(st('hybride', { ...ll, ns: 120, refrigerant: 'R454B' }), { blocks: ['geo', 'lw', 'll'], rows: [['kW_23', 'kW_24'], ['ja_2', 'nee_2'], ['ja_3', 'nee_3'], ['ja_5', 'nee_5']] });
+assert.ok(!st('ll', ll).rows.flat().some((n) => /^ja/.test(n))); assert.deepStrictEqual(st('boiler', boiler), { blocks: [], rows: [] });
 
 (async () => {
   for (const [k, d] of [['boiler', boiler], ['ll', ll], ['lw', ll], ['geo', ll], ['hybride', { ...ll, ns: 120, refrigerant: 'R454B' }]]) {

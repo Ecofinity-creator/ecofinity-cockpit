@@ -32,6 +32,21 @@ const ymd = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '
 const eanRest = (ean) => { const e = String(ean || '').replace(/\D/g, ''); return e.length === 18 && e.startsWith('54144') ? e.slice(5) : ''; };
 const amount = (n) => (n == null ? '' : Number(n).toFixed(2).replace('.', ','));
 
+/** Delen van pagina 2: [bovenkant, onderkant] op het blad, en de velden "gasvermogen" en "Ns" die binnen het gekozen deel leeg kunnen blijven. */
+const BLOCKS = { geo: { y: [761, 609], gas: ['kW_5', 'kW_6'], ns: 1 }, lw: { y: [606, 455], gas: ['kW_11', 'kW_12'], ns: 3 }, ll: { y: [452, 275], gas: ['kW_17', 'kW_18'], ns: 5 }, hybride: { y: [272, 127], gas: ['kW_23', 'kW_24'], ns: 7 } };
+
+/** Wat niet van toepassing is wordt doorstreept, zodat niemand het attest nadien kan aanvullen. blocks = hele delen; rows = losse velden, per lijn. */
+function strikes(kind, v) {
+  if (!BLOCKS[kind]) return { blocks: [], rows: [] }; // het boilerattest heeft maar één deel
+  const open = (names) => names.every((n) => !v.text[n]);
+  const ns = [0, 1].map((i) => `Minimale energie-efficiëntie (Ns)_${BLOCKS[kind].ns + i}`);
+  const rows = [BLOCKS[kind].gas, ns].filter(open);
+  if (!v.checks.includes('andere')) rows.push(['andere', 'koelvloeistof in de warmtepomp']);
+  if (kind === 'hybride') rows.push(['ja_2', 'nee_2']);
+  if (kind !== 'll') rows.push(['ja_3', 'nee_3'], ['ja_5', 'nee_5']); // koelen en fossielvrij: enkel bij lucht-lucht
+  return { blocks: Object.keys(BLOCKS).filter((k) => k !== kind), rows };
+}
+
 /** Veldwaarden en vinkjes voor het formulier (getest zonder pdf). */
 function values(kind, d) {
   const dev = d.device; const [v1, v2, v3] = ymd(d.placedOn); const [e1, e2, e3] = ymd(d.invoiceDate); const [s1, s2, s3] = ymd(d.signedOn);
@@ -91,6 +106,19 @@ async function buildAttest(kind, data, signature = null) {
     pg.drawLine({ start: { x: p[1] + 2.5, y: p[2] + 2.5 }, end: { x: p[1] + p[3] - 2.5, y: p[2] + p[4] - 2.5 }, ...o });
     pg.drawLine({ start: { x: p[1] + 2.5, y: p[2] + p[4] - 2.5 }, end: { x: p[1] + p[3] - 2.5, y: p[2] + 2.5 }, ...o });
   }
+  const st = strikes(kind, v); const cut = (pg, x1, y1, x2, y2) => pg.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 1.2, color: ink });
+  const note = 'NIET VAN TOEPASSING'; const noteW = bold.widthOfTextAtSize(note, 9);
+  for (const k of st.blocks) {
+    const [top, bottom] = BLOCKS[k].y; const pg = pages[1];
+    pg.drawText(note, { x: 546 - noteW, y: top - 13, size: 9, font: bold, color: ink });
+    cut(pg, 62, top - 20, 548, bottom + 3); cut(pg, 62, bottom + 3, 548, top - 20);
+    for (const [n, w] of Object.values(f.pos).map((p) => [p, p[3]])) if (n[0] === 1 && n[2] < top && n[2] > bottom) cut(pg, n[1], n[2] + n[4] / 2, n[1] + w, n[2] + n[4] / 2);
+  }
+  for (const row of st.rows) {
+    const ps = row.map((n) => f.pos[n]); const y = ps[0][2] + ps[0][4] / 2; const end = Math.max(...ps.map((p) => p[1] + p[3])) + (row[0].startsWith('ja') ? 22 : 0);
+    cut(pages[ps[0][0]], Math.min(...ps.map((p) => p[1])), y, end, y);
+    if (row[0].startsWith('ja')) pages[ps[0][0]].drawText(note, { x: end + 8, y: y - 3, size: 8, font: bold, color: ink });
+  }
   const h = f.pos.handtekening; const last = pages[h[0]];
   if (signature) {
     const img = await doc.embedPng(signature); const s = Math.min(150 / img.width, 46 / img.height);
@@ -104,4 +132,4 @@ async function buildAttest(kind, data, signature = null) {
   return Buffer.from(await doc.save());
 }
 
-module.exports = { buildAttest, values, split2, eanRest, FORMS, LABELS, REFRIGERANTS };
+module.exports = { buildAttest, values, strikes, split2, eanRest, FORMS, LABELS, REFRIGERANTS };
