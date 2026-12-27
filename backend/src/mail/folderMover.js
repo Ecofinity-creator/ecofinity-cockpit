@@ -135,7 +135,7 @@ class FolderMover {
        FROM deals d
        LEFT JOIN projects p ON p.deal_id = d.deal_id
        LEFT JOIN mail_folder_moves m ON m.deal_id = d.deal_id
-       WHERE COALESCE(p.closed, FALSE) = FALSE
+       WHERE COALESCE(p.closed, FALSE) = FALSE AND d.deal_id NOT LIKE 'regie-%'
        ORDER BY d.deal_closed_at DESC`);
     return r.rows;
   }

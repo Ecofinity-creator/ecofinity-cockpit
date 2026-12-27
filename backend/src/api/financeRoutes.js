@@ -6,7 +6,7 @@ const { parseAmount, setExtraCost } = require('../billing/extraCost');
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -142,6 +142,13 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
       const { entryId, projectId } = req.body || {};
       if (!timeService || !/^[A-Za-z0-9-]{1,64}$/.test(String(entryId || '')) || !/^[A-Za-z0-9-]{1,64}$/.test(String(projectId || ''))) return res.status(400).json({ error: 'Ongeldige gegevens.' });
       res.json(await timeService.assignEntry(entryId, projectId));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  });
+  // Uren die bij geen offerte horen: meteen een regieproject maken met die uren erop
+  router.post('/margins/regie-project', express.json({ limit: '200kb' }), async (req, res) => {
+    try {
+      if (!regieProjects) return res.status(503).json({ error: 'Niet beschikbaar.' });
+      res.json(await regieProjects.create(req.body || {}, (req.user && req.user.name) || null));
     } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
   });
   router.post('/margins/refresh', async (req, res) => {

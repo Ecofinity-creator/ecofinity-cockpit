@@ -6,6 +6,7 @@
  * Mislukt stap 1, dan verandert er verder niets. Mislukt stap 2, dan wordt dat teruggemeld.
  */
 const { PHASES, phaseByCode } = require('./phaseModel');
+const { isRegieDeal } = require('../regie/regieDeal');
 
 const DEAL_PHASE = 'Afgewerkt'; // naam zoals in Teamleader
 const norm = (v) => String(v || '').trim().toLowerCase();
@@ -28,6 +29,7 @@ class ProjectCloser {
 
   /** Waar staat de deal en kan hij naar "Afgewerkt"? targetId = null -> niet verzetten (reason zegt waarom). */
   async _dealTarget(dealId) {
+    if (isRegieDeal(dealId)) return { current: null, targetId: null, reason: 'regieproject zonder deal in Teamleader', problem: false };
     const deal = await this.dealsApi.getDeal(dealId);
     const pipelineId = (deal.pipeline && deal.pipeline.id) || null;
     // Teamleader negeert onbekende filters stil: daarom ook zelf op pijplijn filteren als dat veld er is

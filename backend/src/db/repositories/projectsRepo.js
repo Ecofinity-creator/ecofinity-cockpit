@@ -1,4 +1,6 @@
 const { PHASES } = require('../../phases/phaseModel');
+const { isRegieDeal } = require('../../regie/regieDeal');
+const { RegieProjectService } = require('../../regie/regieProjectService');
 
 class ProjectsRepo {
   constructor(pool) {
@@ -42,6 +44,7 @@ class ProjectsRepo {
   async deleteLocalProject(projectId, author) {
     const row = (await this.pool.query(`SELECT deal_id FROM projects WHERE project_id = $1 AND local_only`, [projectId])).rows[0];
     if (!row) return false;
+    if (isRegieDeal(row.deal_id)) return new RegieProjectService({ pool: this.pool }).remove(projectId);
     await this.pool.query(`INSERT INTO deal_no_project (deal_id, author) VALUES ($1,$2) ON CONFLICT (deal_id) DO NOTHING`, [row.deal_id, author || null]);
     await this.pool.query(`DELETE FROM project_phase_history WHERE project_id = $1`, [projectId]);
     await this.pool.query(`DELETE FROM local_phase_done WHERE project_id = $1`, [projectId]);
@@ -139,7 +142,7 @@ class ProjectsRepo {
     await this.pool.query(`
       WITH ranked AS (
         SELECT deal_id, ROW_NUMBER() OVER (ORDER BY deal_closed_at ASC) AS rnk
-        FROM deals WHERE reopened_at IS NULL
+        FROM deals WHERE reopened_at IS NULL AND deal_id NOT LIKE 'regie-%' -- regieprojecten schuiven de bestelvolgorde niet op
       )
       UPDATE deals d SET priority_rank = ranked.rnk
       FROM ranked WHERE ranked.deal_id = d.deal_id

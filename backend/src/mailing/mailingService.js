@@ -466,7 +466,7 @@ class MailingService {
         [SETTINGS_KEY, JSON.stringify({ ...cfg, autoTagSince: since })]);
       cfg.autoTagSince = since;
     }
-    const todo = (await this.pool.query(`SELECT d.deal_id FROM deals d WHERE d.deal_closed_at >= $1::date
+    const todo = (await this.pool.query(`SELECT d.deal_id FROM deals d WHERE d.deal_closed_at >= $1::date AND d.deal_id NOT LIKE 'regie-%'
       AND NOT EXISTS (SELECT 1 FROM mailing_auto_tagged a WHERE a.deal_id = d.deal_id) ORDER BY d.deal_closed_at LIMIT $2`, [cfg.autoTagSince, limit])).rows;
     const stats = { tagged: 0, doubt: 0, nothing: 0, errors: 0 };
     for (const { deal_id: dealId } of todo) {

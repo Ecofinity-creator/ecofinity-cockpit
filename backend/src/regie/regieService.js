@@ -45,7 +45,7 @@ const fmtDate = (d) => d.split('-').reverse().join('/');
 function regieLines(days, { rate, kmPrice, travelRate, perPerson, route, title = '' }) {
   const lines = []; const keys = []; let hours = 0; let km = 0; let travel = 0; let trips = 0; let materials = 0;
   for (const d of days) {
-    const rows = d.rows.filter((r) => r.on && !r.billed); const section = ['Regiewerken', title, fmtDate(d.date)].filter(Boolean).join(' ');
+    const rows = d.rows.filter((r) => r.on && !r.billed); const section = [/^regie/i.test(title) ? null : 'Regiewerken', title, fmtDate(d.date)].filter(Boolean).join(' ');
     const add = (l) => lines.push({ section, ...l });
     const who = new Map(); rows.forEach((r) => who.set(r.user || 'technieker', r2((who.get(r.user || 'technieker') || 0) + r.hours)));
     for (const [name, h] of who) if (h > 0) { add({ description: `Werkuren ${name}`, quantity: h, unit: 'uur', amount: r2(rate) }); hours += h; }

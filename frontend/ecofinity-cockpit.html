@@ -867,6 +867,9 @@ function activeProjects(){ return PROJECTS.filter(p=>!p.closed && !p.missingProj
    de backend draait niet op hetzelfde adres voor iedereen, dus de gebruiker verbindt zelf
    via de instellingenpagina.
    ============================================================ */
+/** Regieprojecten zonder deal krijgen geen bestelnummer (zo blijft de bestelvolgorde stabiel). */
+const NO_PRIO = 1e9, prioNr = v => v==null || v>=NO_PRIO ? '—' : String(v).padStart(3,'0');
+const isRegieProject = p => !!p && String(p.dealId||'').startsWith('regie-');
 function mapLiveProject(item){
   return {
     // alle velden uit de backend meenemen (afspraak, keuring, LMRA, cockpit-project, facturatieschema, …);
@@ -882,7 +885,7 @@ function mapLiveProject(item){
     financials: item.financials || null,
     delivery: item.delivery || null,
     waiting: item.waiting || null,
-    priority: item.priority,
+    priority: item.priority==null ? NO_PRIO : item.priority, // regieproject: geen bestelnummer, achteraan
     customer: item.customer,
     type: item.type,
     dealClosedAt: item.dealClosedAt,
@@ -5050,7 +5053,7 @@ function viewStock(){
           <div><div class="k" style="margin-bottom:4px;">TOEGEWEZEN AAN</div>
             ${it.projects.length ? `<table class="ledger" style="font-size:12px;"><thead><tr><th>Klant</th><th class="r">Aantal</th><th>Status</th></tr></thead><tbody>
             ${it.projects.map(p=>{ const pr = PROJECTS.find(x=>x.projectId===p.projectId);
-              return `<tr><td style="white-space:normal;">${pr ? `<a href="#" data-stkproj="${esc(pr.id)}">${esc(p.customer)}</a>` : esc(p.customer)}${p.priority?` <span class="sub">#${String(p.priority).padStart(3,'0')}</span>`:''}${p.title?`<div class="sub">${esc(p.title)}</div>`:''}</td>
+              return `<tr><td style="white-space:normal;">${pr ? `<a href="#" data-stkproj="${esc(pr.id)}">${esc(p.customer)}</a>` : esc(p.customer)}${p.priority?` <span class="sub">#${prioNr(p.priority)}</span>`:''}${p.title?`<div class="sub">${esc(p.title)}</div>`:''}</td>
               <td class="r">${stkN(p.quantity)}</td><td>${p.consumed ? '<span class="sub">verbruikt</span>' : 'gereserveerd'}</td></tr>`; }).join('')}
             </tbody></table>` : '<div class="sub">Nog aan niemand toegewezen.</div>'}
             ${manage && it.free>0 ? stkAssignForm(it) : ''}
@@ -5064,7 +5067,7 @@ function viewStock(){
     ${stkCountDialog()}`;
 }
 /** Projecten die nog materiaal kunnen krijgen (nog niet uitgevoerd), op bestelprioriteit. */
-const stkProjLabel = p => `${p.customer} · #${String(p.priority).padStart(3,'0')} · ${p.type||''}`;
+const stkProjLabel = p => `${p.customer} · #${prioNr(p.priority)} · ${p.type||''}`;
 function stkCandidates(){
   return activeProjects().filter(p=>p.projectId && !['06','06a','06b','07'].includes(p.currentPhaseCode)).sort((a,b)=>(a.priority||1e9)-(b.priority||1e9));
 }
@@ -5527,7 +5530,7 @@ function viewQueue(){
 }
 /** Link naar de deal in Teamleader: rechtstreeks als de URL bekend is, anders via de backend-doorverwijzing. */
 function dealTlUrl(p){
-  if(!p || !p.dealId) return null;
+  if(!p || !p.dealId || isRegieProject(p)) return null;
   if(p.dealWebUrl) return p.dealWebUrl;
   if(state.connected) return 'https://focus.teamleader.eu/deals/' + encodeURIComponent(p.dealId);
   return 'https://focus.teamleader.eu/'; // demo-modus
@@ -5542,7 +5545,7 @@ function rowQueue(p){
   const install = p.installation ? `${fmt(p.installation.date)}${p.installation.start ? ' '+p.installation.start+(p.installation.end?'–'+p.installation.end:'') : ''}` : (['05','05b'].includes(p.currentPhaseCode) ? '⚠ ontbreekt' : '—');
   return `
     <tr class="clickrow" data-open="${p.id}">
-      <td class="prio">#${String(p.priority).padStart(3,'0')}</td>
+      <td class="prio">#${prioNr(p.priority)}</td>
       <td class="cust"><div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;"><span>${p.customer}</span>${tlLink(p)}</div>${p.hold?`<div class="sub">⏸ ${p.hold.reason}</div>`:''}</td>
       <td>${fmt(p.dealClosedAt)}</td>
       <td class="mono">${dd(daysSinceOrder(p))}</td>
@@ -5627,14 +5630,14 @@ function viewPlanning(){
           <div class="rank">${pos}</div>
           <div class="who">
             <div class="name">${p.customer}</div>
-            <div class="meta">${p.type} · besteld ${fmt(p.dealClosedAt)} · oorspronkelijke prioriteit #${String(p.priority).padStart(3,'0')}</div>
+            <div class="meta">${p.type} · besteld ${fmt(p.dealClosedAt)} · oorspronkelijke prioriteit #${prioNr(p.priority)}</div>
           </div>
           <div class="days">${dd(daysInPhase(p),' dagen')}<br>klaar voor planning</div>
         </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">${state.search || state.typeFilter ? 'Geen projecten klaar voor planning die overeenkomen met de filters.' : 'Geen projecten klaar voor planning.'}</div>`}
       ${skipped.length ? `
         <div class="plan-skip">
           <div style="font-weight:600; margin-bottom:4px;">Overgeslagen wegens blokkade</div>
-          ${skipped.map(p=>`<div class="row" data-open="${p.id}" style="cursor:pointer;"><span>${p.customer} — ${p.hold.note}</span><span>oorspronkelijke prioriteit #${String(p.priority).padStart(3,'0')}</span></div>`).join('')}
+          ${skipped.map(p=>`<div class="row" data-open="${p.id}" style="cursor:pointer;"><span>${p.customer} — ${p.hold.note}</span><span>oorspronkelijke prioriteit #${prioNr(p.priority)}</span></div>`).join('')}
         </div>` : ''}
     </div>
   `;
@@ -6741,7 +6744,7 @@ function bindDeliveries(){
 setInterval(()=>{ if(state.connected && document.visibilityState==='visible' && !dlv.busy) loadDeliveries(); }, 5*60*1000);
 /* ---------- Overzicht open punten (alle klanten) ---------- */
 const opOv = {data:null, loading:false, error:null, open:{}, detail:{}, q:'', add:{project:'', text:'', material:''}, busy:false, msg:null};
-const opProjLabel = p => `${p.customer} — ${p.type || p.title || 'project'}${p.priority ? ' (#'+String(p.priority).padStart(3,'0')+')' : ''}`;
+const opProjLabel = p => `${p.customer} — ${p.type || p.title || 'project'}${p.priority ? ' (#'+prioNr(p.priority)+')' : ''}`;
 function opFindProject(label){ const v = String(label||'').trim(); return v ? PROJECTS.find(p=>p.projectId && opProjLabel(p)===v) : null; }
 function opOvBadge(){ const n = opOv.data ? opOv.data.customers.reduce((a,c)=>a+c.open,0) : 0; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; }
 async function loadOpOverview(){
@@ -8607,7 +8610,7 @@ function stockModal(){
   return `<div class="modal-back" data-skcancel><div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
     <h3>Materiaal op voorraad?</h3>
     <div style="font-size:13px; line-height:1.5;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle || p.type || '')}
-      <ul style="margin:8px 0 0 18px; padding:0;"><li>Er moet niets besteld worden: het project gaat meteen naar <b>"Uitvoering in te plannen"</b> en komt in de planningswachtrij op bestelpositie #${String(p.priority).padStart(3,'0')}.</li>
+      <ul style="margin:8px 0 0 18px; padding:0;"><li>Er moet niets besteld worden: het project gaat meteen naar <b>"Uitvoering in te plannen"</b> en komt in de planningswachtrij op bestelpositie #${prioNr(p.priority)}.</li>
         <li>In Teamleader worden "Materiaal bestellen" en "Materialen in afwachting van levering" op klaar gezet.</li></ul></div>
     <label style="display:flex; gap:8px; align-items:flex-start; margin:12px 0 4px; font-size:13px; cursor:pointer;">
       <input type="checkbox" data-skfiche ${c.ficheOn!==false?'checked':''} ${c.busy?'disabled':''} style="margin-top:2px;">
@@ -9120,6 +9123,11 @@ function bindFollowup(main){
 function localProjectBlock(p){
   if(!p.localOnly) return '';
   const st = state.localProj && state.localProj.id===p.projectId ? state.localProj : {};
+  if(isRegieProject(p)) return `<div class="panel" style="margin-bottom:18px;"><h3>Regieproject</h3>
+    <div class="sub" style="margin-bottom:8px;">Aangemaakt vanuit "Uren toe te wijzen". Bestaat enkel in de cockpit, zonder deal of offerte in Teamleader. De eindfactuur komt uit de uren hieronder zodra je het project naar "Administratie afgewerkt" schuift.</div>
+    ${st.confirmDelete ? `<span style="font-size:13px;">De uren komen terug bij "Uren toe te wijzen".</span> <button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`
+      : `<button class="q-btn ghost" data-lpaskdelete="${esc(p.projectId)}">Project verwijderen…</button>`}
+    ${st.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>` : ''}</div>`;
   const opt = (k,label)=>`<button class="q-btn ${p.billingScheme===k?'':'ghost'}" data-lpscheme="${k}" data-lpid="${esc(p.projectId)}" ${st.busy?'disabled':''}>${label}</button>`;
   return `<div class="panel" style="margin-bottom:18px; ${p.billingScheme?'':'border-left:4px solid #e08a3c;'}">
     <h3>Cockpit-project</h3>
@@ -9367,7 +9375,7 @@ function bindLocalProject(main){
     state.localProj = {id, confirmDelete:true, busy:true}; render();
     try{
       if(state.connected) await localProjectPost(id, 'no-project', {confirm:true, author: (typeof quoteAuthor==='function'?quoteAuthor():null)});
-      const i = PROJECTS.findIndex(x=>x.projectId===id); if(i>=0) PROJECTS.splice(i,1);
+      const i = PROJECTS.findIndex(x=>x.projectId===id); if(i>=0) PROJECTS.splice(i,1); mg.data = null; mg.detail = null;
       state.localProj = null; state.view = 'kanban'; state.selectedId = null;
     }catch(err){ state.localProj = {id, confirmDelete:true, error: err.message}; }
     render();
@@ -9415,7 +9423,7 @@ function viewKanban(){
               <div class="kcard ks-${kStatus(p)} ${p.hold?'hold':''} ${hasIssue(p)&&!p.hold?'flag':''} ${(p.currentPhaseCode==='05' && p.appointment && p.appointment.confirmedAt) || (p.currentPhaseCode==='06a' && p.inspection && p.inspection.status==='confirmed') ? 'ap-ok' : ''}" data-open="${p.id}" ${p.projectId && p.currentPhaseCode!=='07' ? `draggable="true" data-drag="${esc(p.projectId)}"` : ''}>${p.localOnly && !p.billingScheme ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Kies het facturatieschema op de projectpagina">⚠ facturatieschema bevestigen</div>` : ''}${p.localOnly && p.orderConfirmation && !p.orderConfirmation.done ? `<div style="font-size:10.5px; color:#b5502b; font-weight:600; margin-bottom:3px;" title="Maak de orderbevestiging in Teamleader en vink ze af op de projectpagina">📄 orderbevestiging maken</div>` : ''}${p.cockpitPhase ? `<div class="sub" style="font-size:10px; margin-bottom:3px;" title="Enkel in de cockpit; in Teamleader staat dit project op '${esc((phaseByCode(OVERLAY_BASE[p.cockpitPhase.code])||{}).label||'')}'">◆ enkel in cockpit</div>` : ''}
                 <div class="kc-name">${p.customer} ${lmraChip(p)} ${opChip(p)}</div>
                 <div class="kc-type">${p.type}</div>${followupChip(p, p.currentPhaseCode)}
-                <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${String(p.priority).padStart(3,'0')}</span></div>
+                <div class="kc-meta"><span>Besteld ${fmt(p.dealClosedAt)}</span><span>#${prioNr(p.priority)}</span></div>
                 <div class="kc-meta"><span>${dd(daysInPhase(p),' d.')} in fase</span><span>${p.deadlines[p.currentPhaseCode] ? 'lever '+fmt(p.deadlines[p.currentPhaseCode]) : ''}</span></div>
                 ${stkChip(p)}
                 ${p.hold ? `<div class="kc-flagline">⏸ ${p.hold.reason}</div>` : ''}
@@ -11120,7 +11128,7 @@ function finCsv(name, rows){
   const head = ['Prioriteit','Klant','Project','Fase','Verkoop excl. btw','Kost excl. btw','Gefactureerd (geboekt)','Concepten','Nog te factureren'];
   const num = v => v==null ? '' : String(Math.round(v*100)/100).replace('.',',');
   const q = v => '"'+String(v==null?'':v).replace(/"/g,'""')+'"';
-  const lines = [head.map(q).join(';')].concat(rows.map(r=>[r.p.priority, r.p.customer, r.p.projectTitle||r.p.type||'', phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '', num(r.sell), num(r.cost), num(r.booked), num(r.drafts), num(r.open)].map((v,i)=>i>=4?v:q(v)).join(';')));
+  const lines = [head.map(q).join(';')].concat(rows.map(r=>[r.p.priority>=NO_PRIO ? '' : r.p.priority, r.p.customer, r.p.projectTitle||r.p.type||'', phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '', num(r.sell), num(r.cost), num(r.booked), num(r.drafts), num(r.open)].map((v,i)=>i>=4?v:q(v)).join(';')));
   const blob = new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
@@ -11130,7 +11138,7 @@ function finDetail(key, title, rows, note){
       <button class="pill-btn" data-fintoggle="${key}" style="margin-left:auto;">${isOpen?'Verbergen':'Toon projecten'}</button>
       <button class="pill-btn" data-fincsv="${key}">Export (CSV)</button></div>
     ${isOpen ? `<table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th class="r">Verkoop</th><th class="r">Kost</th><th class="r">Gefactureerd</th><th class="r">waarvan concept</th><th class="r">Nog te factureren</th></tr></thead><tbody>
-      ${rows.map(r=>`<tr class="clickrow" data-open="${r.p.id}"><td class="mono">${String(r.p.priority).padStart(3,'0')}</td><td>${esc(r.p.customer)}<div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
+      ${rows.map(r=>`<tr class="clickrow" data-open="${r.p.id}"><td class="mono">${prioNr(r.p.priority)}</td><td>${esc(r.p.customer)}<div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
         <td>${esc(phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '')}</td>
         <td class="r">${eur0(r.sell)}</td><td class="r">${eur0(r.cost)}</td><td class="r">${r.known?eur0(r.invoiced):'<span class="sub">laden…</span>'}</td><td class="r">${r.known&&r.drafts?eur0(r.drafts):''}</td><td class="r">${eur0(r.open)}</td></tr>`).join('')}
       <tr class="tot"><td></td><td>Totaal</td><td></td><td class="r">${eur0(sumOf(rows,'sell'))}</td><td class="r">${eur0(sumOf(rows,'cost'))}</td><td class="r">${eur0(sumOf(rows,'invoiced'))}</td><td class="r">${eur0(sumOf(rows,'drafts'))}</td><td class="r">${eur0(sumOf(rows,'open'))}</td></tr>
@@ -11185,7 +11193,7 @@ function finTodoSection(all){
       <button class="pill-btn" data-fintoggle="todo" style="margin-left:auto;">${isOpen?'Verbergen':'Toon projecten'}</button></div>
     ${isOpen ? `<div class="sub" style="margin-bottom:6px;">Vul de kostprijs (excl. btw) hier in: ze wordt enkel in de cockpit bewaard, de offerte in Teamleader blijft ongewijzigd. Ontbreekt de aanvaarde offerte, zet die dan in Teamleader op "aanvaard".</div>
       <table class="ledger"><thead><tr><th>#</th><th>Klant</th><th>Fase</th><th>Wat ontbreekt</th><th class="r">Verkoop</th><th class="r">Kostprijs</th><th></th></tr></thead><tbody>
-      ${todo.map(r=>`<tr><td class="mono">${String(r.p.priority).padStart(3,'0')}</td><td><a href="#" data-xcproject="${esc(r.p.id)}" style="color:inherit;">${esc(r.p.customer)}</a><div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
+      ${todo.map(r=>`<tr><td class="mono">${prioNr(r.p.priority)}</td><td><a href="#" data-xcproject="${esc(r.p.id)}" style="color:inherit;">${esc(r.p.customer)}</a><div class="sub">${esc(r.p.projectTitle||r.p.type||'')}</div></td>
         <td>${esc(phaseByCode(r.p.currentPhaseCode) ? phaseByCode(r.p.currentPhaseCode).label : '')}</td><td>${esc(reason(r))}</td><td class="r">${eur0(r.sell)}</td>
         <td class="r" style="white-space:nowrap;">${!r.cost && state.connected ? costInput(r.p) : eur0(r.cost)}</td>
         <td>${dealTlUrl(r.p) ? `<a href="${esc(dealTlUrl(r.p))}" target="teamleader" data-qtl title="Open de deal in Teamleader om de offerte aan te vullen">Teamleader ↗</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="sub">Niets aan te vullen.</td></tr>'}
@@ -11396,6 +11404,48 @@ async function loadMargins(){
   }catch(err){ mg.error = err.message; }
   mg.loading = false; if(state.view==='margins') render();
 }
+/* Uren die eigenlijk regie zijn: nieuw regieproject met die uren erop. */
+function mgRegieModal(){
+  const g = mg.regie; if(!g) return '';
+  const E = g.entries||[], on = E.filter(e=>g.on[e.id]), h = on.reduce((s,e)=>s+e.hours,0), dis = g.busy?'disabled':'';
+  const radio = (k, v, label) => `<label style="cursor:pointer; margin-right:16px;"><input type="radio" name="mgr_${k}" data-mgr="${k}" value="${v}" ${String(g[k])===v?'checked':''} ${dis}> ${label}</label>`;
+  return `<div class="modal-back"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Nieuw regieproject"><h3>Nieuw regieproject voor ${esc(g.customer)}</h3>
+    ${g.loading ? '<div class="sub">Uren laden…</div>' : `
+    <label style="display:block; margin-bottom:10px;"><div class="k">Naam van het project</div><input type="text" data-mgrtitle maxlength="150" value="${esc(g.title)}" placeholder="bv. Regiewerken elektriciteit" ${dis} style="width:100%; box-sizing:border-box; padding:6px 8px;"></label>
+    <div style="margin-bottom:10px; font-size:13px;"><div class="k">Btw-tarief</div>${radio('vat','0.06','6%')}${radio('vat','0.21','21%')}</div>
+    <div style="margin-bottom:10px; font-size:13px;"><div class="k">Is het werk klaar?</div>${radio('stage','klaar','Ja, te factureren')}${radio('stage','bezig','Nee, nog in uitvoering')}</div>
+    <div class="k">Uren op dit project</div>
+    <div style="max-height:240px; overflow:auto;"><table class="ledger" style="font-size:13px;"><tbody>${E.map(e=>`<tr><td><input type="checkbox" data-mgron="${esc(e.id)}" ${g.on[e.id]?'checked':''} ${dis} aria-label="${esc(fmt(e.date)+' '+(e.user||''))}"></td><td>${fmt(e.date)}</td><td>${esc(e.user||'—')}</td><td class="r">${String(e.hours).replace('.',',')} u</td><td style="white-space:normal;">${esc(e.description||'—')}</td></tr>`).join('')}</tbody></table></div>
+    <div class="sub" style="margin-top:6px;">${on.length} registratie${on.length===1?'':'s'}, ${String(Math.round(h*100)/100).replace('.',',')} u. Uurtarief en kilometerprijs kijk je daarna na op de projectpagina.</div>`}
+    ${g.error ? `<div class="warnbox crit">${esc(g.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-mgrx ${dis}>Annuleren</button><button class="q-btn" data-mgrsave ${g.busy||g.loading||!on.length?'disabled':''}>${g.busy?'Bezig…':'Project aanmaken'}</button></div></div></div>`;
+}
+async function mgRegieOpen(customerId, entryId){
+  const u = (mg.data.unassigned||[]).find(x=>x.customerId===customerId) || {}, g = mg.regie = {customerId, customer:u.customer||'', title:'Regiewerken', vat:null, stage:'klaar', entries:null, on:{}, loading:true, busy:false, error:null};
+  mg.newId = null; render();
+  try{
+    if(mg.detail && mg.detail.customerId===customerId && mg.detail.entries) g.entries = mg.detail.entries;
+    else if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/entries?customerId=' + encodeURIComponent(customerId)); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); g.entries = j.entries; }
+    else g.entries = [{id:'x1', date:'2026-11-02', hours:4, user:'Jeffrey', description:'Plaatsing omvormer', links:[]},{id:'x2', date:'2026-11-12', hours:3.5, user:'Matthias', description:'Batterij aansluiten', links:[]}];
+    g.entries.forEach(e=>{ g.on[e.id] = !entryId || e.id===entryId; });
+  }catch(err){ g.error = err.message; }
+  g.loading = false; if(mg.regie===g) render();
+}
+async function mgRegieSave(){
+  const g = mg.regie; if(!g || g.busy) return;
+  g.error = !g.title.trim() ? 'Geef het project een naam.' : !g.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render();
+  const entryIds = g.entries.filter(e=>g.on[e.id]).map(e=>e.id); g.busy = true; render();
+  try{
+    if(state.connected){
+      const res = await fetch(state.apiBase + '/api/finance/margins/regie-project', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({customerId:g.customerId, entryIds, title:g.title.trim(), vat:Number(g.vat), stage:g.stage})});
+      const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status));
+      mg.newId = j.dealId;
+    }else mg.data.unassigned = mg.data.unassigned.filter(u=>u.customerId!==g.customerId);
+  }catch(err){ g.error = 'Niet aangemaakt: ' + err.message; g.busy = false; return render(); }
+  mg.msg = `Regieproject "${g.title.trim()}" aangemaakt voor ${g.customer} met ${entryIds.length} registratie${entryIds.length===1?'':'s'}.`;
+  mg.regie = null; mg.detail = null; render();
+  if(state.connected) await Promise.all([loadMargins(), refreshCockpitData()]);
+}
 function viewMargins(){
   if(!mg.data && !mg.loading && !mg.error) setTimeout(loadMargins, 0);
   const d = mg.data;
@@ -11413,7 +11463,7 @@ function viewMargins(){
     ${d && (d.users||[]).length ? `<details style="margin-bottom:12px; font-size:13px;" ${mg.usersOpen?'open':''} data-mgusers>
       <summary style="cursor:pointer;">Uren niet meetellen van: <b>${(d.excludedUsers||[]).map(id=>esc((d.users.find(u=>u.id===id)||{}).name||'?')).join(', ') || 'niemand'}</b> <span class="sub">(bv. verkoop/administratie — klik om te wijzigen)</span></summary>
       <div style="display:flex; flex-wrap:wrap; gap:6px 16px; margin:8px 0 0 14px;">${d.users.map(u=>`<label style="cursor:pointer;"><input type="checkbox" data-mgexcl="${esc(u.id)}" ${(d.excludedUsers||[]).includes(u.id)?'checked':''} ${mg.busy?'disabled':''}> ${esc(u.name)}</label>`).join('')}</div>
-    </details>` : ''}${mg.msg ? `<div class="sub" style="margin-bottom:10px;">${esc(mg.msg)}</div>` : ''}`;
+    </details>` : ''}${mg.msg ? `<div class="sub" style="margin-bottom:10px;">${esc(mg.msg)}${mg.newId ? ` <button class="backlink" data-mgnew="${esc(mg.newId)}">Project openen</button>` : ''}</div>` : ''}${mgRegieModal()}`;
   if(mg.error && !d) return head + `<div class="warnbox crit">Kon de marges niet laden: ${esc(mg.error)}</div>`;
   if(!d) return head + '<div class="sub">Laden…</div>';
   const q = mg.q.trim().toLowerCase();
@@ -11439,10 +11489,10 @@ function viewMargins(){
     </div>
     ${un.length ? `<div class="panel" style="margin:14px 0; border-left:4px solid #e08a3c;">
       <h3>Uren toe te wijzen (${un.length} klant${un.length===1?'':'en'})</h3>
-      <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe.</div>
+      <div class="sub" style="margin-bottom:8px;">Deze uren hangen in Teamleader enkel aan de klant (niet aan een deal of project), en die klant had op die dagen meerdere lopende projecten. Klik op <b>Details</b> om elke registratie te zien en per registratie het project te kiezen, of wijs alles in één keer toe. Horen de uren bij geen enkele offerte, kies dan <b>+ Nieuw regieproject…</b></div>
       ${d.lastRun && d.lastRun.why ? `<div class="sub" style="margin-bottom:8px;">Laatste ophaling — gekoppeld via: ${Object.entries(d.lastRun.why).filter(([,n])=>n).map(([k,n])=>esc(k)+' '+n).join(' · ')}. Registraties hangen in Teamleader aan: ${Object.entries(d.lastRun.types||{}).map(([k,n])=>esc(k)+' '+n).join(' · ')}.</div>` : ''}
       ${un.map(u=>{ const det = mg.detail && mg.detail.customerId===u.customerId ? mg.detail : null;
-        const sel = (attr, val) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}</select>`;
+        const sel = (attr, val) => `<select ${attr} style="font-size:13px; padding:3px; max-width:320px;"><option value="">${val}</option>${u.projects.map(o=>`<option value="${esc(o.projectId)}">${esc(o.title)} (besteld ${fmt(o.orderedOn)}${o.closed?', afgewerkt':''})</option>`).join('')}<option value="__regie">+ Nieuw regieproject…</option></select>`;
         return `<div style="padding:6px 0; border-top:1px solid var(--line,#eee); font-size:13px;">
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <b style="min-width:180px;">${esc(u.customer)}</b><span>${hrs(u.hours)} · ${u.entries} registratie${u.entries===1?'':'s'} · ${fmt(u.firstOn)}${u.lastOn!==u.firstOn?' – '+fmt(u.lastOn):''}</span>
@@ -11519,8 +11569,15 @@ function bindMargins(main){
     }catch(err){ mg.detail.error = err.message; }
     mg.detail.loading = false; render();
   }));
+  if(mg.regie){ const g = mg.regie, on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+    on('[data-mgrtitle]','input', el=>{ g.title = el.value; }); on('[data-mgr]','change', el=>{ g[el.dataset.mgr] = el.value; });
+    on('[data-mgron]','change', el=>{ g.on[el.dataset.mgron] = el.checked; render(); });
+    on('[data-mgrx]','click', ()=>{ mg.regie = null; render(); }); on('[data-mgrsave]','click', mgRegieSave); }
+  main.querySelectorAll('[data-mgnew]').forEach(b=>b.addEventListener('click', async ()=>{ const id = b.dataset.mgnew; if(!PROJECTS.some(x=>x.id===id)) await refreshCockpitData(); if(PROJECTS.some(x=>x.id===id)) openProject(id); }));
   main.querySelectorAll('[data-mgentry]').forEach(sel=>sel.addEventListener('change', async ()=>{
     if(!sel.value) return;
+    if(sel.value==='__regie') return mgRegieOpen(mg.detail.customerId, sel.dataset.mgentry);
+    mg.newId = null;
     try{
       if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign-entry', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({entryId: sel.dataset.mgentry, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); }
       if(mg.detail && mg.detail.entries) mg.detail.entries = mg.detail.entries.filter(e=>e.id!==sel.dataset.mgentry);
@@ -11530,6 +11587,8 @@ function bindMargins(main){
   }));
   main.querySelectorAll('[data-mgassign]').forEach(sel=>sel.addEventListener('change', async ()=>{
     if(!sel.value) return;
+    if(sel.value==='__regie') return mgRegieOpen(sel.dataset.mgassign, null);
+    mg.newId = null;
     mg.busy = true; render();
     try{
       if(state.connected){ const res = await fetch(state.apiBase + '/api/finance/margins/assign', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({customerId: sel.dataset.mgassign, projectId: sel.value})}); const j = await res.json().catch(()=>({})); if(!res.ok) throw new Error(j.error || ('HTTP '+res.status)); mg.msg = `${j.assigned} registratie(s) toegewezen.`; }
@@ -12583,9 +12642,9 @@ function viewDetail(){
       <h2>${p.customer.toUpperCase()}</h2>
       <div class="type">${p.type}</div>
       <div class="detail-grid">
-        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${dealTlUrl(p) ? `<a href="${esc(dealTlUrl(p))}" target="teamleader" class="tl-name" data-qtl title="Open deal in Teamleader">${esc(p.dealTitle || p.type || 'deal')} ↗</a>` : esc(p.dealTitle || p.type || 'deal')}<div class="sub" style="font-weight:400;">gewonnen ${fmt(p.dealClosedAt)}</div></div></div>
+        <div><div class="k">DEAL</div><div class="v" style="font-size:13px;">${dealTlUrl(p) ? `<a href="${esc(dealTlUrl(p))}" target="teamleader" class="tl-name" data-qtl title="Open deal in Teamleader">${esc(p.dealTitle || p.type || 'deal')} ↗</a>` : isRegieProject(p) ? 'geen (regie)' : esc(p.dealTitle || p.type || 'deal')}<div class="sub" style="font-weight:400;">${isRegieProject(p)?'eerste uren':'gewonnen'} ${fmt(p.dealClosedAt)}</div></div></div>
         <div><div class="k">GEKOPPELD PROJECT</div><div class="v" style="font-size:13px;">${p.projectId ? `<button class="pill-btn" data-opendocs="${esc(p.projectId)}" style="float:right; margin-left:8px;">📁 Documenten</button><button class="pill-btn" data-fiche="${esc(p.projectId)}" style="float:right; margin-left:8px;" title="A5 om op het materiaal in het magazijn te hangen">🏷 Materiaalfiche</button>` : ''}${!p.projectId ? '⚠ geen koppeling' : p.localOnly ? `${esc(p.projectTitle || p.type || 'project')} <span class="sub">(cockpit-project)</span>` : p.projectWebUrl ? `<a href="${esc(p.projectWebUrl)}" target="teamleader" class="tl-name" data-qtl title="Open project in Teamleader">${esc(p.projectTitle || p.type || 'project')} ↗</a>` : esc(p.projectTitle || p.type || 'project')}</div></div>
-        <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${String(p.priority).padStart(3,'0')}</div></div>
+        <div><div class="k">BESTELPRIORITEIT</div><div class="v">#${prioNr(p.priority)}</div></div>
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
     </div>
