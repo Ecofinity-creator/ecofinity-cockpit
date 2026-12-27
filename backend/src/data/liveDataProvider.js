@@ -2,6 +2,7 @@ const { PHASES, COCKPIT_PHASES } = require('../phases/phaseModel');
 const { appointmentView } = require('../planning/appointmentService');
 
 const { addCost } = require('../billing/extraCost');
+const { kindOf: premiumKindOf } = require('../premiums/premiumRules');
 
 const { MAILS_SQL } = require('../inspections/fluviusMail');
 /**
@@ -227,6 +228,7 @@ class LiveDataProvider {
       priority: deal.priority_rank,
       customer: deal.customer,
       type: project.project_title || deal.title,
+      premiumKind: premiumKindOf(project.project_title || ''),
       dealClosedAt: toDateStr(deal.deal_closed_at),
       dealWebUrl: deal.web_url || null,
       financials: this._financialsFor(deal, ctx),

@@ -62,3 +62,9 @@ assert.deepStrictEqual(values('lw', { contractor: c, ...form, device: { ...ll, k
   await assert.rejects(() => s.saveLabel(1, Buffer.from('<html>evil</html>'), 'x.html'), /pdf, png of jpg/);
   console.log('premiums.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+{ // leeg bewaard factuurveld wordt aangevuld, eigen invoer blijft
+  const { mergeForm } = require('../src/premiums/premiumService');
+  const m = mergeForm({ name: 'A', invoiceNumber: '2026 / 1', amountIncl: 5 }, { name: '', invoiceNumber: '', amountIncl: 7 });
+  require('assert').deepStrictEqual(m, { name: '', invoiceNumber: '2026 / 1', amountIncl: 7, placedOn: undefined, invoiceDate: undefined });
+}
