@@ -53,8 +53,8 @@ class ReorderService {
 
   /** Aankopen (rekening 60) per naam in de boekhouding, laatste 12 maanden. */
   async _purchases() {
-    return (await this.pool.query(`SELECT contact, sum(amount)::float8 AS amount FROM yuki_supplier_months
-      WHERE grp = '60' AND contact <> '' AND month > (now() - interval '12 months') GROUP BY contact HAVING sum(amount) > 0 ORDER BY 2 DESC`)).rows;
+    return (await this.pool.query(`SELECT contact, sum(amount)::float8 AS amount FROM yuki_purchase_months
+      WHERE entity = 'main' AND grp = '60' AND contact <> '' AND month > (now() - interval '12 months') GROUP BY contact HAVING sum(amount) > 0 ORDER BY 2 DESC`)).rows;
   }
 
   /** Voorstel bij te bestellen materiaal zonder leverancier; enkel een voorstel, kantoor bevestigt. */
