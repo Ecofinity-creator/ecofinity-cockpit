@@ -4157,12 +4157,13 @@ async function owSave(){
     const r = state.connected ? await owApi('/regie', {customerId:c.customerId, customer:{type:c.customerType, id:c.customerId}, title:g.title.trim(), vat:Number(g.vat), stage:g.stage, ticketId:g.ticketId||null, keys}) : {assigned:keys.length};
     ow.msg = `Regieproject "${g.title.trim()}" aangemaakt voor ${c.customer}${r.assigned ? `, met ${r.assigned} regel${r.assigned===1?'':'s'}` : ''}.${r.warning ? ' Let op: ' + r.warning : r.skipped ? ` ${r.skipped} regel(s) niet toegewezen.` : ''}`; ow.newId = r.dealId || null; ow.dlg = null; ow.sel.clear();
     if(!state.connected) return render();
-    mg.data = null; owLoad(); refreshCockpitData();
+    state.rg = null; mg.data = null; owLoad(); refreshCockpitData();
   }catch(err){ g.busy = false; g.error = 'Niet aangemaakt: ' + err.message; render(); }
 }
 async function owDo(fn, msg){
   if(ow.busy) return; ow.busy = true; ow.error = null; ow.msg = null; ow.newId = null; render(); let err = null;
   try{ if(state.connected) await fn(); ow.msg = msg; ow.sel.clear(); }catch(e){ err = e.message; }
+  state.rg = null; // regie-overzicht op de projectpagina opnieuw ophalen
   ow.busy = false; if(state.connected){ mg.data = null; await owLoad(); } if(err) ow.error = err; render();
 }
 function bindOw(main){
@@ -5591,7 +5592,7 @@ function bindWork(main){
 }
 
 function goTo(view, filter){ state.view=view; state.filter=filter||null; state.selectedId=null; render(); }
-function openProject(id){ state.selectedId=id; state.view='detail'; { const pr = PROJECTS.find(x=>x.id===id); if(pr) delete phaseLog[pr.projectId]; } render(); }
+function openProject(id){ state.rg = null; state.selectedId=id; state.view='detail'; { const pr = PROJECTS.find(x=>x.id===id); if(pr) delete phaseLog[pr.projectId]; } render(); }
 
 /* ============================================================
    VIEW: DASHBOARD
@@ -15046,7 +15047,8 @@ async function agSave(){
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
       noticeOut = j.notice || null;
-      if(j.regieProject){ body.dealId = j.regieProject.dealId; d.regieMade = j.regieProject.title; refreshCockpitData(); }
+      if(j.regieProject){ body.dealId = j.regieProject.dealId; d.regieMade = j.regieProject.title; refreshCockpitData(); setTimeout(refreshCockpitData, 10000); }
+      state.rg = null;
       if(j.regieHours && j.regieHours.entries) d.regieHoursMsg = ` · ${rgH(j.regieHours.hours)} uit Teamleader op het regieproject gezet`;
       // meteen tonen, niet wachten tot Teamleader herladen is
       const ev = d.mode==='edit' && ((ag.data && ag.data.events) || []).find(x=>x.id===d.id);

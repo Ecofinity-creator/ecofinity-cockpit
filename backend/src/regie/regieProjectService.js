@@ -20,7 +20,7 @@ class RegieProjectService {
   constructor({ pool, projectsRepo, syncEngine, client = null }) { Object.assign(this, { pool, projectsRepo, syncEngine, client }); }
 
   /** Enkel het project: de uren wijst de gebruiker daarna toe in de keuzelijst. */
-  async create({ customerId, customer = null, title, vat, stage, ticketId = null } = {}, author = null) {
+  async create({ customerId, customer = null, title, vat, stage, ticketId = null, day = null } = {}, author = null) {
     if (!ID_RE.test(String(customerId || ''))) throw fail(400, 'Ongeldige klant.');
     const name = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!name) throw fail(400, 'Geef het project een naam.');
@@ -49,7 +49,8 @@ class RegieProjectService {
 
       // datum: de oudste nog toe te wijzen uren; wordt de dag van de eerste uren zodra er uren op staan
       await c.query(`INSERT INTO deals (deal_id, customer, title, deal_closed_at, has_linked_project, customer_id, customer_tl_id, customer_tl_type)
-        VALUES ($1,$2,$3, COALESCE((SELECT min(started_on) FROM time_entries WHERE $6::boolean AND customer_id = $4 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous), CURRENT_DATE), TRUE,$4,$4,$5)`, [dealId, known.customer, name, customerId, type, stage !== 'gepland']);
+        VALUES ($1,$2,$3, COALESCE((SELECT min(started_on) FROM time_entries WHERE $6::boolean AND customer_id = $4 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous), LEAST($7::date, CURRENT_DATE)), TRUE,$4,$4,$5)`, // afspraak uit het verleden: de datum van het werk, anders vindt het project zijn eigen afspraak niet
+        [dealId, known.customer, name, customerId, type, stage !== 'gepland', /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? day : null]);
       await c.query(`INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, cockpit_managed, local_only, billing_scheme, created_in_cockpit_at, synced_at, ticket_id)
         VALUES ($1,$2,$3,$4,FALSE,TRUE,TRUE,$5, now(), now(), $6)`, [projectId, dealId, name, stage === 'klaar' ? '06' : '05', SCHEME, tid]);
       if (tid) await c.query("INSERT INTO ticket_messages (ticket_id, kind, party, body, author) VALUES ($1,'system','intern',$2,$3)", [tid, `Regieproject "${name}" gekoppeld${author ? ` door ${author}` : ''} (wordt samen met dit ticket gefactureerd).`, author]);

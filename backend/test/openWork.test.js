@@ -84,6 +84,7 @@ const { linkRawEvents } = require('../src/planning/eventProject');
   // regie aanvinken op een afspraak met uren in Teamleader: enkel die dag, klant en medewerker komen mee
   await te('h1', 'U1', 9); await te('h2', 'U2', 9); await te('h3', 'U1', 8); const tl2 = { ...tl, id: 'tl-event-2' }; source.create = async () => tl2.id;
   const [sh, oh] = await send('POST', url, ev({ date: day(9), userIds: ['U1'], activityTypeId: 'at', regie: { title: 'Wifi', vat: 0.06 } })); assert.equal(sh, 200); assert.deepStrictEqual(oh.regieHours, { entries: 1, hours: 4 });
+  const [, on] = await send('POST', url, ev({ date: day(9), regie: { title: 'Zonder uren', vat: 0.06 } })); assert.equal((await pool.query('SELECT deal_closed_at::text d FROM deals WHERE deal_id = $1', [on.regieProject.dealId])).rows[0].d, day(9), 'datum van de afspraak');
   assert.equal((await pool.query("SELECT manual_project_id m FROM time_entries WHERE id = 'h1'")).rows[0].m, oh.regieProject.projectId); assert.equal((await pool.query("SELECT count(*) n FROM time_entries WHERE id IN ('h2','h3') AND manual_project_id IS NULL")).rows[0].n, '2');
   await pool.query("DELETE FROM time_entries WHERE id IN ('h1','h2','h3')");
   // herstart van de server + Teamleader antwoordt niet: afgewerkt en werkbon blijven gekend
