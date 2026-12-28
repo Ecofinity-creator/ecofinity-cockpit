@@ -1819,3 +1819,5 @@ CREATE TABLE IF NOT EXISTS tl_projects (
   title   TEXT,
   seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Offertenummer dat op de factuur vermeld staat ("Onze referentie: 3058", "volgens offerte 2025/3058"); '' = nagekeken, niets gevonden
+ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS offer_ref TEXT;

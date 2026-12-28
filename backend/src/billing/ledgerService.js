@@ -2,7 +2,7 @@
  * Facturatieoverzicht: facturen en creditnota's uit Teamleader bijhouden (tl_invoices) en samen met de aanvullingen van
  * Isabel en Steven tonen. Leest enkel uit Teamleader; aanpassingen in het overzicht blijven in de cockpit.
  */
-const { buildLedger, fold, cleanNumber } = require('./ledger');
+const { buildLedger, offerRef, fold, cleanNumber } = require('./ledger');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const SINCE = '2023-01-01';
@@ -127,16 +127,18 @@ class LedgerService {
 
   /** Omschrijving van facturen zonder project: eerste regel van de factuur. Per ronde een beperkt aantal, nieuwste eerst. */
   async _titles(max = 150) {
-    const rows = await this._q(`SELECT i.id FROM tl_invoices i WHERE i.kind = 'factuur' AND i.title IS NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = i.deal_ref OR p.legacy_project_id = i.project_ref OR p.project_id = i.project_ref) AND NOT EXISTS (SELECT 1 FROM tl_projects t WHERE t.id = i.project_ref)
+    const rows = await this._q(`SELECT i.id FROM tl_invoices i WHERE i.kind = 'factuur' AND (i.title IS NULL OR i.offer_ref IS NULL) AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = i.deal_ref OR p.legacy_project_id = i.project_ref OR p.project_id = i.project_ref) AND NOT EXISTS (SELECT 1 FROM tl_projects t WHERE t.id = i.project_ref)
       AND NOT EXISTS (SELECT 1 FROM deals d WHERE d.deal_id = i.deal_ref) ORDER BY (i.status = 'draft') DESC, i.invoice_date DESC NULLS LAST LIMIT $1`, [max]);
     for (const r of rows) {
-      let title = '';
+      let title = ''; let ref = '';
       try {
         const d = ((await this.client.call('invoices.info', { id: r.id })) || {}).data || {}; // eslint-disable-line no-await-in-loop
         const g = (d.grouped_lines || []).find((x) => (x.section && x.section.title) || (x.line_items || []).length) || {};
         title = (g.section && g.section.title) || ((g.line_items || [])[0] || {}).description || '';
+        const words = [d.note, ...(d.grouped_lines || []).flatMap((x) => [x.section && x.section.title, ...(x.line_items || []).flatMap((y) => [y.description, y.extended_description])])];
+        ref = words.map(offerRef).find(Boolean) || '';
       } catch (e) { if (e.status !== 404) return; }
-      await this.pool.query('UPDATE tl_invoices SET title = $2 WHERE id = $1', [r.id, String(title).split('\n')[0].trim().slice(0, 160)]); // eslint-disable-line no-await-in-loop
+      await this.pool.query('UPDATE tl_invoices SET title = $2, offer_ref = $3 WHERE id = $1', [r.id, String(title).split('\n')[0].trim().slice(0, 160), ref]); // eslint-disable-line no-await-in-loop
     }
   }
 
@@ -145,7 +147,7 @@ class LedgerService {
     const [deals, invoices, made, regie, loose, edits, items, lines, tlp] = await Promise.all([
       this._q(`SELECT d.deal_id, d.customer, d.title AS deal_title, d.deal_closed_at::text AS ordered, d.reference, COALESCE(d.customer_tl_id, d.customer_id) AS cid, d.customer_id, p.project_id, p.legacy_project_id, p.project_title, p.closed, f.total_excl, f.taxes, n.deal_id AS skipped
         FROM deals d LEFT JOIN projects p ON p.deal_id = d.deal_id LEFT JOIN deal_financials f ON f.deal_id = d.deal_id LEFT JOIN deal_no_project n ON n.deal_id = d.deal_id WHERE d.reopened_at IS NULL`),
-      this._q('SELECT id, kind, number, status, invoice_date::text AS invoice_date, excl::float8 AS excl, incl::float8 AS incl, customer_id, customer_name, project_ref, deal_ref, invoice_ref, title, web_url FROM tl_invoices'),
+      this._q('SELECT id, kind, number, status, invoice_date::text AS invoice_date, excl::float8 AS excl, incl::float8 AS incl, customer_id, customer_name, project_ref, deal_ref, invoice_ref, title, offer_ref, web_url FROM tl_invoices'),
       this._q('SELECT i.invoice_id, p.deal_id FROM cockpit_invoices i JOIN projects p ON p.project_id = i.project_id WHERE i.invoice_id IS NOT NULL'),
       this._q('SELECT i.invoice_id, p.deal_id FROM regie_invoices i JOIN projects p ON p.project_id = i.project_id'),
       this._q('SELECT invoice_id, title FROM loose_orders WHERE invoice_id IS NOT NULL'),

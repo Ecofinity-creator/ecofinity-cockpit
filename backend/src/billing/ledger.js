@@ -9,6 +9,12 @@ const cleanNumber = (n) => (n ? String(n).replace(/\s+/g, '') : null);
 /** Zoektekst: zonder accenten en hoofdletters */
 const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/** Offertenummer uit de tekst van een factuur: "Onze referentie: 3058", "volgens offerte 2025/3058" -> "3058". */
+function offerRef(text) {
+  const m = /(?:onze\s+referentie|offerte(?:\s*(?:nr|nummer))?)\s*[.:]?\s*(?:20\d\d\s*\/\s*)?(\d{3,6})\b(?!\s*\/)/i.exec(String(text || '')); return m ? m[1] : null;
+}
+const refNo = (v) => { const m = /(\d{3,6})\s*$/.exec(String(v || '')); return m ? m[1] : null; };
+
 const STEPS = [10, 30, 40, 60, 70, 90, 100];
 /** Omschrijving van een schijf op basis van het aandeel in de offerte. rest = laatste, nog te factureren deel. */
 function stepLabel(excl, total, { first = false, rest = false } = {}) {
@@ -68,6 +74,10 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
       const p = projects.get(i.project_ref); w = work.get(`p:${i.project_ref}`) || add(`p:${i.project_ref}`, cust(i.customer_id, i.customer_name), { title: p.title || 'Project', offer: null, ok: null, date: i.invoice_date || null, amount: null, note: null, rate: null });
       byRef.set(i.project_ref, w);
     }
+    if (!w && !credit) { // offertenummer op de factuur, enkel binnen dezelfde klant en als het maar bij één project past
+      const ref = i.offer_ref || offerRef(i.title); const c = ref && customers.get(i.customer_id); const to = c ? c.items.filter((x) => x.dealId && refNo(x.offer) === ref) : [];
+      if (to.length === 1) [w] = to;
+    }
     if (!w) {
       w = add(`i:${i.id}`, cust(i.customer_id, i.customer_name), { title: titles.get(i.id) || i.title || (credit ? 'Creditnota' : 'Losse factuur'), offer: null, ok: null, date: i.invoice_date || null, amount: credit ? null : r2(i.excl), note: null, loose: true, rate: null });
     }
@@ -114,15 +124,22 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
 function matchByAmount(customers, work) {
   for (const c of customers.values()) {
     const loose = c.items.filter((w) => w.loose && w.lines.length === 1 && w.lines[0].excl > 0 && !w.linked); const todo = c.items.filter((w) => w.dealId && !w.lines.length && w.amount > 0);
-    if (!loose.length || !todo.length) continue;
+    if (!loose.length) continue;
     const fits = (w, l) => (!l.lines[0].date || !w.ok || l.lines[0].date >= w.ok) && [1, 0.7, 0.6, 0.3, 0.1].find((p) => Math.abs(l.lines[0].excl - w.amount * p) <= 0.02);
     for (const l of loose) {
       const to = todo.filter((w) => fits(w, l)); if (to.length !== 1) continue; const p = fits(to[0], l);
       if (loose.filter((x) => fits(to[0], x) === p).length !== 1) continue;
       l.linked = to[0]; l.lines[0].guess = true;
     }
+    // factuur die precies het saldo is van één project dat al facturen heeft
+    const left = (w) => r2(w.amount - w.lines.reduce((s, x) => s + (x.excl || 0), 0));
+    const rest = loose.filter((l) => !l.linked); const part = c.items.filter((w) => w.dealId && w.lines.length && w.amount > 0 && !w.done && left(w) > 50);
+    for (const l of rest) {
+      const fit = (w, x) => (!x.lines[0].date || !w.ok || x.lines[0].date >= w.ok) && Math.abs(x.lines[0].excl - left(w)) <= 0.05;
+      const to = part.filter((w) => fit(w, l)); if (to.length === 1 && rest.filter((x) => fit(to[0], x)).length === 1) { l.linked = to[0]; l.lines[0].guess = true; }
+    }
     for (const l of loose) if (l.linked) { l.linked.lines.push(l.lines[0]); work.delete(l.key); c.items.splice(c.items.indexOf(l), 1); }
   }
 }
 
-module.exports = { buildLedger, stepLabel, vatRate, cleanNumber, fold, r2 };
+module.exports = { offerRef, buildLedger, stepLabel, vatRate, cleanNumber, fold, r2 };

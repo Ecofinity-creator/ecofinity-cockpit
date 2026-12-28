@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { buildLedger, stepLabel, vatRate } = require('../src/billing/ledger');
+const { buildLedger, offerRef, stepLabel, vatRate } = require('../src/billing/ledger');
 const { amount } = require('../src/billing/ledgerService');
 
 (async () => {
@@ -31,6 +31,10 @@ const { amount } = require('../src/billing/ledgerService');
   // facturen van een project dat de cockpit niet als project kent: via Teamleader-project naar de deal, of samen onder de projecttitel
   const pr = run({ projects: new Map([['X1', { dealId: '3', title: 'x' }], ['X2', { dealId: null, title: 'Oud project' }]]), invoices: [inv('q', 2130.75, { number: '1', project_ref: 'X1' }), inv('r', 100, { number: '2', project_ref: 'X2' }), inv('s', 50, { number: '3', project_ref: 'X2' })] });
   assert.equal(pr.w['d:3'].lines[0].label, '30% bij bestelling'); assert.deepStrictEqual([pr.w['p:X2'].title, pr.w['p:X2'].lines.length], ['Oud project', 2]);
+  // offertenummer op de factuur (Lucas Staudt: 2025/684 stond los) en factuur die precies het saldo is (Jolan De Prijck: 2026/382)
+  assert.deepStrictEqual(['Onze referentie: 3058', 'Leveren en plaatsen volgens offerte 2025/3058', 'Offerte nr. 412', 'offerte van 12/05', '30% na plaatsing', null].map(offerRef), ['3058', '3058', '412', null, null, null]);
+  const lu = run({ deals: [deal('8', 'PV', 10433.99, { reference: '3058' }), deal('9', 'PV 2', 6232.5, { reference: '3087' })], owners: new Map(), invoices: [inv('l1', 3130.2, { project_ref: 'L8' }), inv('l2', 2768.61, { title: 'x volgens offerte 2025/3058' }), inv('l3', 4173.6, { project_ref: 'L8' }), inv('j1', 1869.75, { project_ref: 'L9' }), inv('j2', 2493, { project_ref: 'L9' }), inv('j3', 1869.75, { title: '30% na plaatsing panelen' })] });
+  assert.equal(lu.w['d:8'].lines.find((l) => l.rest).excl, 361.58); assert.equal(lu.w['d:9'].open, false); assert.equal(lu.w['d:9'].lines.length, 3);
   // exact bedrag, één mogelijkheid -> gekoppeld; twee gelijke facturen -> niet gokken; afgewerkt project met saldo -> na te kijken
   const g = run({ deals: [deal('6', 'A', 1000, { closed: true }), deal('7', 'B', 5000, { closed: true })], invoices: [inv('m', 300, { number: '4' }), inv('n', 700, { number: '5', invoice_date: '2025-08-01' }), inv('o', 1500, { number: '6' }), inv('p', 1500, { number: '7' })], owners: new Map() });
   assert.equal(g.w['d:6'].lines.length, 2); assert.equal(g.w['d:6'].check, false); assert.equal(g.w['i:m'], undefined); assert.ok(g.w['i:o'] && g.w['i:p']);
@@ -44,7 +48,7 @@ const { amount } = require('../src/billing/ledgerService');
   await pool.query("INSERT INTO deal_financials (deal_id, total_excl, taxes) VALUES ('lg-1', 6034.49, '[{\"rate\":0.06,\"taxable\":6034.49}]') ON CONFLICT (deal_id) DO NOTHING");
   const tl = (id, status, number, excl, x = {}) => ({ id, status, invoice_number: number, invoice_date: '2026-10-05', invoicee: { name: 'Ledger Klant', customer: { type: 'contact', id: 'LGC' } }, total: { tax_exclusive: { amount: excl }, tax_inclusive: { amount: Math.round(excl * 106) / 100 } }, project: { type: 'project', id: 'lg-L1' }, ...x });
   let store = [tl('lgi1', 'matched', '2025 / 303', 1810.35, { invoice_date: '2025-06-24' }), tl('lgi2', 'draft', null, 1810.35), tl('lgi3', 'matched', '2026 / 1', 51.5, { project: null }), tl('lgi4', 'draft', null, 10)]; let stale = false; let broken = false;
-  const client = { call: async (a, b) => {
+  const client = { call: async (a, b) => { // eslint-disable-line
     if (broken) throw new Error('429'); const f = b.filter || {};
     if (a === 'invoices.list') return { data: store.filter((i) => (f.ids ? f.ids.includes(i.id) : f.status ? i.status === 'draft' : !(stale && f.updated_since))) };
     if (a === 'projects.list') return { data: [{ id: 'lg-L1', title: 'Zonnepanelen', source: { type: 'deal', id: 'lg-1' } }] };
