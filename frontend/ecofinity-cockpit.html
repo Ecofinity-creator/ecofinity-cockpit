@@ -4030,7 +4030,7 @@ async function vrLoad(){
 async function vrLoadMissing(){
   if(vro.missLoading) return;
   vro.missLoading = true; vro.missError = null;
-  try{ vro.missing = state.connected ? await vrApi('/ontbrekend?days=14') : []; }
+  try{ vro.missing = state.connected ? await vrApi('/ontbrekend?days=35') : []; }
   catch(err){ vro.missError = err.message; vro.missing = vro.missing || []; }
   vro.missLoading = false; render();
 }
@@ -4042,7 +4042,7 @@ function vrView(){
     const rows = vro.missing || [];
     return `${head}
       ${vro.missError ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(vro.missError)}</div>` : ''}
-      <div class="sub" style="margin-bottom:8px;">Afspraken van de laatste 14 dagen die voorbij zijn, maar nog geen ${'verslag of werkbon'} hebben. De technieker krijgt 's avonds een herinnering.${vro.missLoading?' Laden…':''}</div>
+      <div class="sub" style="margin-bottom:8px;">Afspraken van de laatste 5 weken die voorbij zijn, maar nog geen verslag of werkbon hebben. De technieker krijgt dezelfde avond een herinnering, en daarna elke week opnieuw (tot vier weken).${vro.missLoading?' Laden…':''}</div>
       <table class="ledger"><thead><tr><th>Datum</th><th>Klant / afspraak</th><th>Soort</th><th>Ontbreekt</th><th>Ingepland</th><th></th></tr></thead><tbody>
       ${rows.map(m=>`<tr>
         <td style="white-space:nowrap;">${fmt(m.date)}${m.start?`<div class="sub">${esc(m.start)}${m.end?'–'+esc(m.end):''}</div>`:''}</td>
