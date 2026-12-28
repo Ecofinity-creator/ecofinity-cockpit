@@ -28,17 +28,26 @@ const { amount } = require('../src/billing/ledgerService');
   assert.equal(e.w['d:3'].open, false); assert.equal(e.customers[0].customer, 'Crappé Divine'); assert.equal(e.w['i:g'], undefined); assert.equal(e.w['d:regie-5'].lines.length, 2); assert.equal(e.w['d:1'].over, 620.7);
   assert.deepStrictEqual(e.w['d:2'].lines.map((l) => l.label), ['voorschot', '70% na opstart', 'extra']); assert.equal(e.w['d:2'].lines[2].vat, 2.1);
 
+  // facturen van een project dat de cockpit niet als project kent: via Teamleader-project naar de deal, of samen onder de projecttitel
+  const pr = run({ projects: new Map([['X1', { dealId: '3', title: 'x' }], ['X2', { dealId: null, title: 'Oud project' }]]), invoices: [inv('q', 2130.75, { number: '1', project_ref: 'X1' }), inv('r', 100, { number: '2', project_ref: 'X2' }), inv('s', 50, { number: '3', project_ref: 'X2' })] });
+  assert.equal(pr.w['d:3'].lines[0].label, '30% bij bestelling'); assert.deepStrictEqual([pr.w['p:X2'].title, pr.w['p:X2'].lines.length], ['Oud project', 2]);
+  // exact bedrag, één mogelijkheid -> gekoppeld; twee gelijke facturen -> niet gokken; afgewerkt project met saldo -> na te kijken
+  const g = run({ deals: [deal('6', 'A', 1000, { closed: true }), deal('7', 'B', 5000, { closed: true })], invoices: [inv('m', 300, { number: '4' }), inv('n', 700, { number: '5', invoice_date: '2025-08-01' }), inv('o', 1500, { number: '6' }), inv('p', 1500, { number: '7' })], owners: new Map() });
+  assert.equal(g.w['d:6'].lines.length, 2); assert.equal(g.w['d:6'].check, false); assert.equal(g.w['i:m'], undefined); assert.ok(g.w['i:o'] && g.w['i:p']);
+  assert.deepStrictEqual([g.w['d:7'].check, g.w['d:7'].open, g.totals.open, g.totals.check, g.totals.checkCount], [true, false, 0, 5000, 1]);
+
   if (!process.env.TEST_DATABASE_URL) { console.log('LEDGER TESTS OK (zonder database)'); return; }
   const { Pool } = require('pg'); const { LedgerService } = require('../src/billing/ledgerService'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
-  await pool.query("DELETE FROM tl_invoices; DELETE FROM ledger_edits; DELETE FROM ledger_items; DELETE FROM ledger_lines; DELETE FROM deals WHERE deal_id LIKE 'lg-%'; DELETE FROM settings WHERE key = 'ledger_editors'");
+  await pool.query("DELETE FROM tl_invoices; DELETE FROM tl_projects; DELETE FROM ledger_edits; DELETE FROM ledger_items; DELETE FROM ledger_lines; DELETE FROM deals WHERE deal_id LIKE 'lg-%'; DELETE FROM settings WHERE key = 'ledger_editors'");
   await pool.query("INSERT INTO deals (deal_id, customer, title, deal_closed_at, customer_id) VALUES ('lg-1', 'Ledger Klant', 'Zonnepanelen', '2025-06-19', 'LGC')");
-  await pool.query("INSERT INTO projects (project_id, deal_id, project_title, legacy_project_id) VALUES ('lg-p1', 'lg-1', 'Zonnepanelen', 'lg-L1')");
+  await pool.query("INSERT INTO projects (project_id, deal_id, project_title) VALUES ('lg-p1', 'lg-1', 'Zonnepanelen')");
   await pool.query("INSERT INTO deal_financials (deal_id, total_excl, taxes) VALUES ('lg-1', 6034.49, '[{\"rate\":0.06,\"taxable\":6034.49}]') ON CONFLICT (deal_id) DO NOTHING");
   const tl = (id, status, number, excl, x = {}) => ({ id, status, invoice_number: number, invoice_date: '2026-10-05', invoicee: { name: 'Ledger Klant', customer: { type: 'contact', id: 'LGC' } }, total: { tax_exclusive: { amount: excl }, tax_inclusive: { amount: Math.round(excl * 106) / 100 } }, project: { type: 'project', id: 'lg-L1' }, ...x });
   let store = [tl('lgi1', 'matched', '2025 / 303', 1810.35, { invoice_date: '2025-06-24' }), tl('lgi2', 'draft', null, 1810.35), tl('lgi3', 'matched', '2026 / 1', 51.5, { project: null }), tl('lgi4', 'draft', null, 10)]; let stale = false; let broken = false;
   const client = { call: async (a, b) => {
     if (broken) throw new Error('429'); const f = b.filter || {};
     if (a === 'invoices.list') return { data: store.filter((i) => (f.ids ? f.ids.includes(i.id) : f.status ? i.status === 'draft' : !(stale && f.updated_since))) };
+    if (a === 'projects.list') return { data: [{ id: 'lg-L1', title: 'Zonnepanelen', source: { type: 'deal', id: 'lg-1' } }] };
     if (a === 'deals.list') return { data: f.ids.map((id) => ({ id, reference: '2025/2717' })) }; if (a === 'invoices.info') return { data: { grouped_lines: [{ section: { title: '' }, line_items: [{ description: 'Onderdelen kraan\nx' }] }] } };
     return { data: [] };
   } };

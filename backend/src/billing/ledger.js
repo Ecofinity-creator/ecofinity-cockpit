@@ -30,9 +30,10 @@ function vatRate(taxes) {
 /**
  * deals: [{ dealId, projectId, customerId, customer, title, orderedOn, reference, total, taxes, closed, regie, refs: [ids van project] }]
  * invoices: rijen van tl_invoices; owners: Map factuur-id -> dealId (facturen die de cockpit zelf maakte); titles: Map factuur-id -> titel
+ * projects: Map Teamleader-project -> { dealId, title }: facturen van een project zonder deal in de cockpit blijven samen onder die titel
  * edits: Map key -> data; items/lines: eigen werken en regels. since: enkel voor bestellingen vanaf die dag klopt het saldo.
  */
-function buildLedger({ deals = [], invoices = [], owners = new Map(), titles = new Map(), edits = new Map(), items = [], lines = [], since = '2023-01-01' }) {
+function buildLedger({ deals = [], invoices = [], projects = new Map(), owners = new Map(), titles = new Map(), edits = new Map(), items = [], lines = [], since = '2023-01-01' }) {
   const byDeal = new Map(); const byRef = new Map(); const work = new Map(); const customers = new Map();
   const ed = (k) => edits.get(k) || {};
   const cust = (id, name) => {
@@ -53,6 +54,8 @@ function buildLedger({ deals = [], invoices = [], owners = new Map(), titles = n
   }
   for (const m of items) add(`m:${m.id}`, cust(m.customer_id, m.customer_name), { title: 'Nieuw werk', offer: null, ok: null, date: String(m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at || '').slice(0, 10), amount: null, note: null, manual: true, rate: null });
 
+  for (const [ref, p] of projects) if (p.dealId && byDeal.has(p.dealId) && !byRef.has(ref)) byRef.set(ref, byDeal.get(p.dealId));
+
   const own = new Map(); // eigen regel met een factuurnummer: enkel de omschrijving telt nog zodra Teamleader de factuur kent
   for (const l of lines) if (l.number) own.set(cleanNumber(l.number), l);
   const home = new Map(); const used = new Set();
@@ -61,6 +64,10 @@ function buildLedger({ deals = [], invoices = [], owners = new Map(), titles = n
     const e = ed(`i:${i.id}`); const number = cleanNumber(i.number); const mine = number ? own.get(number) : null; if (mine) used.add(mine.id);
     let w = (e.item && work.get(e.item)) || (mine && work.get(mine.item_key)) || (owners.has(i.id) && byDeal.get(owners.get(i.id))) || byRef.get(i.project_ref) || byDeal.get(i.deal_ref) || (i.invoice_ref && home.get(i.invoice_ref)) || null;
     const credit = i.kind === 'creditnota';
+    if (!w && i.project_ref && projects.has(i.project_ref)) {
+      const p = projects.get(i.project_ref); w = work.get(`p:${i.project_ref}`) || add(`p:${i.project_ref}`, cust(i.customer_id, i.customer_name), { title: p.title || 'Project', offer: null, ok: null, date: i.invoice_date || null, amount: null, note: null, rate: null });
+      byRef.set(i.project_ref, w);
+    }
     if (!w) {
       w = add(`i:${i.id}`, cust(i.customer_id, i.customer_name), { title: titles.get(i.id) || i.title || (credit ? 'Creditnota' : 'Losse factuur'), offer: null, ok: null, date: i.invoice_date || null, amount: credit ? null : r2(i.excl), note: null, loose: true, rate: null });
     }
@@ -69,33 +76,53 @@ function buildLedger({ deals = [], invoices = [], owners = new Map(), titles = n
     w.lines.push({ key: `i:${i.id}`, excl, vat: incl == null ? null : r2(incl - excl), incl, number, date: i.invoice_date || null, color: i.status === 'draft' ? 'blauw' : null, paid: i.status === 'matched', credit, url: i.web_url || null,
       label: e.label || (mine && mine.label) || null });
   }
+  matchByAmount(customers, work);
   for (const l of lines) {
     const w = work.get(l.item_key); if (!w || used.has(l.id)) continue;
     const excl = num(l.excl); const rate = num(l.vat_rate) == null ? w.rate : num(l.vat_rate); const vat = excl == null || rate == null ? null : r2(excl * rate);
     w.lines.push({ key: `l:${l.id}`, own: true, excl, vat, incl: vat == null ? null : r2(excl + vat), number: cleanNumber(l.number), date: l.line_date || null, color: l.color || null, label: l.label || '', rate: num(l.vat_rate) });
   }
-  let drafts = 0; let open = 0;
+  let drafts = 0; let open = 0; let check = 0; let checkCount = 0;
   for (const w of work.values()) {
     w.lines.sort((a, b) => (a.color === 'oranje') - (b.color === 'oranje') || String(a.date || '9').localeCompare(String(b.date || '9')));
     const first = w.lines.find((l) => !l.credit && l.excl > 0);
-    for (const l of w.lines) if (!l.label && !l.own) { l.label = l.credit ? 'creditering' : w.regie ? 'regie' : stepLabel(l.excl, w.amount, { first: l === first }); l.auto = true; }
+    for (const l of w.lines) if (!l.label && !l.own) { l.label = l.credit ? 'creditering' : w.regie ? 'regie' : !(w.amount > 0) && w.lines.length > 1 ? 'factuur' : stepLabel(l.excl, w.amount, { first: l === first }); l.auto = true; }
     w.invoiced = r2(w.lines.reduce((s, l) => s + (l.excl || 0), 0));
     // saldo: enkel als de offerte gekend is en alle facturen in de periode vallen
     if (!w.done && !w.loose && w.amount > 0 && (w.manual || (w.ok || w.date || '') >= since || w.amountEdited)) {
       const rest = r2(w.amount - w.invoiced); const tol = Math.max(1, w.amount * 0.002);
-      if (rest > tol) { const vat = w.rate == null ? null : r2(rest * w.rate); w.lines.push({ key: null, rest: true, excl: rest, vat, incl: vat == null ? null : r2(rest + vat), number: null, date: null, color: 'oranje', label: stepLabel(rest, w.amount, { rest: true, first: !w.lines.length }) }); }
+      if (rest > tol) { const vat = w.rate == null ? null : r2(rest * w.rate); w.lines.push({ key: null, rest: true, excl: rest, vat, incl: vat == null ? null : r2(rest + vat), number: null, date: null, color: 'oranje', check: !!w.closed, label: stepLabel(rest, w.amount, { rest: true, first: !w.lines.length }) }); }
       else if (rest < -tol) w.over = r2(-rest);
     }
-    w.open = w.lines.some((l) => l.color);
-    for (const l of w.lines) { if (l.color === 'blauw') drafts += l.excl || 0; if (l.color === 'oranje') open += l.excl || 0; }
+    // project afgewerkt in de cockpit maar saldo over: vergeten factuur of een koppeling die ontbreekt -> na te kijken, niet "open"
+    w.check = w.lines.some((l) => l.check); w.open = w.lines.some((l) => l.color && !l.check); if (w.check) checkCount += 1;
+    for (const l of w.lines) { if (l.color === 'blauw') drafts += l.excl || 0; if (l.color === 'oranje') { if (l.check) check += l.excl || 0; else open += l.excl || 0; } }
   }
   const list = [...customers.values()].map((c) => {
     // werken zonder factuur en zonder offertebedrag zeggen niets (bv. regie die nog moet beginnen); eigen werken blijven altijd staan
     const its = c.items.filter((w) => w.lines.length || w.amount > 0 || w.manual || w.note || w.regie);
     its.sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')) || String(a.title || '').localeCompare(String(b.title || '')));
-    return { ...c, items: its, open: its.some((w) => w.open) };
+    return { ...c, items: its, open: its.some((w) => w.open), check: its.some((w) => w.check) };
   }).filter((c) => c.items.length).sort((a, b) => a.customer.localeCompare(b.customer, 'nl'));
-  return { customers: list, totals: { drafts: r2(drafts), open: r2(open), customers: list.length, openCustomers: list.filter((c) => c.open).length } };
+  return { customers: list, totals: { drafts: r2(drafts), open: r2(open), check: r2(check), checkCount, customers: list.length, openCustomers: list.filter((c) => c.open).length } };
+}
+
+/**
+ * Losse facturen zonder project koppelen aan een bestelling van dezelfde klant als het bedrag exact een gekende schijf is
+ * (100, 30, 60, 70 of 10%). Enkel bij een bestelling zonder facturen, en enkel als er maar één mogelijkheid is langs beide kanten.
+ */
+function matchByAmount(customers, work) {
+  for (const c of customers.values()) {
+    const loose = c.items.filter((w) => w.loose && w.lines.length === 1 && w.lines[0].excl > 0 && !w.linked); const todo = c.items.filter((w) => w.dealId && !w.lines.length && w.amount > 0);
+    if (!loose.length || !todo.length) continue;
+    const fits = (w, l) => (!l.lines[0].date || !w.ok || l.lines[0].date >= w.ok) && [1, 0.7, 0.6, 0.3, 0.1].find((p) => Math.abs(l.lines[0].excl - w.amount * p) <= 0.02);
+    for (const l of loose) {
+      const to = todo.filter((w) => fits(w, l)); if (to.length !== 1) continue; const p = fits(to[0], l);
+      if (loose.filter((x) => fits(to[0], x) === p).length !== 1) continue;
+      l.linked = to[0]; l.lines[0].guess = true;
+    }
+    for (const l of loose) if (l.linked) { l.linked.lines.push(l.lines[0]); work.delete(l.key); c.items.splice(c.items.indexOf(l), 1); }
+  }
 }
 
 module.exports = { buildLedger, stepLabel, vatRate, cleanNumber, fold, r2 };
