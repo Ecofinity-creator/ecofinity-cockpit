@@ -479,13 +479,17 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-pchip.all{color:var(--green, #5b9b2a); border-style:dashed;}
 .ag-legend{display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; font-size:12px; color:var(--ink-soft); margin:-4px 0 8px;}
 .ag-legend i{display:inline-block; width:22px; height:10px; border-radius:6px; background:var(--steel); vertical-align:middle; margin-right:5px;}
-/* kleur = soort afspraak (de medewerker staat al in de kolom/rij) */
+/* vlakkleur = soort afspraak; bij meerdere medewerkers toont de linkerrand + tint van de rij/kolom (--p) wie het is */
 .vt-bezoek{--vt:#2A72A6;} .vt-werk{--vt:#4A8420;} .vt-geen{--vt:#6B7566;} .vt-prive{--vt:#7D877D;}
 .ag-ev{background-color:var(--vt);}
 .ag-ev.vt-taak, .wb-c.ev.vt-taak{background-color:#F5F0FA; color:#35263F; border:1px solid #C9B3DB; border-left:4px solid #8E5BB5; box-shadow:none;}
 .ag-ev.vt-taak.done, .wb-c.ev.vt-taak.done{background-color:#F4F4F2; background-image:none; color:#6A7066; border-color:#D9DCD4; border-left-color:#B9BEB3;}
 .vt-taak.done .ag-main{text-decoration:line-through;}
 .ag-ev.vt-taak.prop, .wb-c.ev.vt-taak.prop{background-image:repeating-linear-gradient(45deg,rgba(142,91,181,.14) 0 6px,transparent 6px 12px); outline-color:#8E5BB5;}
+.ag-ev.pp, .wb-c.ev.pp{border-left:6px solid var(--p); box-shadow:inset 2px 0 0 #fff;}
+.ag-cell.pp:not(.we), .wb-cell.pp:not(.off):not(.we){background:color-mix(in srgb, var(--p) 8%, #fff);}
+.ag-head.pp{border-bottom:3px solid var(--p); background:color-mix(in srgb, var(--p) 16%, #fff);}
+.wb-n.pp{border-left:6px solid var(--p); background:color-mix(in srgb, var(--p) 14%, #fff);}
 .ag-chk{display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; box-sizing:border-box; border:1.5px solid #8E5BB5; border-radius:3px; background:#fff; color:#fff; font-size:11px; line-height:1; font-weight:700; vertical-align:-2px; margin-right:3px; cursor:pointer; position:relative;}
 .ag-chk::after{content:''; position:absolute; inset:-5px;}
 .ag-chk:hover{background:#E6D9F1;}
@@ -14042,6 +14046,7 @@ function bindQuotes(main){
    ============================================================ */
 let AG_START_H = 7, AG_END_H = 18; let AG_HOUR_PX = 40;
 let AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
+const AG_COLORS = ['#5a9a23','#2E7DB5','#f4860c','#8E5BB5','#C8412F','#1E8F7E','#B58A1E','#D45D96','#4F6D7A','#3E8E41','#7A5C3A','#2B5F8A']; // per medewerker
 const AG_DAYS = ['Ma','Di','Wo','Do','Vr','Za','Zo'];
 const AG_DAYS_LONG = ['maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag','zondag'];
 const AG_MONTHS = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
@@ -14129,12 +14134,12 @@ function agPatchType(id, r){
 }
 setInterval(()=>{ if(state.view==='agenda' && !ag.dlg && !formOpen() && !ag.loading && document.visibilityState==='visible') agLoad(false); }, 2*60*1000);
 
-/** Medewerkers in de gekozen volgorde (nieuwe achteraan). */
+/** Medewerkers in de gekozen volgorde (nieuwe achteraan) + vaste kleur per medewerker. */
 function agMembers(){
   const users = (ag.data && ag.data.users) || [];
   const known = new Set(ag.order);
   const ordered = [...ag.order.map(id=>users.find(u=>u.id===id)).filter(Boolean), ...users.filter(u=>!known.has(u.id))];
-  const color = {}; users.forEach(u=>{ color[u.id] = '#5F6B59'; }); // neutraal: kleur betekent in de Planning de soort afspraak
+  const color = {}; users.forEach((u,i)=>{ color[u.id] = AG_COLORS[i % AG_COLORS.length]; });
   return { all: ordered, visible: ordered.filter(u=>!ag.hidden.includes(u.id)), color };
 }
 const agProjectFor = dealId => dealId ? PROJECTS.find(p=>p.dealId===dealId && !p.missingProject) : null;
@@ -14245,8 +14250,8 @@ function agTimeCell(c, day, events, orphans, isT, we){
         const multi = e.endDate!==e.date ? ` · dag ${Math.round((Date.parse(day)-Date.parse(e.date))/864e5)+1}` : '';
         const fin = agFin(e), main = agLabel(e), sub = main!==e.title ? e.title : '';
         const waitInv = e.invite && !e.invite.confirmed;
-        return `<div class="ag-ev ${agVtCls(e)} ${e.proposal||waitInv?'prop':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}"
-          style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px);">
+        return `<div class="ag-ev ${agVtCls(e)} ${c.multi?'pp':''} ${e.proposal||waitInv?'prop':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}"
+          style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); --p:${c.color};">
           ${h < 40 ? `<div class="ti" style="white-space:nowrap;">${agMiss(e)}<span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${agMark(e)}<span class="ag-main">${esc(main)}</span></div>` : `<div class="t">${agMiss(e)}${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${!e.private && AG_VT[e.visitType] ? ' · '+AG_VT[e.visitType].label : ''}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${agMark(e)}<span class="ag-main">${esc(main)}</span></div>`}
           ${h>54 && sub ? `<div class="cu">${esc(sub)}</div>` : ''}
@@ -14259,7 +14264,7 @@ function agTimeCell(c, day, events, orphans, isT, we){
         return `<div class="ag-leave ${pend?'pending':''} ${l.source==='cockpit'?'cockpit':''} ${l.source==='rooster'?'rooster':''}" data-agleave="${esc(l.id)}|${esc(c.id)}" style="top:${top}px; height:${h}px;"
           title="${esc(l.label)}${pend?' (aangevraagd, nog niet goedgekeurd)':''}${l.source==='teamleader'?' — beheer in Teamleader':''}${l.source==='rooster'?' — vaste werkdagen, aan te passen via Team':''}"><b>${esc(l.label)}</b>${pend?'aangevraagd':(s<=AG_START_H && en>=AG_END_H ? '' : `${agHHMM(s)}–${agHHMM(en)}`)}</div>`;
       }).join('') : '';
-      return `<div class="ag-cell ${isT?'today':''} ${we?'we':''}" data-agcell="${day}|${esc(c.id)}" style="height:${AG_DAY_PX+28}px">${lines}${off}${blocks}</div>`;
+      return `<div class="ag-cell ${c.multi?'pp':''} ${isT?'today':''} ${we?'we':''}" data-agcell="${day}|${esc(c.id)}" style="--p:${c.color}; height:${AG_DAY_PX+28}px">${lines}${off}${blocks}</div>`;
 }
 
 /* ---------- week, één persoon: dagen als kolommen, uren verticaal, hoogte past zich aan het scherm aan ---------- */
@@ -14287,7 +14292,7 @@ function agTimeGrid(days, cols, events, orphans){
   AG_START_H = Math.max(5, Math.min(7, lo)); AG_END_H = Math.min(22, Math.max(18, hi)); AG_DAY_PX = (AG_END_H - AG_START_H) * AG_HOUR_PX;
   const today = todayIso();
   const hourLabels = []; for(let h=AG_START_H+1; h<AG_END_H; h+=1) hourLabels.push(h);
-  const head = `<div class="ag-head corner">${ag.loading?'laden…':''}</div>` + cols.map(c=>`<div class="ag-head"><span class="ag-dot" style="background:${c.color}"></span>${esc(c.name)}${c.extra?' <span class="ag-xtag" title="Enkel in de cockpit, geen Teamleader-gebruiker">extra</span>':''}</div>`).join('');
+  const head = `<div class="ag-head corner">${ag.loading?'laden…':''}</div>` + cols.map(c=>`<div class="ag-head ${c.multi?'pp':''}" style="--p:${c.color}"><span class="ag-dot" style="background:${c.color}"></span>${esc(c.name)}${c.extra?' <span class="ag-xtag" title="Enkel in de cockpit, geen Teamleader-gebruiker">extra</span>':''}</div>`).join('');
   const rows = days.map(day=>{
     const dIdx = agDow(day), isT = day===today, we = dIdx>=5;
     const lbl = `<div class="ag-day ${isT?'today':''}" style="height:${AG_DAY_PX+28}px">
@@ -14318,13 +14323,13 @@ function agWeekBoard(days, cols, events, orphans){
       const echips = evs.map(e=>{
         const iv = agEventIv(e, day), fin = agFin(e);
         const multi = e.endDate!==e.date ? (day===e.date ? ' →' : ' ↳') : '';
-        return `<div class="wb-c ev ${agVtCls(e)} ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}">${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agMark(e)}<span class="ag-main">${esc(agLabel(e))}</span>${multi}</div>`;
+        return `<div class="wb-c ev ${agVtCls(e)} ${c.multi?'pp':''} ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--p:${c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}">${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agMark(e)}<span class="ag-main">${esc(agLabel(e))}</span>${multi}</div>`;
       }).join('');
       const free = ld.amFree && ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|17">vrij</div>`
         : (ld.amFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|12">vm vrij</div>` : '') + (ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|13|17">nm vrij</div>` : '');
-      return `<div class="wb-cell ${day===today?'today':''} ${agDow(day)>=5?'we':''} ${ld.state==='off'?'off':''}" data-agwcell="${day}|${esc(c.id)}">${lchips}${echips}${free}</div>`;
+      return `<div class="wb-cell ${c.multi?'pp':''} ${day===today?'today':''} ${agDow(day)>=5?'we':''} ${ld.state==='off'?'off':''}" data-agwcell="${day}|${esc(c.id)}" style="--p:${c.color}">${lchips}${echips}${free}</div>`;
     }).join('');
-    const name = `<div class="wb-n"><span class="ag-dot" style="background:${c.color}"></span><span class="nm">${esc(c.name)}</span>${c.extra?' <span class="ag-xtag">extra</span>':''}
+    const name = `<div class="wb-n ${c.multi?'pp':''}" style="--p:${c.color}"><span class="ag-dot" style="background:${c.color}"></span><span class="nm">${esc(c.name)}</span>${c.extra?' <span class="ag-xtag">extra</span>':''}
       ${c.id ? `<div class="fr">${freeHalves ? `${freeHalves} halve dag${freeHalves>1?'en':''} vrij` : 'volgeboekt'}</div>` : ''}</div>`;
     return name + cells;
   }).join('');
@@ -14358,6 +14363,7 @@ function viewAgenda(){
   const cols = m.visible.map(u=>({id:u.id, name:u.name, color:m.color[u.id], extra:!!u.extra}));
   const orphans = events.filter(e=>!e.userIds.some(id=>userIds.has(id)));
   if(orphans.length && ag.mode!=='maand') cols.push({id:'', name:'Zonder medewerker', color:'#8E988A'});
+  cols.forEach(c=>{ c.multi = cols.length > 1; });
 
   const toPlan = activeProjects().filter(p=>p.currentPhaseCode==='04' && !p.hold).sort((a,b)=>pd(a.dealClosedAt)-pd(b.dealClosedAt));
   const side = ag.sideOpen ? `<div class="ag-side">
@@ -14372,7 +14378,7 @@ function viewAgenda(){
   const step = ag.mode==='dag' ? 'd' : ag.mode==='maand' ? 'm' : 'w';
   const legend = ag.mode==='maand'
     ? `<div class="ag-legend"><span><i class="lg s-vol"></i>vol (6 u of meer)</span><span><i class="lg s-half"></i>halve dag bezet</span><span><i class="lg s-deels"></i>deels bezet</span><span><i class="lg s-vrij"></i>vrij</span><span><i class="lg s-off"></i>verlof / werkt niet</span><span class="sub">Klik een dag om die week te openen.</span></div>`
-    : `<div class="ag-legend"><span><i style="background:#2A72A6"></i>🗣 bezoek bij klant (verslag)</span><span><i style="background:#4A8420"></i>🔧 werk bij klant (werkbon)</span><span><i style="background:#F5F0FA; border:1px solid #C9B3DB; border-left:4px solid #8E5BB5; box-sizing:border-box"></i>taak (vink af = klaar)</span><span><i style="background:#4A8420; background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ lichter = afgewerkt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span><span><i style="background:#EEF0EB; border:1px dashed #CDD2C6"></i>werkt niet</span>${ag.mode==='week'?'<span><i style="background:transparent; border:1px dashed var(--steel)"></i>vrij dagdeel (klik om in te plannen)</span>':''}</div>`;
+    : `<div class="ag-legend">${cols.length>1?'<span><b>rand links</b> = medewerker</span>':''}<span><i style="background:#2A72A6"></i>🗣 bezoek bij klant (verslag)</span><span><i style="background:#4A8420"></i>🔧 werk bij klant (werkbon)</span><span><i style="background:#F5F0FA; border:1px solid #C9B3DB; border-left:4px solid #8E5BB5; box-sizing:border-box"></i>taak (vink af = klaar)</span><span><i style="background:#4A8420; background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ lichter = afgewerkt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span><span><i style="background:#EEF0EB; border:1px dashed #CDD2C6"></i>werkt niet</span>${ag.mode==='week'?'<span><i style="background:transparent; border:1px dashed var(--steel)"></i>vrij dagdeel (klik om in te plannen)</span>':''}</div>`;
   const body = !ag.data && ag.loading ? '<div class="sub" style="padding:20px">Agenda laden uit Teamleader…</div>'
     : !cols.length ? '<div class="sub" style="padding:20px">Geen medewerkers zichtbaar — kies er via "Team".</div>'
     : ag.mode==='dag' ? agTimeGrid(days, cols, events, orphans)
