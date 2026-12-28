@@ -9562,11 +9562,44 @@ function viewLedger(){
       <div class="ag-seg">${[['open','Nog iets open'],['nakijken',`Na te kijken${d && d.totals.checkCount!=null ? ` (${d.totals.checkCount})` : ''}`],['alles','Alle klanten']].map(([k,l])=>`<button class="${lg.show===k?'on':''}" data-lgshow="${k}">${l}</button>`).join('')}</div>
       <span class="lg-key"><i class="lg-blauw"></i>concept in Teamleader${d?` (€ ${lgN(d.totals.drafts)})`:''}</span><span class="lg-key"><i class="lg-oranje"></i>nog te factureren${d?` (€ ${lgN(d.totals.open)})`:''}</span>
       <span class="lg-key" title="Project is afgewerkt in de cockpit, maar niet alles is gefactureerd volgens Teamleader"><i class="lg-check"></i>na te kijken${d && d.totals.check!=null?` (€ ${lgN(d.totals.check)})`:''}</span>
-      <span style="flex:1;"></span><button class="pill-btn" data-lgxls ${state.connected?'':'disabled'}>Excel downloaden</button><button class="pill-btn" data-lgsync ${state.connected?'':'disabled'}>Vernieuwen</button></div>
+      <span style="flex:1;"></span><button class="pill-btn" data-lgcmp>${d && d.excel ? 'Vergelijken met Excel' : 'Excel inlezen'}</button><button class="pill-btn" data-lgxls ${state.connected?'':'disabled'}>Excel downloaden</button><button class="pill-btn" data-lgsync ${state.connected?'':'disabled'}>Vernieuwen</button></div>
     ${lg.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(lg.error)}</div>` : ''}${s && s.error ? `<div class="warnbox" style="margin-bottom:10px;">⚠ Teamleader kon niet volledig gelezen worden: ${esc(s.error)}</div>` : ''}
     <div class="sub" style="margin-bottom:6px;">${lg.loading ? 'Laden…' : d ? `${d.found} klant${d.found===1?'':'en'}${d.running?' · facturen worden opgehaald uit Teamleader…':s?` · bijgewerkt ${new Date(s.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}`:''} · bestellingen en facturen vanaf ${fmt(d.since)}` : ''}</div>
     ${d ? `<div class="lg-wrap"><table class="lg"><thead><tr>${['Klant','Offerte','Besteld','Omschrijving','Offertebedrag','Schijf','Excl. btw','Btw','Incl. btw','Factuur','Datum',''].map((h,i)=>`<th class="${[4,6,7,8].includes(i)?'r':''}">${h}</th>`).join('')}</tr></thead>${lgRows().map(lgCustomer).join('') || '<tbody><tr><td colspan="12" class="sub" style="padding:14px;">Niets gevonden.</td></tr></tbody>'}</table></div>
-      ${d.found > d.customers.length ? `<button class="q-btn ghost" data-lgmore style="margin-top:10px;">Meer tonen (${d.found - d.customers.length})</button>` : ''}` : ''}${lgMoveDlg()}`;
+      ${d.found > d.customers.length ? `<button class="q-btn ghost" data-lgmore style="margin-top:10px;">Meer tonen (${d.found - d.customers.length})</button>` : ''}` : ''}${lgMoveDlg()}${lgCmpDlg()}`;
+}
+/* Excel van Isabel inlezen en vergelijken, zolang beide naast elkaar lopen */
+const LG_DIFF = [
+  ['missing','Niet in de Excel','Geboekt in Teamleader sinds januari 2026, maar niet teruggevonden in de Excel.'],
+  ['unknown','Niet in Teamleader','Factuurnummer staat in de Excel maar bestaat niet in Teamleader: wellicht een tikfout.'],
+  ['amount','Ander bedrag','Zelfde factuurnummer, ander bedrag excl. btw.'],
+  ['openExcel','Enkel open in de Excel','Oranje of blauw in de Excel, maar volgens de cockpit is er niets meer te factureren.'],
+  ['openCockpit','Enkel open in de cockpit','De cockpit ziet nog iets te factureren of een concept; in de Excel staat het niet als open.'],
+  ['old','Open in de Excel, onbekend in de cockpit','Van voor 2023 of zonder offertenummer. De cockpit kan dit niet zelf opvolgen.'],
+  ['newer','Nog in te vullen in de Excel','Facturen van na de laatste factuur in de Excel.'],
+];
+function lgCmpDlg(){
+  const m = lg.cmp; if(!m) return ''; const d = m.data, x = d && d.excel, k = m.tab, rows = d && d.diff ? d.diff[k] || [] : [], info = LG_DIFF.find(t=>t[0]===k), work = ['openExcel','openCockpit','old'].includes(k);
+  const days = x && x.savedAt ? Math.floor((Date.now()-new Date(x.savedAt))/864e5) : 0, day = v => v ? fmt(String(v).slice(0,10)) : '';
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Vergelijken met Excel" style="max-width:1000px; width:94vw;"><h3>Excel van Isabel en cockpit vergelijken</h3>
+    <div class="sub" style="margin-bottom:8px;">${x ? `${esc(x.fileName||'Excel')}: bewaard ${day(x.savedAt)}${x.savedBy?` door ${esc(x.savedBy)}`:''}, ingelezen ${day(x.at)}${x.by?` door ${esc(x.by)}`:''}. Laatste factuur: ${esc(x.lastNumber||'')} van ${day(x.lastDate)}.` : 'Lees de facturatie-Excel in. Omschrijvingen, opmerkingen en rode klantnota\'s komen in het overzicht; bedragen en facturen blijven uit Teamleader.'}</div>
+    ${days > 10 ? `<div class="warnbox" style="margin-bottom:8px;">⚠ Dit bestand is ${days} dagen geleden bewaard. Lees de recentste versie in.</div>` : ''}${m.error ? `<div class="warnbox crit" style="margin-bottom:8px;">${esc(m.error)}</div>` : ''}
+    ${d && d.diff ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">${LG_DIFF.map(([a,t])=>`<button class="pill-btn" data-lgtab="${a}" aria-pressed="${a===k}" style="${a===k?'background:#217346; color:#fff; border-color:#217346;':''}">${t} (${(d.diff[a]||[]).length})</button>`).join('')}</div>
+    <div class="sub" style="margin-bottom:6px;">${info[2]}</div>
+    <div class="lg-wrap" style="max-height:50vh;"><table class="lg"><thead><tr>${(work ? ['Offerte','Klant','Omschrijving','Bedrag','Reden','Rij Excel'] : ['Factuur','Klant','Datum','Excel','Cockpit','Rij Excel']).map((h,i)=>`<th class="${(work?[3]:[3,4]).includes(i)?'r':''}">${h}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map(r=>`<tr>${work ? `<td class="nw">${esc(r.offer||'')}</td><td>${esc(r.customer||'')}</td><td>${esc(r.title||'')}</td><td class="r">${lgN(k==='openCockpit'?r.cockpit:r.excel)}</td><td>${esc(r.why||'')}</td>` : `<td class="nw"><b>${esc(r.number)}</b>${r.credit?' (creditnota)':''}</td><td>${esc(r.customer||'')}</td><td class="nw">${r.date?fmt(r.date):''}</td><td class="r">${lgN(r.excel)}</td><td class="r">${lgN(r.cockpit)}</td>`}<td>${r.row||''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub" style="padding:12px;">Geen verschillen.</td></tr>'}</tbody></table></div>` : ''}
+    ${m.busy ? `<div class="sub" style="margin-top:8px;">${m.busy}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-lgcmpx>Sluiten</button>${lg.data && lg.data.canEdit ? `<label class="q-btn" style="cursor:pointer;">${x?'Nieuwe versie inlezen':'Excel kiezen'}<input type="file" id="lgFile" accept=".xlsx" style="position:absolute; opacity:0; width:1px; height:1px;" ${m.busy||!state.connected?'disabled':''}></label>` : ''}</div></div></div>`;
+}
+async function lgCompare(file){
+  const m = lg.cmp; m.error = null; m.busy = file ? 'Excel wordt ingelezen…' : 'Vergelijken…'; render();
+  try{
+    if(!state.connected) m.data = {excel:null, diff:null};
+    else if(file){ const r = await fetch(state.apiBase + '/api/finance/facturatie/inlezen?naam=' + encodeURIComponent(file.name), {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file}); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); m.data = d; }
+    else m.data = await lgApi('/vergelijking');
+    if(m.data.diff && !(m.data.diff[m.tab]||[]).length) m.tab = (LG_DIFF.find(([a])=>(m.data.diff[a]||[]).length) || LG_DIFF[0])[0];
+  }catch(e){ m.error = e.message; }
+  m.busy = null; if(state.view==='ledger') render(); if(file && !m.error) lgLoad(true);
 }
 function lgMoveDlg(){
   const m = lg.move; if(!m) return ''; const c = lgRows().find(x=>x.items.some(w=>w.lines.some(l=>l.key===m))); if(!c) return '';
@@ -9603,6 +9636,10 @@ function bindLedger(main){
   on('[data-lgwork]','click', el=>{ const c = lgRows().find(x=>x.customerId===el.dataset.lgwork); if(c) lgDo(()=>lgApi('/werk', {customerId:c.customerId, customerName:c.customer})); });
   on('[data-lgdel]','click', el=>{ const k = el.dataset.lgdel; if(!confirm(k.startsWith('m:') ? 'Dit eigen werk met zijn regels verwijderen?' : 'Deze eigen regel verwijderen?')) return; lg.menu = null; lgDo(()=>lgApi('/verwijderen', {key:k})); });
   on('[data-lgmove]','click', el=>{ lg.move = el.dataset.lgmove; render(); });
+  on('[data-lgcmp]','click', ()=>{ lg.cmp = {data:null, tab:'missing', busy:null, error:null}; lgCompare(); });
+  on('[data-lgcmpx]','click', ()=>{ lg.cmp = null; render(); });
+  on('[data-lgtab]','click', el=>{ lg.cmp.tab = el.dataset.lgtab; render(); });
+  on('#lgFile','change', el=>{ if(el.files[0]) lgCompare(el.files[0]); });
   on('[data-lgmovex]','click', ()=>{ lg.move = null; render(); });
   on('[data-lgmoveok]','click', ()=>{ const k = lg.move, v = document.getElementById('lgMoveTo').value; lg.move = null; lg.menu = null; lgDo(()=>lgApi('/cel', {key:k, field:'item', value:v||null})); });
 }

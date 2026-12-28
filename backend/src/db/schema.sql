@@ -1825,3 +1825,11 @@ ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS offer_ref TEXT;
 ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS step TEXT;
 ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS settled NUMERIC;
 ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS step_total NUMERIC;
+-- Facturatie-Excel van Isabel, ingelezen zolang Excel en cockpit naast elkaar lopen. Enkel het laatste bestand telt; vijf bewaard.
+CREATE TABLE IF NOT EXISTS ledger_excel (
+  id          SERIAL PRIMARY KEY,
+  file_name   TEXT,
+  uploaded_by TEXT,
+  uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data        JSONB NOT NULL
+);
