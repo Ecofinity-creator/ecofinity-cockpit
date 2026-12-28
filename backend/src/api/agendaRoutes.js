@@ -87,7 +87,7 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     if (!regieProjects) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
     if (!c || !c.id) throw Object.assign(new Error('Kies eerst een klant voor het regiewerk.'), { status: 400 });
     validateEventInput(req.body, { requireType: false });
-    const p = await regieProjects.create({ customerId: String(c.id), customer: c, title: r.title, vat: r.vat, stage: 'gepland' }, author(req));
+    const p = await regieProjects.create({ customerId: String(c.id), customer: c, title: r.title, vat: r.vat, stage: 'gepland', day: req.body.date }, author(req));
     req.body.dealId = p.dealId;
     let out;
     try { out = await save(); out.regieProject = p; } catch (e) {
