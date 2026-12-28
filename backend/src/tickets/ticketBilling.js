@@ -79,7 +79,7 @@ class TicketBilling {
     const ivs = (await this.pool.query(`SELECT * FROM interventions WHERE ticket_id = $1 AND kind = 'interventie' AND invoice_id IS NULL AND billing IN ('betalend','te_bepalen') AND status <> 'geannuleerd' ORDER BY id`, [t.id])).rows;
     for (const iv of ivs) {
       const nr = `INT-${String(iv.id).padStart(4, '0')}`; const it = rate(s.vatRate);
-      const blocked = iv.billing === 'te_bepalen' ? 'kies eerst garantie of betalend' : iv.status !== 'afgewerkt' || !iv.workorder ? 'de interventie is nog niet afgewerkt' : iv.invoice_state === 'bezig' ? 'er wordt al een factuur gemaakt' : !it ? 'btw-tarief niet gevonden' : null;
+      const blocked = iv.billing === 'te_bepalen' ? 'kies eerst hoe deze interventie gefactureerd wordt' : iv.status !== 'afgewerkt' || !iv.workorder ? 'de interventie is nog niet afgewerkt' : iv.invoice_state === 'bezig' ? 'er wordt al een factuur gemaakt' : !it ? 'btw-tarief niet gevonden' : null;
       const date = iv.workorder ? nl(iv.workorder.at || Date.now()) : '';
       parts.push({ kind: 'interventie', id: iv.id, label: `Interventie ${nr}`, blocked, hours: iv.workorder ? Number(iv.workorder.hours) || 0 : 0, lines: blocked ? [] : invoiceLines(iv, iv.workorder, s, date).map((l) => ({ ...l, taxRateId: it.id, section: `Interventie ${date}` })) });
     }
@@ -94,7 +94,7 @@ class TicketBilling {
 
   async preview(id) {
     const b = await this._build(await this._ticket(id));
-    const parts = b.parts.map((p) => ({ kind: p.kind, label: p.label, blocked: p.blocked, total: sum(p.lines), lines: p.lines.map((l) => ({ description: l.description, quantity: l.quantity, amount: l.amount, section: l.section || null })) }));
+    const parts = b.parts.map((p) => ({ kind: p.kind, id: p.kind === 'interventie' ? p.id : null, label: p.label, blocked: p.blocked, total: sum(p.lines), lines: p.lines.map((l) => ({ description: l.description, quantity: l.quantity, amount: l.amount, section: l.section || null })) }));
     return { parts, warnings: b.warnings, blocked: b.blocked, total: plan.round2(parts.reduce((s, p) => s + p.total, 0)) };
   }
 

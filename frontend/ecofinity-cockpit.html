@@ -1766,8 +1766,8 @@ function viewWork(kind){
    ============================================================ */
 const iv = { detail:null, detailLoading:false, detailError:null, edit:null, busy:false, msg:null, inbox:null, inboxOpen:false, inboxError:null, inboxLoading:false,
   projects:{}, alerts:null, alertsAt:0, settings:null, settingsForm:null, settingsMsg:null, woForm:null };
-const IV_BILLING = {te_bepalen:'Te bepalen', garantie:'Garantie', betalend:'Betalend'};
-const IV_BILLING_TONE = {te_bepalen:'unknown', garantie:'ok', betalend:'due'};
+const IV_BILLING = {te_bepalen:'Te bepalen', garantie:'Garantie', betalend:'Betalend', regie:'Via regieproject'};
+const IV_BILLING_TONE = {te_bepalen:'unknown', garantie:'ok', betalend:'due', regie:'ok'};
 async function ivApi(path, body){ return workApi('/interventions' + path, body); }
 async function ivLoadAlerts(force){
   if(!state.connected) return;
@@ -2489,7 +2489,7 @@ function tkRegieHtml(t, dis){
     </div>
     ${f ? `<div class="panel" style="margin:8px 0 0; padding:10px 12px; font-size:13px;"><b>Alles van dit ticket op één conceptfactuur</b>
       ${f.loading ? '<div class="sub">Overzicht maken…</div>' : f.error ? `<div class="warnbox crit">${esc(f.error)}</div>` : `
-      ${f.d.parts.map(p=>`<div style="margin-top:8px; display:flex; justify-content:space-between; gap:10px;"><b>${esc(p.label)}</b><span>${p.blocked?'':loEur(p.total)}</span></div>${p.blocked?`<div class="sub" style="color:#b5502b;">⚠ ${esc(p.blocked)}</div>`:p.lines.map(l=>`<div class="sub" style="display:flex; justify-content:space-between; gap:10px;"><span>${n(l.quantity)} × ${esc(l.description)}</span><span>${loEur(l.quantity*l.amount)}</span></div>`).join('')}`).join('')}
+      ${f.d.parts.map(p=>`<div style="margin-top:8px; display:flex; justify-content:space-between; gap:10px;"><b>${esc(p.label)}</b><span>${p.blocked?'':loEur(p.total)}</span></div>${p.blocked?`<div class="sub" style="color:#b5502b;">⚠ ${esc(p.blocked)}</div>${p.kind==='interventie' && p.id ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;"><button class="q-btn" data-tkivbill="${p.id}:regie" ${dis} title="De uren en het materiaal staan al op het regieproject">Zit al in het regieproject</button><button class="q-btn ghost" data-tkivbill="${p.id}:garantie" ${dis}>Garantie (niet factureren)</button><button class="q-btn ghost" data-tkivbill="${p.id}:betalend" ${dis} title="Komt met de uren van haar eigen werkbon bij op de factuur">Apart betalend</button></div>` : ''}`:p.lines.map(l=>`<div class="sub" style="display:flex; justify-content:space-between; gap:10px;"><span>${n(l.quantity)} × ${esc(l.description)}</span><span>${loEur(l.quantity*l.amount)}</span></div>`).join('')}`).join('')}
       <div style="margin-top:8px; border-top:1px solid var(--line); padding-top:6px; display:flex; justify-content:space-between;"><b>Totaal excl. btw</b><b>${loEur(f.d.total)}</b></div>
       ${f.d.warnings.map(w=>`<div class="sub">⚠ ${esc(w)}</div>`).join('')}`}
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="q-btn ghost" data-tkinvx ${dis}>Annuleren</button>${f.d ? `<button class="q-btn" data-tkinvgo ${dis || (f.d.blocked?'disabled':'')}>Conceptfactuur maken</button>` : ''}</div></div>` : ''}`;
@@ -2573,6 +2573,8 @@ function bindTickets(main){
   main.querySelectorAll('[data-tkrgoff]').forEach(b=>b.addEventListener('click', ()=>{ tk.inv = null; tkAction(()=>tkApi(`/${tk.detail.id}/regie`, {projectId:b.dataset.tkrgoff, unlink:true}), 'Regieproject losgemaakt.'); }));
   main.querySelectorAll('[data-tkinv]').forEach(b=>b.addEventListener('click', tkInvOpen));
   main.querySelectorAll('[data-tkinvx]').forEach(b=>b.addEventListener('click', ()=>{ tk.inv = null; render(); }));
+  main.querySelectorAll('[data-tkivbill]').forEach(b=>b.addEventListener('click', async ()=>{ const [id, billing] = b.dataset.tkivbill.split(':'), f = tk.inv; if(!f || f.loading) return; f.loading = true; render();
+    try{ await workWrite('interventions', Number(id), {billing, author:quoteAuthor()||null}); if(tk.inv===f) await tkInvOpen(); }catch(err){ f.loading = false; f.error = 'Niet bewaard: ' + err.message; render(); } }));
   main.querySelectorAll('[data-tkinvgo]').forEach(b=>b.addEventListener('click', ()=>{ const f = tk.inv; tkAction(async ()=>{ const r = await tkApi(`/${f.id}/factuur`, {expected:f.d.total}); tk.inv = null; return r; }, r=>'Conceptfactuur gemaakt in Teamleader.'+(r.warnings||[]).map(w=>' ⚠ '+w).join('')); }));
   main.querySelectorAll('[data-tklonew]').forEach(b=>b.addEventListener('click', ()=>{
     const t = tk.detail; if(!t) return;
