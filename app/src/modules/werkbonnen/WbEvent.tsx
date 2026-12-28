@@ -103,7 +103,7 @@ export function WbEvent({ eventId }: { eventId: string }) {
           <h3 className="section-title">{wo ? 'Werkbon aanpassen' : 'Werkbon'}</h3>
           <Field label="Wat werd er gedaan?"><TextArea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="bv. Warmtepomp geplaatst, leidingen gevuld en ontlucht, opgestart en uitleg gegeven" /></Field>
           <div style={{ display: 'flex', gap: 12 }}>
-            <Field label="Uren (arbeid)"><Input inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value)} placeholder="1,5" /></Field>
+            <Field label="Uren arbeid (alle mannen samen)"><Input inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value)} placeholder="1,5" /></Field>
             <label className="check" style={{ alignSelf: 'center' }}><input type="checkbox" checked={travel} onChange={(e) => setTravel(e.target.checked)} /> verplaatsing</label>
           </div>
           <Field label="Gebruikt materiaal">

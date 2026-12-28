@@ -15,6 +15,8 @@
  */
 const { brusselsToUtc } = require('./appointmentService');
 const { annotateEvents } = require('./visitTypes');
+const { applyEventProjects, setEventProject } = require('./eventProject');
+const { isRegieDeal } = require('../regie/regieDeal');
 
 /** Marge rond de opgevraagde periode bij het ophalen van Teamleader-verlof (lang verlof). */
 const LEAVE_MARGIN_DAYS = 120;
@@ -361,6 +363,21 @@ class AgendaService {
     this._woRunning = false;
   }
 
+  /** Laatst gekende status uit de database; gevonden werkbonnen gaan meteen in het geheugen (dat is leeg na een herstart). */
+  async _knownStatus(ids) {
+    if (!ids.length) return new Map();
+    const r = await this._q('SELECT event_id, done, work_order FROM agenda_tl_status WHERE event_id = ANY($1)', [ids]).catch(() => ({ rows: [] }));
+    for (const x of r.rows) if (x.work_order && !this._wo.has(x.event_id)) this._wo.set(x.event_id, { has: true, at: Date.now() });
+    return new Map(r.rows.map((x) => [x.event_id, x]));
+  }
+
+  async _saveDone(items, known) {
+    const ch = items.filter((it) => it.done !== !!(known.get(it.id) || {}).done);
+    if (!ch.length) return;
+    await this._q(`INSERT INTO agenda_tl_status (event_id, done) SELECT * FROM unnest($1::text[], $2::boolean[])
+      ON CONFLICT (event_id) DO UPDATE SET done = EXCLUDED.done, updated_at = now()`, [ch.map((it) => it.id), ch.map((it) => it.done)]).catch((e) => console.warn('[agenda] status bewaren:', e.message));
+  }
+
   /** Werkbonnen op de achtergrond opzoeken (één events.info per begonnen afspraak, onthouden). */
   _checkWorkOrders(items) {
     const now = Date.now();
@@ -373,7 +390,10 @@ class AgendaService {
       for (const it of todo) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          this._wo.set(it.id, { has: await this.source.hasWorkOrder(it.id), at: Date.now() });
+          const has = await this.source.hasWorkOrder(it.id);
+          this._wo.set(it.id, { has, at: Date.now() });
+          // eslint-disable-next-line no-await-in-loop
+          if (has) await this._q('INSERT INTO agenda_tl_status (event_id, work_order) VALUES ($1, TRUE) ON CONFLICT (event_id) DO UPDATE SET work_order = TRUE, updated_at = now()', [it.id]).catch(() => {});
         } catch (e) { console.warn('[agenda] werkbon-check:', e.message); break; }
       }
       if (this._wo.size > 5000) this._wo.clear();
@@ -572,7 +592,9 @@ class AgendaService {
       await this._fillNames(items);
       let notDone = null;
       try { notDone = await this.source.notDoneIds(from, to); } catch (e) { console.warn('[agenda] afgewerkt-status:', e.message); }
-      for (const it of items) it.done = !!notDone && !notDone.has(it.id);
+      const known = await this._knownStatus(items.map((it) => it.id));
+      for (const it of items) it.done = notDone ? !notDone.has(it.id) : !!(known.get(it.id) || {}).done; // Teamleader antwoordt niet: laatst gekende status
+      if (notDone) await this._saveDone(items, known);
       let leaves = []; let leaveError = null;
       try { leaves = await this._tlLeaves(users.map((u) => u.id), from, to); } catch (e) {
         leaveError = `Verlof uit Teamleader kon niet geladen worden (${e.message}).`; console.warn('[agenda]', leaveError);
@@ -624,6 +646,7 @@ class AgendaService {
         };
       }
     } catch (e) { console.warn('[agenda] voorstellen projecten:', e.message); }
+    await applyEventProjects((sql, p) => this._q(sql, p), [...items, ...local]); // regieprojecten kent Teamleader niet
     // soort afspraak (bezoek/werk/taak) + verslag aanwezig/ontbrekend
     await annotateEvents((sql, p) => this._q(sql, p), [...items, ...local], { activityTypes });
     const leaves = [...hit.leaves, ...(await this._localLeaves(from, to))];
@@ -657,6 +680,12 @@ class AgendaService {
     await this._q('UPDATE project_installations SET install_date = $2, start_time = $3, end_time = $4, end_date = $5, synced_at = now() WHERE event_id = $1', p).catch(() => {});
   }
 
+  /** Regieproject van de afspraak in de cockpit onthouden; een ander (of geen) project wist die koppeling. */
+  async _linkProject(id, ev, author) {
+    if (!id || ev.kind !== 'afspraak') return;
+    await setEventProject((sql, p) => this._q(sql, p), id, isRegieDeal(ev.dealId) ? ev.dealId : null, author);
+  }
+
   async create(body, author) {
     const ev = validateEventInput(body);
     if (ev.kind === 'afspraak') await this._assertNoLeave(ev, null);
@@ -665,6 +694,7 @@ class AgendaService {
       id = await this.source.create(ev);
       if (id && ev.extraIds.length) await this._setExtras(id, ev.extraIds);
     } else id = await this._insertLocal(ev, author);
+    await this._linkProject(id, ev, author);
     this.invalidate();
     console.log(`[agenda] nieuw (${ev.kind}): ${ev.date} ${ev.start} "${ev.title}" (${author || 'onbekend'})`);
     return { ok: true, id };
@@ -700,6 +730,8 @@ class AgendaService {
       await this.source.update(id, ev);
       await this._setExtras(id, ev.extraIds);
     }
+    if (newId !== id) await setEventProject((sql, p) => this._q(sql, p), id, null);
+    await this._linkProject(newId, ev, author);
     if (newId !== id) {
       // uitvoeringsafspraak van een project verhuisde (cockpit <-> Teamleader): koppeling volgt mee
       await this._q('UPDATE project_appointments SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
@@ -729,6 +761,7 @@ class AgendaService {
       // gekoppelde uitvoeringsafspraak niet laten verwijzen naar een geannuleerd event
       await this._q('DELETE FROM project_installations WHERE event_id = $1', [id]).catch(() => {});
     }
+    await setEventProject((sql, p) => this._q(sql, p), id, null);
     this.invalidate();
     console.log(`[agenda] geannuleerd: ${id} (${author || 'onbekend'})`);
     return { ok: true };

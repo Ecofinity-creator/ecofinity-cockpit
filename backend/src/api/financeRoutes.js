@@ -7,7 +7,7 @@ const { parseAmount, setExtraCost, setCostIgnored } = require('../billing/extraC
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null, supplierTurnover = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null, supplierTurnover = null, openWork = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -114,6 +114,18 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     const users = timeService ? await timeService.userList() : [];
     return users.filter((u) => /^(steven|isabel)\b/i.test(u.name)).map((u) => u.id);
   };
+
+  // Werkbonnen en uren zonder project (Werkbonnen & verslagen -> Zonder project)
+  const ow = (fn) => async (req, res) => {
+    try { if (!openWork) return res.status(503).json({ error: 'Niet beschikbaar.' }); return res.json(await fn(req)); } catch (err) { return res.status(err.status && err.status < 500 ? err.status : 502).json({ error: err.message }); }
+  };
+  const owName = (req) => (req.user && req.user.name) || null;
+  const owOpts = async (req) => ({ days: req.query.dagen, ignored: req.query.genegeerd === '1', excluded: await defaultExcluded((await getFs()).excludedUsers) });
+  router.get('/zonder-project', ow(async (req) => openWork.list(await owOpts(req))));
+  router.get('/zonder-project/titels', ow(async (req) => openWork.titles(await owOpts(req))));
+  router.post('/zonder-project/regie', express.json({ limit: '200kb' }), ow((req) => openWork.create(req.body || {}, owName(req))));
+  router.post('/zonder-project/toewijzen', express.json({ limit: '200kb' }), ow((req) => openWork.assign(req.body || {}, owName(req))));
+  router.post('/zonder-project/negeren', express.json({ limit: '200kb' }), ow((req) => openWork.ignore(req.body || {}, owName(req))));
 
   // Marge per project (verkoop − materiaal − uren x interne uurkost)
   router.get('/margins', async (req, res) => {

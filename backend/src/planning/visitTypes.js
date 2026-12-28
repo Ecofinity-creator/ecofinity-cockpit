@@ -7,6 +7,8 @@
  * De soort wordt automatisch voorgesteld uit de koppelingen van de afspraak (deriveVisitType);
  * wie wil kan ze overschrijven (tabel agenda_event_types). Pure functies zijn getest.
  */
+const { isRegieDeal } = require('../regie/regieDeal');
+
 const VISIT_TYPES = ['bezoek', 'werk', 'taak'];
 const TYPE_LABEL = { bezoek: 'Bezoek', werk: 'Werk', taak: 'Taak' };
 /** Ontbrekende verslagen pas tellen vanaf de invoering (oude afspraken hebben er nooit een gehad). */
@@ -42,6 +44,7 @@ function deriveVisitType(ev, ctx = {}) {
   if (ctx.override && VISIT_TYPES.includes(ctx.override)) return { type: ctx.override, source: 'manual', reason: 'handmatig gekozen' };
   if (ctx.intervention) return { type: 'werk', source: 'auto', reason: 'interventie' };
   if (ctx.projectAppointment) return { type: 'werk', source: 'auto', reason: 'uitvoering van een project' };
+  if (isRegieDeal(ev.dealId)) return { type: 'werk', source: 'auto', reason: 'regiewerk' };
   const linked = !!(ev.customer || ev.dealId);
   const byActivity = typeFromText(ctx.activityName, { linked });
   if (byActivity) return { type: byActivity, source: 'auto', reason: `soort afspraak "${ctx.activityName}"` };
