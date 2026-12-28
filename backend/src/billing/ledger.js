@@ -47,20 +47,22 @@ function vatRate(taxes) {
  * deals: [{ dealId, projectId, customerId, customer, title, orderedOn, reference, total, taxes, closed, regie, refs: [ids van project] }]
  * invoices: rijen van tl_invoices; owners: Map factuur-id -> dealId (facturen die de cockpit zelf maakte); titles: Map factuur-id -> titel
  * projects: Map Teamleader-project -> { dealId, title }: facturen van een project zonder deal in de cockpit blijven samen onder die titel
+ * excel: laag uit de ingelezen Excel (ledgerImport.excelLayer); eigen aanpassingen in de cockpit gaan altijd voor
  * edits: Map key -> data; items/lines: eigen werken en regels. since: enkel voor bestellingen vanaf die dag klopt het saldo.
  */
-function buildLedger({ deals = [], invoices = [], projects = new Map(), owners = new Map(), titles = new Map(), edits = new Map(), items = [], lines = [], since = '2023-01-01' }) {
+function buildLedger({ deals = [], invoices = [], projects = new Map(), owners = new Map(), titles = new Map(), edits = new Map(), items = [], lines = [], excel = null, since = '2023-01-01' }) {
   const byDeal = new Map(); const byRef = new Map(); const work = new Map(); const customers = new Map();
   const ed = (k) => edits.get(k) || {};
   const cust = (id, name) => {
     const k = id || `naam:${fold(name)}`;
-    if (!customers.has(k)) { const e = ed(`c:${k}`); customers.set(k, { customerId: k, customer: e.name || name || '(onbekende klant)', note: e.note || null, items: [] }); }
+    if (!customers.has(k)) { const e = ed(`c:${k}`); customers.set(k, { customerId: k, customer: e.name || name || '(onbekende klant)', note: e.note || (excel && excel.customers.get(k)) || null, items: [] }); }
     return customers.get(k);
   };
   const add = (key, c, base) => {
     const e = ed(key); const w = { key, ...base, lines: [] };
     for (const f of ['title', 'offer', 'ok', 'note']) if (e[f] != null) w[f] = e[f] || null;
     if (e.amount != null && e.amount !== '') { w.amount = r2(e.amount); w.amountEdited = true; }
+    if (!w.note && excel && w.dealId && w.offer) w.note = excel.offers.get(cleanNumber(w.offer)) || null;
     w.done = !!e.done; work.set(key, w); c.items.push(w); return w;
   };
   for (const d of deals) {
@@ -77,7 +79,7 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
   const home = new Map(); const used = new Set();
   const sorted = [...invoices].sort((a, b) => (a.kind === 'creditnota') - (b.kind === 'creditnota') || String(a.invoice_date || '9').localeCompare(String(b.invoice_date || '9')));
   for (const i of sorted) {
-    const e = ed(`i:${i.id}`); const number = cleanNumber(i.number); const mine = number ? own.get(number) : null; if (mine) used.add(mine.id);
+    const e = ed(`i:${i.id}`); const xl = excel ? excel.invoices.get(i.id) : null; const number = cleanNumber(i.number); const mine = number ? own.get(number) : null; if (mine) used.add(mine.id);
     let w = (e.item && work.get(e.item)) || (mine && work.get(mine.item_key)) || (owners.has(i.id) && byDeal.get(owners.get(i.id))) || byRef.get(i.project_ref) || byDeal.get(i.deal_ref) || (i.invoice_ref && home.get(i.invoice_ref)) || null;
     const credit = i.kind === 'creditnota';
     if (!w && i.project_ref && projects.has(i.project_ref)) {
@@ -85,7 +87,9 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
       byRef.set(i.project_ref, w);
     }
     if (!w && !credit) { // offertenummer op de factuur, enkel binnen dezelfde klant en als het maar bij één project past
-      const ref = i.offer_ref || offerRef(i.title); const c = ref && customers.get(i.customer_id); const to = c ? c.items.filter((x) => x.dealId && refNo(x.offer) === ref) : [];
+      const c = customers.get(i.customer_id); const ref = i.offer_ref || offerRef(i.title);
+      let to = c && ref ? c.items.filter((x) => x.dealId && refNo(x.offer) === ref) : [];
+      if (!to.length && c && xl && xl.offer) to = c.items.filter((x) => x.dealId && cleanNumber(x.offer) === xl.offer); // Isabel zette de factuur bij die offerte
       if (to.length === 1) [w] = to;
     }
     if (!w) {
@@ -94,7 +98,7 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
     home.set(i.id, w);
     const excl = r2(credit ? -Math.abs(i.excl) : i.excl); const incl = i.incl == null ? null : r2(credit ? -Math.abs(i.incl) : i.incl);
     w.lines.push({ key: `i:${i.id}`, excl, vat: incl == null ? null : r2(incl - excl), incl, number, date: i.invoice_date || null, color: i.status === 'draft' ? 'blauw' : null, paid: i.status === 'matched', credit, url: i.web_url || null,
-      label: e.label || (mine && mine.label) || null, step: i.step || null, stepTotal: Number(i.step_total) || 0, settled: Number(i.settled) || 0 });
+      label: e.label || (mine && mine.label) || (xl && xl.label) || null, step: i.step || null, stepTotal: Number(i.step_total) || 0, settled: Number(i.settled) || 0 });
   }
   matchByAmount(customers, work);
   for (const l of lines) {

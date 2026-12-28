@@ -4,6 +4,8 @@
  */
 const { buildLedger, offerRef, invoiceLines, fold, cleanNumber } = require('./ledger');
 
+const { parseExcel, excelLayer, compareExcel } = require('./ledgerImport');
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const SINCE = '2023-01-01';
 const RUN_EVERY_MS = 15 * 60 * 1000; const FULL_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -145,7 +147,7 @@ class LedgerService {
 
   // ---------- overzicht ----------
   async _build() {
-    const [deals, invoices, made, regie, loose, edits, items, lines, tlp] = await Promise.all([
+    const [deals, invoices, made, regie, loose, edits, items, lines, tlp, xl] = await Promise.all([
       this._q(`SELECT d.deal_id, d.customer, d.title AS deal_title, d.deal_closed_at::text AS ordered, d.reference, COALESCE(d.customer_tl_id, d.customer_id) AS cid, d.customer_id, p.project_id, p.legacy_project_id, p.project_title, p.closed, f.total_excl, f.taxes, n.deal_id AS skipped
         FROM deals d LEFT JOIN projects p ON p.deal_id = d.deal_id LEFT JOIN deal_financials f ON f.deal_id = d.deal_id LEFT JOIN deal_no_project n ON n.deal_id = d.deal_id WHERE d.reopened_at IS NULL`),
       this._q('SELECT id, kind, number, status, invoice_date::text AS invoice_date, excl::float8 AS excl, incl::float8 AS incl, customer_id, customer_name, project_ref, deal_ref, invoice_ref, title, offer_ref, step, settled::float8 AS settled, step_total::float8 AS step_total, web_url FROM tl_invoices'),
@@ -153,21 +155,42 @@ class LedgerService {
       this._q('SELECT i.invoice_id, p.deal_id FROM regie_invoices i JOIN projects p ON p.project_id = i.project_id'),
       this._q('SELECT invoice_id, title FROM loose_orders WHERE invoice_id IS NOT NULL'),
       this._q('SELECT key, data FROM ledger_edits'), this._q('SELECT id, customer_id, customer_name, created_at FROM ledger_items'),
-      this._q('SELECT id, item_key, label, excl::float8 AS excl, vat_rate::float8 AS vat_rate, number, line_date::text AS line_date, color FROM ledger_lines ORDER BY id'), this._q('SELECT id, deal_id, title FROM tl_projects'),
+      this._q('SELECT id, item_key, label, excl::float8 AS excl, vat_rate::float8 AS vat_rate, number, line_date::text AS line_date, color FROM ledger_lines ORDER BY id'), this._q('SELECT id, deal_id, title FROM tl_projects'), this._excel(),
     ]);
     const linked = new Set([...invoices.flatMap((i) => [i.project_ref, i.deal_ref]), ...made.map((x) => x.deal_id), ...regie.map((x) => x.deal_id)].filter(Boolean));
     for (const p of tlp) if (p.deal_id && linked.has(p.id)) linked.add(p.deal_id);
     const keep = deals.filter((d) => d.ordered >= SINCE || [d.deal_id, d.legacy_project_id, d.project_id].some((x) => x && linked.has(x)));
-    return buildLedger({ since: SINCE, invoices, items, lines, projects: new Map(tlp.map((p) => [p.id, { dealId: p.deal_id, title: p.title }])), edits: new Map(edits.map((e) => [e.key, e.data])), owners: new Map([...made, ...regie].map((x) => [x.invoice_id, x.deal_id])), titles: new Map(loose.filter((x) => x.title).map((x) => [x.invoice_id, x.title])),
+    const built = buildLedger({ since: SINCE, excel: excelLayer(xl && xl.data, invoices, cleanNumber), invoices, items, lines, projects: new Map(tlp.map((p) => [p.id, { dealId: p.deal_id, title: p.title }])), edits: new Map(edits.map((e) => [e.key, e.data])), owners: new Map([...made, ...regie].map((x) => [x.invoice_id, x.deal_id])), titles: new Map(loose.filter((x) => x.title).map((x) => [x.invoice_id, x.title])),
       deals: keep.map((d) => ({ dealId: d.deal_id, projectId: d.project_id, customerId: d.customer_id || d.cid || null, customer: d.customer, title: d.project_title || d.deal_title, orderedOn: d.ordered, reference: d.reference || null,
         total: d.skipped && !d.project_id ? null : d.total_excl, taxes: d.taxes, closed: d.closed, regie: d.deal_id.startsWith('regie-'), refs: [d.legacy_project_id, d.project_id] })) });
+    return { ...built, invoices, xl };
   }
 
   async overview({ q = '', show = 'open', limit = 60 } = {}, user = null) {
     const all = await this._build(); const s = fold(q).trim(); const n = cleanNumber(s) || '';
     const hit = (c) => !s || fold(c.customer).includes(s) || c.items.some((w) => fold(w.title).includes(s) || (/\d/.test(n) && (cleanNumber(w.offer || '') || '').includes(n)) || (/\d/.test(n) && w.lines.some((l) => (l.number || '').includes(n))));
     const list = all.customers.filter((c) => (show === 'alles' || (show === 'nakijken' ? c.check : c.open) || !!s) && hit(c)); const max = Math.min(Math.max(parseInt(limit, 10) || 60, 1), 5000);
-    return { customers: list.slice(0, max), found: list.length, totals: all.totals, since: SINCE, canEdit: await this.canEdit(user), sync: this.lastRun, running: !!this._running };
+    return { customers: list.slice(0, max), found: list.length, totals: all.totals, since: SINCE, canEdit: await this.canEdit(user), sync: this.lastRun, running: !!this._running, excel: this._excelInfo(all.xl) };
+  }
+
+  // ---------- Excel van Isabel ----------
+  async _excel() { return (await this._q('SELECT id, file_name, uploaded_by, uploaded_at, data FROM ledger_excel ORDER BY id DESC LIMIT 1'))[0] || null; }
+
+  _excelInfo(x) { return x ? { fileName: x.file_name, by: x.uploaded_by, at: x.uploaded_at, savedAt: x.data.savedAt, savedBy: x.data.savedBy, lastDate: x.data.lastDate, lastNumber: x.data.lastNumber, invoices: Object.keys(x.data.invoices).length, items: x.data.items.length } : null; }
+
+  /** Excel inlezen: vervangt het vorige bestand volledig. Raakt Teamleader en de eigen aanpassingen in de cockpit niet. */
+  async importExcel(buffer, fileName, user) {
+    await this._assertEdit(user); if (!Buffer.isBuffer(buffer) || !buffer.length) throw fail(400, 'Kies een Excel-bestand (.xlsx).');
+    const data = await parseExcel(buffer); const prev = await this._excel();
+    if (prev && prev.data.savedAt && data.savedAt && data.savedAt < prev.data.savedAt) throw fail(409, `Dit bestand is ouder (bewaard op ${data.savedAt.slice(0, 10).split('-').reverse().join('/')}) dan het bestand dat al ingelezen is.`);
+    await this.pool.query('INSERT INTO ledger_excel (file_name, uploaded_by, data) VALUES ($1,$2,$3)', [text(fileName, 200) || 'Facturatieoverzicht.xlsx', user.name || null, JSON.stringify(data)]);
+    await this.pool.query('DELETE FROM ledger_excel WHERE id NOT IN (SELECT id FROM ledger_excel ORDER BY id DESC LIMIT 5)');
+    return this.compare(user);
+  }
+
+  async compare(user = null) {
+    const all = await this._build(); if (!all.xl) return { excel: null, diff: null, canEdit: await this.canEdit(user) };
+    return { excel: this._excelInfo(all.xl), canEdit: await this.canEdit(user), diff: compareExcel(all.xl.data, { customers: all.customers, tl: all.invoices, cleanNumber, since: SINCE }) };
   }
 
   // ---------- aanpassen ----------
