@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { buildLedger, offerRef, stepLabel, vatRate } = require('../src/billing/ledger');
+const { buildLedger, offerRef, invoiceLines, stepLabel, vatRate } = require('../src/billing/ledger');
 const { amount } = require('../src/billing/ledgerService');
 
 (async () => {
@@ -35,6 +35,15 @@ const { amount } = require('../src/billing/ledgerService');
   assert.deepStrictEqual(['Onze referentie: 3058', 'Leveren en plaatsen volgens offerte 2025/3058', 'Offerte nr. 412', 'offerte van 12/05', '30% na plaatsing', null].map(offerRef), ['3058', '3058', '412', null, null, null]);
   const lu = run({ deals: [deal('8', 'PV', 10433.99, { reference: '3058' }), deal('9', 'PV 2', 6232.5, { reference: '3087' })], owners: new Map(), invoices: [inv('l1', 3130.2, { project_ref: 'L8' }), inv('l2', 2768.61, { title: 'x volgens offerte 2025/3058' }), inv('l3', 4173.6, { project_ref: 'L8' }), inv('j1', 1869.75, { project_ref: 'L9' }), inv('j2', 2493, { project_ref: 'L9' }), inv('j3', 1869.75, { title: '30% na plaatsing panelen' })] });
   assert.equal(lu.w['d:8'].lines.find((l) => l.rest).excl, 361.58); assert.equal(lu.w['d:9'].open, false); assert.equal(lu.w['d:9'].lines.length, 3);
+  // 2025/684: 30% na plaatsing min de verrekening voor minder panelen -> juiste omschrijving en geen saldo
+  const il = invoiceLines([{ line_items: [{ description: '30% na plaatsing', total: { tax_exclusive: { amount: 3130.2 } } }, { description: 'Verrekening 4 panelen minder', quantity: 1, unit_price: { amount: -361.59 } }] }]);
+  assert.deepStrictEqual(il, { step: '30% na plaatsing', stepTotal: 3130.2, settled: 361.59 }); assert.equal(invoiceLines([{ line_items: [{ description: 'Werken', total: { tax_exclusive: { amount: 100 } } }, { description: 'Reeds gefactureerd voorschot', total: { tax_exclusive: { amount: -30 } } }] }]).settled, 0);
+  const st = run({ deals: [deal('8', 'PV', 10433.99, { reference: '3058' })], owners: new Map(), invoices: [inv('l1', 3130.2, { project_ref: 'L8' }), inv('l2', 2768.61, { offer_ref: '3058', ...il, step_total: il.stepTotal, invoice_date: '2025-12-29' }), inv('l3', 4173.6, { project_ref: 'L8', invoice_date: '2026-06-02' })] });
+  assert.deepStrictEqual(st.w['d:8'].lines.map((l) => l.label), ['30% bij bestelling', '30% na plaatsing (met verrekening)', '40% na plaatsing']); assert.equal(st.w['d:8'].adjust, -361.59); assert.equal(st.w['d:8'].check || st.w['d:8'].open, false);
+  // Danny Vanbergen: 70% min niet geplaatste zaken; met of zonder schijfregel op de factuur. Meerwerk op een schijf is geen "te veel gefactureerd"
+  const vb = (x) => run({ deals: [deal('8', 'LW', 18708.5)], owners: new Map(), invoices: [inv('v1', 5612.55, { project_ref: 'L8' }), inv('v2', 11736.2, { project_ref: 'L8', invoice_date: '2026-11-06', ...x })] }).w['d:8'];
+  for (const x of [{ step: '70% na opstart', step_total: 13095.95, settled: 1359.75 }, { step: '', step_total: 0, settled: 1359.75 }]) { const v = vb(x); assert.deepStrictEqual(v.lines.map((l) => l.label), ['30% bij bestelling', '70% na opstart (met verrekening)']); assert.equal(v.open, false); }
+  assert.equal(vb({}).lines.length, 3); assert.equal(vb({ step: '70% na opstart', step_total: 13095.95, settled: 0, excl: 13595.95 }).over, undefined);
   // exact bedrag, één mogelijkheid -> gekoppeld; twee gelijke facturen -> niet gokken; afgewerkt project met saldo -> na te kijken
   const g = run({ deals: [deal('6', 'A', 1000, { closed: true }), deal('7', 'B', 5000, { closed: true })], invoices: [inv('m', 300, { number: '4' }), inv('n', 700, { number: '5', invoice_date: '2025-08-01' }), inv('o', 1500, { number: '6' }), inv('p', 1500, { number: '7' })], owners: new Map() });
   assert.equal(g.w['d:6'].lines.length, 2); assert.equal(g.w['d:6'].check, false); assert.equal(g.w['i:m'], undefined); assert.ok(g.w['i:o'] && g.w['i:p']);
