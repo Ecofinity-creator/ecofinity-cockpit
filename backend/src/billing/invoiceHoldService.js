@@ -73,7 +73,8 @@ class InvoiceHoldService {
   }
 
   /** Schijven waarvan de fase voorbij is maar die nog niet via de cockpit gefactureerd werden. */
-  async pending(projectId) {
+  /** early: ook de slotfactuur van een project dat op "Uitvoering afgewerkt" (of in keuring) staat, voor de knop op de projectpagina. */
+  async pending(projectId, { early = false } = {}) {
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (!row) throw fail(404, 'Project niet gevonden.');
     let scheme = row.local_only ? row.billing_scheme : null;
@@ -85,13 +86,14 @@ class InvoiceHoldService {
     // cockpit_phase_code is enkel ingevuld in een cockpitfase (03b, 05b, 06a, 06b), ook bij cockpit-projecten
     const current = row.cockpit_phase_code || row.current_phase_code;
     const passed = passedInstallments(scheme, current, row.closed);
+    const rgMode = this.billing.regie ? (await this.billing.regie.state(projectId)).mode : 'vast';
+    if (early && rgMode !== 'volledig' && !row.closed && ['06', '06a', '06b'].includes(current)) passed.push(...(plan.SCHEMES[scheme] || []).filter((i) => i.phase === '06' && !passed.some((x) => x.key === i.key)));
     // factuur intussen gewist in Teamleader? dan staat die schijf weer open
     if (this.billing._releaseIfDeletedInTeamleader) for (const i of passed) await this.billing._releaseIfDeletedInTeamleader(projectId, i.key); // eslint-disable-line no-await-in-loop
     const done = new Set((await this.pool.query('SELECT installment FROM cockpit_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.installment));
     // volledig in regie: één eindfactuur uit de uren, geen aparte schijven
-    const rgMode = this.billing.regie ? (await this.billing.regie.state(projectId)).mode : 'vast';
     if (rgMode === 'volledig') return { scheme, items: passed.filter((i) => i.final && !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: 'Regiewerken: eindfactuur', pct: 1 })), regie: true };
-    const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct }));
+    const items = passed.filter((i) => !done.has(i.key)).map((i) => ({ key: i.key, phase: i.phase, label: i.label, pct: i.pct, ...(i.phase === '06' && ['06', '06a', '06b'].includes(current) ? { early: true } : {}) }));
     if (!items.length) return { scheme, items };
     // manueel in Teamleader gemaakte facturen tellen ook: anders zou dezelfde schijf twee keer gefactureerd worden
     let cov;
@@ -107,7 +109,7 @@ class InvoiceHoldService {
 
   /** Openstaande schijven + leveradres voor de projectpagina (afgesloten project: enkel als er nog iets openstaat). */
   async pendingWithAddress(projectId) {
-    const pend = await this.pending(projectId);
+    const pend = await this.pending(projectId, { early: true });
     const row = await this.projectsRepo.getProjectRow(projectId);
     if (pend.items.length || !row.closed) pend.deliveryAddress = await this.billing.deliveryInfo(projectId);
     const last = (plan.SCHEMES[pend.scheme] || []).find((i) => i.final);
@@ -126,7 +128,7 @@ class InvoiceHoldService {
   }
 
   async createNow(projectId, phaseCode, user, deliveryAddress = null, include = [], deliveryDate = null) {
-    const pend = await this.pending(projectId);
+    const pend = await this.pending(projectId, { early: true });
     const dup = (pend.invoiced || []).find((i) => (plan.SCHEMES[pend.scheme] || []).some((x) => x.key === i.key && x.phase === phaseCode));
     if (dup) throw fail(409, 'Deze schijf is al gefactureerd in Teamleader.');
     if (!pend.items.length && pend.note) throw fail(409, pend.note);

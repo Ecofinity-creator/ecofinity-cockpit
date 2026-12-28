@@ -9445,7 +9445,7 @@ function invoiceHoldBlock(p){
       : items.length ? `<div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
           <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
           ${st.pending.deliveryDate ? `<div style="margin-bottom:10px;">${invoiceDateField('data-ihdeliv', st.deliv||st.pending.deliveryDate.date, st.pending.deliveryDate.source, st.pending.deliveryDate.unsure, st.busy)}</div>` : ''}
-          ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
+          ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}${i.early?' <span class="sub">— kan nu al, of automatisch bij het doorschuiven naar "Administratie afgewerkt"</span>':''}</span>
             <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
           ${items.length>1 ? `<button class="q-btn" data-ihinvoice="${esc(items[items.length-1].phase)}" data-ihall ${st.busy?'disabled':''} style="margin:4px 0 8px;">Alles samen op één factuur</button>` : ''}
           <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
@@ -9652,7 +9652,8 @@ function rgPrint(d, notes){
 function bindRegie(main){
   const p = state.view==='detail' ? PROJECTS.find(x=>x.id===state.selectedId) : null; if(!p || !p.projectId) return;
   const st = rgState(p), on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
-  const save = async ch => { if(st.busy) return; const s = st.d.state, body = {...s, ...ch, off:{...s.off, ...(ch.off||{})}, trips:{...s.trips, ...(ch.trips||{})}}; st.busy = true; st.msg = null; render(); try{ st.d = await rgCall(p, '', body); st.error = null; }catch(err){ st.error = 'Niet bewaard: ' + err.message; } st.busy = false; render(); };
+  const save = async ch => { if(st.busy) return; const inv = Date.now() - (st.invDown||0) < 1500; st.invDown = 0; const s = st.d.state, body = {...s, ...ch, off:{...s.off, ...(ch.off||{})}, trips:{...s.trips, ...(ch.trips||{})}}; st.busy = true; st.msg = null; render(); try{ st.d = await rgCall(p, '', body); st.error = null; }catch(err){ st.error = 'Niet bewaard: ' + err.message; } st.busy = false; render();
+    if(inv && !st.error && st.d.draft && !st.d.draft.blocked) setTimeout(invoice, 30); }; // vanuit een invoerveld meteen op de factuurknop geklikt: eerst bewaren, dan de vraag tonen
   on('[data-rgretry]','click', ()=>{ st.error = null; render(); });
   on('[data-rgopen]','click', ()=>{ st.open = !st.open; st.touched = true; render(); if(st.open) rgMissing(p); });
   on('[data-rgbill]','click', ()=>{ st.open = true; st.touched = true; render(); const x = document.getElementById('rgBill'); if(x) x.scrollIntoView({block:'center'}); rgMissing(p); });
@@ -9664,8 +9665,10 @@ function bindRegie(main){
   on('[data-rgvat]','change', el=>save({vat: el.value===''?null:Number(el.value)}));
   on('[data-rgpp]','change', el=>save({perPerson: el.checked}));
   on('[data-rgroute]','click', ()=>save({route:null, recalcRoute:true}));
-  on('[data-rginvoice]','click', async ()=>{ if(st.busy) return; if(!confirm(`Conceptfactuur maken in Teamleader voor de regie: ${eur2(st.d.draft.total)} excl. btw?`)) return; st.busy = 'factuur'; st.msg = null; render();
-    try{ const r = await rgCall(p, '/factuur', {}); st.d = r.overview; st.error = null; st.msg = 'conceptfactuur gemaakt' + (r.warnings.length ? '. ' + r.warnings.join(' ') : ''); }catch(err){ st.error = 'Factuur niet gemaakt: ' + err.message; } st.busy = false; render(); });
+  on('[data-rginvoice]','pointerdown', ()=>{ st.invDown = Date.now(); });
+  const invoice = async ()=>{ st.invDown = 0; if(st.busy) return; if(!confirm(`Conceptfactuur maken in Teamleader voor de regie: ${eur2(st.d.draft.total)} excl. btw?`)) return; st.busy = 'factuur'; st.msg = null; render();
+    try{ const r = await rgCall(p, '/factuur', {}); st.d = r.overview; st.error = null; st.msg = 'conceptfactuur gemaakt' + (r.warnings.length ? '. ' + r.warnings.join(' ') : ''); }catch(err){ st.error = 'Factuur niet gemaakt: ' + err.message; } st.busy = false; render(); };
+  on('[data-rginvoice]','click', invoice);
   on('[data-rgassignall]','click', async ()=>{ const l = st.d.open; if(st.busy || !confirm(`${l.length} registratie${l.length===1?'':'s'} (${rgH(l.reduce((s,x)=>s+x.hours,0))}) op dit project zetten?`)) return; st.busy = true; render();
     try{ for(const x of l) st.d = await rgCall(p, '/toewijzen', {entryId:x.id}); st.error = null; }catch(err){ st.error = err.message; } st.busy = false; if(rgBus) rgBus.postMessage('uren'); render(); });
   on('[data-rgassign]','click', async el=>{ if(st.busy) return; st.busy = true; render(); try{ st.d = await rgCall(p, '/toewijzen', {entryId:el.dataset.rgassign}); st.error = null; }catch(err){ st.error = err.message; } st.busy = false; if(rgBus) rgBus.postMessage('uren'); render(); });
