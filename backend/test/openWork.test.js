@@ -98,5 +98,12 @@ const { linkRawEvents } = require('../src/planning/eventProject');
 
   assert.equal(await regieProjects.remove(p.projectId), true);
   assert.equal((await ow.list({ excluded: ['UX'] })).customers.find((c) => c.customerId === 'OW1').rows.length, 3, 'na verwijderen terug in de lijst');
+  // uren op de verkeerde klant geboekt: bewust op een project van een andere klant zetten
+  await pool.query("DELETE FROM time_entries WHERE id = 'zz-other'"); await pool.query("INSERT INTO time_entries (id, user_id, customer_id, started_on, duration_seconds) VALUES ('zz-other', 'U1', 'ANDERE-KLANT', CURRENT_DATE, 3600)");
+  const own = await regieProjects.create({ customerId: 'OW1', title: 'Juiste klant', vat: 0.21, stage: 'klaar' });
+  await assert.rejects(ow.assign({ projectId: own.projectId, keys: ['u:zz-other'] }), /andere klant/);
+  assert.strictEqual((await ow.assign({ projectId: own.projectId, keys: ['u:zz-other'], otherCustomer: true })).assigned, 1);
+  assert.ok((await regie._load(await regie._project(own.projectId))).entries.some((e) => e.id === 'zz-other'), 'telt mee op het project van de andere klant');
+  await regieProjects.remove(own.projectId); await pool.query("DELETE FROM time_entries WHERE id = 'zz-other'");
   await pool.end(); console.log('OPEN WORK TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
