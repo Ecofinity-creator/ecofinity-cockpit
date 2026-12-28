@@ -13,7 +13,10 @@ const VISIT_TYPES = ['bezoek', 'werk', 'taak'];
 const TYPE_LABEL = { bezoek: 'Bezoek', werk: 'Werk', taak: 'Taak' };
 /** Ontbrekende verslagen pas tellen vanaf de invoering (oude afspraken hebben er nooit een gehad). */
 const FEATURE_START = '2026-12-19';
-const MISSING_LOOKBACK_DAYS = 14;
+const MISSING_LOOKBACK_DAYS = 35;
+/** Herinnering: de avond zelf, daarna elke week opnieuw zolang verslag of werkbon ontbreekt, tot vier weken. */
+const REMIND_EVERY_DAYS = 7;
+const REMIND_MAX_DAYS = 28;
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const RE = {
@@ -122,4 +125,4 @@ async function annotateEvents(q, events, { activityTypes = [], now = new Date() 
   return events;
 }
 
-module.exports = { VISIT_TYPES, TYPE_LABEL, FEATURE_START, MISSING_LOOKBACK_DAYS, deriveVisitType, typeFromText, isEnded, reportMissing, requirements, annotateEvents, nowLocal };
+module.exports = { REMIND_EVERY_DAYS, REMIND_MAX_DAYS, VISIT_TYPES, TYPE_LABEL, FEATURE_START, MISSING_LOOKBACK_DAYS, deriveVisitType, typeFromText, isEnded, reportMissing, requirements, annotateEvents, nowLocal };

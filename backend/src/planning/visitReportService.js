@@ -6,13 +6,14 @@
  *   vragen zoals ze toen gesteld werden (fields), zodat latere wijzigingen oude verslagen niet raken.
  * - Bewaren -> notitie op de deal in Teamleader. Opvolging van een open offerte telt ook mee als
  *   offerte-opvolging (QuoteVisitService.register: notitie + scorebord + eventuele nieuwe opvolgdatum).
- * - 's Avonds (18–21 u) een herinnering aan wie vandaag een bezoek of werk had zonder verslag/werkbon.
+ * - 's Avonds (18–21 u) een herinnering aan wie vandaag een bezoek of werk had zonder verslag/werkbon;
+ *   blijft het ontbreken, dan elke week opnieuw (tot vier weken).
  */
 const PDFDocument = require('pdfkit');
 const Sig = require('../mail/mailSignature');
 const { decoratePages } = require('../safety/lmraService');
 const { technicianNames } = require('../workorders/workOrderService');
-const { VISIT_TYPES, TYPE_LABEL, MISSING_LOOKBACK_DAYS, annotateEvents, requirements, reportMissing } = require('./visitTypes');
+const { REMIND_EVERY_DAYS, REMIND_MAX_DAYS, VISIT_TYPES, TYPE_LABEL, MISSING_LOOKBACK_DAYS, annotateEvents, requirements, reportMissing } = require('./visitTypes');
 
 const SETTINGS_KEY = 'visit_report_templates';
 const TZ = 'Europe/Brussels';
@@ -417,7 +418,7 @@ class VisitReportService {
     return [...out];
   }
 
-  /** 's Avonds (18–21 u): per medewerker één mail met de verslagen/werkbonnen die vandaag nog ontbreken. */
+  /** 's Avonds (18–21 u): per medewerker één mail met wat vandaag ontbreekt, en wat al een week of langer ontbreekt (wekelijks). */
   async runReminders({ now = new Date() } = {}) {
     if (!this.mailService || !this.mailService.configured || !this.getAgenda()) return { sent: 0, skipped: true };
     const hm = FMT_HM.format(now);
@@ -426,8 +427,10 @@ class VisitReportService {
     let sent = 0;
     try {
       const today = FMT_DAY.format(now);
-      const week = await this.getAgenda().week(today, today);
-      const todo = week.events.filter((e) => reportMissing(e, now) && (e.endDate || e.date) === today);
+      const week = await this.getAgenda().week(addDays(today, -(REMIND_MAX_DAYS + 6)), today); // +6: ook ingehaald als er een avond niets vertrok
+      const endDay = (e) => e.endDate || e.date; const weekAgo = addDays(today, -REMIND_EVERY_DAYS);
+      const todo = week.events.filter((e) => reportMissing(e, now) && (endDay(e) === today || endDay(e) <= weekAgo))
+        .sort((x, y) => (endDay(x) + (x.start || '')).localeCompare(endDay(y) + (y.start || '')));
       const byMail = new Map();
       for (const e of todo) {
         // eslint-disable-next-line no-await-in-loop
@@ -440,21 +443,25 @@ class VisitReportService {
         const claimed = [];
         for (const e of evs) {
           // eslint-disable-next-line no-await-in-loop
-          const c = await this._q('INSERT INTO report_reminders (event_id, day, to_email) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING event_id', [String(e.id), today, to]);
+          const c = await this._q(`INSERT INTO report_reminders (event_id, day, to_email) SELECT $1, $2::date, $3
+            WHERE NOT EXISTS (SELECT 1 FROM report_reminders r WHERE r.event_id = $1 AND r.to_email = $3 AND r.status = 'sent' AND r.day > $2::date - ${REMIND_EVERY_DAYS})
+            ON CONFLICT DO NOTHING RETURNING event_id`, [String(e.id), today, to]);
           if (c.rows.length) claimed.push(e);
         }
         if (!claimed.length) continue;
-        const rows = claimed.map((e) => {
+        const line = (e) => {
           const what = requirements(e.visitType).report === 'werkbon' ? 'werkbon' : 'bezoeksverslag';
           const link = `${this.appUrl}#/${what === 'werkbon' ? 'werkbonnen/afspraak' : 'verslagen/afspraak'}/${encodeURIComponent(e.id)}`;
-          return `<li><b>${escHtml(e.customer ? e.customer.name || e.title : e.title)}</b> (${escHtml(e.start || '')}) – ${what} ontbreekt · <a href="${link}">invullen</a></li>`;
-        });
-        const html = `<p>Hallo,</p><p>Voor deze afspraak${claimed.length > 1 ? 'en' : ''} van vandaag ontbreekt nog een verslag:</p><ul>${rows.join('')}</ul>
+          return `<li><b>${escHtml(e.customer ? e.customer.name || e.title : e.title)}</b> (${endDay(e) === today ? '' : `${endDay(e).split('-').reverse().join('/')} `}${escHtml(e.start || '')}) – ${what} ontbreekt · <a href="${link}">invullen</a></li>`;
+        };
+        const late = claimed.filter((e) => endDay(e) !== today); const fresh = claimed.filter((e) => endDay(e) === today); const mv = (l) => (l.length > 1 ? 'en' : '');
+        const html = `<p>Hallo,</p>${late.length ? `<p><b>Voor deze afspraak${mv(late)} ontbreekt al een week of langer een werkbon of verslag.</b> Zonder werkbon kan het werk vergeten worden bij de facturatie:</p><ul>${late.map(line).join('')}</ul>` : ''}
+          ${fresh.length ? `<p>Voor deze afspraak${mv(fresh)} van vandaag ontbreekt nog een verslag:</p><ul>${fresh.map(line).join('')}</ul>` : ''}
           <p>Vul ${claimed.length > 1 ? 'ze' : 'het'} in via de Ecofinity-app → <b>Werkbonnen</b>.</p>
           <p style="color:#777; font-size:12px;">Was dit geen bezoek of werk? Zet de soort van de afspraak dan op "Taak".</p>`;
         try {
           // eslint-disable-next-line no-await-in-loop
-          await this.mailService.mailer.send({ to: [to], subject: `Verslag ontbreekt (${claimed.length})`, html });
+          await this.mailService.mailer.send({ to: [to], subject: late.length ? `Herinnering: werkbon of verslag ontbreekt al een week of langer (${late.length})` : `Verslag ontbreekt (${claimed.length})`, html });
           sent += 1;
         } catch (err) {
           // eslint-disable-next-line no-await-in-loop
