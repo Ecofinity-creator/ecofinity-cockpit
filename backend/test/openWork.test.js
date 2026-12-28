@@ -14,7 +14,7 @@ const { linkRawEvents } = require('../src/planning/eventProject');
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
   const { OpenWorkService } = require('../src/regie/openWorkService'); const { RegieProjectService } = require('../src/regie/regieProjectService'); const { RegieService } = require('../src/regie/regieService');
   const { TimeTrackingService } = require('../src/billing/timeTrackingService'); const { AgendaService } = require('../src/planning/agendaService'); const { WorkOrderService } = require('../src/workorders/workOrderService');
-  await pool.query("DELETE FROM time_entries; DELETE FROM work_orders; DELETE FROM work_ignored; DELETE FROM agenda_local_events; DELETE FROM agenda_event_project; DELETE FROM agenda_tl_status; DELETE FROM deals WHERE customer_id IN ('OW1','OW2')");
+  await pool.query("DELETE FROM time_entries; DELETE FROM work_orders; DELETE FROM work_ignored; DELETE FROM regie_invoices; DELETE FROM agenda_local_events; DELETE FROM agenda_event_project; DELETE FROM agenda_tl_status; DELETE FROM deals WHERE customer_id IN ('OW1','OW2')");
   await pool.query("INSERT INTO agenda_members (id, name, work_days) VALUES (9902, 'Koen', '{0,1,2,3,4,5,6}') ON CONFLICT (id) DO UPDATE SET work_days = EXCLUDED.work_days");
   const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
   const client = { call: async (a, b) => (a === 'contacts.list' ? { data: (b.filter.ids || []).map((id) => ({ id, first_name: 'Klant', last_name: id })) } : a === 'contacts.info' ? { data: { id: b.id, first_name: 'Klant', last_name: b.id } }
@@ -44,6 +44,17 @@ const { linkRawEvents } = require('../src/planning/eventProject');
   const loaded = await regie._load(await regie._project(p.projectId));
   assert.deepStrictEqual([loaded.entries.length, loaded.wos.length], [1, 1]);
   assert.deepStrictEqual((await ow.list({ excluded: ['UX'] })).customers.find((c) => c.customerId === 'OW1').rows.map((r) => r.key), ['u:t2'], 'niet aangevinkt blijft staan');
+  // tussentijdse factuur bij "volledig in regie": gefactureerde uren komen niet terug op de eindfactuur
+  const drafts = []; regie.billing = { draftRegie: async (id, d) => { drafts.push(d); return { invoiceId: 'INV1', warnings: [] }; } };
+  await regie.save(p.projectId, { mode: 'volledig', vat: 0.06, rate: 55, kmPrice: 1, travelRate: 30, route: { address: 'Werf 1', km: 2, min: 6 } }, 'Steven');
+  const inv = await regie.invoice(p.projectId, 'Steven');
+  assert.ok(inv.created && drafts[0].hours >= 4 && drafts[0].total > 0); assert.equal(inv.overview.state.mode, 'volledig');
+  assert.deepStrictEqual([inv.overview.draft.hours, inv.overview.invoices.length], [0, 1]);
+  await assert.rejects(regie.invoice(p.projectId, 'Steven'), (e) => e.status === 409, 'niet twee keer');
+  await te('t7', 'U1', 1); await time.assignEntries([{ entryId: 't7', projectId: p.projectId }]);
+  assert.equal((await regie.part(p.projectId)).hours, 4, 'enkel de nieuwe uren blijven over');
+  await regie.save(p.projectId, { mode: 'vast' }, 'Steven'); await assert.rejects(regie.invoice(p.projectId), /vaste prijs/); await regie.save(p.projectId, { mode: 'volledig', vat: 0.06 }, 'Steven');
+  await pool.query("DELETE FROM time_entries WHERE id = 't7'");
   // werkbon later aanpassen: blijft op het project
   await workOrders.saveForEvent(e1, { text: 'Kraan vervangen, getest', hours: 1.5 }, { name: 'Koen' });
   assert.equal((await pool.query('SELECT project_id FROM work_orders WHERE event_id = $1', [e1])).rows[0].project_id, p.projectId);
