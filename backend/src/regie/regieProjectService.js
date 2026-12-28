@@ -55,7 +55,9 @@ class RegieProjectService {
         VALUES ($1,$2,$3,$4,FALSE,TRUE,TRUE,$5, now(), now(), $6)`, [projectId, dealId, name, stage === 'klaar' ? '06' : '05', SCHEME, tid]);
       if (tid) await c.query("INSERT INTO ticket_messages (ticket_id, kind, party, body, author) VALUES ($1,'system','intern',$2,$3)", [tid, `Regieproject "${name}" gekoppeld${author ? ` door ${author}` : ''} (wordt samen met dit ticket gefactureerd).`, author]);
       for (const code of STAGES[stage]) await c.query('INSERT INTO local_phase_done (project_id, phase_code, author) VALUES ($1,$2,$3)', [projectId, code, author]); // eslint-disable-line no-await-in-loop
-      await c.query('INSERT INTO project_regie (project_id, data, updated_by) VALUES ($1,$2,$3)', [projectId, JSON.stringify(cleanState({ mode: 'volledig', vat: Number(vat) })), author]);
+      // rijtijdtarief: het laatst gebruikte, zichtbaar ingevuld (bestaande projecten blijven zoals ze zijn)
+      const def = ((await c.query("SELECT value FROM settings WHERE key = 'regie_defaults'")).rows[0] || {}).value || {};
+      await c.query('INSERT INTO project_regie (project_id, data, updated_by) VALUES ($1,$2,$3)', [projectId, JSON.stringify(cleanState({ mode: 'volledig', vat: Number(vat), travelRate: def.travelRate })), author]);
       await c.query('COMMIT');
     } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
 

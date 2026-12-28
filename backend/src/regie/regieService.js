@@ -243,7 +243,7 @@ class RegieService {
     const p = await this._project(projectId);
     if (body && body.recalcRoute === true) await this.pool.query('UPDATE project_regie SET route = NULL WHERE project_id = $1', [p.project_id]);
     await this.pool.query('INSERT INTO project_regie (project_id, data, updated_by, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (project_id) DO UPDATE SET data = EXCLUDED.data, updated_by = EXCLUDED.updated_by, updated_at = now()', [p.project_id, JSON.stringify(cleanState(body)), author || null]);
-    const s = cleanState(body); const def = {}; for (const k of ['rate', 'kmPrice']) if (s[k] != null) def[k] = s[k]; // onthouden voor het volgende project
+    const s = cleanState(body); const def = {}; for (const k of ['rate', 'kmPrice', 'travelRate']) if (s[k] != null) def[k] = s[k]; // onthouden voor het volgende project
     if (Object.keys(def).length) await this.pool.query("INSERT INTO settings (key, value) VALUES ('regie_defaults', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value", [JSON.stringify(def)]);
     return this.get(projectId);
   }
