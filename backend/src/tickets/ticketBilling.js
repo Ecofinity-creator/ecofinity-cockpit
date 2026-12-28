@@ -79,7 +79,7 @@ class TicketBilling {
     const ivs = (await this.pool.query(`SELECT * FROM interventions WHERE ticket_id = $1 AND kind = 'interventie' AND invoice_id IS NULL AND billing IN ('betalend','te_bepalen') AND status <> 'geannuleerd' ORDER BY id`, [t.id])).rows;
     for (const iv of ivs) {
       const nr = `INT-${String(iv.id).padStart(4, '0')}`; const it = rate(s.vatRate);
-      const blocked = iv.billing === 'te_bepalen' ? 'kies eerst hoe deze interventie gefactureerd wordt' : iv.status !== 'afgewerkt' || !iv.workorder ? 'de interventie is nog niet afgewerkt' : iv.invoice_state === 'bezig' ? 'er wordt al een factuur gemaakt' : !it ? 'btw-tarief niet gevonden' : null;
+      const blocked = iv.billing === 'te_bepalen' ? 'kies eerst hoe deze interventie gefactureerd wordt' : !iv.workorder ? 'staat op betalend, maar er is geen werkbon in de cockpit. Staan de uren al op het regieproject (werkbon uit Teamleader)? Kies dan de eerste knop' : iv.status !== 'afgewerkt' ? 'de interventie is nog niet afgewerkt' : iv.invoice_state === 'bezig' ? 'er wordt al een factuur gemaakt' : !it ? 'btw-tarief niet gevonden' : null;
       const date = iv.workorder ? nl(iv.workorder.at || Date.now()) : '';
       parts.push({ kind: 'interventie', id: iv.id, label: `Interventie ${nr}`, blocked, hours: iv.workorder ? Number(iv.workorder.hours) || 0 : 0, lines: blocked ? [] : invoiceLines(iv, iv.workorder, s, date).map((l) => ({ ...l, taxRateId: it.id, section: `Interventie ${date}` })) });
     }
