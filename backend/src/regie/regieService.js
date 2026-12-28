@@ -169,16 +169,18 @@ class RegieService {
     const state = await this.state(projectId); if (state.mode === 'vast') return null;
     const p = await this._project(projectId); const { entries, wos, open } = await this._load(p); const billed = await this._billed(p.project_id);
     const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days, await this._prices(state), await this._route(p.project_id, state), p.project_title || p.deal_title);
-    if (open.length) d.warnings.push(`${open.length} urenregistratie${open.length === 1 ? '' : 's'} van deze klant hoor${open.length === 1 ? 't' : 'en'} nog bij geen project: kijk dat na op de projectpagina.`);
+    if (open.length) d.warnings.push(`${open.length} urenregistratie${open.length === 1 ? '' : 's'} van deze klant ${open.length === 1 ? 'hoort' : 'horen'} nog bij geen project: kijk dat na op de projectpagina.`);
     return { ...d, mode: state.mode, vat: state.vat, billedIds: billed.invoices.map((i) => i.id) };
   }
 
-  /** Aparte conceptfactuur voor de regie bovenop de offerte. */
+  /** Aparte conceptfactuur: regie bovenop de offerte, of tussentijds bij een project volledig in regie. Wat erop staat, komt niet meer op de eindfactuur. */
   async invoice(projectId, author) {
     const p = await this._project(projectId); if (this._busy.has(p.project_id)) throw fail(409, 'Er wordt al een factuur gemaakt.');
     this._busy.add(p.project_id);
     try {
-      const d = await this.part(p.project_id); if (!d || d.mode !== 'bovenop') throw fail(409, 'Kies eerst "regie bovenop de offerte".');
+      const d = await this.part(p.project_id); if (!d) throw fail(409, 'Dit project staat op "vaste prijs": kies eerst een regievorm.');
+      const tk = d.mode === 'volledig' ? (await this.pool.query('SELECT t.number FROM projects p JOIN tickets t ON t.id = p.ticket_id WHERE p.project_id = $1', [p.project_id])).rows[0] : null;
+      if (tk) throw fail(409, `Dit project wordt samen gefactureerd met ticket ${tk.number}: maak de factuur in het ticket.`);
       if (d.blocked) throw fail(409, d.blocked);
       const r = await this.billing.draftRegie(p.project_id, d);
       await this.mark(p.project_id, r.invoiceId, d.keys, d.total, author);
