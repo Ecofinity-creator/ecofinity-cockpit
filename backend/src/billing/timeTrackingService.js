@@ -350,12 +350,12 @@ TimeTrackingService.prototype.suggest = async function suggest(customerId, title
   return suggestHours(entries, titles, projects);
 };
 
-/** Meerdere registraties in één keer toewijzen; wat niet klopt wordt overgeslagen. items: [{ entryId, projectId }] */
-TimeTrackingService.prototype.assignEntries = async function assignEntries(items) {
+/** Meerdere registraties in één keer toewijzen; wat niet klopt wordt overgeslagen. items: [{ entryId, projectId }]. anyCustomer: bewust op een project van een andere klant (verkeerd geboekt in Teamleader). */
+TimeTrackingService.prototype.assignEntries = async function assignEntries(items, { anyCustomer = false } = {}) {
   const r = await this.pool.query(`UPDATE time_entries e SET manual_project_id = x.project_id
       FROM unnest($1::text[], $2::text[]) AS x(entry_id, project_id)
      WHERE e.id = x.entry_id AND e.project_id IS NULL AND e.manual_project_id IS NULL
-       AND EXISTS (SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = x.project_id AND d.customer_id = e.customer_id) RETURNING e.id`, [items.map((i) => i.entryId), items.map((i) => i.projectId)]);
+       AND EXISTS (SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = x.project_id AND ($3::boolean OR d.customer_id = e.customer_id)) RETURNING e.id`, [items.map((i) => i.entryId), items.map((i) => i.projectId), anyCustomer === true]);
   for (const id of new Set(items.map((i) => i.projectId))) await this._regieDate(id); // eslint-disable-line no-await-in-loop
   return { assigned: r.rows.map((x) => x.id) };
 };

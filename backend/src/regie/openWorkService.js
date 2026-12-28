@@ -106,14 +106,16 @@ class OpenWorkService {
   }
 
   /** Uren en werkbonnen van één klant aan een bestaand project hangen; wat intussen al een project heeft, blijft zo. */
-  async assign({ projectId, keys } = {}, author = null) {
+  /** otherCustomer: bewust op een project van een andere klant zetten. */
+  async assign({ projectId, keys, otherCustomer = false } = {}, author = null) {
+    const any = otherCustomer === true;
     if (!ID_RE.test(String(projectId || ''))) throw fail(400, 'Kies een project.');
     const { u, w } = splitKeys(keys); if (!u.length && !w.length) throw fail(400, 'Vink minstens één werkbon aan.');
     const p = (await this.pool.query('SELECT p.project_id, p.deal_id, d.customer_id, d.customer_tl_id FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = $1', [projectId])).rows[0];
     if (!p) throw fail(404, 'Project niet gevonden.');
     const cust = [p.customer_id, p.customer_tl_id].filter(Boolean);
-    const hours = u.length ? (await this.time.assignEntries(u.map((entryId) => ({ entryId, projectId })))).assigned : [];
-    const wos = w.length ? (await this.pool.query('UPDATE work_orders SET project_id = $2, deal_id = $3 WHERE id = ANY($1::int[]) AND project_id IS NULL AND customer_id = ANY($4::text[]) RETURNING id, event_id', [w, p.project_id, p.deal_id, cust])).rows : [];
+    const hours = u.length ? (await this.time.assignEntries(u.map((entryId) => ({ entryId, projectId })), { anyCustomer: any })).assigned : [];
+    const wos = w.length ? (await this.pool.query('UPDATE work_orders SET project_id = $2, deal_id = $3 WHERE id = ANY($1::int[]) AND project_id IS NULL AND ($5::boolean OR customer_id = ANY($4::text[])) RETURNING id, event_id', [w, p.project_id, p.deal_id, cust, any])).rows : [];
     // de afspraak onthoudt het project, anders verliest de werkbon het bij een aanpassing
     for (const x of wos) if (x.event_id) await setEventProject((s, a) => this.pool.query(s, a), x.event_id, p.deal_id, author); // eslint-disable-line no-await-in-loop
     if (isRegieDeal(p.deal_id) && wos.length) {
@@ -140,7 +142,7 @@ class OpenWorkService {
     const keys = body.keys || []; splitKeys(keys);
     const p = await this.regieProjects.create({ customerId: body.customerId, customer: body.customer, title: body.title, vat: body.vat, stage: body.stage, ticketId: body.ticketId || null }, author);
     if (!keys.length) return { ...p, assigned: 0, skipped: 0 };
-    try { return { ...p, ...(await this.assign({ projectId: p.projectId, keys }, author)) }; } catch (e) { return { ...p, assigned: 0, skipped: keys.length, warning: e.message }; }
+    try { return { ...p, ...(await this.assign({ projectId: p.projectId, keys, otherCustomer: body.otherCustomer === true }, author)) }; } catch (e) { return { ...p, assigned: 0, skipped: keys.length, warning: e.message }; }
   }
 
   async ignore({ keys, on } = {}, author = null) {
