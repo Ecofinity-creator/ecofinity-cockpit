@@ -216,7 +216,10 @@ class RegieService {
     const [names, types] = await Promise.all([this._names(), this._workTypes()]);
     const entries = await this._entries('COALESCE(manual_project_id, project_id) = $1', [p.project_id], names, types);
     // klant had meerdere projecten lopen: zelf te kiezen
-    const open = p.customer_id ? await this._entries('customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous AND started_on >= $2::date', [p.customer_id, p.ordered || '2000-01-01'], names, types) : [];
+    // regieproject: alle uren van de klant zonder project, ook van voor het project gemaakt werd (dat gebeurt vaak achteraf)
+    const open = !p.customer_id ? [] : isRegieDeal(p.deal_id)
+      ? await this._entries("customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND started_on >= CURRENT_DATE - 550 AND NOT EXISTS (SELECT 1 FROM work_ignored w WHERE w.key = 'u:' || time_entries.id)", [p.customer_id], names, types)
+      : await this._entries('customer_id = $1 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous AND started_on >= $2::date', [p.customer_id, p.ordered || '2000-01-01'], names, types);
     const wos = (await this.pool.query(`SELECT * FROM work_orders WHERE project_id = $1 OR deal_id = $2 OR ($5::boolean AND project_id IS NULL AND deal_id IS NULL AND customer_id = $3 AND source = 'planning' AND work_date >= $4::date) ORDER BY work_date`,
       [p.project_id, p.deal_id, p.customer_id, p.ordered || '2000-01-01', !isRegieDeal(p.deal_id)])).rows.map((w) => ({ id: Number(w.id), ref: `WB-${String(w.id).padStart(4, '0')}`, eventId: w.event_id || null,
       date: w.work_date instanceof Date ? FMT_DAY.format(w.work_date) : String(w.work_date).slice(0, 10), start: w.start_time, end: w.end_time, hours: Number(w.hours) || 0, travel: !!w.travel, text: w.text, materials: Array.isArray(w.materials) ? w.materials : [], technicians: w.technicians, createdBy: w.created_by }));
