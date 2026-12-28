@@ -545,6 +545,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .lg-c tr:first-child td{border-top:2px solid #000;} .lg-c:last-child tr:last-child td{border-bottom:2px solid #000;}
 .lg td:nth-child(1){min-width:170px;} .lg td:nth-child(4){min-width:210px;} .lg td:nth-child(6){min-width:140px;}
 .lg .lg-blauw, .lg-key i.lg-blauw{background:#00B0F0;} .lg .lg-oranje, .lg-key i.lg-oranje{background:#FFC000;}
+.lg .lg-check, .lg-key i.lg-check{background:repeating-linear-gradient(45deg,#FFE9B0 0 5px,#fff6dc 5px 10px);}
 .lg .lg-note{color:#f00;} .lg-ph{color:#bbb; font-size:12px;} .lg-warn{color:#b5502b; font-size:12px;}
 .lg .lg-can{cursor:cell;} .lg .lg-can:hover{outline:2px solid #217346; outline-offset:-2px;}
 .lg .lg-ed{padding:0; outline:2px solid #217346; outline-offset:-2px;} .lg .lg-ed input, .lg .lg-ed textarea, .lg .lg-ed select{width:100%; min-width:90px; box-sizing:border-box; border:none; outline:none; font:inherit; padding:1px 6px; background:#fff;}
@@ -9493,10 +9494,10 @@ function lgCustomer(c){
       const ik = w.key, top = i===0;
       const edl = l.own || (l.key && l.key.startsWith('i:'));
       rows.push(`${top ? lgCell(ik,'offer', esc(w.offer||''), w.offer) + lgCell(ik,'ok', w.ok?`ok ${fmt(w.ok)}`:'', w.ok, 'nw', 'date')
-          + lgCell(ik,'title', `${esc(w.title||'')}${w.dealId&&w.projectId?` <button class="lg-go" data-lgopen="${esc(w.dealId)}" title="Project openen in de cockpit">↗</button>`:''}${w.closed&&w.open?' <span class="sub" title="Project is afgewerkt in de cockpit, maar nog niet volledig gefactureerd">(afgewerkt)</span>':''}`, w.title)
+          + lgCell(ik,'title', `${esc(w.title||'')}${w.dealId&&w.projectId?` <button class="lg-go" data-lgopen="${esc(w.dealId)}" title="Project openen in de cockpit">↗</button>`:''}${w.closed&&(w.open||w.check)?' <span class="sub" title="Project is afgewerkt in de cockpit, maar nog niet volledig gefactureerd">(afgewerkt)</span>':''}`, w.title)
           + lgCell(ik,'amount', lgN(w.amount)+(w.amountEdited&&!w.manual?'<span class="sub" title="Bedrag aangepast in het overzicht">*</span>':''), w.amount==null?'':String(w.amount).replace('.',','), 'r') : '<td></td><td></td><td></td><td></td>'}
         ${edl ? lgCell(l.key,'label', esc(l.label||''), l.auto?'':l.label) : `<td>${esc(l.label||'')}</td>`}
-        ${l.own ? lgCell(l.key,'excl', lgN(l.excl), l.excl==null?'':String(l.excl).replace('.',','), 'r '+(l.color?'lg-'+l.color:'')) : `<td class="r ${l.color?'lg-'+l.color:''}" title="${l.color==='blauw'?'Conceptfactuur in Teamleader':l.rest?'Nog te factureren':''}">${lgN(l.excl)}</td>`}
+        ${l.own ? lgCell(l.key,'excl', lgN(l.excl), l.excl==null?'':String(l.excl).replace('.',','), 'r '+(l.color?'lg-'+l.color:'')) : `<td class="r ${l.check?'lg-check':l.color?'lg-'+l.color:''}" title="${l.color==='blauw'?'Conceptfactuur in Teamleader':l.check?'Project is afgewerkt, maar dit saldo is niet gefactureerd volgens Teamleader':l.rest?'Nog te factureren':l.guess?'Automatisch bij dit project gezet omdat het bedrag exact past':''}">${lgN(l.excl)}</td>`}
         ${l.own ? lgCell(l.key,'rate', lgN(l.vat), l.rate==null?'':String(l.rate), 'r') : `<td class="r">${lgN(l.vat)}</td>`}
         <td class="r">${lgN(l.incl)}</td>
         ${l.own ? lgCell(l.key,'number', `<b>${esc(l.number||'')}</b>`, l.number) : `<td class="nw">${l.number ? (l.url?`<a href="${esc(l.url)}" target="teamleader" title="${l.paid?'Betaald':'Nog niet betaald'} — openen in Teamleader"><b>${esc(l.number)}</b></a>`:`<b>${esc(l.number)}</b>`) : l.url && l.color==='blauw' ? `<a href="${esc(l.url)}" target="teamleader" class="sub">concept ↗</a>` : ''}</td>`}
@@ -9525,8 +9526,9 @@ function viewLedger(){
   return `<div class="pagehead"><h1>Facturatieoverzicht</h1><div class="desc">Per klant alle projecten en hun schijven, automatisch uit Teamleader.${d && d.canEdit ? ' Klik op een cel om ze aan te vullen.' : ''}</div></div>
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
       <input type="search" id="lgQ" value="${esc(lg.q)}" placeholder="Klant, project of nummer…" style="width:240px; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
-      <div class="ag-seg">${[['open','Nog iets open'],['alles','Alle klanten']].map(([k,l])=>`<button class="${lg.show===k?'on':''}" data-lgshow="${k}">${l}</button>`).join('')}</div>
+      <div class="ag-seg">${[['open','Nog iets open'],['nakijken',`Na te kijken${d && d.totals.checkCount!=null ? ` (${d.totals.checkCount})` : ''}`],['alles','Alle klanten']].map(([k,l])=>`<button class="${lg.show===k?'on':''}" data-lgshow="${k}">${l}</button>`).join('')}</div>
       <span class="lg-key"><i class="lg-blauw"></i>concept in Teamleader${d?` (€ ${lgN(d.totals.drafts)})`:''}</span><span class="lg-key"><i class="lg-oranje"></i>nog te factureren${d?` (€ ${lgN(d.totals.open)})`:''}</span>
+      <span class="lg-key" title="Project is afgewerkt in de cockpit, maar niet alles is gefactureerd volgens Teamleader"><i class="lg-check"></i>na te kijken${d && d.totals.check!=null?` (€ ${lgN(d.totals.check)})`:''}</span>
       <span style="flex:1;"></span><button class="pill-btn" data-lgxls ${state.connected?'':'disabled'}>Excel downloaden</button><button class="pill-btn" data-lgsync ${state.connected?'':'disabled'}>Vernieuwen</button></div>
     ${lg.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(lg.error)}</div>` : ''}${s && s.error ? `<div class="warnbox" style="margin-bottom:10px;">⚠ Teamleader kon niet volledig gelezen worden: ${esc(s.error)}</div>` : ''}
     <div class="sub" style="margin-bottom:6px;">${lg.loading ? 'Laden…' : d ? `${d.found} klant${d.found===1?'':'en'}${d.running?' · facturen worden opgehaald uit Teamleader…':s?` · bijgewerkt ${new Date(s.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}`:''} · bestellingen en facturen vanaf ${fmt(d.since)}` : ''}</div>

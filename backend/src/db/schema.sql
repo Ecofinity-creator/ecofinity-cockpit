@@ -1812,3 +1812,10 @@ CREATE TABLE IF NOT EXISTS ledger_lines (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_lines_item ON ledger_lines(item_key);
+-- Projecten uit de oude projectmodule van Teamleader, ook afgewerkte: factuur -> project -> deal
+CREATE TABLE IF NOT EXISTS tl_projects (
+  id      TEXT PRIMARY KEY,
+  deal_id TEXT,
+  title   TEXT,
+  seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

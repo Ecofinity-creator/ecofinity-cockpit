@@ -9,7 +9,8 @@ const SINCE = '2023-01-01';
 const RUN_EVERY_MS = 15 * 60 * 1000; const FULL_EVERY_MS = 24 * 60 * 60 * 1000;
 const EDITORS_KEY = 'ledger_editors'; const DEFAULT_EDITORS = ['steven@ecofinity.eu', 'isabel@ecofinity.eu'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const ITEM_RE = /^(d:[A-Za-z0-9-]{1,80}|m:\d{1,9}|i:[A-Za-z0-9-]{1,64})$/;
+const HOME_RE = /^([dp]:[A-Za-z0-9-]{1,80}|m:\d{1,9})$/;
+const ITEM_RE = /^([dp]:[A-Za-z0-9-]{1,80}|m:\d{1,9}|i:[A-Za-z0-9-]{1,64})$/;
 const amt = (m) => (m && m.amount != null ? Number(m.amount) : null);
 const day = (v) => (v ? String(v).slice(0, 10) : null);
 const text = (v, max) => String(v == null ? '' : v).replace(/\r/g, '').trim().slice(0, max);
@@ -97,9 +98,21 @@ class LedgerService {
       if (full && inv.complete && ids.length) await this.pool.query("DELETE FROM tl_invoices WHERE kind = 'factuur' AND status <> 'draft' AND NOT (id = ANY($1::text[]))", [ids]);
       if (cr.complete && crIds.length) await this.pool.query("DELETE FROM tl_invoices WHERE kind = 'creditnota' AND NOT (id = ANY($1::text[]))", [crIds]);
       stats.invoices = ids.length + draftIds.length; this.lastSyncAt = started; if (full) this._lastFull = started;
+      if (full) await this._projects();
       await this._references(); await this._titles();
     } catch (e) { stats.error = e.message; console.warn('[facturatieoverzicht] ophalen mislukt:', e.message); }
     this.lastRun = stats; return stats;
+  }
+
+  /** Alle projecten uit de oude projectmodule (ook afgewerkte), met hun deal. */
+  async _projects() {
+    const p = await this._pages('projects.list', { sort: [{ field: 'created_at', order: 'desc' }] });
+    const rows = p.rows.filter((x) => x && x.id).map((x) => ({ id: x.id, deal_id: x.source && x.source.type === 'deal' ? x.source.id : null, title: String(x.title || '').slice(0, 200) }));
+    for (let n = 0; n < rows.length; n += 500) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.pool.query(`INSERT INTO tl_projects (id, deal_id, title, seen_at) SELECT DISTINCT ON (id) id, deal_id, title, now() FROM jsonb_to_recordset($1::jsonb) AS x(id text, deal_id text, title text)
+        ON CONFLICT (id) DO UPDATE SET deal_id = EXCLUDED.deal_id, title = EXCLUDED.title, seen_at = now()`, [JSON.stringify(rows.slice(n, n + 500))]);
+    }
   }
 
   /** Dealnummers (offertenummer in het overzicht), 100 per oproep. Een deal die Teamleader niet teruggeeft, vragen we niet opnieuw. */
@@ -113,8 +126,8 @@ class LedgerService {
   }
 
   /** Omschrijving van facturen zonder project: eerste regel van de factuur. Per ronde een beperkt aantal, nieuwste eerst. */
-  async _titles(max = 80) {
-    const rows = await this._q(`SELECT i.id FROM tl_invoices i WHERE i.kind = 'factuur' AND i.title IS NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = i.deal_ref OR p.legacy_project_id = i.project_ref OR p.project_id = i.project_ref)
+  async _titles(max = 150) {
+    const rows = await this._q(`SELECT i.id FROM tl_invoices i WHERE i.kind = 'factuur' AND i.title IS NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.deal_id = i.deal_ref OR p.legacy_project_id = i.project_ref OR p.project_id = i.project_ref) AND NOT EXISTS (SELECT 1 FROM tl_projects t WHERE t.id = i.project_ref)
       AND NOT EXISTS (SELECT 1 FROM deals d WHERE d.deal_id = i.deal_ref) ORDER BY (i.status = 'draft') DESC, i.invoice_date DESC NULLS LAST LIMIT $1`, [max]);
     for (const r of rows) {
       let title = '';
@@ -129,7 +142,7 @@ class LedgerService {
 
   // ---------- overzicht ----------
   async _build() {
-    const [deals, invoices, made, regie, loose, edits, items, lines] = await Promise.all([
+    const [deals, invoices, made, regie, loose, edits, items, lines, tlp] = await Promise.all([
       this._q(`SELECT d.deal_id, d.customer, d.title AS deal_title, d.deal_closed_at::text AS ordered, d.reference, COALESCE(d.customer_tl_id, d.customer_id) AS cid, d.customer_id, p.project_id, p.legacy_project_id, p.project_title, p.closed, f.total_excl, f.taxes, n.deal_id AS skipped
         FROM deals d LEFT JOIN projects p ON p.deal_id = d.deal_id LEFT JOIN deal_financials f ON f.deal_id = d.deal_id LEFT JOIN deal_no_project n ON n.deal_id = d.deal_id WHERE d.reopened_at IS NULL`),
       this._q('SELECT id, kind, number, status, invoice_date::text AS invoice_date, excl::float8 AS excl, incl::float8 AS incl, customer_id, customer_name, project_ref, deal_ref, invoice_ref, title, web_url FROM tl_invoices'),
@@ -137,11 +150,12 @@ class LedgerService {
       this._q('SELECT i.invoice_id, p.deal_id FROM regie_invoices i JOIN projects p ON p.project_id = i.project_id'),
       this._q('SELECT invoice_id, title FROM loose_orders WHERE invoice_id IS NOT NULL'),
       this._q('SELECT key, data FROM ledger_edits'), this._q('SELECT id, customer_id, customer_name, created_at FROM ledger_items'),
-      this._q('SELECT id, item_key, label, excl::float8 AS excl, vat_rate::float8 AS vat_rate, number, line_date::text AS line_date, color FROM ledger_lines ORDER BY id'),
+      this._q('SELECT id, item_key, label, excl::float8 AS excl, vat_rate::float8 AS vat_rate, number, line_date::text AS line_date, color FROM ledger_lines ORDER BY id'), this._q('SELECT id, deal_id, title FROM tl_projects'),
     ]);
     const linked = new Set([...invoices.flatMap((i) => [i.project_ref, i.deal_ref]), ...made.map((x) => x.deal_id), ...regie.map((x) => x.deal_id)].filter(Boolean));
+    for (const p of tlp) if (p.deal_id && linked.has(p.id)) linked.add(p.deal_id);
     const keep = deals.filter((d) => d.ordered >= SINCE || [d.deal_id, d.legacy_project_id, d.project_id].some((x) => x && linked.has(x)));
-    return buildLedger({ since: SINCE, invoices, items, lines, edits: new Map(edits.map((e) => [e.key, e.data])), owners: new Map([...made, ...regie].map((x) => [x.invoice_id, x.deal_id])), titles: new Map(loose.filter((x) => x.title).map((x) => [x.invoice_id, x.title])),
+    return buildLedger({ since: SINCE, invoices, items, lines, projects: new Map(tlp.map((p) => [p.id, { dealId: p.deal_id, title: p.title }])), edits: new Map(edits.map((e) => [e.key, e.data])), owners: new Map([...made, ...regie].map((x) => [x.invoice_id, x.deal_id])), titles: new Map(loose.filter((x) => x.title).map((x) => [x.invoice_id, x.title])),
       deals: keep.map((d) => ({ dealId: d.deal_id, projectId: d.project_id, customerId: d.customer_id || d.cid || null, customer: d.customer, title: d.project_title || d.deal_title, orderedOn: d.ordered, reference: d.reference || null,
         total: d.skipped && !d.project_id ? null : d.total_excl, taxes: d.taxes, closed: d.closed, regie: d.deal_id.startsWith('regie-'), refs: [d.legacy_project_id, d.project_id] })) });
   }
@@ -149,7 +163,7 @@ class LedgerService {
   async overview({ q = '', show = 'open', limit = 60 } = {}, user = null) {
     const all = await this._build(); const s = fold(q).trim(); const n = cleanNumber(s) || '';
     const hit = (c) => !s || fold(c.customer).includes(s) || c.items.some((w) => fold(w.title).includes(s) || (/\d/.test(n) && (cleanNumber(w.offer || '') || '').includes(n)) || (/\d/.test(n) && w.lines.some((l) => (l.number || '').includes(n))));
-    const list = all.customers.filter((c) => (show === 'alles' || c.open || !!s) && hit(c)); const max = Math.min(Math.max(parseInt(limit, 10) || 60, 1), 5000);
+    const list = all.customers.filter((c) => (show === 'alles' || (show === 'nakijken' ? c.check : c.open) || !!s) && hit(c)); const max = Math.min(Math.max(parseInt(limit, 10) || 60, 1), 5000);
     return { customers: list.slice(0, max), found: list.length, totals: all.totals, since: SINCE, canEdit: await this.canEdit(user), sync: this.lastRun, running: !!this._running };
   }
 
@@ -174,7 +188,7 @@ class LedgerService {
     if (!ITEM_RE.test(k)) throw fail(400, 'Ongeldige regel.');
     if (field === 'label') { if (!k.startsWith('i:')) throw fail(400, 'Ongeldig veld.'); await this._merge(k, { label: text(value, 200) || null }, user); return { ok: true }; }
     if (field === 'item') { // factuur naar een ander project van het overzicht
-      if (!k.startsWith('i:') || (value && !/^(d:[A-Za-z0-9-]{1,80}|m:\d{1,9})$/.test(String(value)))) throw fail(400, 'Kies een project.');
+      if (!k.startsWith('i:') || (value && !HOME_RE.test(String(value)))) throw fail(400, 'Kies een project.');
       await this._merge(k, { item: value || null }, user); return { ok: true };
     }
     const f = { title: (v) => text(v, 200) || null, offer: (v) => text(v, 60) || null, note: (v) => text(v, 1000) || null, ok: date, amount, done: (v) => (v ? true : null) };
@@ -188,7 +202,7 @@ class LedgerService {
   }
 
   async addLine({ itemKey, color = 'oranje' } = {}, user) {
-    await this._assertEdit(user); if (!/^(d:[A-Za-z0-9-]{1,80}|m:\d{1,9})$/.test(String(itemKey || ''))) throw fail(400, 'Een regel toevoegen kan enkel bij een project of eigen werk.');
+    await this._assertEdit(user); if (!HOME_RE.test(String(itemKey || ''))) throw fail(400, 'Een regel toevoegen kan enkel bij een project of eigen werk.');
     const r = await this._q("INSERT INTO ledger_lines (item_key, label, color, created_by) VALUES ($1, 'nieuwe schijf', $2, $3) RETURNING id", [itemKey, ['blauw', 'oranje'].includes(color) ? color : null, user.name || null]); return { ok: true, key: `l:${r[0].id}` };
   }
 

@@ -9,7 +9,7 @@ module.exports = function buildLedgerRouter({ ledger, allowedOrigins }) {
   router.use(express.json({ limit: '100kb' }));
   router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); return isAllowed(req.get('origin')) ? next() : res.status(403).json({ error: 'Enkel vanuit de cockpit.' }); });
   const wrap = (fn) => async (req, res) => { try { res.json(await fn(req)); } catch (err) { const s = err.status && err.status < 500 ? err.status : 502; if (s === 502) console.error('[facturatieoverzicht]', err.message); res.status(s).json({ error: err.message }); } };
-  const query = (req) => ({ q: String(req.query.q || '').slice(0, 100), show: req.query.toon === 'alles' ? 'alles' : 'open', limit: req.query.max });
+  const query = (req) => ({ q: String(req.query.q || '').slice(0, 100), show: ['alles', 'nakijken'].includes(req.query.toon) ? req.query.toon : 'open', limit: req.query.max });
   router.get('/', wrap((req) => ledger.overview(query(req), req.user || null)));
   router.get('/excel', async (req, res) => {
     try {
