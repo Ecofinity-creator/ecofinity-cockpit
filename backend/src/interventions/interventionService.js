@@ -18,7 +18,7 @@ const SETTINGS_KEY = 'intervention_settings';
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const MSG_ID_RE = /^[A-Za-z0-9=_\-+/]{10,400}$/;
-const BILLING = ['te_bepalen', 'garantie', 'betalend'];
+const BILLING = ['te_bepalen', 'garantie', 'betalend', 'regie']; // regie = het werk wordt via een regieproject gefactureerd
 const FMT_DATE = new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Brussels', day: 'numeric', month: 'long', year: 'numeric' });
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
 

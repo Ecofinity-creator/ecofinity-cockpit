@@ -1055,7 +1055,7 @@ ALTER TABLE interventions ADD COLUMN IF NOT EXISTS device_brand TEXT;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS device_model TEXT;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS device_serial TEXT;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS install_date DATE;
-ALTER TABLE interventions ADD COLUMN IF NOT EXISTS billing TEXT NOT NULL DEFAULT 'te_bepalen'; -- te_bepalen | garantie | betalend
+ALTER TABLE interventions ADD COLUMN IF NOT EXISTS billing TEXT NOT NULL DEFAULT 'te_bepalen'; -- te_bepalen | garantie | betalend | regie (via regieproject gefactureerd)
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS event_id TEXT;               -- afspraak in de Planning
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS planned_start TEXT;
 ALTER TABLE interventions ADD COLUMN IF NOT EXISTS planned_end TEXT;

@@ -20,6 +20,9 @@ assert.deepStrictEqual([cs.off, cs.trips, cs.rate, cs.kmPrice, cs.mode, cs.vat, 
 
 // factuurlijnen per dag: arbeid, km heen en terug, rijtijd heen en terug
 const two = buildDays({ entries: entries.slice(0, 2), workOrders: [] }).days; const price = { rate: 60, kmPrice: 0.5, travelRate: null, perPerson: false, route: { km: 12, min: 18 } };
+// op de factuur enkel voornamen; twee mensen met dezelfde voornaam blijven twee lijnen
+{ const nm = regieLines([{ date: '2026-12-23', trips: 1, materials: [], rows: [{ key: 'u:1', user: 'Arne De Guchteneire', hours: 1.5, on: true }, { key: 'u:2', user: 'Jan Van Damme, Arne Peeters', hours: 1, on: true }] }], { rate: 65, kmPrice: 1, travelRate: 30, perPerson: true, route: { km: 5, min: 10 } }).lines.map((x) => x.description);
+  assert.deepStrictEqual(nm, ['Werkuren Arne', 'Werkuren Jan, Arne', 'Verplaatsing heen en terug', 'Verplaatsingstijd Arne heen en terug', 'Verplaatsingstijd Jan heen en terug', 'Verplaatsingstijd Arne heen en terug']); }
 let l = regieLines(two, { ...price, title: 'Elektriciteit' }); const show = (x) => [x.description, x.quantity, x.unit, x.amount];
 assert.deepStrictEqual(l.lines.map(show), [['Werkuren An', 2.5, 'uur', 60], ['Werkuren Jan', 4, 'uur', 60], ['Verplaatsing heen en terug', 24, 'km', 0.5], ['Verplaatsingstijd heen en terug', 0.6, 'uur', 60]]);
 assert.ok(l.lines.every((x) => x.section === 'Regiewerken Elektriciteit 05/11/2026')); assert.deepStrictEqual([l.total, l.keys], [438, ['u:b', 'u:a', 't:2026-11-05']]);

@@ -36,6 +36,9 @@ function cleanState(b = {}) {
     vat: [0.06, 0.21].includes(Number(b.vat)) ? Number(b.vat) : null, route };
 }
 
+/** Naar de klant enkel voornamen, geen familienamen. "Arne De Smet, Jan Peeters" -> "Arne, Jan". */
+const firstNames = (s) => String(s || '').split(',').map((x) => x.trim().split(/\s+/)[0]).filter(Boolean).join(', ');
+
 const fmtDate = (d) => d.split('-').reverse().join('/');
 
 /**
@@ -49,14 +52,14 @@ function regieLines(days, { rate, kmPrice, travelRate, perPerson, route, title =
     const rows = d.rows.filter((r) => r.on && !r.billed); const section = [/^regie/i.test(title) ? null : 'Regiewerken', title, fmtDate(d.date)].filter(Boolean).join(' ');
     const add = (l) => lines.push({ section, ...l });
     const who = new Map(); rows.forEach((r) => who.set(r.user || 'technieker', r2((who.get(r.user || 'technieker') || 0) + r.hours)));
-    for (const [name, h] of who) if (h > 0) { add({ description: `Werkuren ${name}`, quantity: h, unit: 'uur', amount: r2(rate) }); hours += h; }
+    for (const [name, h] of who) if (h > 0) { add({ description: `Werkuren ${firstNames(name)}`, quantity: h, unit: 'uur', amount: r2(rate) }); hours += h; }
     rows.filter((r) => r.hours > 0).forEach((r) => keys.push(r.key));
     if (d.trips > 0 && !d.tripBilled) {
       const n = d.trips > 1 ? `, ${d.trips} ritten` : ''; const dist = r2(d.trips * 2 * (route ? route.km : 0)); const once = (2 * (route ? route.min : 0)) / 60;
       if (dist > 0) add({ description: `Verplaatsing heen en terug${n}`, quantity: dist, unit: 'km', amount: r2(kmPrice) });
       const names = [...new Set([...who.keys()].flatMap((x) => x.split(/\s*,\s*/)))]; const price = r2(travelRate == null ? rate : travelRate);
       // per man één keer heen en terug per dag; meer ritten dan mannen: het aantal ritten telt
-      const list = perPerson && names.length >= d.trips ? names.map((x) => [`Verplaatsingstijd ${x} heen en terug`, r2(once)]) : [[`Verplaatsingstijd heen en terug${n}`, r2(once * d.trips)]];
+      const list = perPerson && names.length >= d.trips ? names.map((x) => [`Verplaatsingstijd ${firstNames(x)} heen en terug`, r2(once)]) : [[`Verplaatsingstijd heen en terug${n}`, r2(once * d.trips)]];
       for (const [description, quantity] of list) if (quantity > 0) { add({ description, quantity, unit: 'uur', amount: price }); travel += quantity; }
       km += dist; trips += d.trips; keys.push(`t:${d.date}`);
     }
@@ -260,4 +263,4 @@ class RegieService {
   }
 }
 
-module.exports = { RegieService, buildDays, regieLines, missingHours, cleanState };
+module.exports = { RegieService, buildDays, regieLines, firstNames, missingHours, cleanState };
