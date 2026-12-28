@@ -67,6 +67,7 @@ async function main() {
   let repairService = null;
   let returnService = null;
   let timeService = null;
+  let ledgerService = null;
   let callService = null;
   let appointmentNotices = null;
   let outOfOffice = null;
@@ -280,6 +281,8 @@ async function main() {
     timeService = new TimeTrackingService({ client, pool, projectsApi });
     timeService.stock = stockService;
     const companyProfile = new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService });
+    ledgerService = new (require('./billing/ledgerService').LedgerService)({ pool, client });
+    app.use('/api/finance/facturatie', require('./api/ledgerRoutes')({ ledger: ledgerService, allowedOrigins: config.allowedOrigins }));
     const regieProjects = new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client });
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
       noProject: new (require('./projects/dealsWithoutProject').DealsWithoutProject)({ pool, client }),
@@ -686,6 +689,7 @@ async function main() {
       const doneFin = require('./memlog').track('projectfacturen');
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
+      if (ledgerService) ledgerService.run().catch((err) => console.warn(`[${source}] facturatieoverzicht mislukt:`, err.message));
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (returnService) returnService.runDue().catch((err) => console.warn(`[${source}] rappels retours mislukt:`, err.message));

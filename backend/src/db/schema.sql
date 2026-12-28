@@ -1762,3 +1762,53 @@ CREATE TABLE IF NOT EXISTS deal_no_cost (
   author     TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Facturatieoverzicht (vervangt de Excel van Isabel): alle facturen en creditnota's uit Teamleader, per klant en project
+CREATE TABLE IF NOT EXISTS tl_invoices (
+  id            TEXT PRIMARY KEY,
+  kind          TEXT NOT NULL DEFAULT 'factuur',      -- factuur | creditnota
+  number        TEXT,
+  status        TEXT,                                 -- draft | outstanding | matched | booked
+  invoice_date  DATE,
+  excl          NUMERIC NOT NULL DEFAULT 0,
+  incl          NUMERIC,
+  customer_id   TEXT,
+  customer_type TEXT,
+  customer_name TEXT,
+  project_ref   TEXT,
+  deal_ref      TEXT,
+  invoice_ref   TEXT,                                 -- creditnota: de gecrediteerde factuur
+  title         TEXT,                                 -- eerste regel, enkel opgezocht bij facturen zonder project
+  web_url       TEXT,
+  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tl_invoices_customer ON tl_invoices(customer_id);
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS reference TEXT;   -- dealnummer in Teamleader, bv. 2025/2660
+-- Aanvullingen van Isabel/Steven bij wat uit Teamleader komt. key: c:<klant>, d:<deal>, m:<eigen werk>, i:<factuur>
+CREATE TABLE IF NOT EXISTS ledger_edits (
+  key        TEXT PRIMARY KEY,
+  data       JSONB NOT NULL DEFAULT '{}',
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Eigen werken (zonder deal) en eigen regels in het overzicht
+CREATE TABLE IF NOT EXISTS ledger_items (
+  id            SERIAL PRIMARY KEY,
+  customer_id   TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  created_by    TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ledger_lines (
+  id         SERIAL PRIMARY KEY,
+  item_key   TEXT NOT NULL,                           -- d:<deal> of m:<eigen werk>
+  label      TEXT,
+  excl       NUMERIC,
+  vat_rate   NUMERIC,
+  number     TEXT,
+  line_date  DATE,
+  color      TEXT,                                    -- blauw (concept) | oranje (nog te factureren) | NULL
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_lines_item ON ledger_lines(item_key);
