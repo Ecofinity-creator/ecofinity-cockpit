@@ -14948,7 +14948,7 @@ function agRegieBlock(d){
       ${open.length ? `<div class="k" style="margin-bottom:3px;">REGIEPROJECT</div><select id="ag_regieProj" style="width:100%; margin-bottom:8px;"><option value="">+ nieuw regieproject</option>${open.map(p=>`<option value="${esc(p.dealId)}" ${p.dealId===d.dealId?'selected':''}>${esc(p.projectTitle||'Regie')} · ${esc((phaseByCode(p.currentPhaseCode)||{}).label||'')}</option>`).join('')}</select>` : ''}
       ${isNew ? `<div class="k" style="margin-bottom:3px;">NAAM VAN HET PROJECT</div><input type="text" id="ag_regieTitle" maxlength="150" value="${esc(d.regieTitle||'')}" placeholder="leeg = titel van de afspraak" style="width:100%; margin-bottom:8px;">
       <div style="font-size:13px;"><span class="k">BTW</span> ${[['0.06','6%'],['0.21','21%']].map(([v,l])=>`<label style="margin-left:12px; cursor:pointer;"><input type="radio" name="ag_regieVat" value="${v}" ${d.regieVat===v?'checked':''}> ${l}</label>`).join('')}${d.regieVatSrc?` <span class="sub">${esc(d.regieVatSrc)}</span>`:''}</div>` : ''}
-      <div class="sub" style="margin-top:6px;">De werkbon van deze afspraak komt vanzelf op dit project. Daar maak je nadien de factuur.</div></div>` : ''}`;
+      <div class="sub" style="margin-top:6px;">De werkbon uit de cockpit en de uren die voor deze afspraak al in Teamleader staan, komen vanzelf op dit project. Daar maak je nadien de factuur.</div></div>` : ''}`;
 }
 async function agRegieVat(d){
   if(d.regieVat || d.regieVatFor===d.customer.id) return; d.regieVatFor = d.customer.id;
@@ -15047,6 +15047,7 @@ async function agSave(){
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
       noticeOut = j.notice || null;
       if(j.regieProject){ body.dealId = j.regieProject.dealId; d.regieMade = j.regieProject.title; refreshCockpitData(); }
+      if(j.regieHours && j.regieHours.entries) d.regieHoursMsg = ` · ${rgH(j.regieHours.hours)} uit Teamleader op het regieproject gezet`;
       // meteen tonen, niet wachten tot Teamleader herladen is
       const ev = d.mode==='edit' && ((ag.data && ag.data.events) || []).find(x=>x.id===d.id);
       if(ev) Object.assign(ev, {id:j.id||ev.id, title:body.title, date:body.date, endDate:body.endDate||body.date, start:body.start, end:body.end, userIds:[...body.userIds], activityTypeId:body.activityTypeId||ev.activityTypeId, customer:d.customer, dealId:body.dealId, description:body.description||''});
@@ -15085,6 +15086,7 @@ async function agSave(){
     if(d.mode==='new' && body.activityTypeId){ ag.typeId = body.activityTypeId; agSavePrefs(); }
     const inTl = body.kind==='afspraak' && body.userIds.some(u=>!u.startsWith('x'));
     ag.dlg = null; ag.msg = (d.mode==='new' ? 'Toegevoegd' : 'Bijgewerkt') + (inTl ? ' in Teamleader' : ' in de cockpit') + (d.repropMsg || '');
+    if(d.regieHoursMsg) ag.msg += d.regieHoursMsg;
     if(d.regieMade) ag.msg += ` · regieproject "${d.regieMade}" aangemaakt`;
     if(d.interventionId){ ag.msg += ' · gekoppeld aan de interventie'; work.interventions = null; iv.alertsAt = 0; }
     if(!state.connected && body.notify){ if(body.notify.invite) ag.msg += ' · uitnodiging (demo: niet verstuurd)'; if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }

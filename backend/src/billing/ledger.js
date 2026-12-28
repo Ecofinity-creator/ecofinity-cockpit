@@ -9,6 +9,22 @@ const cleanNumber = (n) => (n ? String(n).replace(/\s+/g, '') : null);
 /** Zoektekst: zonder accenten en hoofdletters */
 const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/** Offertenummer uit de tekst van een factuur: "Onze referentie: 3058", "volgens offerte 2025/3058" -> "3058". */
+function offerRef(text) {
+  const m = /(?:onze\s+referentie|offerte(?:\s*(?:nr|nummer))?)\s*[.:]?\s*(?:20\d\d\s*\/\s*)?(\d{3,6})\b(?!\s*\/)/i.exec(String(text || '')); return m ? m[1] : null;
+}
+const refNo = (v) => { const m = /(\d{3,6})\s*$/.exec(String(v || '')); return m ? m[1] : null; };
+
+/** Factuurregels -> { step: "30% na plaatsing", stepTotal: bedrag van die schijf zelf, settled: verrekend in min } (excl. btw). Afgetrokken voorschotten zijn geen verrekening. */
+function invoiceLines(grouped) {
+  const items = (grouped || []).flatMap((g) => g.line_items || []); let step = ''; let stepTotal = 0; let settled = 0;
+  for (const l of items) {
+    const d = String(l.description || '').split('\n')[0].trim(); const t = l.total && l.total.tax_exclusive ? Number(l.total.tax_exclusive.amount) : Number(l.quantity) * Number((l.unit_price || {}).amount);
+    if (t < 0) { if (!/voorschot|reeds|gefactureerd|betaald|^\d{1,3}\s?%/i.test(d)) settled -= t; } else if (t > 0 && /^\d{1,3}\s?%\s+\S/.test(d)) { if (!step) step = d.slice(0, 60); stepTotal += t; }
+  }
+  return { step, stepTotal: r2(stepTotal), settled: r2(settled) };
+}
+
 const STEPS = [10, 30, 40, 60, 70, 90, 100];
 /** Omschrijving van een schijf op basis van het aandeel in de offerte. rest = laatste, nog te factureren deel. */
 function stepLabel(excl, total, { first = false, rest = false } = {}) {
@@ -68,13 +84,17 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
       const p = projects.get(i.project_ref); w = work.get(`p:${i.project_ref}`) || add(`p:${i.project_ref}`, cust(i.customer_id, i.customer_name), { title: p.title || 'Project', offer: null, ok: null, date: i.invoice_date || null, amount: null, note: null, rate: null });
       byRef.set(i.project_ref, w);
     }
+    if (!w && !credit) { // offertenummer op de factuur, enkel binnen dezelfde klant en als het maar bij één project past
+      const ref = i.offer_ref || offerRef(i.title); const c = ref && customers.get(i.customer_id); const to = c ? c.items.filter((x) => x.dealId && refNo(x.offer) === ref) : [];
+      if (to.length === 1) [w] = to;
+    }
     if (!w) {
       w = add(`i:${i.id}`, cust(i.customer_id, i.customer_name), { title: titles.get(i.id) || i.title || (credit ? 'Creditnota' : 'Losse factuur'), offer: null, ok: null, date: i.invoice_date || null, amount: credit ? null : r2(i.excl), note: null, loose: true, rate: null });
     }
     home.set(i.id, w);
     const excl = r2(credit ? -Math.abs(i.excl) : i.excl); const incl = i.incl == null ? null : r2(credit ? -Math.abs(i.incl) : i.incl);
     w.lines.push({ key: `i:${i.id}`, excl, vat: incl == null ? null : r2(incl - excl), incl, number, date: i.invoice_date || null, color: i.status === 'draft' ? 'blauw' : null, paid: i.status === 'matched', credit, url: i.web_url || null,
-      label: e.label || (mine && mine.label) || null });
+      label: e.label || (mine && mine.label) || null, step: i.step || null, stepTotal: Number(i.step_total) || 0, settled: Number(i.settled) || 0 });
   }
   matchByAmount(customers, work);
   for (const l of lines) {
@@ -86,12 +106,16 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
   for (const w of work.values()) {
     w.lines.sort((a, b) => (a.color === 'oranje') - (b.color === 'oranje') || String(a.date || '9').localeCompare(String(b.date || '9')));
     const first = w.lines.find((l) => !l.credit && l.excl > 0);
-    for (const l of w.lines) if (!l.label && !l.own) { l.label = l.credit ? 'creditering' : w.regie ? 'regie' : !(w.amount > 0) && w.lines.length > 1 ? 'factuur' : stepLabel(l.excl, w.amount, { first: l === first }); l.auto = true; }
+    for (const l of w.lines) if (!l.label && !l.own) { l.label = l.credit ? 'creditering' : l.step ? `${l.step}${l.settled ? ' (met verrekening)' : ''}` : l.settled && w.amount > 0 && STEPS.some((s) => Math.abs(s - ((l.excl + l.settled) / w.amount) * 100) <= 0.6) ? `${stepLabel(r2(l.excl + l.settled), w.amount, { first: l === first })} (met verrekening)` : w.regie ? 'regie' : !(w.amount > 0) && w.lines.length > 1 ? 'factuur' : stepLabel(l.excl, w.amount, { first: l === first }); l.auto = true; }
     w.invoiced = r2(w.lines.reduce((s, l) => s + (l.excl || 0), 0));
     // saldo: enkel als de offerte gekend is en alle facturen in de periode vallen
     if (!w.done && !w.loose && w.amount > 0 && (w.manual || (w.ok || w.date || '') >= since || w.amountEdited)) {
-      const rest = r2(w.amount - w.invoiced); const tol = Math.max(1, w.amount * 0.002);
-      if (rest > tol) { const vat = w.rate == null ? null : r2(rest * w.rate); w.lines.push({ key: null, rest: true, excl: rest, vat, incl: vat == null ? null : r2(rest + vat), number: null, date: null, color: 'oranje', check: !!w.closed, label: stepLabel(rest, w.amount, { rest: true, first: !w.lines.length }) }); }
+      // meer- en minwerken op een factuur met een gewone schijf ("70% na opstart" + regels in min) veranderen het totaal, niet het saldo
+      w.adjust = r2(w.lines.reduce((s, l) => s + (l.stepTotal > 0 && STEPS.some((p) => Math.abs(p - (l.stepTotal / w.amount) * 100) <= 0.6) ? l.excl - l.stepTotal : 0), 0));
+      const rest = r2(w.amount + w.adjust - w.invoiced); const tol = Math.max(1, w.amount * 0.002);
+      // verrekening op een factuur (bv. minder panelen geplaatst) die precies het saldo is: niets meer te factureren
+      const settled = r2(w.lines.reduce((s, l) => s + (l.settled || 0), 0)); if (settled > 0 && Math.abs(rest - settled) <= 1) w.settled = settled;
+      else if (rest > tol) { const vat = w.rate == null ? null : r2(rest * w.rate); w.lines.push({ key: null, rest: true, excl: rest, vat, incl: vat == null ? null : r2(rest + vat), number: null, date: null, color: 'oranje', check: !!w.closed, label: stepLabel(rest, w.amount, { rest: true, first: !w.lines.length }) }); }
       else if (rest < -tol) w.over = r2(-rest);
     }
     // project afgewerkt in de cockpit maar saldo over: vergeten factuur of een koppeling die ontbreekt -> na te kijken, niet "open"
@@ -114,15 +138,22 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
 function matchByAmount(customers, work) {
   for (const c of customers.values()) {
     const loose = c.items.filter((w) => w.loose && w.lines.length === 1 && w.lines[0].excl > 0 && !w.linked); const todo = c.items.filter((w) => w.dealId && !w.lines.length && w.amount > 0);
-    if (!loose.length || !todo.length) continue;
+    if (!loose.length) continue;
     const fits = (w, l) => (!l.lines[0].date || !w.ok || l.lines[0].date >= w.ok) && [1, 0.7, 0.6, 0.3, 0.1].find((p) => Math.abs(l.lines[0].excl - w.amount * p) <= 0.02);
     for (const l of loose) {
       const to = todo.filter((w) => fits(w, l)); if (to.length !== 1) continue; const p = fits(to[0], l);
       if (loose.filter((x) => fits(to[0], x) === p).length !== 1) continue;
       l.linked = to[0]; l.lines[0].guess = true;
     }
+    // factuur die precies het saldo is van één project dat al facturen heeft
+    const left = (w) => r2(w.amount - w.lines.reduce((s, x) => s + (x.excl || 0), 0));
+    const rest = loose.filter((l) => !l.linked); const part = c.items.filter((w) => w.dealId && w.lines.length && w.amount > 0 && !w.done && left(w) > 50);
+    for (const l of rest) {
+      const fit = (w, x) => (!x.lines[0].date || !w.ok || x.lines[0].date >= w.ok) && Math.abs(x.lines[0].excl - left(w)) <= 0.05;
+      const to = part.filter((w) => fit(w, l)); if (to.length === 1 && rest.filter((x) => fit(to[0], x)).length === 1) { l.linked = to[0]; l.lines[0].guess = true; }
+    }
     for (const l of loose) if (l.linked) { l.linked.lines.push(l.lines[0]); work.delete(l.key); c.items.splice(c.items.indexOf(l), 1); }
   }
 }
 
-module.exports = { buildLedger, stepLabel, vatRate, cleanNumber, fold, r2 };
+module.exports = { offerRef, invoiceLines, buildLedger, stepLabel, vatRate, cleanNumber, fold, r2 };

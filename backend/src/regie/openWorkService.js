@@ -124,6 +124,17 @@ class OpenWorkService {
     return { assigned: done, skipped: u.length + w.length - done };
   }
 
+  /** Afspraak op regie gezet: uren uit Teamleader van die dag(en), klant en medewerkers die nog geen project hebben, komen mee op het project. */
+  async attachForEvent(ev, dealId) {
+    if (!isRegieDeal(dealId) || !ev.customer || !ev.userIds.length) return { hours: 0, entries: 0 };
+    const p = (await this.pool.query('SELECT project_id FROM projects WHERE deal_id = $1', [dealId])).rows[0]; if (!p) return { hours: 0, entries: 0 };
+    const rows = (await this.pool.query(`SELECT id, duration_seconds, description FROM time_entries WHERE customer_id = $1 AND started_on BETWEEN $2::date AND $3::date AND user_id = ANY($4::text[]) AND project_id IS NULL AND manual_project_id IS NULL`,
+      [ev.customer.id, ev.date, ev.endDate || ev.date, ev.userIds])).rows.filter((e) => !isCall(e.description));
+    if (!rows.length) return { hours: 0, entries: 0 };
+    const done = new Set((await this.time.assignEntries(rows.map((e) => ({ entryId: e.id, projectId: p.project_id })))).assigned);
+    return { entries: done.size, hours: r2(rows.filter((e) => done.has(e.id)).reduce((s, e) => s + e.duration_seconds / 3600, 0)) };
+  }
+
   /** Regieproject maken; aangevinkte werkbonnen komen er meteen op. */
   async create(body = {}, author = null) {
     const keys = body.keys || []; splitKeys(keys);
