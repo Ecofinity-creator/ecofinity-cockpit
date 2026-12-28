@@ -163,6 +163,7 @@ class WorkOrderService {
       const ex = await this._q('SELECT member_id FROM agenda_event_extras WHERE tl_event_id = $1', [id]).catch(() => ({ rows: [] }));
       item.userIds = [...item.userIds, ...ex.rows.map((x) => `x${x.member_id}`)];
     }
+    await require('../planning/eventProject').applyEventProjects((sql, p) => this._q(sql, p), [item]);
     await agenda._fillNames([item]);
     return item;
   }

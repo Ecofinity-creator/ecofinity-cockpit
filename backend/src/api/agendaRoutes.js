@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null, closures = null }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null, closures = null, regieProjects = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -74,8 +74,22 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     } catch (e) { console.warn('[agenda] interventie koppelen:', e.message); out.interventionError = e.message; }
     return out;
   };
-  router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await agenda.create(req.body || {}, author(req)))))));
-  router.put('/events/:id', wrap(async (req) => { await guard(req); return saved(req, await linkIv(req, await withNotice(req, await agenda.update(req.params.id, req.body || {}, author(req))))); }));
+  // "Regiewerk" aangevinkt zonder bestaand regieproject: eerst het project, dan de afspraak eraan; mislukt de afspraak, dan ook geen project
+  const withRegie = async (req, save) => {
+    const r = req.body && req.body.regie;
+    if (!r) return save();
+    const c = (req.body || {}).customer;
+    if (!regieProjects) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
+    if (!c || !c.id) throw Object.assign(new Error('Kies eerst een klant voor het regiewerk.'), { status: 400 });
+    validateEventInput(req.body, { requireType: false });
+    const p = await regieProjects.create({ customerId: String(c.id), customer: c, title: r.title, vat: r.vat, stage: 'gepland' }, author(req));
+    req.body.dealId = p.dealId;
+    try { const out = await save(); out.regieProject = p; return out; } catch (e) {
+      await regieProjects.remove(p.projectId).catch((x) => console.error('[agenda] regieproject opruimen:', x.message)); throw e;
+    }
+  };
+  router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await withRegie(req, () => agenda.create(req.body || {}, author(req))))))));
+  router.put('/events/:id', wrap(async (req) => { await guard(req); return saved(req, await linkIv(req, await withNotice(req, await withRegie(req, () => agenda.update(req.params.id, req.body || {}, author(req)))))); }));
   router.get('/events/:id/notice', wrap(async (req) => { await guard(req); return { notice: notices ? await notices.get(String(req.params.id)) : null }; }));
   // uitnodiging: klant gaat akkoord (telefonisch of per mail nagekeken) -> bevestigd + bevestigingsmail
   router.post('/events/:id/confirm', wrap(async (req) => {

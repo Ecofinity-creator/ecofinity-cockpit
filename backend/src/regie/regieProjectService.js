@@ -1,5 +1,6 @@
 /**
- * Regieproject aanmaken vanuit "Uren toe te wijzen" (Marge per project): uren die bij geen enkele offerte horen.
+ * Regieproject aanmaken vanuit "Uren toe te wijzen" (Marge per project), "Zonder project" (Werkbonnen & verslagen) of een
+ * afspraak in de Planning: werk dat bij geen enkele offerte hoort.
  * Het project bestaat enkel in de cockpit en staat volledig in regie; de uren worden daarna toegewezen.
  * De besteldatum is de dag van de eerste uren. Zulke projecten krijgen geen bestelnummer:
  * de volgorde van de echte bestellingen verandert er niet door.
@@ -10,16 +11,16 @@ const { cleanState } = require('./regieService');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const SCHEME = '100% na plaatsing'; // één eindfactuur na de werken
-// klaar = Uitvoering afgewerkt (te factureren), bezig = In uitvoering
-const STAGES = { klaar: ['01', '02', '03', '04', '05'], bezig: ['01', '02', '03', '04'] };
+// klaar = Uitvoering afgewerkt (te factureren), bezig = In uitvoering, gepland = Uitvoering ingepland
+const STAGES = { gepland: ['01', '02', '03', '04'], klaar: ['01', '02', '03', '04', '05'], bezig: ['01', '02', '03', '04'] };
 // project voor een bestaande deal: kan ook al volledig achter de rug zijn
-const DEAL_STAGES = { ...STAGES, dicht: ['01', '02', '03', '04', '05', '06', '07'] };
+const DEAL_STAGES = { klaar: STAGES.klaar, bezig: STAGES.bezig, dicht: ['01', '02', '03', '04', '05', '06', '07'] };
 
 class RegieProjectService {
   constructor({ pool, projectsRepo, syncEngine, client = null }) { Object.assign(this, { pool, projectsRepo, syncEngine, client }); }
 
   /** Enkel het project: de uren wijst de gebruiker daarna toe in de keuzelijst. */
-  async create({ customerId, title, vat, stage, ticketId = null } = {}, author = null) {
+  async create({ customerId, customer = null, title, vat, stage, ticketId = null } = {}, author = null) {
     if (!ID_RE.test(String(customerId || ''))) throw fail(400, 'Ongeldige klant.');
     const name = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!name) throw fail(400, 'Geef het project een naam.');
@@ -33,16 +34,22 @@ class RegieProjectService {
     try {
       await c.query('BEGIN');
       if (tid && !(await c.query('SELECT 1 FROM tickets WHERE id = $1 AND customer_id = $2 AND merged_into_id IS NULL', [tid, customerId])).rows.length) throw fail(400, 'Dit ticket is niet van deze klant.');
-      const known = (await c.query(`SELECT customer, customer_tl_id, customer_tl_type FROM deals WHERE customer_id = $1 OR customer_tl_id = $1
+      let known = (await c.query(`SELECT customer, customer_tl_id, customer_tl_type FROM deals WHERE customer_id = $1 OR customer_tl_id = $1
         ORDER BY (customer_tl_id = $1 AND customer_tl_type IS NOT NULL) DESC NULLS LAST, deal_closed_at DESC LIMIT 1`, [customerId])).rows[0];
-      if (!known) throw fail(404, 'Klant niet gevonden in de cockpit.');
+      if (!known) { // klant zonder eerdere bestelling: naam uit Teamleader
+        const t = customer && ['contact', 'company'].includes(customer.type) ? customer.type : 'contact';
+        const x = this.client ? ((await this.client.call(t === 'company' ? 'companies.info' : 'contacts.info', { id: customerId }).catch(() => null)) || {}).data : null;
+        const nm = x && (x.name || [x.first_name, x.last_name].filter(Boolean).join(' '));
+        if (!nm) throw fail(404, 'Klant niet gevonden in Teamleader.');
+        known = { customer: nm, customer_tl_id: customerId, customer_tl_type: t };
+      }
       const refs = (await c.query('SELECT refs FROM time_entries WHERE customer_id = $1 AND refs IS NOT NULL LIMIT 20', [customerId])).rows;
       const ref = refs.flatMap((r) => (typeof r.refs === 'string' ? JSON.parse(r.refs) : r.refs || [])).find((x) => x.id === customerId && ['contact', 'company'].includes(x.type));
-      const type = ref ? ref.type : known.customer_tl_id === customerId && known.customer_tl_type ? known.customer_tl_type : 'contact';
+      const type = ref ? ref.type : customer && ['contact', 'company'].includes(customer.type) ? customer.type : known.customer_tl_id === customerId && known.customer_tl_type ? known.customer_tl_type : 'contact';
 
       // datum: de oudste nog toe te wijzen uren; wordt de dag van de eerste uren zodra er uren op staan
       await c.query(`INSERT INTO deals (deal_id, customer, title, deal_closed_at, has_linked_project, customer_id, customer_tl_id, customer_tl_type)
-        VALUES ($1,$2,$3, COALESCE((SELECT min(started_on) FROM time_entries WHERE customer_id = $4 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous), CURRENT_DATE), TRUE,$4,$4,$5)`, [dealId, known.customer, name, customerId, type]);
+        VALUES ($1,$2,$3, COALESCE((SELECT min(started_on) FROM time_entries WHERE $6::boolean AND customer_id = $4 AND project_id IS NULL AND manual_project_id IS NULL AND ambiguous), CURRENT_DATE), TRUE,$4,$4,$5)`, [dealId, known.customer, name, customerId, type, stage !== 'gepland']);
       await c.query(`INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, closed, cockpit_managed, local_only, billing_scheme, created_in_cockpit_at, synced_at, ticket_id)
         VALUES ($1,$2,$3,$4,FALSE,TRUE,TRUE,$5, now(), now(), $6)`, [projectId, dealId, name, stage === 'klaar' ? '06' : '05', SCHEME, tid]);
       if (tid) await c.query("INSERT INTO ticket_messages (ticket_id, kind, party, body, author) VALUES ($1,'system','intern',$2,$3)", [tid, `Regieproject "${name}" gekoppeld${author ? ` door ${author}` : ''} (wordt samen met dit ticket gefactureerd).`, author]);
@@ -108,6 +115,7 @@ class RegieProjectService {
       const row = (await c.query('SELECT deal_id FROM projects WHERE project_id = $1 FOR UPDATE', [projectId])).rows[0];
       if (!row || !isRegieDeal(row.deal_id)) { await c.query('ROLLBACK'); return false; }
       await c.query('UPDATE time_entries SET ambiguous = TRUE, manual_project_id = NULL, project_id = NULL WHERE manual_project_id = $1 OR (manual_project_id IS NULL AND project_id = $1)', [projectId]);
+      await c.query('UPDATE work_orders SET project_id = NULL, deal_id = NULL WHERE project_id = $1', [projectId]);
       await c.query('DELETE FROM project_regie WHERE project_id = $1', [projectId]);
       await c.query('DELETE FROM local_phase_done WHERE project_id = $1', [projectId]);
       await c.query('DELETE FROM deals WHERE deal_id = $1', [row.deal_id]); // project en fasen gaan mee (cascade)

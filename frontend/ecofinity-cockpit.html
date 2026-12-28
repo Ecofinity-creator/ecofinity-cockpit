@@ -3885,7 +3885,7 @@ function wbDialog(){
       ${evPhotoStrip(d)}
       <div class="k" style="margin:12px 0 3px;">WAT WERD ER GEDAAN?</div><textarea id="wbText" rows="5" style="${st} resize:vertical;" placeholder="bv. Warmtepomp geplaatst, leidingen gevuld en ontlucht, toestel opgestart en uitleg gegeven">${esc(f.text)}</textarea>
       <div style="display:flex; gap:14px; align-items:flex-end; margin-top:8px;">
-        <div><div class="k" style="margin:0 0 3px;">UREN (ARBEID)</div><input type="text" inputmode="decimal" id="wbHours" value="${esc(f.hours)}" placeholder="1,5" style="${st} width:90px;"></div>
+        <div><div class="k" style="margin:0 0 3px;">UREN ARBEID (ALLE MANNEN SAMEN)</div><input type="text" inputmode="decimal" id="wbHours" value="${esc(f.hours)}" placeholder="1,5" style="${st} width:90px;"></div>
         <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer; padding-bottom:6px;"><input type="checkbox" id="wbTravel" ${f.travel?'checked':''}> verplaatsing</label>
       </div>
       <div class="k" style="margin:12px 0 3px;">GEBRUIKT MATERIAAL</div>
@@ -3934,7 +3934,7 @@ function wbCapture(){
 }
 /** Staat er een invulvenster open (werkbon, bezoeksverslag, bezoek bij offerte)? Dan niet automatisch hertekenen. */
 function formOpen(){
-  return !!((wbo.dlg && wbo.dlg.mode==='edit') || (vro.dlg && vro.dlg.mode==='edit') || vro.tplEdit || quotes.visitDlg || iv.woForm);
+  return !!((wbo.dlg && wbo.dlg.mode==='edit') || (vro.dlg && vro.dlg.mode==='edit') || vro.tplEdit || quotes.visitDlg || iv.woForm || ow.dlg);
 }
 // Getypte tekst bij elke toetsaanslag bewaren: ook als het scherm toch hertekend wordt (foto's, trage verversing) gaat er niets verloren.
 ['input','change'].forEach(t=>document.addEventListener(t, ()=>{
@@ -3997,6 +3997,7 @@ function vrTabBar(){
     <button class="settings-tab ${vro.tab==='werkbonnen'?'on':''}" data-vrtab="werkbonnen">🔧 Werkbonnen</button>
     <button class="settings-tab ${vro.tab==='verslagen'?'on':''}" data-vrtab="verslagen">🗣 Bezoeksverslagen</button>
     <button class="settings-tab ${vro.tab==='ontbrekend'?'on':''}" data-vrtab="ontbrekend">⚠ Ontbrekend${n ? ` (${n})` : ''}</button>
+    ${canFin() ? `<button class="settings-tab ${vro.tab==='zonder'?'on':''}" data-vrtab="zonder">📌 Zonder project${ow.data && !ow.ignored ? ` (${ow.data.customers.reduce((s,c)=>s+c.rows.length,0)})` : ''}</button>` : ''}
   </div>`;
 }
 async function vrLoad(){
@@ -4019,6 +4020,7 @@ async function vrLoadMissing(){
 function vrView(){
   if(vro.missing===null && !vro.missLoading) setTimeout(vrLoadMissing, 0);
   const head = `<div class="pagehead"><h1>Werkbonnen & verslagen</h1><div class="desc">Bezoek bij een klant = bezoeksverslag · werk bij een klant = werkbon + risicoanalyse (LMRA) · taak = geen verslag, enkel klaar zetten in de Planning. De soort volgt automatisch uit de afspraak in de Planning en kan je daar wijzigen.</div></div>${vrTabBar()}`;
+  if(vro.tab==='zonder' && canFin()) return head + owView() + wbDialog();
   if(vro.tab==='ontbrekend'){
     const rows = vro.missing || [];
     return `${head}
@@ -4058,6 +4060,112 @@ function vrView(){
       <td style="white-space:nowrap;"><button class="q-btn ghost" data-vrpdf="${v.id}">PDF</button>${photoBtn('bezoek', v.id)}</td>
     </tr>`).join('') || `<tr><td colspan="7" class="sub" style="padding:16px;">${vro.loading?'Laden…':'Nog geen bezoeksverslagen'+(vro.q?' voor deze zoekterm':'')+'.'}</td></tr>`}
     </tbody></table>${vrDialog()}${wbDialog()}${photoDialog()}`;
+}
+/* ---------- Zonder project: werkbonnen en uren die nog aan geen project hangen -> regieproject ---------- */
+const ow = { data:null, loading:false, error:null, days:60, ignored:false, q:'', sel:new Set(), titles:{}, titErr:null, dlg:null, busy:false, msg:null, newId:null };
+const owApi = async (path, body) => {
+  const r = await fetch(state.apiBase + '/api/finance/zonder-project' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined);
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+};
+const owH = h => `${Number(h||0).toLocaleString('nl-BE',{maximumFractionDigits:2})} u`;
+function owDemo(){ const t = todayIso(); return {customers:[{customerId:'c1', customerType:'contact', customer:'Familie Peeters', hours:11, projects:[], rows:[
+    {key:'u:1', source:'teamleader', date:agAdd(t,-5), who:'Arne', hours:4, title:'Lekkage herstellen', text:''},{key:'u:2', source:'teamleader', date:agAdd(t,-5), who:'Jeffrey', hours:4, title:'Lekkage herstellen', text:''},{key:'w:12', source:'cockpit', ref:'WB-0012', workOrderId:12, date:agAdd(t,-2), who:'Arne', hours:3, title:'Afwerking', text:'Kraan vervangen en getest', materials:2}]},
+  {customerId:'c2', customerType:'company', customer:'BV Maes', hours:2.5, projects:[{projectId:'p1', title:'Zonnepanelen', closed:true}], rows:[{key:'u:3', source:'teamleader', date:agAdd(t,-9), who:'Peter', hours:2.5, title:null, text:'Extra stopcontact magazijn'}]}], ignored:1, refreshedAt:null}; }
+async function owLoad(){
+  if(ow.loading) return; ow.loading = true; ow.error = null;
+  try{
+    ow.data = state.connected ? await owApi(`?dagen=${ow.days}${ow.ignored?'&genegeerd=1':''}`) : owDemo();
+    const have = new Set(ow.data.customers.flatMap(c=>c.rows.map(r=>r.key))); ow.sel = new Set([...ow.sel].filter(k=>have.has(k)));
+  }catch(err){ ow.error = err.message; ow.data = ow.data || {customers:[], ignored:0}; }
+  ow.loading = false; render();
+  if(state.connected && !ow.error){ try{ ow.titles = (await owApi(`/titels?dagen=${ow.days}`)).titles || {}; ow.titErr = null; }catch(err){ ow.titErr = err.message; } if(state.view==='workorders' && !ow.dlg) render(); }
+}
+const owCust = id => ((ow.data||{}).customers||[]).find(c=>c.customerId===id);
+const owPicked = c => c.rows.filter(r=>ow.sel.has(r.key));
+function owView(){
+  if(!ow.data){ if(!ow.loading) setTimeout(owLoad, 0); return '<div class="sub">Laden…</div>'; }
+  const dis = ow.busy ? 'disabled' : '', q = ow.q.trim().toLowerCase();
+  const list = ow.data.customers.filter(c=>!q || c.customer.toLowerCase().includes(q)), st = "font-family:'Open Sans'; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);";
+  return `<div class="sub" style="margin-bottom:10px; max-width:900px;">Werkbonnen en uren die nog aan geen enkel project hangen: uit Teamleader (elk uur ververst) en uit de cockpit. Vink aan wat samenhoort en maak er een <b>regieproject</b> van, of wijs het toe aan een bestaand project. Hoeft iets niet gefactureerd te worden, kies dan <b>Niet factureren</b>.</div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap;">
+      <input type="search" id="owQ" value="${esc(ow.q)}" placeholder="Zoek klant…" style="width:220px; ${st}">
+      <select id="owDays" ${dis} style="${st}">${[[30,'laatste maand'],[60,'laatste 2 maanden'],[180,'laatste 6 maanden'],[550,'laatste 18 maanden']].map(([v,l])=>`<option value="${v}" ${ow.days===v?'selected':''}>${l}</option>`).join('')}</select>
+      <label class="sub" style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="owIgn" ${ow.ignored?'checked':''} ${dis}> toon "niet factureren" (${ow.data.ignored||0})</label>
+      ${ow.loading ? '<span class="sub">Laden…</span>' : ''}${state.connected ? '' : '<span class="sub">Demo-modus: voorbeelden.</span>'}</div>
+    ${ow.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(ow.error)}</div>` : ''}${ow.titErr ? `<div class="sub" style="margin-bottom:8px;">⚠ Titels van de Teamleader-werkbonnen niet opgehaald: ${esc(ow.titErr)}</div>` : ''}
+    ${ow.msg ? `<div class="warnbox" style="margin-bottom:10px;">✓ ${esc(ow.msg)}${ow.newId ? ` <button class="backlink" data-owopen="${esc(ow.newId)}">Project openen →</button>` : ''}</div>` : ''}
+    ${list.map(c=>{ const p = owPicked(c), n = p.length, h = p.reduce((s,r)=>s+r.hours,0);
+      return `<div class="panel" style="margin-bottom:12px; padding:12px 14px;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px;"><b style="font-size:14px;">${esc(c.customer)}</b><span class="sub">${owH(c.hours)} · ${c.rows.length} regel${c.rows.length===1?'':'s'}</span><span style="flex:1;"></span>
+          ${ow.ignored ? `<button class="q-btn" data-owign="${esc(c.customerId)}|0" ${dis||(n?'':'disabled')}>Toch factureren${n?` (${n})`:''}</button>` : `
+          <button class="q-btn" data-ownew="${esc(c.customerId)}" ${dis}>+ Regieproject${n?` met ${n} (${owH(h)})`:''}</button>
+          ${c.projects.length ? `<select data-owto="${esc(c.customerId)}" ${dis||(n?'':'disabled')} style="font-size:13px; padding:5px; max-width:260px;" title="${n?'':'Vink eerst regels aan'}"><option value="">— naar bestaand project —</option>${c.projects.map(x=>`<option value="${esc(x.projectId)}">${x.regie?'Regie: ':''}${esc(x.title)}${x.closed?' (afgewerkt)':''}</option>`).join('')}</select>` : ''}
+          <button class="q-btn ghost" data-owign="${esc(c.customerId)}|1" ${dis||(n?'':'disabled')}>Niet factureren</button>`}</div>
+        <div style="overflow-x:auto;"><table class="ledger" style="font-size:13px;"><thead><tr><th style="width:28px;"><input type="checkbox" data-owall="${esc(c.customerId)}" ${n===c.rows.length?'checked':''} ${dis} aria-label="Alles van deze klant"></th><th>Datum</th><th>Medewerker</th><th class="r">Uren</th><th>Werk</th><th>Bron</th></tr></thead><tbody>
+        ${c.rows.map(r=>{ const t = ow.titles[r.key]||{}, title = r.title || t.title || ''; return `<tr><td><input type="checkbox" data-owsel="${esc(r.key)}" ${ow.sel.has(r.key)?'checked':''} ${dis} aria-label="Aanvinken"></td><td style="white-space:nowrap;">${fmt(r.date)}</td><td>${esc(r.who||'—')}</td><td class="r" style="white-space:nowrap;">${owH(r.hours)}</td>
+          <td style="white-space:normal;">${title?`<b>${esc(title)}</b>`:''}${t.day?` <span class="ap-badge ap-wait" title="De duur past bij de afspraak van die dag: de werkbon is wellicht later gemaakt.">werk van ${fmt(t.day)}?</span>`:''}${r.text?`<div class="sub" style="white-space:pre-line;">${esc(r.text.slice(0,400))}${r.text.length>400?'…':''}</div>`:title?'':'<span class="sub">geen omschrijving</span>'}${r.materials?`<div class="sub">${r.materials} materiaallijn${r.materials===1?'':'en'}</div>`:''}</td>
+          <td style="white-space:nowrap;">${r.source==='cockpit'?`<a href="#" data-wbopen="${r.workOrderId}">${esc(r.ref)}</a>`:'<span class="sub">Teamleader</span>'}</td></tr>`; }).join('')}
+        </tbody></table></div></div>`; }).join('') || `<div class="panel sub" style="padding:16px;">${ow.loading?'Laden…':ow.ignored?'Niets gemarkeerd als "niet factureren" in deze periode.':'Alles hangt aan een project. 👍'}</div>`}${owModal()}`;
+}
+function owModal(){
+  const g = ow.dlg; if(!g) return ''; const c = owCust(g.customerId), dis = g.busy?'disabled':''; if(!c) return ''; const n = owPicked(c).length;
+  const radio = (k, v, label) => `<label style="cursor:pointer; margin-right:16px;"><input type="radio" name="owd_${k}" data-owd="${k}" value="${v}" ${String(g[k])===v?'checked':''} ${dis}> ${label}</label>`;
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Nieuw regieproject"><h3>Nieuw regieproject voor ${esc(c.customer)}</h3>
+    <label style="display:block; margin-bottom:10px;"><div class="k">Naam van het project</div><input type="text" data-owtitle maxlength="150" value="${esc(g.title)}" ${dis} style="width:100%; box-sizing:border-box; padding:6px 8px;"></label>
+    <div style="margin-bottom:10px; font-size:13px;"><div class="k">Btw-tarief${g.vatSrc?` <span class="sub" style="text-transform:none; letter-spacing:0;">— ${esc(g.vatSrc)}</span>`:''}</div>${radio('vat','0.06','6%')}${radio('vat','0.21','21%')}</div>
+    <div style="margin-bottom:10px; font-size:13px;"><div class="k">Is het werk klaar?</div>${radio('stage','klaar','Ja, te factureren')}${radio('stage','bezig','Nee, nog in uitvoering')}</div>
+    ${(g.tickets||[]).length ? `<label style="display:block; margin-bottom:10px;"><div class="k">Hoort bij een ticket? (optioneel)</div><select data-owticket ${dis} style="max-width:100%; padding:5px;"><option value="">— geen ticket —</option>${g.tickets.map(x=>`<option value="${x.id}" ${String(g.ticketId)===String(x.id)?'selected':''}>${esc(x.number)} · ${esc(x.subject)}</option>`).join('')}</select></label>` : ''}
+    <div class="sub">${n ? `De ${n} aangevinkte regel${n===1?'':'s'} kom${n===1?'t':'en'} meteen op dit project.` : 'Er is niets aangevinkt: het project wordt leeg aangemaakt en je wijst de werkbonnen daarna toe.'} Uurtarief en kilometers kijk je na op de projectpagina.</div>
+    ${g.error ? `<div class="warnbox crit">${esc(g.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-owx ${dis}>Annuleren</button><button class="q-btn" data-owsave ${dis}>${g.busy?'Bezig…':'Project aanmaken'}</button></div></div></div>`;
+}
+/** Btw-voorstel uit de laatste factuur van de klant (zelfde bron als Losse bestellingen). */
+async function regieVat(customer){
+  if(!state.connected || !canFin() || !customer) return null;
+  try{ const r = await loApi(`/btw?type=${encodeURIComponent(customer.type)}&id=${encodeURIComponent(customer.id)}`); return [0.06,0.21].includes(Number(r.rate)) ? {vat:String(Number(r.rate)), src:r.source} : null; }catch(e){ return null; }
+}
+async function owOpenNew(id){
+  const c = owCust(id); if(!c) return; const first = owPicked(c)[0] || {}, t = first.title || (ow.titles[first.key]||{}).title;
+  const g = ow.dlg = {customerId:id, title: t ? `Regie: ${t}`.slice(0,150) : 'Regiewerken', vat:null, vatSrc:null, stage:'klaar', ticketId:null, tickets:[], busy:false, error:null}; ow.msg = null; ow.newId = null; render();
+  if(!state.connected) return;
+  const [v, tk2] = await Promise.all([regieVat({type:c.customerType, id}), tkApi('/voor-klant?klant=' + encodeURIComponent(id)).catch(()=>[])]);
+  if(ow.dlg!==g || g.busy) return;
+  const inp = document.querySelector('[data-owtitle]'); if(inp) g.title = inp.value;
+  if(v && !g.vat){ g.vat = v.vat; g.vatSrc = v.src; } g.tickets = tk2||[]; render();
+}
+async function owSave(){
+  const g = ow.dlg; if(!g || g.busy) return; const c = owCust(g.customerId);
+  g.error = !g.title.trim() ? 'Geef het project een naam.' : !g.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render();
+  g.busy = true; render();
+  try{
+    const keys = owPicked(c).map(r=>r.key);
+    const r = state.connected ? await owApi('/regie', {customerId:c.customerId, customer:{type:c.customerType, id:c.customerId}, title:g.title.trim(), vat:Number(g.vat), stage:g.stage, ticketId:g.ticketId||null, keys}) : {assigned:keys.length};
+    ow.msg = `Regieproject "${g.title.trim()}" aangemaakt voor ${c.customer}${r.assigned ? `, met ${r.assigned} regel${r.assigned===1?'':'s'}` : ''}.${r.warning ? ' Let op: ' + r.warning : r.skipped ? ` ${r.skipped} regel(s) niet toegewezen.` : ''}`; ow.newId = r.dealId || null; ow.dlg = null; ow.sel.clear();
+    if(!state.connected) return render();
+    mg.data = null; owLoad(); refreshCockpitData();
+  }catch(err){ g.busy = false; g.error = 'Niet aangemaakt: ' + err.message; render(); }
+}
+async function owDo(fn, msg){
+  if(ow.busy) return; ow.busy = true; ow.error = null; ow.msg = null; ow.newId = null; render(); let err = null;
+  try{ if(state.connected) await fn(); ow.msg = msg; ow.sel.clear(); }catch(e){ err = e.message; }
+  ow.busy = false; if(state.connected){ mg.data = null; await owLoad(); } if(err) ow.error = err; render();
+}
+function bindOw(main){
+  const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  on('#owQ','input', el=>{ ow.q = el.value; render(); });
+  on('#owDays','change', el=>{ ow.days = Number(el.value); owLoad(); });
+  on('#owIgn','change', el=>{ ow.ignored = el.checked; ow.sel.clear(); ow.data = null; render(); });
+  on('[data-owsel]','change', el=>{ const k = el.dataset.owsel; if(el.checked) ow.sel.add(k); else ow.sel.delete(k); render(); });
+  on('[data-owall]','change', el=>{ (owCust(el.dataset.owall)||{rows:[]}).rows.forEach(r=>el.checked ? ow.sel.add(r.key) : ow.sel.delete(r.key)); render(); });
+  on('[data-ownew]','click', el=>owOpenNew(el.dataset.ownew));
+  on('[data-owto]','change', el=>{ const c = owCust(el.dataset.owto), p = c && c.projects.find(x=>x.projectId===el.value); if(!p) return; const keys = owPicked(c).map(r=>r.key); setTimeout(()=>owDo(()=>owApi('/toewijzen', {projectId:p.projectId, keys}), `${keys.length} regel${keys.length===1?'':'s'} toegewezen aan "${p.title}".`), 0); });
+  on('[data-owign]','click', el=>{ const [id, v] = el.dataset.owign.split('|'), c = owCust(id); if(!c) return; const keys = owPicked(c).map(r=>r.key); owDo(()=>owApi('/negeren', {keys, on:v==='1'}), v==='1' ? `${keys.length} regel${keys.length===1?'':'s'} gemarkeerd als "niet factureren".` : `${keys.length} regel${keys.length===1?'':'s'} terug in de lijst.`); });
+  on('[data-owopen]','click', async el=>{ const id = el.dataset.owopen; if(!PROJECTS.some(x=>x.id===id)) await refreshCockpitData(); if(PROJECTS.some(x=>x.id===id)) openProject(id); });
+  on('[data-owx]','click', ()=>{ ow.dlg = null; render(); });
+  on('[data-owtitle]','input', el=>{ ow.dlg.title = el.value; });
+  on('[data-owd]','change', el=>{ ow.dlg[el.dataset.owd] = el.value; });
+  on('[data-owticket]','change', el=>{ ow.dlg.ticketId = el.value || null; });
+  on('[data-owsave]','click', owSave);
 }
 /** Veld van een sjabloon als invoer (cockpit). */
 function vrField(x, val){
@@ -4170,7 +4278,8 @@ async function vrPdf(id){
 }
 function bindVisitReports(main){
   const q = s => main.querySelectorAll(s);
-  q('[data-vrtab]').forEach(b=>b.addEventListener('click', ()=>{ vro.tab = b.dataset.vrtab; if(vro.tab==='ontbrekend') vro.missing = null; render(); }));
+  q('[data-vrtab]').forEach(b=>b.addEventListener('click', ()=>{ vro.tab = b.dataset.vrtab; if(vro.tab==='ontbrekend') vro.missing = null; if(vro.tab==='zonder') ow.data = null; render(); }));
+  if(state.view==='workorders' && vro.tab==='zonder') bindOw(main);
   if(state.view==='workorders' && vro.tab==='verslagen'){
     const s = main.querySelector('#vrQ'); let t = null;
     if(s) s.addEventListener('input', ()=>{ vro.q = s.value; clearTimeout(t); t = setTimeout(()=>{ vro.items = vro.items || []; vrLoad(); }, 350); });
@@ -9235,8 +9344,8 @@ function localProjectBlock(p){
   if(!p.localOnly) return '';
   const st = state.localProj && state.localProj.id===p.projectId ? state.localProj : {};
   if(isRegieProject(p)) return `<div class="panel" style="margin-bottom:18px;"><h3>Regieproject</h3>
-    <div class="sub" style="margin-bottom:8px;">Aangemaakt vanuit "Uren toe te wijzen". Bestaat enkel in de cockpit, zonder deal of offerte in Teamleader. De eindfactuur komt uit de uren hieronder zodra je het project naar "Administratie afgewerkt" schuift.</div>
-    ${st.confirmDelete ? `<span style="font-size:13px;">De uren komen terug bij "Uren toe te wijzen".</span> <button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`
+    <div class="sub" style="margin-bottom:8px;">Bestaat enkel in de cockpit, zonder deal of offerte in Teamleader. De eindfactuur komt uit de uren hieronder zodra je het project naar "Administratie afgewerkt" schuift.</div>
+    ${st.confirmDelete ? `<span style="font-size:13px;">De uren en werkbonnen komen terug bij Werkbonnen & verslagen → Zonder project.</span> <button class="q-btn" style="background:#b5502b; border-color:#b5502b;" data-lpdelete="${esc(p.projectId)}" ${st.busy?'disabled':''}>Ja, project verwijderen</button> <button class="q-btn ghost" data-lpcancel>Annuleren</button>`
       : `<button class="q-btn ghost" data-lpaskdelete="${esc(p.projectId)}">Project verwijderen…</button>`}
     ${st.error ? `<div class="warnbox crit" style="margin-top:8px;">${esc(st.error)}</div>` : ''}</div>`;
   const opt = (k,label)=>`<button class="q-btn ${p.billingScheme===k?'':'ghost'}" data-lpscheme="${k}" data-lpid="${esc(p.projectId)}" ${st.busy?'disabled':''}>${label}</button>`;
@@ -14255,7 +14364,7 @@ function agTimeCell(c, day, events, orphans, isT, we){
           ${h < 40 ? `<div class="ti" style="white-space:nowrap;">${agMiss(e)}<span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${agMark(e)}<span class="ag-main">${esc(main)}</span></div>` : `<div class="t">${agMiss(e)}${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${!e.private && AG_VT[e.visitType] ? ' · '+AG_VT[e.visitType].label : ''}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${agMark(e)}<span class="ag-main">${esc(main)}</span></div>`}
           ${h>54 && sub ? `<div class="cu">${esc(sub)}</div>` : ''}
-          ${h>70 && (e.proposal || waitInv || pr) ? `<div class="tag">${e.proposal||waitInv ? (waitInv && e.invite.reply ? 'antwoord klant — nakijken' : 'wacht op bevestiging') : 'project'}</div>` : ''}
+          ${h>70 && (e.proposal || waitInv || pr) ? `<div class="tag">${e.proposal||waitInv ? (waitInv && e.invite.reply ? 'antwoord klant — nakijken' : 'wacht op bevestiging') : isRegieProject(pr) ? 'regie' : 'project'}</div>` : ''}
         </div>`;
       }).join('');
       const off = c.id ? agLeaveSegs(c.id, day).map(({l,s,en})=>{
@@ -14565,6 +14674,7 @@ function agAutoVt(d){
   const linked = !!(d.customer || d.dealId), reTaak = linked ? /\b(intern|kantoor|administratie|opleiding|magazijn|telefo\w*|bellen|teams)\b/ : RE.taak;
   const fromText = x => { const t = fold(x); if(!t) return null; if(reTaak.test(t)) return 'taak'; for(const k of ['bezoek','werk']) if(RE[k].test(t)) return k; return null; };
   if(d.interventionId) return {type:'werk', reason:'interventie'};
+  if(d.customer && agIsRegie(d)) return {type:'werk', reason:'regiewerk'};
   const act = (((ag.data && ag.data.activityTypes) || []).find(t=>t.id===d.activityTypeId)||{}).name;
   const a = fromText(act); if(a) return {type:a, reason:`soort afspraak "${act}"`};
   const b = fromText(d.title); if(b) return {type:b, reason:'titel'};
@@ -14622,6 +14732,8 @@ function agCapture(){
   const kb = document.getElementById('ag_kind'); if(kb) d.kind = kb.checked ? 'verlof' : 'afspraak';
   ['title','date','endDate','start','end','activityTypeId','description'].forEach(k=>{ const x = v('ag_'+k); if(x!==undefined) d[k] = x; });
   const dl = v('ag_dealId'); if(dl!==undefined) d.dealId = dl || null;
+  const rt = v('ag_regieTitle'); if(rt!==undefined) d.regieTitle = rt;
+  const rv = document.querySelector('[name="ag_regieVat"]:checked'); if(rv) d.regieVat = rv.value;
   const vt = v('ag_vt'); if(vt!==undefined) d.vtChoice = vt;
   const nm = document.getElementById('ag_mailMode'); if(nm && !nm.disabled) d.mailMode = nm.value;
   const nw = document.getElementById('ag_notifyWa'); if(nw && !nw.disabled) d.notifyWa = nw.checked;
@@ -14689,8 +14801,29 @@ function agCustProjects(d){
   if(cur && !list.includes(cur)) list.push(cur);
   return list.sort((a,b)=>(a.closed?1:0)-(b.closed?1:0) || String(b.dealClosedAt||'').localeCompare(String(a.dealClosedAt||'')));
 }
+/* Regiewerk in de Planning: afspraak zonder offerte; de cockpit maakt (of kiest) een regieproject, de werkbon komt daar op. */
+const agIsRegie = d => d.regieOn!=null ? d.regieOn : String(d.dealId||'').startsWith('regie-');
+const agOpenRegie = d => agCustProjects(d).filter(p=>isRegieProject(p) && (!p.closed || p.dealId===d.dealId));
+function agRegieBlock(d){
+  if(!d.customer || d.interventionId || (d.invite && d.invite.projectId) || d.proposal) return '';
+  const on = agIsRegie(d), open = agOpenRegie(d), isNew = on && !String(d.dealId||'').startsWith('regie-');
+  return `<label style="display:flex; gap:8px; align-items:center; margin-top:10px; font-size:13px; cursor:pointer;"><input type="checkbox" id="ag_regie" ${on?'checked':''}><b>Regiewerk</b> <span class="sub">— geen offerte: factureren volgens de werkbon</span></label>
+    ${on ? `<div style="border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:6px;">
+      ${open.length ? `<div class="k" style="margin-bottom:3px;">REGIEPROJECT</div><select id="ag_regieProj" style="width:100%; margin-bottom:8px;"><option value="">+ nieuw regieproject</option>${open.map(p=>`<option value="${esc(p.dealId)}" ${p.dealId===d.dealId?'selected':''}>${esc(p.projectTitle||'Regie')} · ${esc((phaseByCode(p.currentPhaseCode)||{}).label||'')}</option>`).join('')}</select>` : ''}
+      ${isNew ? `<div class="k" style="margin-bottom:3px;">NAAM VAN HET PROJECT</div><input type="text" id="ag_regieTitle" maxlength="150" value="${esc(d.regieTitle||'')}" placeholder="leeg = titel van de afspraak" style="width:100%; margin-bottom:8px;">
+      <div style="font-size:13px;"><span class="k">BTW</span> ${[['0.06','6%'],['0.21','21%']].map(([v,l])=>`<label style="margin-left:12px; cursor:pointer;"><input type="radio" name="ag_regieVat" value="${v}" ${d.regieVat===v?'checked':''}> ${l}</label>`).join('')}${d.regieVatSrc?` <span class="sub">${esc(d.regieVatSrc)}</span>`:''}</div>` : ''}
+      <div class="sub" style="margin-top:6px;">De werkbon van deze afspraak komt vanzelf op dit project. Daar maak je nadien de factuur.</div></div>` : ''}`;
+}
+async function agRegieVat(d){
+  if(d.regieVat || d.regieVatFor===d.customer.id) return; d.regieVatFor = d.customer.id;
+  const v = await regieVat(d.customer); if(!v || ag.dlg!==d) return; agCapture(); if(!d.regieVat){ d.regieVat = v.vat; d.regieVatSrc = v.src; render(); }
+}
 function agProjectPicker(d){
-  const list = agCustProjects(d);
+  if(agIsRegie(d) && d.customer) return agRegieBlock(d);
+  return agProjectSelect(d) + agRegieBlock(d);
+}
+function agProjectSelect(d){
+  const list = agCustProjects(d).filter(p=>!isRegieProject(p) || p.dealId===d.dealId);
   if(!d.customer && !d.dealId) return '';
   const lbl = `<div class="k" style="margin:10px 0 3px;">PROJECT <span class="sub" style="text-transform:none; letter-spacing:0;">— de uren van de werkbon komen dan op dit project</span></div>`;
   if(!list.length) return lbl + '<div class="sub">Geen project gevonden bij deze klant.</div>';
@@ -14728,7 +14861,7 @@ function agBindCust(){
     const r = ag.cust.results[+b.dataset.agcust]; agCapture();
     ag.dlg.customer = {type:r.type, id:r.id, name:r.name};
     const open = agCustProjects(ag.dlg).filter(p=>!p.closed);
-    ag.dlg.dealId = open.length===1 ? open[0].dealId : null;
+    ag.dlg.dealId = open.length===1 && !isRegieProject(open[0]) ? open[0].dealId : null;
     if(!ag.dlg.title.trim()) ag.dlg.title = r.name;
     render();
   }));
@@ -14740,6 +14873,10 @@ async function agSave(){
   const body = { kind:d.kind||'afspraak', title:d.title || (d.kind==='verlof'?'Verlof':''), date:d.date, endDate:d.endDate && d.endDate > d.date ? d.endDate : null, start:d.start, end:d.end, userIds:d.userIds, activityTypeId:d.activityTypeId||null,
     customer: d.customer && d.customer.type && d.customer.id ? {type:d.customer.type, id:d.customer.id} : null, dealId:d.dealId||null, description:d.description, author: quoteAuthor() };
   if(d.interventionId){ body.interventionId = d.interventionId; body.userNames = (d.userIds||[]).map(agUserName).filter(Boolean); }
+  if(body.kind==='afspraak' && body.customer && agIsRegie(d) && !String(d.dealId||'').startsWith('regie-')){
+    if(!d.regieVat){ d.error = 'Kies het btw-tarief voor het regiewerk.'; return render(); }
+    body.dealId = null; body.regie = {title: (d.regieTitle||'').trim() || body.title.trim(), vat:Number(d.regieVat)};
+  }
   const projInv = d.mode==='edit' && d.invite && d.invite.projectId ? d.invite : null;
   if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = projInv ? { mail:false, invite:false, whatsapp: !!d.notifyWa } : { mail: d.mailMode==='confirm' || d.mailMode==='changed', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
   // verzet bij een projectvoorstel -> nieuw voorstel naar de klant (zelfde weg als op de Kanban)
@@ -14773,6 +14910,7 @@ async function agSave(){
       const j = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
       noticeOut = j.notice || null;
+      if(j.regieProject){ body.dealId = j.regieProject.dealId; d.regieMade = j.regieProject.title; refreshCockpitData(); }
       // meteen tonen, niet wachten tot Teamleader herladen is
       const ev = d.mode==='edit' && ((ag.data && ag.data.events) || []).find(x=>x.id===d.id);
       if(ev) Object.assign(ev, {id:j.id||ev.id, title:body.title, date:body.date, endDate:body.endDate||body.date, start:body.start, end:body.end, userIds:[...body.userIds], activityTypeId:body.activityTypeId||ev.activityTypeId, customer:d.customer, dealId:body.dealId, description:body.description||''});
@@ -14811,6 +14949,7 @@ async function agSave(){
     if(d.mode==='new' && body.activityTypeId){ ag.typeId = body.activityTypeId; agSavePrefs(); }
     const inTl = body.kind==='afspraak' && body.userIds.some(u=>!u.startsWith('x'));
     ag.dlg = null; ag.msg = (d.mode==='new' ? 'Toegevoegd' : 'Bijgewerkt') + (inTl ? ' in Teamleader' : ' in de cockpit') + (d.repropMsg || '');
+    if(d.regieMade) ag.msg += ` · regieproject "${d.regieMade}" aangemaakt`;
     if(d.interventionId){ ag.msg += ' · gekoppeld aan de interventie'; work.interventions = null; iv.alertsAt = 0; }
     if(!state.connected && body.notify){ if(body.notify.invite) ag.msg += ' · uitnodiging (demo: niet verstuurd)'; if(body.notify.mail) ag.msg += ' · bevestigingsmail (demo: niet verstuurd)'; if(body.notify.whatsapp) ag.msg += ' · WhatsApp-herinnering gepland'; }
     if(noticeOut){
@@ -14956,8 +15095,11 @@ function bindAgenda(main){
     if(was!==d.mailMode) render();
   })));
   q('[data-agcancelev]').forEach(b=>b.addEventListener('click', agCancelEvent));
-  q('[data-agcustclear]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); ag.dlg.customer = null; ag.dlg.dealId = null; render(); }));
+  q('[data-agcustclear]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); ag.dlg.customer = null; ag.dlg.dealId = null; ag.dlg.regieOn = null; ag.dlg.regieVat = ag.dlg.regieVatSrc = null; render(); }));
   q('#ag_dealId').forEach(sel=>sel.addEventListener('change', ()=>{ agCapture(); render(); }));
+  q('#ag_regie').forEach(el=>el.addEventListener('change', ()=>{ const d = ag.dlg; agCapture(); d.regieOn = el.checked; d.vtDirty = true;
+    const open = agOpenRegie(d); d.dealId = el.checked && open.length===1 ? open[0].dealId : null; if(el.checked && d.vtChoice && d.vtChoice!=='werk') d.vtChoice = ''; render(); if(el.checked) agRegieVat(d); }));
+  q('#ag_regieProj').forEach(el=>el.addEventListener('change', ()=>{ agCapture(); ag.dlg.dealId = el.value || null; render(); }));
   q('[data-agproject]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agproject; ag.dlg = null; openProject(id); }));
   const cq = main.querySelector('#agCustQ'); if(cq) cq.addEventListener('input', ()=>agSearchCust(cq.value));
   agBindCust();

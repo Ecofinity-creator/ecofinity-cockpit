@@ -87,6 +87,8 @@ function assignEvents(picks) {
   return out.map(({ project, ev }) => ({ project, ev }));
 }
 
+const { linkRawEvents } = require('../planning/eventProject');
+
 class InstallationSync {
   constructor({ client, pool }) {
     this.client = client;
@@ -139,10 +141,10 @@ class InstallationSync {
         .map((r) => [r.deal_id, r.customer_tl_id || null]));
 
       const now = Date.now();
-      const events = await this.client.listAll('events', {
+      const events = await linkRawEvents((sql, p) => this.pool.query(sql, p), await this.client.listAll('events', {
         filter: eventWindow(),
         pageSize: 100, maxPages: 30,
-      });
+      }));
       const users = await this._userNames();
       const today = dateIn(new Date().toISOString());
       let found = 0;
