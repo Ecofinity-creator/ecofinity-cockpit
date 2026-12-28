@@ -230,10 +230,24 @@ class VisitReportService {
     return { ok: true, visitType: item.visitType, visitTypeSource: item.visitTypeSource, visitTypeReason: item.visitTypeReason };
   }
 
+  /** Taak klaar zetten of terug openzetten. Enkel in de cockpit/app: Teamleader heeft hiervoor geen API op afspraken. */
+  async setDone(eventId, done, user) {
+    await this._guard(eventId, user);
+    if (typeof done !== 'boolean') throw fail(400, 'Kies klaar of niet klaar.');
+    const item = await this._annotated(eventId);
+    if (item.visitType !== 'taak') throw fail(409, `Enkel een taak kan je klaar zetten. Bij ${item.visitType === 'werk' ? 'werk hoort een werkbon' : 'een bezoek hoort een bezoeksverslag'}.`);
+    const by = (user && user.name) || null;
+    await this._q(`INSERT INTO agenda_event_done (event_id, done, set_by) VALUES ($1,$2,$3)
+      ON CONFLICT (event_id) DO UPDATE SET done = EXCLUDED.done, set_by = EXCLUDED.set_by, set_at = now()`, [String(item.id), done, by]);
+    console.log(`[planning] taak ${item.id} -> ${done ? 'klaar' : 'open'} (${by || 'onbekend'})`);
+    return { ok: true, done, doneBy: done ? by : null };
+  }
+
   /** Afspraak + bestaand bezoeksverslag + sjablonen (voor de app en de cockpit). */
   async forEvent(eventId, user = null) {
     await this._guard(eventId, user);
     const item = await this._annotated(eventId);
+    if (item.visitType === 'taak' && item.done == null) { const a = this.getAgenda(); item.done = !!(a && a.cachedDone && a.cachedDone(item.id)); }
     const people = await this.workOrders._people();
     const proj = await this.workOrders._projectFor(item.dealId);
     const r = await this._q(`${SELECT} WHERE v.event_id = $1`, [String(item.id)]);
@@ -247,6 +261,7 @@ class VisitReportService {
         technicians: technicianNames(item.userIds, people),
         visitType: item.visitType, visitTypeSource: item.visitTypeSource, visitTypeReason: item.visitTypeReason,
         requirements: requirements(item.visitType), workOrder: !!item.workOrder,
+        done: !!item.done, doneBy: item.doneBy || null,
       },
       report: r.rows[0] ? toView(r.rows[0]) : null,
       photoSetId: r.rows[0] ? null : await require('../photos/photoService').eventPhotoSetId((sql, p) => this._q(sql, p), item.id),

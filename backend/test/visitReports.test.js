@@ -88,6 +88,7 @@ assert.ok(/Wat werd er besproken en afgesproken\?:\nPrijs te hoog/.test(txt));
   const q = async (sql) => {
     if (/agenda_event_types/.test(sql)) return { rows: [{ event_id: 'e3', visit_type: 'taak' }] };
     if (/FROM interventions/.test(sql)) return { rows: [{ event_id: 'e2' }] };
+    if (/agenda_event_done/.test(sql)) return { rows: [{ event_id: 'e3', done: true, set_by: 'Steven' }, { event_id: 'e4', done: true, set_by: 'Steven' }] };
     if (/FROM deals/.test(sql)) return { rows: [{ deal_id: 'won' }] };
     if (/FROM visit_reports/.test(sql)) return { rows: [{ id: 9, event_id: 'e1' }] };
     return { rows: [] };
@@ -103,7 +104,8 @@ assert.ok(/Wat werd er besproken en afgesproken\?:\nPrijs te hoog/.test(txt));
   assert.equal(evs[0].visitType, 'bezoek'); assert.equal(evs[0].report, true); assert.equal(evs[0].visitReportId, 9);
   assert.equal(evs[1].visitType, 'werk'); assert.equal(evs[1].reportMissing, true);
   assert.equal(evs[2].visitType, 'taak'); assert.equal(evs[2].visitTypeSource, 'manual'); assert.equal(evs[2].reportMissing, false);
-  assert.equal(evs[3].visitType, 'werk');
+  assert.equal(evs[2].done, true, 'taak klaar gezet'); assert.equal(evs[2].doneBy, 'Steven');
+  assert.equal(evs[3].visitType, 'werk'); assert.equal(evs[3].done, undefined, 'klaar zetten telt enkel bij een taak');
   assert.equal(evs[4].visitType, undefined);
 
   /* ---------- met een echte database (enkel lokaal: TEST_DATABASE_URL) ---------- */
@@ -113,7 +115,7 @@ assert.ok(/Wat werd er besproken en afgesproken\?:\nPrijs te hoog/.test(txt));
   const { WorkOrderService } = require('../src/workorders/workOrderService');
   const { AgendaService } = require('../src/planning/agendaService');
   const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
-  await pool.query("DELETE FROM visit_reports; DELETE FROM agenda_event_types; DELETE FROM report_reminders; DELETE FROM work_orders; DELETE FROM agenda_local_events; DELETE FROM site_assessments WHERE client_id LIKE 'vrt-%'; DELETE FROM deals WHERE deal_id LIKE 'vd%'; DELETE FROM settings WHERE key = 'visit_report_templates'");
+  await pool.query("DELETE FROM visit_reports; DELETE FROM agenda_event_types; DELETE FROM agenda_event_done; DELETE FROM report_reminders; DELETE FROM work_orders; DELETE FROM agenda_local_events; DELETE FROM site_assessments WHERE client_id LIKE 'vrt-%'; DELETE FROM deals WHERE deal_id LIKE 'vd%'; DELETE FROM settings WHERE key = 'visit_report_templates'");
   await pool.query("INSERT INTO agenda_members (id, name) VALUES (9901, 'Koen') ON CONFLICT (id) DO NOTHING");
   const source = { list: async () => [], notDoneIds: async () => new Set(), users: async () => [], activityTypes: async () => [], dayOffTypes: async () => [], daysOff: async () => [], customerNames: async () => new Map() };
   const agenda = new AgendaService({ pool, source });
@@ -151,6 +153,19 @@ assert.ok(/Wat werd er besproken en afgesproken\?:\nPrijs te hoog/.test(txt));
   const st2 = await reports.setType(taak, null, { name: 'Koen' });
   assert.equal(st2.visitType, 'taak'); assert.equal(st2.visitTypeSource, 'auto');
   await assert.rejects(reports.setType(taak, 'feest', null), /bezoek, werk of taak/);
+
+  // taak klaar / terug open; werk en bezoek niet
+  const taskDone = async () => (await agenda.week('2026-12-21', '2026-12-21')).events.find((e) => e.id === taak).done;
+  assert.ok(!(await taskDone()));
+  assert.deepEqual(await reports.setDone(taak, true, { name: 'Koen' }), { ok: true, done: true, doneBy: 'Koen' });
+  assert.equal(await taskDone(), true, 'meteen zichtbaar, ook met cache');
+  assert.equal((await reports.forEvent(taak)).event.done, true);
+  await reports.setDone(taak, false, { name: 'Koen' });
+  assert.equal(await taskDone(), false);
+  await reports.setDone(taak, true, { name: 'Koen' });
+  await assert.rejects(reports.setDone(werk, true, null), /werkbon/);
+  await assert.rejects(reports.setDone(bezoek, true, null), /bezoeksverslag/);
+  await assert.rejects(reports.setDone(taak, 'ja', null), /klaar/);
 
   // week: soort + verslag
   const wk = await agenda.week('2026-12-21', '2026-12-21', { fresh: true });
@@ -210,6 +225,7 @@ assert.ok(/Wat werd er besproken en afgesproken\?:\nPrijs te hoog/.test(txt));
   await agenda.update(taak, { title: 'Magazijn opruimen', date: '2026-12-21', start: '08:00', end: '09:00', userIds: ['u-tl', 'x9901'], activityTypeId: 'at1' }, 'test');
   const moved = await pool.query("SELECT visit_type FROM agenda_event_types WHERE event_id = 'tl-new-0001'");
   assert.equal(moved.rows[0].visit_type, 'bezoek');
+  assert.equal((await pool.query("SELECT done FROM agenda_event_done WHERE event_id = 'tl-new-0001'")).rows[0].done, true, 'klaar verhuist mee');
 
   await pool.end();
   console.log('VISIT REPORT TESTS OK');

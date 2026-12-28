@@ -26,11 +26,11 @@ export function WbList() {
     if (a.visitReportId) return <Badge tone="green">🗣 verslag</Badge>;
     if (a.interventionId) return <Badge tone="orange">interventie</Badge>;
     if (a.reportMissing) return <Badge tone="red">⚠ {a.visitType === 'werk' ? 'werkbon' : 'verslag'} ontbreekt</Badge>;
-    if (a.visitType === 'taak') return <Badge tone="grey">taak</Badge>;
+    if (a.visitType === 'taak') return a.done ? <Badge tone="green">✓ klaar</Badge> : <Badge tone="grey">taak</Badge>;
     return <Badge tone={a.date === today ? 'blue' : a.date < today ? 'orange' : 'grey'}>{a.date === today ? 'vandaag' : fmtDate(a.date)}</Badge>;
   };
   return (
-    <Page title="Werkbonnen & verslagen" sub="Bezoek = verslag · werk = werkbon + LMRA · taak = niets" backTo="/">
+    <Page title="Werkbonnen & verslagen" sub="Bezoek = verslag · werk = werkbon + LMRA · taak = klaar zetten" backTo="/">
       <div className="chips" style={{ marginBottom: 10 }}>
         <button className={`chip${!all ? ' on' : ''}`} onClick={() => setAll(false)}>Mijn afspraken</button>
         <button className={`chip${all ? ' on' : ''}`} onClick={() => setAll(true)}>{manager ? 'Iedereen' : 'Alle afspraken'}</button>

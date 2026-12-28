@@ -1408,6 +1408,14 @@ CREATE TABLE IF NOT EXISTS agenda_event_types (
   set_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Taak in de Planning klaar (of terug open) gezet in de cockpit/app; gaat voor op de status uit Teamleader.
+CREATE TABLE IF NOT EXISTS agenda_event_done (
+  event_id TEXT PRIMARY KEY,                         -- Teamleader-id of L<nummer>
+  done     BOOLEAN NOT NULL,
+  set_by   TEXT,
+  set_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Bezoeksverslag bij een afspraak van soort "bezoek" (sjabloon per doel, aanpasbaar in Instellingen).
 CREATE TABLE IF NOT EXISTS visit_reports (
   id             SERIAL PRIMARY KEY,

@@ -382,6 +382,12 @@ class AgendaService {
 
   invalidate() { this._cache.clear(); }
 
+  /** Afgewerkt volgens Teamleader? Enkel uit de al geladen weken (geen extra oproep). */
+  cachedDone(id) {
+    for (const hit of this._cache.values()) { const it = hit.items.find((x) => x.id === String(id)); if (it) return !!it.done; }
+    return false;
+  }
+
   async _q(sql, params) { return this.pool ? this.pool.query(sql, params) : { rows: [] }; }
 
   async lookups(force = false) {
@@ -704,6 +710,7 @@ class AgendaService {
     if (newId !== id) {
       // afspraak kreeg een nieuw id (cockpit <-> Teamleader): soort en verslag verhuizen mee
       await this._q('UPDATE agenda_event_types SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
+      await this._q('UPDATE agenda_event_done SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
       await this._q('UPDATE visit_reports SET event_id = $2 WHERE event_id = $1', [id, String(newId)]).catch(() => {});
       await this._q("UPDATE work_orders SET event_id = $2 WHERE event_id = $1 AND source = 'planning'", [id, String(newId)]).catch(() => {});
     }
