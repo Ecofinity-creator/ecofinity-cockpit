@@ -2,7 +2,7 @@
  * Soort afspraak in de Planning (beslissing dec 2026):
  *   bezoek -> bezoeksverslag verplicht (sjabloon per doel), geen LMRA
  *   werk   -> werkbon + LMRA (LMRA ontbreekt = waarschuwing, geen blokkering)
- *   taak   -> geen verslag
+ *   taak   -> geen verslag; wordt zelf "klaar" gezet (tabel agenda_event_done)
  *
  * De soort wordt automatisch voorgesteld uit de koppelingen van de afspraak (deriveVisitType);
  * wie wil kan ze overschrijven (tabel agenda_event_types). Pure functies zijn getest.
@@ -75,7 +75,8 @@ function requirements(type) {
 }
 
 /**
- * Afspraken aanvullen met visitType, visitTypeSource, visitTypeReason, report, reportMissing.
+ * Afspraken aanvullen met visitType, visitTypeSource, visitTypeReason, report, reportMissing;
+ * bij een taak ook done/doneBy (klaar gezet in de cockpit gaat voor op de status uit Teamleader).
  * q = (sql, params) => Promise<{rows}>; events = agenda-items (met workOrder-vlag).
  */
 async function annotateEvents(q, events, { activityTypes = [], now = new Date() } = {}) {
@@ -84,19 +85,21 @@ async function annotateEvents(q, events, { activityTypes = [], now = new Date() 
   const ids = list.map((e) => String(e.id));
   const dealIds = [...new Set(list.map((e) => e.dealId).filter(Boolean))];
   const safe = (p) => p.then((r) => r.rows).catch(() => []);
-  const [ov, iv, pa, pi, won, vr] = await Promise.all([
+  const [ov, iv, pa, pi, won, vr, dn] = await Promise.all([
     safe(q('SELECT event_id, visit_type FROM agenda_event_types WHERE event_id = ANY($1)', [ids])),
     safe(q('SELECT event_id FROM interventions WHERE event_id = ANY($1)', [ids])),
     safe(q('SELECT event_id FROM project_appointments WHERE event_id = ANY($1)', [ids])),
     safe(q('SELECT event_id FROM project_installations WHERE event_id = ANY($1)', [ids])),
     dealIds.length ? safe(q('SELECT deal_id FROM deals WHERE deal_id = ANY($1)', [dealIds])) : Promise.resolve([]),
     safe(q('SELECT id, event_id FROM visit_reports WHERE event_id = ANY($1)', [ids])),
+    safe(q('SELECT event_id, done, set_by FROM agenda_event_done WHERE event_id = ANY($1)', [ids])),
   ]);
   const overrides = new Map(ov.map((r) => [r.event_id, r.visit_type]));
   const ivSet = new Set(iv.map((r) => r.event_id));
   const paSet = new Set([...pa, ...pi].map((r) => r.event_id));
   const wonSet = new Set(won.map((r) => r.deal_id));
   const vrBy = new Map(vr.map((r) => [r.event_id, Number(r.id)]));
+  const doneBy = new Map(dn.map((r) => [r.event_id, r]));
   const actNames = new Map((activityTypes || []).map((t) => [t.id, t.name]));
   for (const e of list) {
     const id = String(e.id);
@@ -110,6 +113,8 @@ async function annotateEvents(q, events, { activityTypes = [], now = new Date() 
     e.visitReportId = vrBy.get(id) || null;
     e.report = !!(e.workOrder || e.visitReportId);
     e.reportMissing = reportMissing(e, now);
+    const own = d.type === 'taak' ? doneBy.get(id) : null;
+    if (own) { e.done = !!own.done; e.doneBy = own.done ? own.set_by || null : null; }
   }
   return events;
 }

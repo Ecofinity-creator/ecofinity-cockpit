@@ -4,7 +4,7 @@ import { navigate } from '../../core/router';
 import { fmtDate, fmtDateTime } from '../../core/format';
 import { EventPhotos, PhotoSection } from '../../core/PhotoSection';
 import { openPdf } from '../../core/pdf';
-import { getVisit, saveVisit, setVisitType, visitPdfPath, VISIT, type Template, type TemplateField, type VisitEvent, type VisitReport, type VisitType } from './api';
+import { getVisit, saveVisit, setTaskDone, setVisitType, visitPdfPath, VISIT, type Template, type TemplateField, type VisitEvent, type VisitReport, type VisitType } from './api';
 
 /** Bezoeksverslag bij een afspraak van soort Bezoek (en de keuze van de soort zelf). */
 export function VrEvent({ eventId }: { eventId: string }) {
@@ -44,6 +44,11 @@ export function VrEvent({ eventId }: { eventId: string }) {
     } catch (e) { setSaveErr((e as Error).message); }
     setBusy(false);
   };
+  const toggleDone = async (done: boolean) => {
+    setBusy(true); setSaveErr(null);
+    try { const r = await setTaskDone(eventId, done); setEv((e) => (e ? { ...e, done: r.done, doneBy: r.doneBy } : e)); } catch (e) { setSaveErr((e as Error).message); }
+    setBusy(false);
+  };
   const save = async () => {
     const tpl = templates.find((t) => t.key === tplKey);
     if (!tpl) { setSaveErr('Kies een soort verslag.'); return; }
@@ -77,7 +82,12 @@ export function VrEvent({ eventId }: { eventId: string }) {
 
       {type === 'taak' ? (
         <section className="section">
-          <Notice>✅ Dit is een taak: er is geen verslag nodig.</Notice>
+          <Notice>{ev.done ? `✓ Deze taak is klaar${ev.doneBy ? ` (${ev.doneBy})` : ''}.` : '📋 Dit is een taak: geen verslag nodig, enkel klaar zetten.'}</Notice>
+          <div style={{ marginTop: 10 }}>
+            {ev.done
+              ? <Button variant="light" busy={busy} onClick={() => void toggleDone(false)}>Terug openzetten</Button>
+              : <Button busy={busy} onClick={() => void toggleDone(true)}>✓ Taak klaar</Button>}
+          </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
             <Button variant="light" busy={busy} onClick={() => void changeType('bezoek', 'Was dit een bezoek bij een klant? Dan maak je een bezoeksverslag.')}>🗣 Toch een bezoek</Button>
             <Button variant="light" busy={busy} onClick={() => void changeType('werk', 'Werd er gewerkt? Dan maak je een werkbon en een risicoanalyse.')}>🔧 Toch gewerkt</Button>

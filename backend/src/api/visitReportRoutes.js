@@ -8,6 +8,7 @@ const cors = require('cors');
  *   POST   /sjablonen/reset       terug naar de standaardsjablonen (supervisor/beheerder)
  *   GET    /ontbrekend            afgelopen afspraken zonder verplicht verslag (?days=14&mine=1)
  *   POST   /soort/:eventId        soort kiezen { type: 'bezoek'|'werk'|'taak'|null (= automatisch) }
+ *   POST   /klaar/:eventId        taak klaar of terug open zetten { done: true|false }
  *   GET    /afspraak/:eventId     afspraak + bezoeksverslag + sjablonen
  *   POST   /afspraak/:eventId     bezoeksverslag bewaren { templateKey, values }
  *   GET    /                      overzicht (?from=&to=&q=&limit=)
@@ -39,6 +40,7 @@ function buildVisitReportRouter({ reports, allowedOrigins }) {
   router.post('/sjablonen/reset', wrap((req) => reports.resetTemplates(req.user)));
   router.get('/ontbrekend', wrap((req) => reports.missing({ days: req.query.days, user: req.user, mine: req.query.mine === '1' })));
   router.post('/soort/:eventId', wrap((req) => reports.setType(req.params.eventId, (req.body || {}).type, req.user)));
+  router.post('/klaar/:eventId', wrap((req) => reports.setDone(req.params.eventId, (req.body || {}).done, req.user)));
   router.get('/afspraak/:eventId', wrap((req) => reports.forEvent(req.params.eventId, req.user)));
   router.post('/afspraak/:eventId', wrap((req) => reports.save(req.params.eventId, req.body || {}, req.user)));
   router.get('/', wrap((req) => reports.list(req.query)));

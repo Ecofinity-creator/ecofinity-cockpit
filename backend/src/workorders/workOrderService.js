@@ -220,7 +220,7 @@ class WorkOrderService {
         technicians: technicianNames(x.userIds, people), mine: isMine(x, user, people),
         workOrderId: woBy.get(x.id) || null, interventionId: ivBy.get(x.id) || null,
         visitType: x.visitType || null, visitTypeSource: x.visitTypeSource || null, visitReportId: x.visitReportId || null,
-        report: !!x.report, reportMissing: !!x.reportMissing, lmraId: lmra.get(String(x.id)) || null,
+        done: !!x.done, report: !!x.report, reportMissing: !!x.reportMissing, lmraId: lmra.get(String(x.id)) || null,
       }))
       .filter((x) => !mine || x.mine)
       .sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
