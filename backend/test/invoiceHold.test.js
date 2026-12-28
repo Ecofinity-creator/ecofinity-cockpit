@@ -61,6 +61,12 @@ assert.strictEqual(holdOf({}), null); assert.strictEqual(holdBlocks(null), null)
   await holds.saveAddress('p3', { same: true }, { name: 'Steven dG' });
   assert.deepStrictEqual(savedAddr, [['p3', { same: true }, 'Steven dG']]);
   await assert.rejects(() => holds.saveAddress('nope', { same: true }, {}), /niet gevonden/);
+  // uitvoering afgewerkt: slotfactuur kan vanop de projectpagina, zonder eerst door te schuiven
+  rows.p4 = { project_id: 'p4', deal_id: 'd4', local_only: true, billing_scheme: '30/70', current_phase_code: '06', cockpit_phase_code: null, closed: false };
+  assert.deepStrictEqual((await holds.pending('p4')).items.map((i) => i.key), ['bestelling']);
+  assert.deepStrictEqual((await holds.pendingWithAddress('p4')).items.map((i) => [i.key, !!i.early]), [['bestelling', false], ['afwerking', true]]);
+  await holds.createNow('p4', '06', { name: 'Steven dG' }); assert.deepStrictEqual(created.at(-1), ['p4', '06', 'Steven dG']);
+  holds.billing.regie = { state: async () => ({ mode: 'volledig' }) }; assert.deepStrictEqual((await holds.pendingWithAddress('p4')).items, [], 'regie heeft haar eigen knop'); delete holds.billing.regie;
   // herinnering: één mail per ingever, met beide projecten
   const due = await holds.runDue();
   assert.strictEqual(due.sent, 1);

@@ -9445,7 +9445,7 @@ function invoiceHoldBlock(p){
       : items.length ? `<div style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;">
           <div class="k" style="margin-bottom:6px;">NOG TE FACTUREREN</div>
           ${st.pending.deliveryDate ? `<div style="margin-bottom:10px;">${invoiceDateField('data-ihdeliv', st.deliv||st.pending.deliveryDate.date, st.pending.deliveryDate.source, st.pending.deliveryDate.unsure, st.busy)}</div>` : ''}
-          ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}</span>
+          ${items.map(i=>`<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; font-size:13px;"><span style="flex:1;">${esc(i.label)}${i.early?' <span class="sub">— kan nu al, of automatisch bij het doorschuiven naar "Administratie afgewerkt"</span>':''}</span>
             <button class="q-btn ${h && !h.expired ? 'ghost' : ''}" data-ihinvoice="${esc(i.phase)}" ${st.busy?'disabled':''}>Factuur nu maken</button></div>`).join('')}
           ${items.length>1 ? `<button class="q-btn" data-ihinvoice="${esc(items[items.length-1].phase)}" data-ihall ${st.busy?'disabled':''} style="margin:4px 0 8px;">Alles samen op één factuur</button>` : ''}
           <div class="sub">Maakt een conceptfactuur in Teamleader; de boekhouding kijkt na en verstuurt.</div></div>`
