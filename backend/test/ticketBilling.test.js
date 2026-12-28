@@ -30,7 +30,7 @@ const { InterventionService } = require('../src/interventions/interventionServic
     await pool.query("UPDATE interventions SET billing = 'regie' WHERE id = $1", [iv]);
     p = await tb.preview(t); assert.strictEqual(p.blocked, null); assert.strictEqual(p.parts.length, 1); assert.strictEqual(p.total, 97.5);
     await pool.query("UPDATE interventions SET billing = 'betalend' WHERE id = $1", [iv]);
-    p = await tb.preview(t); assert.ok(/nog niet afgewerkt/.test(p.blocked));
+    p = await tb.preview(t); assert.ok(/geen werkbon in de cockpit/.test(p.blocked));
     console.log('TICKET BILLING TESTS OK');
   } finally { await clean(); await pool.end(); }
 })().catch((e) => { console.error(e); process.exit(1); });
