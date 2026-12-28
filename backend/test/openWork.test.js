@@ -61,7 +61,7 @@ const { linkRawEvents } = require('../src/planning/eventProject');
   await assert.rejects(ow.assign({ projectId: p.projectId, keys: ['u:t3'] }), (e) => e.status === 409, 'andere klant');
 
   // regie aangevinkt in de Planning (via de echte route)
-  const express = require('express'); const app = express(); app.use('/a', require('../src/api/agendaRoutes')({ agenda, notices: null, allowedOrigins: [], regieProjects }));
+  const express = require('express'); const app = express(); app.use('/a', require('../src/api/agendaRoutes')({ agenda, notices: null, allowedOrigins: [], regieProjects, openWork: ow }));
   const srv = app.listen(0); const url = `http://127.0.0.1:${srv.address().port}/a/events`;
   const send = async (method, u, body) => { const r = await fetch(u, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return [r.status, await r.json()]; };
   const n0 = Number((await pool.query("SELECT count(*) n FROM projects WHERE deal_id LIKE 'regie-%'")).rows[0].n);
@@ -81,6 +81,11 @@ const { linkRawEvents } = require('../src/planning/eventProject');
   const get = async () => (await agenda.week(day(0), day(0), { fresh: true })).events.find((e) => e.id === tl.id).dealId;
   assert.equal(await get(), out.regieProject.dealId); assert.equal((await workOrders._event(tl.id)).dealId, out.regieProject.dealId);
   await agenda.update(tl.id, ev({ date: day(0), userIds: ['U1'], dealId: null }), 'test'); assert.equal(await get(), null, 'regie uitgevinkt');
+  // regie aanvinken op een afspraak met uren in Teamleader: enkel die dag, klant en medewerker komen mee
+  await te('h1', 'U1', 9); await te('h2', 'U2', 9); await te('h3', 'U1', 8); const tl2 = { ...tl, id: 'tl-event-2' }; source.create = async () => tl2.id;
+  const [sh, oh] = await send('POST', url, ev({ date: day(9), userIds: ['U1'], activityTypeId: 'at', regie: { title: 'Wifi', vat: 0.06 } })); assert.equal(sh, 200); assert.deepStrictEqual(oh.regieHours, { entries: 1, hours: 4 });
+  assert.equal((await pool.query("SELECT manual_project_id m FROM time_entries WHERE id = 'h1'")).rows[0].m, oh.regieProject.projectId); assert.equal((await pool.query("SELECT count(*) n FROM time_entries WHERE id IN ('h2','h3') AND manual_project_id IS NULL")).rows[0].n, '2');
+  await pool.query("DELETE FROM time_entries WHERE id IN ('h1','h2','h3')");
   // herstart van de server + Teamleader antwoordt niet: afgewerkt en werkbon blijven gekend
   source.hasWorkOrder = async () => true; tl.starts_at = `${day(0)}T00:00:00+00:00`;
   await agenda.week(day(0), day(0), { fresh: true }); await new Promise((r) => { setTimeout(r, 200); });

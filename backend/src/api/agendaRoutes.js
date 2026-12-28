@@ -7,7 +7,7 @@ const cors = require('cors');
  */
 const { validateEventInput } = require('../planning/agendaService');
 
-function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null, closures = null, regieProjects = null }) {
+function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, interventions = null, outOfOffice = null, closures = null, regieProjects = null, openWork = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -75,18 +75,25 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     return out;
   };
   // "Regiewerk" aangevinkt zonder bestaand regieproject: eerst het project, dan de afspraak eraan; mislukt de afspraak, dan ook geen project
+  const withHours = async (req, out) => {
+    if (!openWork || !out || !req.body || !String(req.body.dealId || '').startsWith('regie-')) return out;
+    try { out.regieHours = await openWork.attachForEvent(validateEventInput(req.body, { requireType: false }), req.body.dealId); } catch (e) { console.warn('[agenda] uren bij regie:', e.message); }
+    return out;
+  };
   const withRegie = async (req, save) => {
     const r = req.body && req.body.regie;
-    if (!r) return save();
+    if (!r) return withHours(req, await save());
     const c = (req.body || {}).customer;
     if (!regieProjects) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
     if (!c || !c.id) throw Object.assign(new Error('Kies eerst een klant voor het regiewerk.'), { status: 400 });
     validateEventInput(req.body, { requireType: false });
     const p = await regieProjects.create({ customerId: String(c.id), customer: c, title: r.title, vat: r.vat, stage: 'gepland' }, author(req));
     req.body.dealId = p.dealId;
-    try { const out = await save(); out.regieProject = p; return out; } catch (e) {
+    let out;
+    try { out = await save(); out.regieProject = p; } catch (e) {
       await regieProjects.remove(p.projectId).catch((x) => console.error('[agenda] regieproject opruimen:', x.message)); throw e;
     }
+    return withHours(req, out);
   };
   router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await withRegie(req, () => agenda.create(req.body || {}, author(req))))))));
   router.put('/events/:id', wrap(async (req) => { await guard(req); return saved(req, await linkIv(req, await withNotice(req, await withRegie(req, () => agenda.update(req.params.id, req.body || {}, author(req)))))); }));

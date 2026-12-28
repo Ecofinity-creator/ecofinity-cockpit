@@ -284,9 +284,10 @@ async function main() {
     ledgerService = new (require('./billing/ledgerService').LedgerService)({ pool, client });
     app.use('/api/finance/facturatie', require('./api/ledgerRoutes')({ ledger: ledgerService, allowedOrigins: config.allowedOrigins }));
     const regieProjects = new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client });
+    const openWork = new (require('./regie/openWorkService').OpenWorkService)({ pool, client, timeService, regieProjects });
     app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
       noProject: new (require('./projects/dealsWithoutProject').DealsWithoutProject)({ pool, client }),
-      regieProjects, openWork: new (require('./regie/openWorkService').OpenWorkService)({ pool, client, timeService, regieProjects }),
+      regieProjects, openWork,
       profile: companyProfile,
       supplierTurnover: new (require('./yuki/supplierTurnover').SupplierTurnoverService)({ pool, client: yukiService.client, group: () => companyProfile.groupClient() }),
       ledgerFix: new (require('./billing/ledgerFixService').LedgerFixService)({ client, pool, billing }) }));
@@ -402,7 +403,7 @@ async function main() {
     closures.refreshNotice().catch((e) => console.warn('[sluiting]', e.message));
     appointments.closures = closures; // geen uitvoeringsvoorstel tijdens een sluitingsperiode
     outOfOffice = new (require('./planning/outOfOfficeService').OutOfOfficeService)({ pool, graph, agenda, mailService, publicBaseUrl: config.publicBaseUrl, closures });
-    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, interventions, outOfOffice, closures, regieProjects,
+    app.use('/api/agenda', require('./api/agendaRoutes')({ agenda, notices: appointmentNotices, allowedOrigins: config.allowedOrigins, interventions, outOfOffice, closures, regieProjects, openWork,
       // afspraak bij een deal bewaard -> agenda-koppeling meteen bijwerken (datum op de Kanban-kaart)
       onSaved: () => setTimeout(() => installations.run().catch((e) => console.warn('[agenda] na bewaren:', e.message)), 2000) }));
     // keuringen: voorstel keuringsdag + publiek formulier (rijksregisternummer, EAN) -> Teamleader
