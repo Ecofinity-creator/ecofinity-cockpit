@@ -1,0 +1,101 @@
+/**
+ * Facturatieoverzicht samenstellen (pure functies, getest): per klant de projecten met hun schijven, zoals in de Excel van Isabel.
+ *   blauw  = conceptfactuur in Teamleader; oranje = nog te factureren; geen kleur = geboekt (factuurnummer).
+ */
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const num = (v) => (v == null || v === '' ? null : Number(v));
+/** "2025 / 303" -> "2025/303" */
+const cleanNumber = (n) => (n ? String(n).replace(/\s+/g, '') : null);
+/** Zoektekst: zonder accenten en hoofdletters */
+const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+const STEPS = [10, 30, 40, 60, 70, 90, 100];
+/** Omschrijving van een schijf op basis van het aandeel in de offerte. rest = laatste, nog te factureren deel. */
+function stepLabel(excl, total, { first = false, rest = false } = {}) {
+  if (!(total > 0)) return rest ? 'nog te factureren' : '100% na uitvoering';
+  const raw = (excl / total) * 100; const pct = STEPS.find((s) => Math.abs(s - raw) <= 0.6);
+  if (pct == null) return rest ? 'saldo nog te factureren' : `${Math.round(raw)}% tussentijds`;
+  if (pct === 100) return '100% na uitvoering';
+  if (pct === 30) return first ? '30% bij bestelling' : '30% tussentijds';
+  if (pct === 70 || pct === 10) return `${pct}% na opstart`;
+  return `${pct}% ${rest ? 'na opstart' : 'na plaatsing'}`;
+}
+
+/** Gemiddeld btw-tarief van de offerte (taxes: [{ rate, taxable }]). */
+function vatRate(taxes) {
+  const l = (Array.isArray(taxes) ? taxes : []).filter((t) => Number(t.taxable) > 0); const base = l.reduce((s, t) => s + Number(t.taxable), 0);
+  return base > 0 ? l.reduce((s, t) => s + Number(t.rate) * Number(t.taxable), 0) / base : null;
+}
+
+/**
+ * deals: [{ dealId, projectId, customerId, customer, title, orderedOn, reference, total, taxes, closed, regie, refs: [ids van project] }]
+ * invoices: rijen van tl_invoices; owners: Map factuur-id -> dealId (facturen die de cockpit zelf maakte); titles: Map factuur-id -> titel
+ * edits: Map key -> data; items/lines: eigen werken en regels. since: enkel voor bestellingen vanaf die dag klopt het saldo.
+ */
+function buildLedger({ deals = [], invoices = [], owners = new Map(), titles = new Map(), edits = new Map(), items = [], lines = [], since = '2023-01-01' }) {
+  const byDeal = new Map(); const byRef = new Map(); const work = new Map(); const customers = new Map();
+  const ed = (k) => edits.get(k) || {};
+  const cust = (id, name) => {
+    const k = id || `naam:${fold(name)}`;
+    if (!customers.has(k)) { const e = ed(`c:${k}`); customers.set(k, { customerId: k, customer: e.name || name || '(onbekende klant)', note: e.note || null, items: [] }); }
+    return customers.get(k);
+  };
+  const add = (key, c, base) => {
+    const e = ed(key); const w = { key, ...base, lines: [] };
+    for (const f of ['title', 'offer', 'ok', 'note']) if (e[f] != null) w[f] = e[f] || null;
+    if (e.amount != null && e.amount !== '') { w.amount = r2(e.amount); w.amountEdited = true; }
+    w.done = !!e.done; work.set(key, w); c.items.push(w); return w;
+  };
+  for (const d of deals) {
+    const w = add(`d:${d.dealId}`, cust(d.customerId, d.customer), { title: d.title, offer: d.reference || null, ok: d.orderedOn || null, date: d.orderedOn || null, amount: d.total == null ? null : r2(d.total), note: null,
+      dealId: d.dealId, projectId: d.projectId || null, closed: !!d.closed, regie: !!d.regie, rate: vatRate(d.taxes) });
+    byDeal.set(d.dealId, w); for (const r of d.refs || []) if (r) byRef.set(r, w);
+  }
+  for (const m of items) add(`m:${m.id}`, cust(m.customer_id, m.customer_name), { title: 'Nieuw werk', offer: null, ok: null, date: String(m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at || '').slice(0, 10), amount: null, note: null, manual: true, rate: null });
+
+  const own = new Map(); // eigen regel met een factuurnummer: enkel de omschrijving telt nog zodra Teamleader de factuur kent
+  for (const l of lines) if (l.number) own.set(cleanNumber(l.number), l);
+  const home = new Map(); const used = new Set();
+  const sorted = [...invoices].sort((a, b) => (a.kind === 'creditnota') - (b.kind === 'creditnota') || String(a.invoice_date || '9').localeCompare(String(b.invoice_date || '9')));
+  for (const i of sorted) {
+    const e = ed(`i:${i.id}`); const number = cleanNumber(i.number); const mine = number ? own.get(number) : null; if (mine) used.add(mine.id);
+    let w = (e.item && work.get(e.item)) || (mine && work.get(mine.item_key)) || (owners.has(i.id) && byDeal.get(owners.get(i.id))) || byRef.get(i.project_ref) || byDeal.get(i.deal_ref) || (i.invoice_ref && home.get(i.invoice_ref)) || null;
+    const credit = i.kind === 'creditnota';
+    if (!w) {
+      w = add(`i:${i.id}`, cust(i.customer_id, i.customer_name), { title: titles.get(i.id) || i.title || (credit ? 'Creditnota' : 'Losse factuur'), offer: null, ok: null, date: i.invoice_date || null, amount: credit ? null : r2(i.excl), note: null, loose: true, rate: null });
+    }
+    home.set(i.id, w);
+    const excl = r2(credit ? -Math.abs(i.excl) : i.excl); const incl = i.incl == null ? null : r2(credit ? -Math.abs(i.incl) : i.incl);
+    w.lines.push({ key: `i:${i.id}`, excl, vat: incl == null ? null : r2(incl - excl), incl, number, date: i.invoice_date || null, color: i.status === 'draft' ? 'blauw' : null, paid: i.status === 'matched', credit, url: i.web_url || null,
+      label: e.label || (mine && mine.label) || null });
+  }
+  for (const l of lines) {
+    const w = work.get(l.item_key); if (!w || used.has(l.id)) continue;
+    const excl = num(l.excl); const rate = num(l.vat_rate) == null ? w.rate : num(l.vat_rate); const vat = excl == null || rate == null ? null : r2(excl * rate);
+    w.lines.push({ key: `l:${l.id}`, own: true, excl, vat, incl: vat == null ? null : r2(excl + vat), number: cleanNumber(l.number), date: l.line_date || null, color: l.color || null, label: l.label || '', rate: num(l.vat_rate) });
+  }
+  let drafts = 0; let open = 0;
+  for (const w of work.values()) {
+    w.lines.sort((a, b) => (a.color === 'oranje') - (b.color === 'oranje') || String(a.date || '9').localeCompare(String(b.date || '9')));
+    const first = w.lines.find((l) => !l.credit && l.excl > 0);
+    for (const l of w.lines) if (!l.label && !l.own) { l.label = l.credit ? 'creditering' : w.regie ? 'regie' : stepLabel(l.excl, w.amount, { first: l === first }); l.auto = true; }
+    w.invoiced = r2(w.lines.reduce((s, l) => s + (l.excl || 0), 0));
+    // saldo: enkel als de offerte gekend is en alle facturen in de periode vallen
+    if (!w.done && !w.loose && w.amount > 0 && (w.manual || (w.ok || w.date || '') >= since || w.amountEdited)) {
+      const rest = r2(w.amount - w.invoiced); const tol = Math.max(1, w.amount * 0.002);
+      if (rest > tol) { const vat = w.rate == null ? null : r2(rest * w.rate); w.lines.push({ key: null, rest: true, excl: rest, vat, incl: vat == null ? null : r2(rest + vat), number: null, date: null, color: 'oranje', label: stepLabel(rest, w.amount, { rest: true, first: !w.lines.length }) }); }
+      else if (rest < -tol) w.over = r2(-rest);
+    }
+    w.open = w.lines.some((l) => l.color);
+    for (const l of w.lines) { if (l.color === 'blauw') drafts += l.excl || 0; if (l.color === 'oranje') open += l.excl || 0; }
+  }
+  const list = [...customers.values()].map((c) => {
+    // werken zonder factuur en zonder offertebedrag zeggen niets (bv. regie die nog moet beginnen); eigen werken blijven altijd staan
+    const its = c.items.filter((w) => w.lines.length || w.amount > 0 || w.manual || w.note || w.regie);
+    its.sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')) || String(a.title || '').localeCompare(String(b.title || '')));
+    return { ...c, items: its, open: its.some((w) => w.open) };
+  }).filter((c) => c.items.length).sort((a, b) => a.customer.localeCompare(b.customer, 'nl'));
+  return { customers: list, totals: { drafts: r2(drafts), open: r2(open), customers: list.length, openCustomers: list.filter((c) => c.open).length } };
+}
+
+module.exports = { buildLedger, stepLabel, vatRate, cleanNumber, fold, r2 };

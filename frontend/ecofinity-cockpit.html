@@ -537,6 +537,19 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 
 .cp-sec h4{margin:18px 0 6px;} .cp-sec .cp-t{margin-bottom:6px;}
 /* Planning: weergavekeuze, volledig scherm, week- en maandoverzicht */
+.lg-wrap{overflow:auto; max-height:calc(100vh - 230px); border:1px solid #bfbfbf; background:#fff;}
+.lg{border-collapse:separate; border-spacing:0; width:100%; font-family:Calibri,'Open Sans',Arial,sans-serif; font-size:13px; color:#000; line-height:1.25;}
+.lg th{position:sticky; top:0; z-index:2; background:#f2f2f2; border-bottom:1px solid #999; border-right:1px solid #d4d4d4; padding:4px 6px; text-align:left; font-weight:600; white-space:nowrap;}
+.lg td{border-right:1px solid #d9d9d9; border-bottom:1px solid #d9d9d9; padding:1px 6px; height:18px; vertical-align:top;}
+.lg .r{text-align:right; white-space:nowrap;} .lg .nw{white-space:nowrap;}
+.lg-c tr:first-child td{border-top:2px solid #000;} .lg-c:last-child tr:last-child td{border-bottom:2px solid #000;}
+.lg td:nth-child(1){min-width:170px;} .lg td:nth-child(4){min-width:210px;} .lg td:nth-child(6){min-width:140px;}
+.lg .lg-blauw, .lg-key i.lg-blauw{background:#00B0F0;} .lg .lg-oranje, .lg-key i.lg-oranje{background:#FFC000;}
+.lg .lg-note{color:#f00;} .lg-ph{color:#bbb; font-size:12px;} .lg-warn{color:#b5502b; font-size:12px;}
+.lg .lg-can{cursor:cell;} .lg .lg-can:hover{outline:2px solid #217346; outline-offset:-2px;}
+.lg .lg-ed{padding:0; outline:2px solid #217346; outline-offset:-2px;} .lg .lg-ed input, .lg .lg-ed textarea, .lg .lg-ed select{width:100%; min-width:90px; box-sizing:border-box; border:none; outline:none; font:inherit; padding:1px 6px; background:#fff;}
+.lg .lg-ed.r input{text-align:right;} .lg-act{white-space:nowrap;} .lg button.lg-go, .lg-act button, .lg-add{all:unset; cursor:pointer; color:#8a9186; font-size:12px; padding:0 3px;} .lg-act button:hover, .lg-go:hover, .lg-add:hover{color:#217346;}
+.lg-menu{background:#f7faf3;} .lg-key{display:inline-flex; align-items:center; gap:6px; font-size:13px;} .lg-key i{width:26px; height:13px; display:inline-block;}
 .ag-seg{display:inline-flex; border:1px solid var(--line-strong); border-radius:6px; overflow:hidden;}
 .ag-seg button{all:unset; cursor:pointer; padding:4px 12px; font-size:13px; color:var(--ink-soft); border-right:1px solid var(--line);}
 .ag-seg button:last-child{border-right:none;}
@@ -1327,6 +1340,7 @@ const NAV = [
   ]},
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
+    {key:'ledger', label:'Facturatieoverzicht'},
     {key:'margins', label:'Marge per project'},
     {key:'profile', label:'Bedrijfsprofiel'},
   ]},
@@ -1346,7 +1360,7 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['mailings','finance','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
@@ -3934,7 +3948,7 @@ function wbCapture(){
 }
 /** Staat er een invulvenster open (werkbon, bezoeksverslag, bezoek bij offerte)? Dan niet automatisch hertekenen. */
 function formOpen(){
-  return !!((wbo.dlg && wbo.dlg.mode==='edit') || (vro.dlg && vro.dlg.mode==='edit') || vro.tplEdit || quotes.visitDlg || iv.woForm || ow.dlg);
+  return !!((wbo.dlg && wbo.dlg.mode==='edit') || (vro.dlg && vro.dlg.mode==='edit') || vro.tplEdit || quotes.visitDlg || iv.woForm || ow.dlg || lg.edit || lg.menu);
 }
 // Getypte tekst bij elke toetsaanslag bewaren: ook als het scherm toch hertekend wordt (foto's, trage verversing) gaat er niets verloren.
 ['input','change'].forEach(t=>document.addEventListener(t, ()=>{
@@ -9436,6 +9450,126 @@ function invoiceHoldBlock(p){
 async function ihPost(p, path, body){
   const r = await fetch(state.apiBase + '/api/invoice-holds/' + encodeURIComponent(p.projectId) + path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...body, author: (typeof quoteAuthor==='function'?quoteAuthor():null)})});
   const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+}
+/* ---------- Facturatieoverzicht: per klant en project alle schijven, in de opmaak van Isabels Excel ---------- */
+const lg = { data:null, loading:false, error:null, q:'', show:'open', max:60, edit:null, menu:null, busy:false, seq:0 };
+const lgApi = async (path, body) => {
+  const r = await fetch(state.apiBase + '/api/finance/facturatie' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined);
+  const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); return d;
+};
+const lgQ = max => `?toon=${lg.show}&q=${encodeURIComponent(lg.q.trim())}&max=${max||lg.max}`;
+const lgN = v => v==null ? '' : Number(v).toLocaleString('nl-BE',{minimumFractionDigits:2, maximumFractionDigits:2});
+function lgDemo(){
+  const L = (key, label, excl, number, date, color, x) => ({key, label, excl, vat:Math.round(excl*6)/100, incl:Math.round(excl*106)/100, number, date, color, ...x});
+  return {canEdit:true, found:1, since:'2023-01-01', totals:{drafts:1810.35, open:7389.65, customers:1, openCustomers:1}, sync:null, customers:[{customerId:'c1', customer:'Familie Peeters', note:'Aangifte van werken 1Y1-XXXX\n17/10/2025 - 23/12/2026', open:true, items:[
+    {key:'d:1', title:'Zonnepanelen', offer:'2025/2717', ok:'2025-06-24', amount:6034.49, note:'Keuring PV voorzien', lines:[L('i:1','30% bij bestelling',1810.35,'2025/303','2025-06-24',null,{paid:true}), L('i:2','30% na plaatsing',1810.35,null,'2026-10-05','blauw'), L(null,'40% na opstart',2413.79,null,null,'oranje',{rest:true})]},
+    {key:'d:2', title:'Geothermische warmtepomp', offer:'2025/2671', ok:'2025-06-24', amount:16219.04, lines:[L('i:3','30% bij bestelling',4865.71,'2025/301','2025-06-24'), L('i:4','70% na opstart',11353.33,'2026/955','2026-12-09')]},
+    {key:'m:3', title:'Onderdelen kraan', manual:true, offer:null, ok:null, amount:51.5, lines:[L('l:5','100% na plaatsing',51.5,null,null,'oranje',{own:true, rate:0.06})]}]}]};
+}
+async function lgLoad(quiet){
+  const seq = ++lg.seq; lg.loading = true; if(!quiet && state.view==='ledger') render();
+  try{ const d = state.connected ? await lgApi(lgQ()) : (lg.data || lgDemo()); if(seq!==lg.seq) return; lg.data = d; lg.error = null; }
+  catch(err){ if(seq!==lg.seq) return; lg.error = err.message; }
+  lg.loading = false; if(state.view==='ledger') render();
+}
+function lgRows(){ return (lg.data||{customers:[]}).customers; }
+/** Bewerkbare cel. raw = waarde in het invoerveld. */
+function lgCell(key, field, html, raw, cls, type){
+  const can = lg.data.canEdit && key, e = lg.edit, c = cls||'';
+  if(can && e && e.key===key && e.field===field){
+    if(field==='note' && key.startsWith('c:')) return `<td class="${c} lg-ed"><textarea id="lgInp" rows="3">${esc(e.value)}</textarea></td>`;
+    if(field==='rate') return `<td class="${c} lg-ed"><select id="lgInp">${[['','zoals offerte'],['0','0%'],['0.06','6%'],['0.12','12%'],['0.21','21%']].map(([v,l])=>`<option value="${v}" ${String(e.value)===v?'selected':''}>${l}</option>`).join('')}</select></td>`;
+    return `<td class="${c} lg-ed"><input id="lgInp" type="${type||'text'}" value="${esc(e.value)}"></td>`;
+  }
+  return `<td class="${c}${can?' lg-can':''}" ${can?`data-lged="${esc(key)}|${field}" data-lgraw="${esc(raw==null?'':raw)}"`:''}>${html}</td>`;
+}
+function lgCustomer(c){
+  const out = []; let first = true; const ck = 'c:'+c.customerId, notes = String(c.note||'');
+  // rijen eerst opbouwen: de klantkolom loopt door over alle rijen (naam + rode nota)
+  const rows = [];
+  c.items.forEach((w, wi)=>{
+    const lines = w.lines.length ? w.lines : [{key:null, label:'', excl:null}];
+    lines.forEach((l, i)=>{
+      const ik = w.key, top = i===0;
+      const edl = l.own || (l.key && l.key.startsWith('i:'));
+      rows.push(`${top ? lgCell(ik,'offer', esc(w.offer||''), w.offer) + lgCell(ik,'ok', w.ok?`ok ${fmt(w.ok)}`:'', w.ok, 'nw', 'date')
+          + lgCell(ik,'title', `${esc(w.title||'')}${w.dealId&&w.projectId?` <button class="lg-go" data-lgopen="${esc(w.dealId)}" title="Project openen in de cockpit">↗</button>`:''}${w.closed&&w.open?' <span class="sub" title="Project is afgewerkt in de cockpit, maar nog niet volledig gefactureerd">(afgewerkt)</span>':''}`, w.title)
+          + lgCell(ik,'amount', lgN(w.amount)+(w.amountEdited&&!w.manual?'<span class="sub" title="Bedrag aangepast in het overzicht">*</span>':''), w.amount==null?'':String(w.amount).replace('.',','), 'r') : '<td></td><td></td><td></td><td></td>'}
+        ${edl ? lgCell(l.key,'label', esc(l.label||''), l.auto?'':l.label) : `<td>${esc(l.label||'')}</td>`}
+        ${l.own ? lgCell(l.key,'excl', lgN(l.excl), l.excl==null?'':String(l.excl).replace('.',','), 'r '+(l.color?'lg-'+l.color:'')) : `<td class="r ${l.color?'lg-'+l.color:''}" title="${l.color==='blauw'?'Conceptfactuur in Teamleader':l.rest?'Nog te factureren':''}">${lgN(l.excl)}</td>`}
+        ${l.own ? lgCell(l.key,'rate', lgN(l.vat), l.rate==null?'':String(l.rate), 'r') : `<td class="r">${lgN(l.vat)}</td>`}
+        <td class="r">${lgN(l.incl)}</td>
+        ${l.own ? lgCell(l.key,'number', `<b>${esc(l.number||'')}</b>`, l.number) : `<td class="nw">${l.number ? (l.url?`<a href="${esc(l.url)}" target="teamleader" title="${l.paid?'Betaald':'Nog niet betaald'} — openen in Teamleader"><b>${esc(l.number)}</b></a>`:`<b>${esc(l.number)}</b>`) : l.url && l.color==='blauw' ? `<a href="${esc(l.url)}" target="teamleader" class="sub">concept ↗</a>` : ''}</td>`}
+        ${l.own ? lgCell(l.key,'date', l.date?fmt(l.date):'', l.date, 'nw', 'date') : `<td class="nw r">${l.date?fmt(l.date):''}</td>`}
+        <td class="lg-act">${lg.data.canEdit ? (top ? `<button data-lgmenu="${esc(ik)}" title="Meer">⋯</button>` : '') + (l.own ? `<button data-lgdel="${esc(l.key)}" title="Eigen regel verwijderen">✕</button>` : l.key && l.key.startsWith('i:') && !top ? `<button data-lgmove="${esc(l.key)}" title="Factuur bij een ander project zetten">⇄</button>` : '') : ''}</td>`);
+    });
+    if(w.over) rows.push(`<td></td><td></td><td colspan="9" class="lg-warn">⚠ € ${lgN(w.over)} meer gefactureerd dan het offertebedrag</td>`);
+    if(w.note || (lg.edit && lg.edit.key===w.key && lg.edit.field==='note')) rows.push(`<td></td><td></td>${lgCell(w.key,'note', `<b>${esc(w.note||'')}</b>`, w.note)}<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>`);
+    if(lg.menu===w.key) rows.push(`<td colspan="11" class="lg-menu">${lgMenu(c, w)}</td>`);
+    if(wi < c.items.length-1) rows.push('<td></td>'.repeat(11));
+  });
+  while(rows.length < 3) rows.push('<td></td>'.repeat(11));
+  const e = lg.edit, can = lg.data.canEdit;
+  return `<tbody class="lg-c">${rows.map((r, i)=>`<tr>${i===0 ? lgCell(ck,'name', `<b>${esc(c.customer)}</b>`, c.customer) : i===1 ? (e && e.key===ck && e.field==='note' ? lgCell(ck,'note','',notes) : `<td class="lg-note${can?' lg-can':''}" ${can?`data-lged="${esc(ck)}|note" data-lgraw="${esc(notes)}"`:''}>${notes ? esc(notes).replace(/\n/g,'<br>') : can?'<span class="lg-ph">+ nota</span>':''}</td>`) : i===2 && can ? `<td><button class="lg-add" data-lgwork="${esc(c.customerId)}">+ werk toevoegen</button></td>` : '<td></td>'}${r}</tr>`).join('')}</tbody>`;
+}
+function lgMenu(c, w){
+  const b = (a, t) => `<button class="pill-btn" ${a}>${t}</button>`, only = w.lines.length && w.lines[0].key && w.lines[0].key.startsWith('i:') ? w.lines[0].key : null;
+  return `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;"><b>${esc(w.title||'')}</b>
+    ${w.loose ? '' : b(`data-lgline="${esc(w.key)}"`, '+ schijf')}${b(`data-lgnote="${esc(w.key)}"`, w.note?'opmerking aanpassen':'+ opmerking')}
+    ${w.loose ? '' : b(`data-lgdone="${esc(w.key)}|${w.done?0:1}"`, w.done?'terug openzetten':'niets meer te factureren')}
+    ${only ? b(`data-lgmove="${esc(only)}"`, 'factuur naar ander project') : ''}${w.manual ? b(`data-lgdel="${esc(w.key)}"`, 'werk verwijderen') : ''}${b('data-lgmenu=""','sluiten')}</div>`;
+}
+function viewLedger(){
+  if(!lg.data && !lg.loading && !lg.error) setTimeout(()=>lgLoad(), 0);
+  const d = lg.data, s = d && d.sync;
+  return `<div class="pagehead"><h1>Facturatieoverzicht</h1><div class="desc">Per klant alle projecten en hun schijven, automatisch uit Teamleader.${d && d.canEdit ? ' Klik op een cel om ze aan te vullen.' : ''}</div></div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+      <input type="search" id="lgQ" value="${esc(lg.q)}" placeholder="Klant, project of nummer…" style="width:240px; font-size:13px; padding:6px 9px; border:1px solid var(--line-strong);">
+      <div class="ag-seg">${[['open','Nog iets open'],['alles','Alle klanten']].map(([k,l])=>`<button class="${lg.show===k?'on':''}" data-lgshow="${k}">${l}</button>`).join('')}</div>
+      <span class="lg-key"><i class="lg-blauw"></i>concept in Teamleader${d?` (€ ${lgN(d.totals.drafts)})`:''}</span><span class="lg-key"><i class="lg-oranje"></i>nog te factureren${d?` (€ ${lgN(d.totals.open)})`:''}</span>
+      <span style="flex:1;"></span><button class="pill-btn" data-lgxls ${state.connected?'':'disabled'}>Excel downloaden</button><button class="pill-btn" data-lgsync ${state.connected?'':'disabled'}>Vernieuwen</button></div>
+    ${lg.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(lg.error)}</div>` : ''}${s && s.error ? `<div class="warnbox" style="margin-bottom:10px;">⚠ Teamleader kon niet volledig gelezen worden: ${esc(s.error)}</div>` : ''}
+    <div class="sub" style="margin-bottom:6px;">${lg.loading ? 'Laden…' : d ? `${d.found} klant${d.found===1?'':'en'}${d.running?' · facturen worden opgehaald uit Teamleader…':s?` · bijgewerkt ${new Date(s.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}`:''} · bestellingen en facturen vanaf ${fmt(d.since)}` : ''}</div>
+    ${d ? `<div class="lg-wrap"><table class="lg"><thead><tr>${['Klant','Offerte','Besteld','Omschrijving','Offertebedrag','Schijf','Excl. btw','Btw','Incl. btw','Factuur','Datum',''].map((h,i)=>`<th class="${[4,6,7,8].includes(i)?'r':''}">${h}</th>`).join('')}</tr></thead>${lgRows().map(lgCustomer).join('') || '<tbody><tr><td colspan="12" class="sub" style="padding:14px;">Niets gevonden.</td></tr></tbody>'}</table></div>
+      ${d.found > d.customers.length ? `<button class="q-btn ghost" data-lgmore style="margin-top:10px;">Meer tonen (${d.found - d.customers.length})</button>` : ''}` : ''}${lgMoveDlg()}`;
+}
+function lgMoveDlg(){
+  const m = lg.move; if(!m) return ''; const c = lgRows().find(x=>x.items.some(w=>w.lines.some(l=>l.key===m))); if(!c) return '';
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Factuur verplaatsen"><h3>Factuur bij een ander project zetten</h3><div class="sub" style="margin-bottom:8px;">Enkel in dit overzicht; in Teamleader verandert er niets.</div>
+    <select id="lgMoveTo" style="width:100%; padding:6px;"><option value="">— zoals in Teamleader —</option>${c.items.filter(w=>!w.loose).map(w=>`<option value="${esc(w.key)}">${esc(w.title||'')}</option>`).join('')}</select>
+    <div class="row"><button class="q-btn ghost" data-lgmovex>Annuleren</button><button class="q-btn" data-lgmoveok>Bewaren</button></div></div></div>`;
+}
+async function lgDo(fn){
+  if(lg.busy) return; lg.busy = true; let r = null, err = null;
+  try{ if(state.connected) r = await fn(); }catch(e){ err = e.message; }
+  lg.busy = false; if(state.connected) await lgLoad(true); else render(); if(err){ lg.error = err; render(); } return r;
+}
+function lgSave(){
+  const e = lg.edit, el = document.getElementById('lgInp'); if(!e || !el) return; const v = el.value; lg.edit = null;
+  if(v===e.orig) return render(); lg.error = null; lgDo(()=>lgApi('/cel', {key:e.key, field:e.field, value:v}));
+}
+function lgStart(key, field, raw){ lg.edit = {key, field, value:raw, orig:raw}; render(); const el = document.getElementById('lgInp'); if(el){ el.focus(); if(el.select) el.select(); } }
+function bindLedger(main){
+  const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>fn(el, e)));
+  let t = null; on('#lgQ','input', el=>{ lg.q = el.value; clearTimeout(t); t = setTimeout(()=>{ lg.max = 60; lgLoad(true); }, 350); });
+  on('[data-lgshow]','click', el=>{ lg.show = el.dataset.lgshow; lg.max = 60; lgLoad(); });
+  on('[data-lgmore]','click', ()=>{ lg.max += 100; lgLoad(true); });
+  on('[data-lgsync]','click', async ()=>{ try{ await lgApi('/vernieuwen', {}); }catch(e){ lg.error = e.message; } await lgLoad(); for(let i=0; i<40 && state.view==='ledger' && lg.data && lg.data.running; i++){ await new Promise(r=>setTimeout(r, 5000)); if(!lg.edit) await lgLoad(true); } });
+  on('[data-lgxls]','click', async ()=>{ try{ const r = await fetch(state.apiBase + '/api/finance/facturatie/excel' + lgQ()); if(!r.ok) throw new Error('HTTP '+r.status); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Facturatieoverzicht.xlsx'; a.click(); }catch(e){ lg.error = 'Excel maken mislukt: ' + e.message; render(); } });
+  on('[data-lged]','click', (el, e)=>{ if(e.target.closest('button,a')) return; const [,k,f] = /^(.*)\|(\w+)$/s.exec(el.dataset.lged); const raw = el.dataset.lgraw; if(lg.edit){ const cur = document.getElementById('lgInp'); if(cur && cur.value!==lg.edit.orig){ lgSave(); return; } } lgStart(k, f, raw); });
+  const inp = main.querySelector('#lgInp'); if(inp){ inp.addEventListener('input', ()=>{ if(lg.edit) lg.edit.value = inp.value; });
+    inp.addEventListener('keydown', e=>{ if(e.key==='Escape'){ lg.edit = null; render(); } else if(e.key==='Enter' && !(inp.tagName==='TEXTAREA' && e.shiftKey)){ e.preventDefault(); lgSave(); } });
+    inp.addEventListener('blur', ()=>setTimeout(()=>{ if(lg.edit && document.getElementById('lgInp')===inp) lgSave(); }, 150)); }
+  on('[data-lgopen]','click', el=>openProject(el.dataset.lgopen));
+  on('[data-lgmenu]','click', el=>{ lg.menu = el.dataset.lgmenu && lg.menu!==el.dataset.lgmenu ? el.dataset.lgmenu : null; render(); });
+  on('[data-lgnote]','click', el=>{ const w = lgRows().flatMap(c=>c.items).find(x=>x.key===el.dataset.lgnote); lg.menu = null; if(w) lgStart(w.key, 'note', w.note||''); });
+  on('[data-lgline]','click', el=>{ const k = el.dataset.lgline; lg.menu = null; lgDo(()=>lgApi('/regel', {itemKey:k})); });
+  on('[data-lgdone]','click', el=>{ const [k, v] = el.dataset.lgdone.split('|'); lg.menu = null; lgDo(()=>lgApi('/cel', {key:k, field:'done', value:v==='1'})); });
+  on('[data-lgwork]','click', el=>{ const c = lgRows().find(x=>x.customerId===el.dataset.lgwork); if(c) lgDo(()=>lgApi('/werk', {customerId:c.customerId, customerName:c.customer})); });
+  on('[data-lgdel]','click', el=>{ const k = el.dataset.lgdel; if(!confirm(k.startsWith('m:') ? 'Dit eigen werk met zijn regels verwijderen?' : 'Deze eigen regel verwijderen?')) return; lg.menu = null; lgDo(()=>lgApi('/verwijderen', {key:k})); });
+  on('[data-lgmove]','click', el=>{ lg.move = el.dataset.lgmove; render(); });
+  on('[data-lgmovex]','click', ()=>{ lg.move = null; render(); });
+  on('[data-lgmoveok]','click', ()=>{ const k = lg.move, v = document.getElementById('lgMoveTo').value; lg.move = null; lg.menu = null; lgDo(()=>lgApi('/cel', {key:k, field:'item', value:v||null})); });
 }
 /* ---------- Regie: gepresteerde uren, verplaatsingen en materialen per project ---------- */
 function rgState(p){ if(!state.rg || state.rg.projectId!==p.projectId) state.rg = {projectId:p.projectId, d:null, loading:false, error:null, open:false, busy:false, miss:null}; return state.rg; }
@@ -15114,7 +15248,7 @@ function render(){
   renderConnectionBadge();
   renderUserBox();
   const main = document.getElementById('main');
-  main.classList.toggle('wide', (state.view==='kanban' || state.view==='agenda') && !auth.need);
+  main.classList.toggle('wide', (state.view==='kanban' || state.view==='agenda' || state.view==='ledger') && !auth.need);
   if(auth.need){
     document.getElementById('nav').innerHTML = '';
     main.innerHTML = viewLogin();
@@ -15156,6 +15290,7 @@ function render(){
       case 'supturn': html = canFin() ? viewSupTurn() : viewDashboard(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
+      case 'ledger': html = canFin() ? viewLedger() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
       case 'mailings': html = viewMailings(); break;
@@ -15184,7 +15319,7 @@ function render(){
   // scrollpositie van lijsten behouden bij het hertekenen (bv. klantenlijst bij Documenten)
   const keepScroll = ['docsCustList'].map(id=>{ const el = document.getElementById(id); return el ? [id, el.scrollTop] : null; }).filter(Boolean);
   // popups en het Kanban-bord: scrollpositie bewaren, anders springt alles bij elk vinkje terug
-  const keepSel = ['.modal', '.kanban', '.kcol', '.ag-scroll'];
+  const keepSel = ['.modal', '.kanban', '.kcol', '.ag-scroll', '.lg-wrap'];
   const keepEls = keepSel.map(sel=>[...main.querySelectorAll(sel)].map(el=>[el.scrollTop, el.scrollLeft]));
   main.innerHTML = html;
   keepScroll.forEach(([id, top])=>{ const el = document.getElementById(id); if(el) el.scrollTop = top; });
@@ -15227,6 +15362,7 @@ function render(){
   bindLocalProject(main);
   bindInvoiceHold(main);
   bindRegie(main);
+  if(state.view==='ledger') bindLedger(main);
   bindNoProj(main);
   bindProjectClose(main);
   bindExtraCost(main);
