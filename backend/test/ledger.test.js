@@ -44,6 +44,9 @@ const { amount } = require('../src/billing/ledgerService');
   const vb = (x) => run({ deals: [deal('8', 'LW', 18708.5)], owners: new Map(), invoices: [inv('v1', 5612.55, { project_ref: 'L8' }), inv('v2', 11736.2, { project_ref: 'L8', invoice_date: '2026-11-06', ...x })] }).w['d:8'];
   for (const x of [{ step: '70% na opstart', step_total: 13095.95, settled: 1359.75 }, { step: '', step_total: 0, settled: 1359.75 }]) { const v = vb(x); assert.deepStrictEqual(v.lines.map((l) => l.label), ['30% bij bestelling', '70% na opstart (met verrekening)']); assert.equal(v.open, false); }
   assert.equal(vb({}).lines.length, 3); assert.equal(vb({ step: '70% na opstart', step_total: 13095.95, settled: 0, excl: 13595.95 }).over, undefined);
+  // korting achteraf met een creditnota: geen saldo (Casières); volledig gecrediteerde factuur zonder nieuwe: wel nog te factureren
+  const cn = (excl) => run({ deals: [deal('8', 'LL', 8374.5)], owners: new Map(), invoices: [inv('v1', 2512.35, { project_ref: 'L8' }), inv('v2', 5862.15, { project_ref: 'L8', invoice_date: '2026-07-09' }), inv('v3', excl, { kind: 'creditnota', number: '2026/21', project_ref: 'L8', invoice_date: '2026-10-16' })] }).w['d:8'];
+  assert.equal(cn(100).open, false); assert.equal(cn(5862.15).lines.find((l) => l.rest).excl, 5862.15);
   // exact bedrag, één mogelijkheid -> gekoppeld; twee gelijke facturen -> niet gokken; afgewerkt project met saldo -> na te kijken
   const g = run({ deals: [deal('6', 'A', 1000, { closed: true }), deal('7', 'B', 5000, { closed: true })], invoices: [inv('m', 300, { number: '4' }), inv('n', 700, { number: '5', invoice_date: '2025-08-01' }), inv('o', 1500, { number: '6' }), inv('p', 1500, { number: '7' })], owners: new Map() });
   assert.equal(g.w['d:6'].lines.length, 2); assert.equal(g.w['d:6'].check, false); assert.equal(g.w['i:m'], undefined); assert.ok(g.w['i:o'] && g.w['i:p']);

@@ -2,6 +2,8 @@
  * Facturatieoverzicht samenstellen (pure functies, getest): per klant de projecten met hun schijven, zoals in de Excel van Isabel.
  *   blauw  = conceptfactuur in Teamleader; oranje = nog te factureren; geen kleur = geboekt (factuurnummer).
  */
+const { offerNo } = require('./ledgerImport');
+
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const num = (v) => (v == null || v === '' ? null : Number(v));
 /** "2025 / 303" -> "2025/303" */
@@ -62,7 +64,7 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
     const e = ed(key); const w = { key, ...base, lines: [] };
     for (const f of ['title', 'offer', 'ok', 'note']) if (e[f] != null) w[f] = e[f] || null;
     if (e.amount != null && e.amount !== '') { w.amount = r2(e.amount); w.amountEdited = true; }
-    if (!w.note && excel && w.dealId && w.offer) w.note = excel.offers.get(cleanNumber(w.offer)) || null;
+    if (!w.note && excel && w.dealId && w.offer) w.note = excel.offers.get(offerNo(w.offer)) || null;
     w.done = !!e.done; work.set(key, w); c.items.push(w); return w;
   };
   for (const d of deals) {
@@ -89,7 +91,7 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
     if (!w && !credit) { // offertenummer op de factuur, enkel binnen dezelfde klant en als het maar bij één project past
       const c = customers.get(i.customer_id); const ref = i.offer_ref || offerRef(i.title);
       let to = c && ref ? c.items.filter((x) => x.dealId && refNo(x.offer) === ref) : [];
-      if (!to.length && c && xl && xl.offer) to = c.items.filter((x) => x.dealId && cleanNumber(x.offer) === xl.offer); // Isabel zette de factuur bij die offerte
+      if (!to.length && c && xl && xl.offer) to = c.items.filter((x) => x.dealId && offerNo(x.offer) === xl.offer); // Isabel zette de factuur bij die offerte
       if (to.length === 1) [w] = to;
     }
     if (!w) {
@@ -116,7 +118,9 @@ function buildLedger({ deals = [], invoices = [], projects = new Map(), owners =
     if (!w.done && !w.loose && w.amount > 0 && (w.manual || (w.ok || w.date || '') >= since || w.amountEdited)) {
       // meer- en minwerken op een factuur met een gewone schijf ("70% na opstart" + regels in min) veranderen het totaal, niet het saldo
       w.adjust = r2(w.lines.reduce((s, l) => s + (l.stepTotal > 0 && STEPS.some((p) => Math.abs(p - (l.stepTotal / w.amount) * 100) <= 0.6) ? l.excl - l.stepTotal : 0), 0));
-      const rest = r2(w.amount + w.adjust - w.invoiced); const tol = Math.max(1, w.amount * 0.002);
+      // korting achteraf via een creditnota (niet: een factuur die helemaal gecrediteerd is): als dat precies het saldo is, valt er niets meer te factureren
+      const discount = r2(w.lines.filter((l) => l.credit && !w.lines.some((x) => !x.credit && Math.abs(x.excl + l.excl) <= 0.05)).reduce((s, l) => s - l.excl, 0));
+      let rest = r2(w.amount + w.adjust - w.invoiced); if (discount > 0 && Math.abs(rest - discount) <= 1) { w.settled = discount; rest = 0; } const tol = Math.max(1, w.amount * 0.002);
       // verrekening op een factuur (bv. minder panelen geplaatst) die precies het saldo is: niets meer te factureren
       const settled = r2(w.lines.reduce((s, l) => s + (l.settled || 0), 0)); if (settled > 0 && Math.abs(rest - settled) <= 1) w.settled = settled;
       else if (rest > tol) { const vat = w.rate == null ? null : r2(rest * w.rate); w.lines.push({ key: null, rest: true, excl: rest, vat, incl: vat == null ? null : r2(rest + vat), number: null, date: null, color: 'oranje', check: !!w.closed, label: stepLabel(rest, w.amount, { rest: true, first: !w.lines.length }) }); }
