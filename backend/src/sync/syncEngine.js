@@ -261,6 +261,10 @@ class SyncEngine {
   async syncByLegacyProjectId(legacyId) {
     const row = await this.projectsRepo.findByLegacyProjectId(legacyId);
     if (!row) return false;
+    if (row.local_only) { // heropend in de cockpit: het Teamleader-project telt niet meer mee
+      const d = await this.saveProjectSnapshot(row.deal_id, { id: row.project_id, title: row.project_title, phases: [] }, null, { localOnly: true, legacyProjectId: legacyId });
+      await this._recomputePriorityRanking(); return d || true;
+    }
     const phases = await this.projectsApi.listLegacyPhases(legacyId);
     const derived = await this.saveProjectSnapshot(row.deal_id, { id: row.project_id, title: row.project_title, phases }, null,
       { projectOpen: true, statusSource: 'legacy', legacyProjectId: legacyId });

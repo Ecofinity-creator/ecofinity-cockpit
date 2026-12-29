@@ -248,15 +248,16 @@ class BillingService {
   /** Alle facturen die in Teamleader aan het project hangen, ook manueel gemaakte (cockpit-project: facturen van de deal). */
   async teamleaderInvoices(row) {
     if (!row.legacy_project_id && !row.local_only) return [];
-    const all = [];
-    for (let page = 1; page <= 5; page += 1) {
+    // heropend project: facturen van voordien hangen aan het Teamleader-project, nieuwe aan de deal
+    const filters = [...(row.local_only ? [{ deal_id: row.deal_id }] : []), ...(row.legacy_project_id ? [{ project_id: row.legacy_project_id }] : [])]; const all = new Map();
+    for (const filter of filters) for (let page = 1; page <= 5; page += 1) {
       // eslint-disable-next-line no-await-in-loop
-      const inv = await this.client.call('invoices.list', { filter: row.local_only ? { deal_id: row.deal_id } : { project_id: row.legacy_project_id }, page: { size: 100, number: page } });
+      const inv = await this.client.call('invoices.list', { filter, page: { size: 100, number: page } });
       const data = (inv && inv.data) || [];
-      all.push(...data);
+      data.forEach((i, n) => all.set(i.id || `${page}-${n}`, i));
       if (data.length < 100) break;
     }
-    return all.map(BillingService.invoiceView);
+    return [...all.values()].map(BillingService.invoiceView);
   }
 
   /** Alle facturen van een klant sinds een datum (voor projecten waarvan de koppeling niet gekend is). */

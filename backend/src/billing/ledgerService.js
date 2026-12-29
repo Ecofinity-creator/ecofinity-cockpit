@@ -173,6 +173,28 @@ class LedgerService {
     return { customers: list.slice(0, max), found: list.length, totals: all.totals, since: SINCE, canEdit: await this.canEdit(user), sync: this.lastRun, running: !!this._running, excel: this._excelInfo(all.xl) };
   }
 
+  // ---------- controle bij afsluiten ----------
+  static billingState(w) {
+    if (!w || w.done) return { state: 'ok', amount: w ? w.amount : null, open: 0, invoices: 0, drafts: 0 };
+    const real = w.lines.filter((l) => !l.rest && !l.credit && !(l.own && !l.number)); const open = Math.round(w.lines.filter((l) => l.color === 'oranje').reduce((s, l) => s + (l.excl || 0), 0) * 100) / 100;
+    const drafts = real.filter((l) => l.color === 'blauw').length; const old = (w.ok || w.date || SINCE) < SINCE;
+    return { state: old ? 'ok' : !real.length ? 'niets' : open > 1 ? 'deels' : 'ok', amount: w.amount, open, invoices: real.length - drafts, drafts };
+  }
+
+  /** Is deze bestelling gefactureerd? Leest eerst de laatste wijzigingen uit Teamleader (hoogstens 12 s wachten). */
+  async dealStatus(dealId) {
+    if (Date.now() - this._lastRun > 60000 || this._running) { let t; await Promise.race([this.run({ force: true }), new Promise((r) => { t = setTimeout(r, 12000); })]); clearTimeout(t); }
+    for (const c of (await this._build()).customers) for (const w of c.items) if (w.dealId === dealId) return LedgerService.billingState(w);
+    return { state: 'niets', amount: null, open: 0, invoices: 0, drafts: 0 }; // geen factuur en geen gekend bedrag
+  }
+
+  /** Afgesloten projecten waarvoor nog geen enkele factuur of concept bestaat. */
+  async closedUnbilled() {
+    const out = [];
+    for (const c of (await this._build()).customers) for (const w of c.items) if (w.closed && w.projectId && w.amount > 0 && !w.done && LedgerService.billingState(w).state === 'niets') out.push({ projectId: w.projectId, dealId: w.dealId, customer: c.customer, title: w.title, orderedOn: w.ok, amount: w.amount });
+    return out.sort((a, b) => String(b.orderedOn || '').localeCompare(String(a.orderedOn || '')));
+  }
+
   // ---------- Excel van Isabel ----------
   async _excel() { return (await this._q('SELECT id, file_name, uploaded_by, uploaded_at, data FROM ledger_excel ORDER BY id DESC LIMIT 1'))[0] || null; }
 

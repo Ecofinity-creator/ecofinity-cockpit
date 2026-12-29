@@ -13,8 +13,8 @@ const norm = (v) => String(v || '').trim().toLowerCase();
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 class ProjectCloser {
-  constructor({ client, dealsApi, projectsRepo, pool }) {
-    Object.assign(this, { client, dealsApi, projectsRepo, pool });
+  constructor({ client, dealsApi, projectsRepo, pool, ledger = null }) {
+    Object.assign(this, { client, dealsApi, projectsRepo, pool, ledger });
     this._busy = new Set();
   }
 
@@ -43,9 +43,15 @@ class ProjectCloser {
     return { current, targetId: all[idx].id, reason: null, problem: false };
   }
 
+  /** Facturatie nakijken. Lukt dat niet, dan houdt dat het afsluiten niet tegen (billingError). */
+  async _billing(row) {
+    if (!this.ledger) return { billing: null };
+    try { return { billing: await this.ledger.dealStatus(row.deal_id) }; } catch (err) { return { billing: null, billingError: err.message }; }
+  }
+
   async preview(projectId) {
     const row = await this._row(projectId);
-    const out = { localOnly: !!row.local_only, deal: null, dealError: null };
+    const out = { localOnly: !!row.local_only, deal: null, dealError: null, ...(await this._billing(row)) };
     try {
       const { targetId, ...d } = await this._dealTarget(row.deal_id);
       out.deal = { ...d, target: DEAL_PHASE, willMove: !!targetId };
@@ -88,11 +94,13 @@ class ProjectCloser {
 
   _closeV2(id) { return this.client.call('projects-v2/projects.close', { id, closing_strategy: 'none' }); }
 
-  async close(projectId, { author = null } = {}) {
+  async close(projectId, { author = null, ackBilling = false } = {}) {
     if (this._busy.has(projectId)) throw fail(409, 'Dit project wordt al afgesloten.');
     this._busy.add(projectId);
     try {
       const row = await this._row(projectId);
+      const { billing } = ackBilling ? {} : await this._billing(row);
+      if (billing && billing.state !== 'ok') throw Object.assign(fail(409, billing.state === 'niets' ? 'Voor dit project is nog niets gefactureerd.' : 'Dit project is nog niet volledig gefactureerd.'), { billing });
       const teamleader = await this._closeTeamleader(row);
 
       // cockpit-beheerde fasen: ook daar op klaar, anders zet de volgende sync de kaart terug op het bord

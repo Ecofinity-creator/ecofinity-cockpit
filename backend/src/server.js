@@ -430,7 +430,8 @@ async function main() {
     app.use('/api/phase-advance', buildPhaseAdvanceRouter({
       syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: config.allowedOrigins, client, dealsApi,
       billing, mailService, appointments, inspections,
-      closer: new (require('./phases/projectCloser').ProjectCloser)({ client, dealsApi, projectsRepo, pool }),
+      closer: new (require('./phases/projectCloser').ProjectCloser)({ client, dealsApi, projectsRepo, pool, ledger: ledgerService }),
+      reopener: new (require('./phases/projectReopener').ProjectReopener)({ client, dealsApi, projectsApi, projectsRepo, settingsRepo, syncEngine, pool, ledger: ledgerService }),
     }));
     // offerte-mailreeks (3 opvolgmails na "Offerte verzonden"; stopt bij bestelling/verlies/antwoord)
     const { QuoteFunnelService } = require('./quotes/quoteFunnelService');
