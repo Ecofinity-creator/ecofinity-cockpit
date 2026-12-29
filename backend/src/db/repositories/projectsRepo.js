@@ -159,7 +159,7 @@ class ProjectsRepo {
 
   async findByLegacyProjectId(legacyProjectId) {
     const res = await this.pool.query(
-      `SELECT project_id, deal_id, project_title FROM projects WHERE legacy_project_id = $1`, [legacyProjectId]);
+      `SELECT project_id, deal_id, project_title, local_only FROM projects WHERE legacy_project_id = $1`, [legacyProjectId]);
     return res.rows[0] || null;
   }
 
@@ -206,6 +206,20 @@ class ProjectsRepo {
         // eslint-disable-next-line no-await-in-loop
         await client.query('INSERT INTO local_phase_done (project_id, phase_code, author) VALUES ($1,$2,$3)', [projectId, code, author || null]);
       }
+      await client.query('COMMIT');
+    } catch (err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
+  }
+
+  /** Afgesloten project terug open als cockpit-project: deze fasen zijn klaar, de rest niet. */
+  async reopenLocal(projectId, doneCodes, scheme, author) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`UPDATE projects SET closed = FALSE, local_only = TRUE, cockpit_managed = TRUE, billing_scheme = COALESCE(billing_scheme, $2), cockpit_phase_code = NULL, cockpit_phase_since = NULL, cockpit_phase_by = NULL, data_issue = NULL,
+        created_in_cockpit_at = COALESCE(created_in_cockpit_at, now()) WHERE project_id = $1`, [projectId, scheme || null]);
+      await client.query('DELETE FROM local_phase_done WHERE project_id = $1', [projectId]);
+      for (const code of doneCodes) await client.query('INSERT INTO local_phase_done (project_id, phase_code, author) VALUES ($1,$2,$3)', [projectId, code, author || null]); // eslint-disable-line no-await-in-loop
+      await client.query('UPDATE project_phase_history SET entered_at = NULL WHERE project_id = $1 AND NOT (phase_code = ANY($2::text[]))', [projectId, doneCodes]);
       await client.query('COMMIT');
     } catch (err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
   }

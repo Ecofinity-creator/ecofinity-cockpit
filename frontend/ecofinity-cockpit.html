@@ -8536,7 +8536,8 @@ function kanbanModal(){
       <h3>${a.mode==='overlay-set' || a.mode==='overlay-clear' ? 'Fase wijzigen in de cockpit?' : p && (p.cockpitManaged || p.localOnly) ? 'Fase op klaar zetten in de cockpit?' : 'Fase op klaar zetten in Teamleader?'}</h3>
       <div style="font-size:13px; line-height:1.5;">
         <b>${esc(p ? p.customer : '')}</b> · ${esc(p ? (p.projectTitle || p.type || '') : '')}<br>
-        ${a.mode==='overlay-set' ? `Het project gaat in de cockpit naar <b>"${esc(toL)}"</b>${a.to==='03b' ? ' en verdwijnt tijdelijk uit de planningswachtrij' : ''}.<br>In Teamleader verandert er <b>niets</b> (blijft "${esc(phaseByCode(OVERLAY_BASE[a.to]).label)}").`
+        ${a.from==='06' && a.to==='05b' ? `Het project gaat <b>terug</b> naar <b>"In uitvoering"</b>.<br>${p && (p.cockpitManaged || p.localOnly) ? 'In Teamleader verandert er <b>niets</b>.' : 'In Teamleader gaat de fase "Uitvoering ingepland" weer open.'}<br><span class="sub">Een factuur of klantmail die al vertrok, wordt niet teruggedraaid. Dezelfde schijf wordt later geen tweede keer gefactureerd.</span>`
+        : a.mode==='overlay-set' ? `Het project gaat in de cockpit naar <b>"${esc(toL)}"</b>${a.to==='03b' ? ' en verdwijnt tijdelijk uit de planningswachtrij' : ''}.<br>In Teamleader verandert er <b>niets</b> (blijft "${esc(phaseByCode(OVERLAY_BASE[a.to]).label)}").`
         : a.mode==='overlay-clear' ? `Het project gaat in de cockpit terug naar <b>"${esc(toL)}"</b> en komt weer in de planningswachtrij.<br>In Teamleader verandert er <b>niets</b>.`
         : p && (p.cockpitManaged || p.localOnly) ? `Fase <b>"${esc(fromL)}"</b> wordt in de cockpit op <b>klaar</b> gezet en het project schuift naar <b>"${esc(toL)}"</b>.<br>Dit project heeft in Teamleader enkel facturatieschijven: daar verandert er <b>niets</b>.`
         : `Fase <b>"${esc(fromL)}"</b> wordt in Teamleader op <b>klaar</b> gezet.<br>Het project schuift daarmee naar <b>"${esc(toL)}"</b>${a.mode==='advance+overlay' ? ' (enkel in de cockpit; in Teamleader wordt dat "Uitvoering in te plannen")' : ''}.`}
@@ -8619,13 +8620,14 @@ async function confirmKanbanAdvance(){
         p.cockpitPhase = a.mode==='overlay-set' ? {code:a.to, base:OVERLAY_BASE[a.to], noFollowUp} : null;
         if(p.history){
           ['03b','05b','06a','06b'].forEach(c=>{ if(p.history[c] && p.history[c].cockpitOnly) delete p.history[c]; });
+          if(a.from==='06' && a.to==='05b' && p.history['05']) p.history['05'] = {...p.history['05'], done:false};
           if(a.mode==='overlay-set'){ p.history[a.to] = {done:false, cockpitOnly:true}; if(a.to==='06b') p.history['06a'] = {done:true, cockpitOnly:true}; }
         }
       }
       state.kAdvance = null;
       if(p && followPayload && (!state.connected || (followRes && followRes.ok))) p.installation = {...(p.installation||{}), date:followPayload.date, endDate:followPayload.endDate||null, start:followPayload.start, end:followPayload.end};
       const fInfo = !followPayload ? '' : !state.connected ? ` 🔨 Vervolg ${fmt(followPayload.date)} (demo, niet in de agenda).` : followRes && followRes.ok ? ` 🔨 Vervolgafspraak ${fmt(followPayload.date)} in de Planning gezet.` : ` ⚠ Vervolgafspraak niet gemaakt: ${(followRes && followRes.error) || 'onbekende reden'}. Plan ze in de Planning.`;
-      kanbanToast(`✓ ${p ? p.customer+': ' : ''}"${phaseByCode(a.to).label}" (enkel in de cockpit, Teamleader ongewijzigd).${fInfo}${mailInfo(mailRes)}`);
+      kanbanToast(`✓ ${p ? p.customer+': ' : ''}"${phaseByCode(a.to).label}" ${a.from==='06' && a.to==='05b' ? '.' : '(enkel in de cockpit, Teamleader ongewijzigd).'}${fInfo}${mailInfo(mailRes)}`);
       if(state.connected) setTimeout(refreshCockpitData, 1500);
       return;
     }
@@ -8815,6 +8817,7 @@ function moveMode(p, from, to){
   // keuring (06a/06b): Teamleader blijft op 06
   if(tl==='06'){
     if(to==='06a' || to==='06b') return 'overlay-set';
+    if(to==='05b' && !p.cockpitPhase) return 'overlay-set'; // werf toch niet klaar: terug naar "In uitvoering"
     if(to==='06' && p.cockpitPhase) return 'overlay-clear';
     if(to===nextTL('06')) return p.cockpitPhase ? 'advance-tl' : 'advance';
     return null;
@@ -8828,7 +8831,7 @@ async function openProjectClose(projectId){
   const c = state.pClose = {projectId, loading:true, busy:false, error:null, pv:null};
   render();
   try{
-    if(!state.connected) c.pv = {deal:{current:'Aanvaard', target:'Afgewerkt', willMove:true}};
+    if(!state.connected) c.pv = {deal:{current:'Aanvaard', target:'Afgewerkt', willMove:true}, billing:{state:'niets', amount:3554, open:3554, invoices:0, drafts:0}};
     else{
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/close-preview');
       const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
@@ -8877,6 +8880,72 @@ async function confirmStock(){
     c.busy = false; c.error = err.message; render();
   }
 }
+/* Controle bij het afsluiten: is alles gefactureerd? */
+const billNotOk = c => !!(c && c.pv && c.pv.billing && c.pv.billing.state!=='ok');
+function closeBillingBlock(c){
+  if(!c.pv) return ''; const b = c.pv.billing;
+  if(!b) return c.pv.billingError ? `<div class="warnbox" style="margin-top:10px;">De facturen konden niet nagekeken worden (${esc(c.pv.billingError)}). Kijk zelf na of alles gefactureerd is.</div>` : '';
+  if(b.state==='ok') return b.drafts ? `<div class="warnbox" style="margin-top:10px;">🧾 Er ${b.drafts===1?'staat nog 1 concept':'staan nog '+b.drafts+' concepten'} klaar in Teamleader. Vergeet niet te boeken.</div>` : '';
+  return `<div class="warnbox crit" style="margin-top:10px;"><b>🧾 ${b.state==='niets' ? 'Voor dit project is nog niets gefactureerd.' : 'Dit project is nog niet volledig gefactureerd.'}</b>${b.open ? `<br>Nog te factureren: <b>${eur2(b.open)}</b> excl. btw.` : ''}
+    <label style="display:flex; gap:8px; align-items:flex-start; margin-top:8px; cursor:pointer;"><input type="checkbox" data-pcack ${c.ack?'checked':''} ${c.busy?'disabled':''} style="margin-top:2px;"><span>Er moet niets meer gefactureerd worden, of dat gebeurt apart. Toch afsluiten.</span></label></div>`;
+}
+/* Afgesloten project terug op het bord */
+async function openReopen(projectId){
+  const c = state.pOpen = {projectId, loading:true, busy:false, error:null, pv:null, code:'01'}; render();
+  try{
+    if(!state.connected) c.pv = {reached:'02', suggested:'01', billing:{state:'niets', amount:3554, open:3554}};
+    else{ const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(projectId) + '/reopen-preview'); const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); c.pv = d; }
+    c.code = c.pv.suggested;
+  }catch(err){ c.error = err.message; }
+  c.loading = false; if(state.pOpen===c) render();
+}
+function reopenModal(){
+  const c = state.pOpen; if(!c) return ''; const p = PROJECTS.find(x=>x.projectId===c.projectId); if(!p) return ''; const b = c.pv && c.pv.billing;
+  return `<div class="modal-back" data-pocancel><div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+    <h3>Project heropenen?</h3>
+    <div style="font-size:13px; line-height:1.5;"><b>${esc(p.customer)}</b> · ${esc(p.projectTitle || p.type || '')}
+      <ul style="margin:8px 0 0 18px; padding:0;"><li>De kaart komt terug op de Kanban en je volgt het project verder op in de cockpit.</li><li>In Teamleader verandert er niets, ook niet aan de deal.</li></ul></div>
+    ${c.loading ? '<div class="sub" style="margin-top:10px;">Fase en facturen nakijken…</div>' : c.pv ? `<label style="display:block; margin-top:12px; font-size:13px;"><b>Terugzetten op</b><br><select data-pocode ${c.busy?'disabled':''} style="margin-top:4px; padding:6px; font-size:13px; width:100%;">${PHASES.filter(x=>!x.optional && !x.cockpitOnly).map(x=>`<option value="${x.code}" ${x.code===c.code?'selected':''}>${esc(x.label)}${x.code===c.pv.reached?' (laatst gekende fase)':''}</option>`).join('')}</select></label>
+      ${b && b.state==='niets' ? `<div class="warnbox" style="margin-top:10px;">🧾 Er is nog niets gefactureerd.${c.pv.suggested==='01' ? ' Daarom stellen we "Bij bestelling" voor: schuif je de kaart daarna door, dan kan je meteen de voorschotfactuur maken.' : ''}</div>` : b && b.state==='deels' ? `<div class="warnbox" style="margin-top:10px;">🧾 Nog niet volledig gefactureerd${b.open?`: ${eur2(b.open)} excl. btw open`:''}.</div>` : ''}` : ''}
+    ${c.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(c.error)}</div>` : ''}
+    <div class="row"><button class="q-btn ghost" data-pocancel ${c.busy?'disabled':''}>Annuleren</button><button class="q-btn" data-pook ${c.busy||c.loading||!c.pv?'disabled':''}>${c.busy?'Bezig…':'Heropenen'}</button></div>
+  </div></div>`;
+}
+async function confirmReopen(){
+  const c = state.pOpen; if(!c || c.busy || !c.pv) return; const p = PROJECTS.find(x=>x.projectId===c.projectId); c.busy = true; c.error = null; render();
+  try{
+    let d = {currentPhaseCode:c.code, billingScheme:null};
+    if(state.connected){ const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(c.projectId) + '/reopen', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({confirm:true, phaseCode:c.code, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})}); d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status)); }
+    if(p) Object.assign(p, {closed:false, localOnly:true, cockpitManaged:true, cockpitPhase:null, currentPhaseCode:d.currentPhaseCode, billingScheme:d.billingScheme||p.billingScheme||null, phaseEnteredDate:todayIso()});
+    if(cub.d) cub.d.items = cub.d.items.filter(x=>x.projectId!==c.projectId);
+    state.pOpen = null; state.view = 'kanban'; kanbanToast(`✓ ${p ? p.customer+': ' : ''}terug op "${phaseByCode(d.currentPhaseCode).label}".${d.billingScheme ? '' : ' Bevestig nog het facturatieschema op de projectpagina.'}`);
+    if(state.connected) setTimeout(refreshCockpitData, 1500);
+  }catch(err){ c.busy = false; c.error = err.message; render(); }
+}
+/* Kanban: afgesloten projecten waarvoor nog niets gefactureerd is (ook als ze in Teamleader gesloten werden) */
+const cub = {d:null, loading:false, at:0, open:false};
+async function cubLoad(){
+  if(cub.loading) return; cub.loading = true;
+  try{ const r = await fetch(state.apiBase + '/api/finance/facturatie/afgesloten'); if(r.ok) cub.d = await r.json(); }catch(e){ /* volgende keer opnieuw */ }
+  cub.loading = false; cub.at = Date.now(); if(state.view==='kanban' && !formOpen() && !state.kAdvance && !state.pOpen && !state.pClose) render();
+}
+function closedUnbilledPanel(){
+  if(!state.connected || !canFin()) return ''; if(!cub.loading && Date.now()-cub.at > 10*60000) setTimeout(cubLoad, 0);
+  const items = ((cub.d||{}).items||[]).filter(x=>matchesSearch({customer:x.customer, type:x.title, projectTitle:x.title, dealTitle:x.title})); if(!items.length) return ''; const open = cub.open || !!state.search;
+  return `<div class="panel" style="margin-bottom:12px; font-size:13px; border-left:4px solid #b5502b;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><span>⚠ <b>${items.length} afgesloten project${items.length===1?'':'en'}</b> waarvoor nog niets gefactureerd is, samen ${eur0(items.reduce((s,x)=>s+x.amount,0))} excl. btw.</span><button class="pill-btn" data-cubopen style="margin-left:auto;">${open?'Verbergen':'Tonen'}</button></div>
+    ${open ? `<div style="max-height:320px; overflow:auto; margin-top:8px;"><table class="ledger"><thead><tr><th>Klant</th><th>Besteld</th><th class="r">Bedrag</th><th></th></tr></thead><tbody>${items.map(x=>`<tr><td style="white-space:normal;"><b>${esc(x.customer)}</b><div class="sub">${esc(x.title||'')}</div></td><td>${x.orderedOn?fmt(x.orderedOn):''}</td><td class="r">${eur2(x.amount)}</td><td class="r" style="white-space:nowrap;"><button class="pill-btn" data-preopen="${esc(x.projectId)}">Heropenen</button>${cub.d.canEdit?` <button class="pill-btn" data-cubdone="${esc(x.dealId)}">Niets te factureren</button>`:''}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
+}
+function bindReopen(main){
+  const on = (s,ev,fn)=>main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>fn(el,e)));
+  on('[data-preopen]','click', (b,e)=>{ e.stopPropagation(); openReopen(b.dataset.preopen); });
+  on('[data-pocancel]','click', (b,e)=>{ if(e.target!==b || (state.pOpen && state.pOpen.busy)) return; state.pOpen = null; render(); });
+  on('[data-pocode]','change', el=>{ if(state.pOpen) state.pOpen.code = el.value; }); on('[data-pook]','click', confirmReopen);
+  on('[data-pcack]','change', el=>{ if(state.pClose){ state.pClose.ack = el.checked; render(); } });
+  on('[data-cubopen]','click', ()=>{ cub.open = !cub.open; render(); });
+  on('[data-cubdone]','click', async b=>{ const x = cub.d.items.find(i=>i.dealId===b.dataset.cubdone); if(!x || !confirm(`Voor "${x.title}" van ${x.customer} moet niets gefactureerd worden?`)) return;
+    try{ await lgApi('/cel', {key:'d:'+x.dealId, field:'done', value:true}); cub.d.items = cub.d.items.filter(i=>i!==x); render(); }catch(err){ kanbanToast('⚠ '+err.message); } });
+}
 function closeModal(){
   const c = state.pClose; if(!c) return '';
   const p = PROJECTS.find(x=>x.projectId===c.projectId); if(!p) return '';
@@ -8888,13 +8957,14 @@ function closeModal(){
         <li>${c.pv && c.pv.localOnly ? 'Hoort er in Teamleader een project bij deze deal, dan wordt dat ook gesloten.' : 'Het <b>project in Teamleader</b> wordt gesloten, met al zijn fasen en taken.'}</li>${d && !d.problem ? `<li>${d.willMove ? `De <b>deal</b> gaat naar <b>"${esc(d.target)}"</b>${d.current ? ` (nu "${esc(d.current)}")` : ''}.` : `De <b>deal</b> ${esc(d.reason)}.`}</li>` : ''}</ul></div>
     ${pts && pts.customer ? `<div class="warnbox" style="margin-top:10px;">📌 Er ${pts.customer===1?'staat nog 1 punt':'staan nog '+pts.customer+' punten'} open bij deze klant. Die blijven staan.</div>` : ''}
     ${p.invoiceHold ? `<div class="warnbox" style="margin-top:10px;">🧾 De facturatie van dit project is uitgesteld tot ${fmt(p.invoiceHold.until)}.</div>` : ''}
-    ${c.loading ? '<div class="sub" style="margin-top:10px;">Deal opzoeken in Teamleader…</div>' : ''}
+    ${c.loading ? '<div class="sub" style="margin-top:10px;">Deal en facturen nakijken in Teamleader…</div>' : ''}
+    ${closeBillingBlock(c)}
     ${d && d.problem ? `<div class="warnbox" style="margin-top:10px;">De deal wordt niet verzet: ${esc(d.reason)}.</div>` : ''}
     ${c.pv && c.pv.dealError ? `<div class="warnbox" style="margin-top:10px;">De deal kon niet opgezocht worden (${esc(c.pv.dealError)}) en blijft ongewijzigd.</div>` : ''}
     ${state.connected ? '' : '<div class="sub" style="margin-top:8px;">Demo-modus: er wordt niets naar Teamleader geschreven.</div>'}
     ${c.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(c.error)}</div>` : ''}
     <div class="row"><button class="q-btn ghost" data-pccancel ${c.busy?'disabled':''}>Annuleren</button>
-      <button class="q-btn" data-pcok ${c.busy||c.loading||!c.pv?'disabled':''}>${c.busy?'Bezig…':'Afsluiten'}</button></div>
+      <button class="q-btn" data-pcok ${c.busy||c.loading||!c.pv||(billNotOk(c)&&!c.ack)?'disabled':''}>${c.busy?'Bezig…':billNotOk(c)?'Toch afsluiten':'Afsluiten'}</button></div>
   </div></div>`;
 }
 async function placeOnBoard(projectId, code){
@@ -8912,14 +8982,14 @@ async function placeOnBoard(projectId, code){
   }catch(err){ state.placing = null; kanbanToast('⚠ ' + err.message); }
 }
 async function confirmProjectClose(){
-  const c = state.pClose; if(!c || c.busy || !c.pv) return;
+  const c = state.pClose; if(!c || c.busy || !c.pv || (billNotOk(c) && !c.ack)) return;
   const p = PROJECTS.find(x=>x.projectId===c.projectId);
   c.busy = true; c.error = null; render();
   try{
     let d = {deal:{}};
     if(state.connected){
       const r = await fetch(state.apiBase + '/api/phase-advance/' + encodeURIComponent(c.projectId) + '/close', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({confirm:true, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})});
+        body: JSON.stringify({confirm:true, ackBilling: !!c.ack, author: (typeof quoteAuthor==='function' ? quoteAuthor() : null) || null})});
       d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
     }
     if(p) p.closed = true;
@@ -8938,6 +9008,7 @@ function bindProjectClose(main){
   main.querySelectorAll('[data-pccancel]').forEach(b=>b.addEventListener('click', e=>{ if(e.target!==b || (state.pClose && state.pClose.busy)) return; state.pClose = null; render(); }));
   main.querySelectorAll('[data-pplace]').forEach(s=>s.addEventListener('change', ()=>placeOnBoard(s.dataset.pplace, s.value)));
   main.querySelectorAll('[data-pcok]').forEach(b=>b.addEventListener('click', confirmProjectClose));
+  bindReopen(main);
 }
 
 function bindKanban(main){
@@ -8991,7 +9062,7 @@ function bindKanban(main){
       if(to!==next(dragFrom)){
         const dp = PROJECTS.find(x=>x.projectId===dragId);
         const missing = phaseByCode(to) && phaseByCode(to).optional && !phaseByCode(to).cockpitOnly && !phasesOf(dp).some(ph=>ph.code===to);
-        if(phaseByCode(to) && phaseByCode(to).cockpitOnly){ kanbanToast(to==='05b' ? '"In uitvoering" komt na "Uitvoering ingepland".' : 'De keuring komt na "Uitvoering afgewerkt".'); dragId=null; return; }
+        if(phaseByCode(to) && phaseByCode(to).cockpitOnly){ kanbanToast(to==='05b' ? (dp && dp.cockpitPhase ? 'Zet het project eerst terug naar "Uitvoering afgewerkt".' : '"In uitvoering" kan vanuit "Uitvoering ingepland" of "Uitvoering afgewerkt".') : 'De keuring komt na "Uitvoering afgewerkt".'); dragId=null; return; }
         kanbanToast(missing ? `Dit project heeft de fase "${phaseByCode(to).label}" niet in Teamleader (ouder project). Het gaat rechtstreeks naar "${phaseByCode(next(dragFrom)).label}".`
                             : 'Een project kan enkel naar de volgende fase. Grotere wijzigingen doe je in Teamleader.');
         dragId=null; return;
@@ -9896,10 +9967,10 @@ function viewKanban(){
       <div class="desc">Kolommen volgen de Teamleader-fasen, in vaste volgorde. "Geleverd, wachten op OK", "In uitvoering" en de keuringsfasen bestaan enkel in de cockpit (◆): Teamleader blijft dan op "Uitvoering in te plannen", "Uitvoering ingepland" resp. "Uitvoering afgewerkt". Sleep een kaart naar de <b>volgende</b> kolom om die fase in Teamleader op klaar te zetten (na bevestiging); keuring mag je ook overslaan.</div>
     </div>
     ${searchBox(`${state.search || state.typeFilter ? `<span class="sub">${live.filter(matchesSearch).length} van ${live.length} projecten</span>` : ''}${kanbanGapButton(live)}${kanbanGrandTotal(live.filter(p=>kShown(p) && PHASES.some(ph=>ph.code===p.currentPhaseCode)))}`)}
-    ${kanbanModal()}${closeModal()}${stockModal()}
+    ${kanbanModal()}${closeModal()}${reopenModal()}${stockModal()}
     ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}
     ${state.kToast ? `<div class="ktoast">${esc(state.kToast)}</div>` : ''}
-    ${noProjPanel()}
+    ${closedUnbilledPanel()}${noProjPanel()}
     ${kanbanOffBoard(live)}
     ${kLegend()}
     <div class="kanban">
@@ -13357,6 +13428,7 @@ function viewDetail(){
       </div>
     </div>
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
+    ${p.closed && p.projectId ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Dit project is afgesloten.</b> Daarom staat het niet op de Kanban.</div><button class="q-btn" data-preopen="${esc(p.projectId)}">↺ Project heropenen</button></div>` : ''}
     ${!p.closed && p.projectId && (p.currentPhaseCode==='07' || !p.currentPhaseCode) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.${state.ih && state.ih.projectId===p.projectId && state.ih.pending && (state.ih.pending.items||[]).length ? `<div style="color:#b5502b; margin-top:4px;">⚠ Nog te factureren: ${state.ih.pending.items.map(i=>esc(i.label)).join(', ')}. Maak eerst de factuur hieronder.</div>` : ''}</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
     ${localProjectBlock(p)}
     ${invoiceHoldBlock(p)}
@@ -13382,7 +13454,7 @@ function viewDetail(){
     ${opBlock(p)}
     ${lmraBlock(p)}
     ${financialBlock(p)}
-    ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}${closeModal()}
+    ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}${closeModal()}${reopenModal()}
     <div class="section-title">${p.localOnly ? 'PROJECTVERLOOP (COCKPIT-PROJECT)' : 'WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)'}</div>
     ${renderWorkOverview(p)}
 

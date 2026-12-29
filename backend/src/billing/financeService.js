@@ -41,12 +41,14 @@ class FinanceService {
   async refreshProject(projectId, legacyProjectId, dealId = null) {
     const all = [];
     // cockpit-project (geen Teamleader-project): facturen van de deal + de conceptfacturen die de cockpit maakte
-    const filter = legacyProjectId ? { project_id: legacyProjectId } : { deal_id: dealId };
-    for (let page = 1; page <= 5; page += 1) {
+    // heropend project: facturen van voordien hangen nog aan het Teamleader-project
+    const old = legacyProjectId ? null : ((await this.pool.query('SELECT legacy_project_id FROM projects WHERE project_id = $1 AND legacy_project_id IS NOT NULL', [projectId])).rows[0] || {}).legacy_project_id;
+    const filters = legacyProjectId ? [{ project_id: legacyProjectId }] : [{ deal_id: dealId }, ...(old ? [{ project_id: old }] : [])]; const seen = new Set();
+    for (const filter of filters) for (let page = 1; page <= 5; page += 1) {
       // eslint-disable-next-line no-await-in-loop
       const res = await this.client.call('invoices.list', { filter, page: { size: 100, number: page } });
       const data = res.data || [];
-      all.push(...data);
+      for (const i of data) if (!i.id || !seen.has(i.id)) { seen.add(i.id); all.push(i); }
       if (data.length < 100) break;
     }
     if (!legacyProjectId) {

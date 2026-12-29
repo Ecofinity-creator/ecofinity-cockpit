@@ -1,5 +1,6 @@
 const { holdOf, holdBlocks } = require('../billing/invoiceHoldService');
 const express = require('express');
+const { canSeeFinance } = require('../auth/roles');
 const cors = require('cors');
 const { PHASES, COCKPIT_PHASES, phaseByCode, resolvePhaseCode } = require('../phases/phaseModel');
 
@@ -18,7 +19,7 @@ const { PHASES, COCKPIT_PHASES, phaseByCode, resolvePhaseCode } = require('../ph
  *    fase is in Teamleader (anders 409, niets gewijzigd);
  *  - elke wijziging wordt gelogd in phase_writes.
  */
-function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, billing, mailService, appointments = null, inspections = null, closer = null }) {
+function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins, billing, mailService, appointments = null, inspections = null, closer = null, reopener = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   const writeCors = cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) });
@@ -291,13 +292,14 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if (body.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
       if (!['set', 'clear'].includes(body.action)) throw fail(400, 'Ongeldige actie.');
       const author = typeof body.author === 'string' ? body.author.trim().slice(0, 80) || null : null;
-      const row = await projectsRepo.getProjectRow(projectId);
+      let row = await projectsRepo.getProjectRow(projectId);
       if (!row) throw fail(404, 'Project niet gevonden.');
       // welke cockpitfase? (oudere cockpit stuurt geen code -> 03b)
       const code = body.action === 'set' ? String(body.code || '03b') : (row.cockpit_phase_code || '03b');
       const cp = COCKPIT_PHASES[code];
       if (!cp) throw fail(400, 'Onbekende cockpitfase.');
-      if (body.action === 'set' && (row.current_phase_code !== cp.base || row.closed)) {
+      const back = body.action === 'set' && code === '05b' && !row.closed && row.current_phase_code === '06' && !!reopener; // werf toch niet klaar: terug van "Uitvoering afgewerkt"
+      if (body.action === 'set' && !back && (row.current_phase_code !== cp.base || row.closed)) {
         const baseLabel = (phaseByCode(cp.base) || {}).label || cp.base;
         throw fail(409, `Dit kan enkel voor projecten die in Teamleader op "${baseLabel}" staan.`);
       }
@@ -308,6 +310,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       if (followUp && !appointments) throw fail(503, 'Plannen is niet beschikbaar.');
       if (followUp && !(Array.isArray(followUp.userIds) && followUp.userIds.length)) throw fail(400, 'Kies wie verder werkt op de werf (technieker of team).');
       if (followUp) await appointments._assertNotClosed(require('../planning/appointmentService').validateSlot(followUp), followUp.allowClosed === true);
+      if (back) row = await reopener.backToExecution(row, author);
       await projectsRepo.setCockpitPhase(projectId, body.action === 'set' ? code : null, author, noFollowUp);
       await pool.query(
         `INSERT INTO phase_writes (project_id, legacy_milestone_id, phase_code, author) VALUES ($1,$2,$3,$4)`,
@@ -328,6 +331,8 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     }
   });
 
+  /** Gebruikers zonder financiële rechten zien of er iets ontbreekt, maar geen bedragen. */
+  const forRole = (req, out) => (out.billing && !canSeeFinance(req.user) ? { ...out, billing: { state: out.billing.state } } : out);
   /** Project definitief afsluiten (laatste kolom): Teamleader-project dicht + deal verzetten. */
   const closeRoute = (fn) => async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -338,7 +343,14 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
       res.json(await fn(req));
     } catch (err) { sendErr(res, err); }
   };
-  router.get('/:projectId/close-preview', writeCors, closeRoute((req) => closer.preview(req.params.projectId)));
+  router.get('/:projectId/close-preview', writeCors, closeRoute(async (req) => forRole(req, await closer.preview(req.params.projectId))));
+  router.get('/:projectId/reopen-preview', writeCors, closeRoute(async (req) => { if (!reopener) throw fail(503, 'Heropenen is niet beschikbaar.'); return forRole(req, await reopener.preview(req.params.projectId)); }));
+  router.options('/:projectId/reopen', writeCors);
+  router.post('/:projectId/reopen', writeCors, express.json(), closeRoute((req) => {
+    const b = req.body || {}; if (!reopener) throw fail(503, 'Heropenen is niet beschikbaar.');
+    if (b.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
+    return reopener.reopen(req.params.projectId, { phaseCode: b.phaseCode, author: typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null });
+  }));
   /** Project zonder herkende fasen (oud sjabloon) in een kolom zetten. Schrijft niets naar Teamleader, geen mail, geen factuur. */
   router.options('/:projectId/place', writeCors);
   router.post('/:projectId/place', writeCors, express.json(), closeRoute(async (req) => {
@@ -362,6 +374,7 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
     const b = req.body || {};
     if (b.confirm !== true) throw fail(400, 'Bevestiging ontbreekt.');
     return closer.close(req.params.projectId, {
+      ackBilling: b.ackBilling === true,
       author: typeof b.author === 'string' ? b.author.trim().slice(0, 80) || null : null,
     });
   }));

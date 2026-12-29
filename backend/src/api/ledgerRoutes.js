@@ -17,6 +17,7 @@ module.exports = function buildLedgerRouter({ ledger, allowedOrigins }) {
       res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').set('Content-Disposition', 'attachment; filename="Facturatieoverzicht.xlsx"').send(b);
     } catch (err) { res.status(502).json({ error: err.message }); }
   });
+  router.get('/afgesloten', wrap(async (req) => ({ items: await ledger.closedUnbilled(), canEdit: await ledger.canEdit(req.user || null) })));
   router.get('/vergelijking', wrap((req) => ledger.compare(req.user || null)));
   router.post('/inlezen', express.raw({ type: ['application/octet-stream', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], limit: '8mb' }), wrap((req) => ledger.importExcel(req.body, req.query.naam, req.user || null)));
   router.post('/vernieuwen', wrap(async () => { ledger.run({ force: true }).catch(() => {}); return { started: true }; }));
