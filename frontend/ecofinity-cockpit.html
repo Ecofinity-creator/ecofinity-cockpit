@@ -555,7 +555,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .bc-w.on{box-shadow:0 0 0 2px var(--steel);} .bc-w:focus-visible{outline:2px solid var(--steel-dark);} .bc-w.todo{border-left-color:#c0562e;} .bc-w.wacht{border-left-color:#E8A33D;} .bc-w.ok,.bc-w.dicht{border-left-color:#5E9E3A;} .bc-w.dicht{background:#F4F9EF;}
 .bc-weeks.trial .bc-w{min-width:0; padding:4px 9px; opacity:.85;}
 .bc-dot{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; background:#c0562e;} .bc-dot.klaar{background:#2f7fb8;} .bc-dot.wacht{background:#E8A33D;} .bc-dot.ok{background:#5E9E3A;}
-table.ledger.bc-t{table-layout:fixed; min-width:980px;} .bc-t td{white-space:normal; vertical-align:top;} .bc-act{display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap;} .bc-act .q-btn{white-space:nowrap;}
+table.ledger.bc-t{table-layout:fixed; min-width:980px;} .bc-t td{white-space:normal; vertical-align:top; overflow-wrap:anywhere;} .bc-act{display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap;} .bc-act .q-btn{white-space:nowrap;}
 .lg-wrap{overflow:auto; max-height:calc(100vh - 230px); border:1px solid #bfbfbf; background:#fff;}
 .lg{border-collapse:separate; border-spacing:0; width:100%; font-family:Calibri,'Open Sans',Arial,sans-serif; font-size:13px; color:#000; line-height:1.25;}
 .lg th{position:sticky; top:0; z-index:2; background:#f2f2f2; border-bottom:1px solid #999; border-right:1px solid #d4d4d4; padding:4px 6px; text-align:left; font-weight:600; white-space:nowrap;}
@@ -1339,6 +1339,7 @@ const NAV = [
   {key:'agenda', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>', label:'Planning'},
   {group:'sales', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>', label:'Commercieel', items:[
     {key:'quotes', label:'Offertes'},
+    {key:'awaiting', label:'Wacht op antwoord'},
     {key:'mailings', label:'Mailings'},
   ]},
   {group:'service', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>', label:'Service', items:[
@@ -1387,7 +1388,7 @@ const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
 /** Mag dit item in het menu van de aangemelde gebruiker staan? */
-const navSees = key => (key!=='profile' || cpAdmin()) && (roleSees(key, (auth.user||{}).role) || canFin()) && !userHides(key, auth.user);
+const navSees = key => (key!=='awaiting' || awrSees()) && (key!=='profile' || cpAdmin()) && (roleSees(key, (auth.user||{}).role) || canFin()) && !userHides(key, auth.user);
 const navKeys = () => NAV.flatMap(x=>x.group ? x.items.map(i=>i.key) : [x.key]);
 /** Startscherm staat uit voor deze gebruiker: eerste scherm nemen dat wel aan staat. */
 function navLand(){ if(userHides(state.view, auth.user)) state.view = navKeys().find(navSees) || state.view; }
@@ -1395,10 +1396,10 @@ function viewHidden(){ return `<div class="pagehead"><h1>Geen toegang</h1><div c
 
 function renderNav(){
   // badges (open interventies / te late uitleningen) ook zonder het scherm te openen
-  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReturns(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); }, 0); }
+  if(state.connected && !work._prefetched){ work._prefetched = true; setTimeout(()=>{ loadWork('interventions'); loadWork('chores'); loadWork('loans'); loadRepairs(); loadReturns(); loadReorders(); loadStock(); if(canFin()) loadLoose(); loadOpOverview(); loadDeliveries(); awrLoad(true); }, 0); }
   const nav = document.getElementById('nav');
   const quotesBadge = () => { if(!quotes.loaded) return ''; const n = quotes.items.filter(isToCall).length; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; };
-  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='returns' ? rtBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
+  const badge = key => key==='deliveries' ? dlvBadge() : key==='quotes' ? quotesBadge() : key==='awaiting' ? awrBadge() : key==='tickets' ? tkBadge() : key==='repairs' ? repBadge() : key==='returns' ? rtBadge() : key==='reorders' ? reoBadge() : key==='loose' ? loBadge() : key==='openpoints' ? opOvBadge() : workBadge(key);
   const count = key => { const m = /<span[^>]*>(\d+)<\/span>/.exec(badge(key)); return m ? Number(m[1]) : 0; };
   const visible = item => item.group ? item.items.some(x=>navSees(x.key)) : navSees(item.key);
   nav.innerHTML = NAV.filter(visible).map(item=>{
@@ -9788,6 +9789,90 @@ function bindBillCheck(main){
   const w = document.getElementById('bcWhy'); if(w){ w.addEventListener('input', ()=>{ bc.dlg.reason = w.value; }); w.addEventListener('keydown', e=>{ if(e.key==='Enter') bcSave(); }); }
 }
 /* ============================================================
+   WACHT OP ANTWOORD — mails waarop binnen x dagen antwoord moet komen
+   ============================================================ */
+const awr = { data:null, loading:false, error:null, msg:null, dlg:null, all:false, set:null, busy:false, denied:false, t:null };
+const awrSees = () => !auth.user || auth.user.role==='admin' || (!!awr.data && !awr.denied);
+async function awrApi(path, body){ const r = await fetch(state.apiBase + '/api/wacht-op-antwoord' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(j.error || ('HTTP '+r.status)), {status:r.status}); return j; }
+function awrDemo(){
+  const t = todayIso(), I = (id, status, name, subject, sent, due, x) => ({id, status, subject, to:[name.toLowerCase().replace(/\W+/g,'.')+'@voorbeeld.be'], cc:[], name, preview:'Kan u ons hiervoor een prijs bezorgen?', link:null, sentAt:agAdd(t,sent)+'T09:00:00Z', days:5, dueOn:agAdd(t,due), late:due<0, reminders:0, lastReminder:null, autoRemind:true, note:null, dealId:null, dealLabel:null, text:`Beste,\n\nOp ${fmt(agAdd(t,sent))} stuurde ik u onderstaande mail over "${subject}". Ik heb daar nog geen antwoord op gekregen.\n\nAlvast bedankt.`, custom:false, ...x});
+  return {configured:true, mailbox:'steven@ecofinity.eu', tag:'steven+5@ecofinity.eu', today:t, lastRun:{at:new Date().toISOString(), errors:[]}, settings:{enabled:true, hold:true, days:5, max:2, first:'Beste,\n\nOp {datum} stuurde ik u een mail over "{onderwerp}".', next:'Beste,\n\nGraag kom ik nog even terug op mijn mail.'}, items:[
+    I(1,'bellen','Groothandel Maes','Prijsaanvraag omvormers',-16,-1,{reminders:2, dealId:'d1', dealLabel:'2026/3312 · Familie Peeters · Zonnepanelen'}), I(2,'nakijken','Peter Claes','Offerte grondwerken',-6,-1,{replyAt:t+'T08:10:00Z', replyFrom:'peter.claes@voorbeeld.be', replyPreview:'Andere werf: Ik kom morgen langs.'}),
+    I(3,'wacht','Warmtepompen Willems','Prijsaanvraag boiler 300 l',-5,0,{}), I(4,'wacht','Architect De Smet','Plannen technische ruimte',-2,3,{dealId:'d2', dealLabel:'2026/3340 · Janssens · Warmtepomp'}), I(5,'antwoord','Netbeheerder','Verzwaring aansluiting',-7,-2,{replyAt:agAdd(t,-1)+'T10:00:00Z', replyPreview:'In bijlage onze offerte.'})]};
+}
+async function awrLoad(quiet){
+  if(awr.loading) return; awr.loading = true; if(!quiet && state.view==='awaiting') render();
+  try{ awr.data = state.connected ? await awrApi() : awrDemo(); awr.error = null; awr.denied = false; }catch(e){ if(e.status===403) awr.denied = true; awr.error = e.message; }
+  awr.loading = false; if(state.view==='awaiting') render(); else renderNav();
+}
+function awrBadge(){ const n = awr.data ? awr.data.items.filter(i=>['bellen','nakijken','fout'].includes(i.status)).length : 0; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; }
+const AWR_GROUPS = [['fout','Er ging iets mis','todo'],['nakijken','Nakijken: er kwam een andere mail van deze persoon','wacht'],['bellen','Geen antwoord: bellen','todo'],['wacht','Wacht op antwoord','klaar'],['antwoord','Antwoord gekregen','ok'],['klaar','Afgerond','ok']];
+function viewAwaiting(){
+  if(!awr.data && !awr.loading && !awr.error) setTimeout(()=>awrLoad(), 0);
+  const d = awr.data, head = `<div class="pagehead"><h1>Wacht op antwoord</h1><div class="desc">Mails waarop je antwoord verwacht. Komt er niets, dan stuurt de cockpit een vriendelijke herinnering uit jouw naam.</div></div>`;
+  if(!d) return head + (awr.error ? `<div class="warnbox crit">${esc(awr.error)}</div>` : '<div class="sub">Laden…</div>');
+  const s = d.settings, dis = awr.busy?'disabled':'', ago = i => { const n = Math.round((Date.parse(d.today)-Date.parse(String(i.sentAt).slice(0,10)))/864e5); return n<=0?'vandaag':n===1?'gisteren':`${n} dagen geleden`; };
+  const when = i => i.status!=='wacht' ? '' : i.dueOn<=d.today ? '<b style="color:#8a4b0f;">herinnering vertrekt op de eerstvolgende werkdag</b>' : `herinnering vanaf ${bcDay(i.dueOn)}`;
+  const b = (a, id, l, main) => `<button class="q-btn ${main?'':'ghost'}" data-awa="${a}|${id}" ${dis} style="padding:4px 9px;">${l}</button>`;
+  const row = i => `<tr><td><b>${esc(i.name||i.to.join(', '))}</b><div class="sub">${esc(i.name?i.to.join(', '):'')}</div></td>
+    <td style="white-space:normal;">${i.link?`<a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.subject||'(geen onderwerp)')}</a>`:esc(i.subject)}<div class="sub">${esc(String(i.preview||'').slice(0,110))}</div>${i.replyPreview && i.status!=='wacht'?`<div class="sub" style="margin-top:4px;"><b>${i.status==='antwoord'?'Antwoord':'Mail'}</b>${i.replyAt?` ${bcDay(String(i.replyAt).slice(0,10))}`:''}: ${esc(i.replyPreview.slice(0,160))}${i.replyLink?` <a href="${esc(i.replyLink)}" target="_blank" rel="noopener">openen</a>`:''}</div>`:''}${i.note?`<div class="warnbox">${esc(i.note)}</div>`:''}</td>
+    <td>${i.dealLabel?esc(i.dealLabel):'<span class="sub">geen deal</span>'} <button class="backlink" data-awa="deal|${i.id}" style="margin:0;">${i.dealLabel?'wijzigen':'koppelen'}</button></td>
+    <td>${ago(i)}<div class="sub">${when(i)}${i.reminders?`${when(i)?' · ':''}${i.reminders} herinnerd`:''}${i.custom?' · eigen tekst':''}</div></td>
+    <td><div class="bc-act">${i.status==='nakijken'?b('klaar',i.id,'Is het antwoord',true)+b('verder',i.id,'Niet het antwoord'):i.status==='antwoord'||i.status==='klaar'?b('wachten',i.id,'Opnieuw opvolgen…'):`${b('nu',i.id,'Herinneren…',i.status!=='wacht')}${b('uitstellen',i.id,'Uitstellen…')}${b('klaar',i.id,'Afronden')}`}</div></td></tr>`;
+  const g = AWR_GROUPS.map(([k,l,c])=>[k,l,c,d.items.filter(i=>i.status===k)]).filter(x=>x[3].length), okN = d.items.filter(i=>['antwoord','klaar'].includes(i.status)).length;
+  return `${head}${!d.configured?'<div class="warnbox crit" style="margin-bottom:10px;">De mailbox is nog niet gekoppeld.</div>':''}${!s.enabled?'<div class="warnbox" style="margin-bottom:10px;">De opvolging staat uit (zie Instellingen hieronder).</div>':''}
+    ${awr.error?`<div class="warnbox crit" style="margin-bottom:10px;">${esc(awr.error)}</div>`:''}${d.lastRun&&d.lastRun.errors&&d.lastRun.errors.length?`<div class="warnbox" style="margin-bottom:10px;">⚠ Laatste controle: ${esc(d.lastRun.errors.join(' · '))}</div>`:''}${awr.msg?`<div class="warnbox" style="margin-bottom:10px;">✓ ${esc(awr.msg)}</div>`:''}
+    <div class="panel" style="padding:12px 14px; margin-bottom:14px; font-size:13px;">Een mail opvolgen? Zet <b>${esc(d.tag||'')}</b> in <b>BCC</b>. Het getal is het aantal dagen, dus +10 wordt 10 dagen. Vergeten? Kies de mail achteraf: <button class="q-btn" data-awadd ${dis} style="padding:4px 10px; margin-left:4px;">Verzonden mail opvolgen…</button></div>
+    ${g.filter(x=>x[2]!=='ok'||awr.all).map(([k,l,c,items])=>`<div class="fin-sec" style="margin-top:16px;"><h2><i class="bc-dot ${c}"></i>${l} (${items.length})</h2></div><div style="overflow-x:auto;"><table class="ledger bc-t"><thead><tr><th style="width:190px;">Aan</th><th>Mail</th><th style="width:200px;">Deal</th><th style="width:180px;">Verstuurd</th><th style="width:270px;"></th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div>`).join('')}
+    ${d.items.length===okN?'<div class="panel" style="padding:16px;">Er staat niets open.</div>':''}${okN?`<button class="backlink" data-awall style="margin-top:14px;">${awr.all?'Verberg':'Toon'} beantwoord en afgerond (${okN})</button>`:''}
+    <details style="margin-top:20px;" ${awr.set?'open':''}><summary style="cursor:pointer; font-size:13px;" data-awset>Instellingen</summary>${awrSet()}</details>${awrDlg()}`;
+}
+function awrSet(){
+  const s = awr.set || awr.data.settings, dis = awr.busy?'disabled':'', num = (k,l,min,max) => `<label style="margin-right:18px;"><div class="k">${l}</div><input type="number" data-aws="${k}" min="${min}" max="${max}" value="${s[k]}" ${dis} style="width:70px; padding:4px 6px;"></label>`, chk = (k,l) => `<label style="display:flex; gap:8px; align-items:center; margin:8px 0; cursor:pointer;"><input type="checkbox" data-aws="${k}" ${s[k]?'checked':''} ${dis}> ${l}</label>`;
+  const ta = (k,l) => `<label style="display:block; margin-top:10px;"><div class="k">${l}</div><textarea data-aws="${k}" rows="8" ${dis} style="width:100%; box-sizing:border-box; padding:8px; font:inherit;">${esc(s[k])}</textarea></label>`;
+  return `<div class="panel" style="padding:14px; margin-top:8px; font-size:13px; max-width:820px;">${chk('enabled','Mails opvolgen en herinneren')}${chk('hold','Eerst een ochtendmail met wat vertrekt; de herinneringen gaan pas om 13 u weg')}
+    <div style="display:flex; flex-wrap:wrap; margin-top:8px;">${num('days','Dagen (voorstel)',1,60)}${num('max','Aantal herinneringen',0,5)}</div>${ta('first','Eerste herinnering')}${ta('next','Volgende herinnering')}<div class="sub" style="margin-top:6px;">{datum} en {onderwerp} worden ingevuld. De handtekening en je oorspronkelijke mail komen er vanzelf onder. Enkel op werkdagen, niet op feestdagen of tijdens een sluiting.</div>
+    <div class="row" style="display:flex; gap:8px; margin-top:12px;"><button class="q-btn" data-awsave ${dis}>Bewaren</button><button class="q-btn ghost" data-awtest ${dis}>Testmail naar mezelf</button></div></div>`;
+}
+function awrDlg(){
+  const g = awr.dlg; if(!g) return ''; const i = g.id ? awr.data.items.find(x=>x.id===g.id) : null, dis = g.busy?'disabled':'';
+  const shell = (title, body, foot) => `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="${title}" style="max-height:88vh; overflow:auto; ${['add','nu'].includes(g.mode)?'max-width:720px; width:92vw;':''}"><h3>${title}</h3>${body}${g.error?`<div class="warnbox crit">${esc(g.error)}</div>`:''}<div class="row"><button class="q-btn ghost" data-awx ${dis}>Sluiten</button>${foot||''}</div></div></div>`;
+  const daysF = `<label style="font-size:13px;">Aantal dagen <input type="number" id="awDays" min="1" max="60" value="${g.days}" ${dis} style="width:70px; padding:4px 6px;"></label>`;
+  if(g.mode==='add') return shell('Verzonden mail opvolgen', `<div style="margin-bottom:8px;">${daysF}</div>${g.loading?'<div class="sub">Je verzonden mails ophalen…</div>':(g.items||[]).length?`<div style="max-height:52vh; overflow:auto;">${g.items.map(m=>`<div style="display:flex; gap:10px; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:13px;"><span style="flex:1; min-width:0;"><b>${esc(m.name||m.to.join(', '))}</b> · ${esc(m.subject)}<div class="sub">${bcDay(String(m.sentAt).slice(0,10))} · ${esc(m.preview.slice(0,110))}</div></span><button class="q-btn" data-awpick="${esc(m.id)}" ${dis} style="padding:4px 9px;">Opvolgen</button></div>`).join('')}</div>`:g.error?'':'<div class="sub">Geen verzonden mails gevonden in de laatste 14 dagen.</div>'}`);
+  if(g.mode==='deal') return shell('Deal koppelen', `<input type="search" id="awQ" value="${esc(g.q)}" placeholder="Nummer, klant of titel…" autocomplete="off" style="width:100%; box-sizing:border-box; padding:7px 9px;"><div id="awRes">${awrDeals()}</div>`, i&&i.dealId?`<button class="q-btn ghost" data-awdeal="" ${dis}>Koppeling weg</button>`:'');
+  if(g.mode==='nu') return shell('Herinnering', `<div class="sub" style="margin-bottom:8px;">Aan ${esc(i.to.join(', '))}${i.cc.length?`, cc ${esc(i.cc.join(', '))}`:''}. Je oorspronkelijke mail komt eronder.</div><textarea id="awText" rows="11" ${dis} style="width:100%; box-sizing:border-box; padding:8px; font:inherit; font-size:13px;">${esc(g.text)}</textarea>`, `<button class="q-btn ghost" data-awtxt ${dis}>Bewaren voor de automatische herinnering</button><button class="q-btn" data-awnow ${dis}>${g.busy?'Bezig…':'Nu versturen'}</button>`);
+  return shell(g.mode==='wachten'?'Opnieuw opvolgen':'Uitstellen', `<div class="sub" style="margin-bottom:10px;">${esc(i.subject)}. ${g.mode==='wachten'?'De teller begint opnieuw vanaf vandaag.':'De herinnering vertrekt pas daarna.'}</div>${daysF}`, `<button class="q-btn" data-awok ${dis}>Bewaren</button>`);
+}
+function awrDeals(){ const g = awr.dlg; return g.searching ? '<div class="sub" style="margin-top:8px;">Zoeken…</div>' : (g.found||[]).map((x,n)=>`<div style="display:flex; gap:10px; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:13px;"><span style="flex:1;"><b>${esc(x.customer)}</b> · ${esc(x.title)}<div class="sub">${esc(x.reference||'')}</div></span><button class="q-btn" data-awdeal="${n}" style="padding:4px 9px;">Kiezen</button></div>`).join('') || (g.found ? '<div class="sub" style="margin-top:8px;">Niets gevonden.</div>' : ''); }
+async function awrDo(fn, msg){
+  if(awr.busy) return; awr.busy = true; awr.msg = null; awr.error = null; if(awr.dlg){ awr.dlg.busy = true; awr.dlg.error = null; } render(); let err = null;
+  try{ if(state.connected) await fn(); awr.msg = state.connected ? msg : 'Demo-modus: er is niets bewaard of verstuurd.'; awr.dlg = null; }catch(e){ err = e.message; }
+  awr.busy = false; if(awr.dlg) awr.dlg.busy = false; if(state.connected) await awrLoad(true); if(err){ if(awr.dlg) awr.dlg.error = err; else awr.error = err; } render();
+}
+async function awrOpenAdd(){
+  const g = awr.dlg = {mode:'add', days:awr.data.settings.days, loading:true}; render();
+  try{ g.items = state.connected ? (await awrApi('/verzonden')).items : [{id:'demo', to:['info@voorbeeld.be'], name:'Leverancier', subject:'Prijsaanvraag', preview:'Kan u ons een prijs bezorgen?', sentAt:new Date().toISOString()}]; }catch(e){ g.error = e.message; }
+  g.loading = false; if(awr.dlg===g) render();
+}
+function bindAwaiting(main){
+  const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); })), val = id => (document.getElementById(id)||{}).value;
+  on('[data-awadd]','click', awrOpenAdd); on('[data-awall]','click', ()=>{ awr.all = !awr.all; render(); }); on('[data-awx]','click', ()=>{ awr.dlg = null; render(); });
+  on('[data-awset]','click', ()=>{ awr.set = awr.set ? null : {...awr.data.settings}; render(); });
+  on('[data-aws]','change', el=>{ const k = el.dataset.aws; (awr.set = awr.set||{...awr.data.settings})[k] = el.type==='checkbox' ? el.checked : el.type==='number' ? Number(el.value) : el.value; });
+  on('[data-awsave]','click', ()=>{ const s = awr.set||awr.data.settings; awrDo(async ()=>{ await awrApi('/instellingen', s); awr.set = null; }, 'Instellingen bewaard.'); });
+  on('[data-awtest]','click', ()=>awrDo(()=>awrApi('/test', {}), 'Testmail verstuurd vanuit je eigen mailbox. Kijk in je Postvak IN.'));
+  on('[data-awa]','click', el=>{ const [a, n] = el.dataset.awa.split('|'), id = Number(n), i = awr.data.items.find(x=>x.id===id);
+    if(a==='klaar') return awrDo(()=>awrApi('/'+id, {action:'klaar'}), 'Afgerond.'); if(a==='verder') return awrDo(()=>awrApi('/'+id, {action:'wachten', days:i.days}), 'De opvolging loopt verder.');
+    awr.dlg = {mode:a, id, days:a==='uitstellen'?3:i.days, text:i.text, q:'', found:null}; render(); if(a==='deal') document.getElementById('awQ').focus(); });
+  on('[data-awok]','click', ()=>{ const g = awr.dlg, days = g.days = Number(val('awDays')); awrDo(()=>awrApi('/'+g.id, {action:g.mode, days}), g.mode==='uitstellen'?'Uitgesteld.':'Wordt opnieuw opgevolgd.'); });
+  on('[data-awpick]','click', el=>{ const g = awr.dlg, days = g.days = Number(val('awDays')); awrDo(()=>awrApi('', {graphId:el.dataset.awpick, days}), 'De mail wordt opgevolgd.'); });
+  on('[data-awnow]','click', ()=>{ const g = awr.dlg; g.text = val('awText'); awrDo(()=>awrApi('/'+g.id, {action:'nu', text:g.text}), 'Herinnering verstuurd.'); });
+  on('[data-awtxt]','click', ()=>{ const g = awr.dlg; g.text = val('awText'); awrDo(()=>awrApi('/'+g.id, {action:'tekst', text:g.text}), 'Tekst bewaard voor de volgende herinnering.'); });
+  const pick = () => main.querySelectorAll('[data-awdeal]').forEach(el=>{ el.onclick = ()=>{ const g = awr.dlg, x = el.dataset.awdeal==='' ? null : g.found[Number(el.dataset.awdeal)]; awrDo(()=>awrApi('/'+g.id, {action:'deal', deal:x}), x?'Deal gekoppeld.':'Koppeling verwijderd.'); }; }); pick();
+  on('#awQ','input', el=>{ const g = awr.dlg, draw = ()=>{ const r = document.getElementById('awRes'); if(r && awr.dlg===g){ r.innerHTML = awrDeals(); pick(); } }; g.q = el.value; clearTimeout(awr.t); const q = g.q.trim(); if(q.length<2){ g.found = null; g.searching = false; return draw(); } g.searching = true; draw();
+    awr.t = setTimeout(async ()=>{ let f = [], e = null; try{ f = state.connected ? (await awrApi('/deals?q='+encodeURIComponent(q))).items : [{dealId:'d1', reference:'2026/3312', customer:'Familie Peeters', title:'Zonnepanelen'}]; }catch(x){ e = x.message; } if(g.q.trim()!==q) return; g.found = f; g.searching = false; g.error = e; draw(); }, 300); });
+}
+/* ============================================================
    REGIE FACTUREREN — alle regiewerken van de week in één lijst
    ============================================================ */
 const rw = { d:null, until:null, loading:false, error:null, det:{}, sel:new Set(), open:new Set(), prices:{}, done:{}, busy:null, seq:0 };
@@ -15886,6 +15971,7 @@ function render(){
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
       case 'regieweek': html = canFin() ? viewRegieWeek() : viewDashboard(); break;
+      case 'awaiting': html = viewAwaiting(); break;
       case 'billcheck': html = canFin() ? viewBillCheck() : viewDashboard(); break;
       case 'ledger': html = canFin() ? viewLedger() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
@@ -15961,6 +16047,7 @@ function render(){
   bindInvoiceHold(main);
   bindRegie(main);
   if(state.view==='billcheck') bindBillCheck(main);
+  if(state.view==='awaiting') bindAwaiting(main);
   if(state.view==='regieweek') bindRegieWeek(main);
   if(state.view==='ledger') bindLedger(main);
   bindNoProj(main);

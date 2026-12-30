@@ -1888,3 +1888,44 @@ CREATE TABLE IF NOT EXISTS billing_check_weeks (
   closed_by TEXT,
   closed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- "Wacht op antwoord": mails die Steven stuurde en waarop hij binnen x dagen antwoord verwacht (BCC naar steven+5@…)
+CREATE TABLE IF NOT EXISTS awaited_mails (
+  id              SERIAL PRIMARY KEY,
+  message_key     TEXT NOT NULL UNIQUE,                 -- Message-ID van de (laatste) mail
+  graph_id        TEXT,
+  conversation_id TEXT,
+  subject         TEXT NOT NULL DEFAULT '',
+  to_emails       TEXT[] NOT NULL DEFAULT '{}',
+  cc_emails       TEXT[] NOT NULL DEFAULT '{}',
+  to_name         TEXT,
+  preview         TEXT,
+  web_link        TEXT,
+  sent_at         TIMESTAMPTZ NOT NULL,
+  days            INTEGER NOT NULL,
+  due_on          DATE NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'wacht',        -- wacht | nakijken | bellen | antwoord | klaar | fout
+  reminders       INTEGER NOT NULL DEFAULT 0,
+  last_reminder   TIMESTAMPTZ,
+  announced_at    TIMESTAMPTZ,                          -- in de ochtendmail aangekondigd
+  custom_text     TEXT,                                 -- eigen tekst voor de volgende herinnering
+  auto_remind     BOOLEAN NOT NULL DEFAULT TRUE,
+  note            TEXT,
+  reply_at        TIMESTAMPTZ,
+  reply_from      TEXT,
+  reply_preview   TEXT,
+  reply_link      TEXT,
+  deal_id         TEXT,
+  deal_label      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_awaited_mails_status ON awaited_mails(status);
+-- Elke herinnering één keer: eerst reserveren, dan versturen
+CREATE TABLE IF NOT EXISTS awaited_mail_reminders (
+  mail_id INTEGER NOT NULL REFERENCES awaited_mails(id) ON DELETE CASCADE,
+  n       INTEGER NOT NULL,
+  sent_by TEXT,
+  at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (mail_id, n)
+);

@@ -69,6 +69,7 @@ async function main() {
   let timeService = null;
   let ledgerService = null;
   let agendaCopy = null;
+  let awaitReplies = null;
   let callService = null;
   let appointmentNotices = null;
   let outOfOffice = null;
@@ -447,6 +448,18 @@ async function main() {
     quoteFunnel = new QuoteFunnelService({ pool, client, quoteService, mailService });
     quoteService.funnel = quoteFunnel;
     mailboxWatcher.funnel = quoteFunnel;
+    // "Wacht op antwoord": mails waarop binnen x dagen antwoord moet komen, met herinnering vanuit dezelfde mailbox
+    if (config.mail.watchMailbox) {
+      const { indexOpenDeals } = require('./mail/mailboxWatcher');
+      awaitReplies = new (require('./mail/awaitReplyService').AwaitReplyService)({
+        pool, mailbox: config.mail.watchMailbox, graph: (url) => mailboxWatcher._graph(url), mailService, quoteService, closures,
+        mailer: new GraphMailer({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret, from: config.mail.watchMailbox }),
+        dealsFor: async (addresses) => { const o = await quoteService._getOpenDeals(false); return (await mailboxWatcher._dealsFor(addresses, indexOpenDeals(o.deals, o.included))).dealIds; },
+        funnelActive: async (addresses) => (await pool.query("SELECT to_email FROM quote_funnel WHERE status = 'active'")).rows.some((r) => String(r.to_email || '').toLowerCase().split(/[;,]\s*/).some((a) => addresses.includes(a))),
+        cockpitUrl: `${config.allowedOrigins[0]}/ecofinity-cockpit/`,
+      });
+      app.use('/api/wacht-op-antwoord', require('./api/awaitReplyRoutes')({ service: awaitReplies, allowedOrigins: config.allowedOrigins }));
+    }
     app.use('/api/quote-funnel', require('./api/quoteFunnelRoutes')({ funnel: quoteFunnel, allowedOrigins: config.allowedOrigins }));
     // mailingcampagnes naar klanten met een Teamleader-tag (+ publieke uitschrijfpagina)
     const mailing = new (require('./mailing/mailingService').MailingService)({ pool, client, mailService, publicBaseUrl: config.publicBaseUrl });
@@ -701,6 +714,7 @@ async function main() {
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (ledgerService) ledgerService.run().catch((err) => console.warn(`[${source}] facturatieoverzicht mislukt:`, err.message));
+      if (awaitReplies) awaitReplies.run().catch((err) => console.warn(`[${source}] wacht op antwoord mislukt:`, err.message));
       if (agendaCopy) agendaCopy.run().catch((err) => console.warn(`[${source}] kopie van de agenda mislukt:`, err.message));
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
