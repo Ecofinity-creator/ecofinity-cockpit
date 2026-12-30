@@ -1969,6 +1969,11 @@ async function ivFromMail(id){
 }
 
 /* ---------- inplannen via de Planning ---------- */
+/** Betalende interventie = regieproject; garantie wordt niet gefactureerd; te bepalen: eerst kiezen. */
+function agIvInit(d, i){
+  d.ivOrig = i.billing || 'te_bepalen'; d.ivBilling = d.ivOrig==='betalend' ? (d.mode==='new' ? 'regie' : '') : d.ivOrig==='te_bepalen' ? '' : d.ivOrig;
+  if(d.mode==='new' && d.customer && d.ivBilling==='regie'){ d.regieOn = true; const o = agOpenRegie(d); d.dealId = o.length===1 ? o[0].dealId : null; setTimeout(()=>{ if(ag.dlg===d) agRegieVat(d); },0); }
+}
 async function ivPlan(i){
   if(!i) return;
   const day = i.planned_date ? isoDay(i.planned_date) : nextWorkday();
@@ -1976,14 +1981,14 @@ async function ivPlan(i){
   goTo('agenda');
   if(state.connected){ try{ await agLoad(false); }catch(e){ /* dialoog toch openen */ } }
   const existing = i.event_id ? ((ag.data && ag.data.events) || []).find(e=>e.id===i.event_id) : null;
-  if(existing){ agOpenEvent(existing.id); if(ag.dlg){ ag.dlg.interventionId = i.id; render(); } return; }
+  if(existing){ agOpenEvent(existing.id); if(ag.dlg){ ag.dlg.interventionId = i.id; agIvInit(ag.dlg, i); render(); } return; }
   agOpenNew(day, null, 8, 10);
   const d = ag.dlg; if(!d) return;
   d.title = `Interventie ${i.customer_name}${i.device_brand ? ' – ' + [i.device_brand, i.device_model].filter(Boolean).join(' ') : ''}`;
   d.customer = i.customer_type && i.customer_id ? {type:i.customer_type, id:i.customer_id, name:i.customer_name} : null;
   d.description = [i.description, ivDevice(i) ? 'Toestel: ' + ivDevice(i) : '', i.customer_phone ? 'Tel: ' + i.customer_phone : '', i.customer_address ? 'Adres: ' + i.customer_address : '',
-    'Facturatie: ' + IV_BILLING[i.billing||'te_bepalen'], `Interventie INT-${String(i.id).padStart(4,'0')}`].filter(Boolean).join('\n');
-  d.interventionId = i.id;
+    `Interventie INT-${String(i.id).padStart(4,'0')}`].filter(Boolean).join('\n');
+  d.interventionId = i.id; agIvInit(d, i);
   d.mailMode = d.customer ? 'confirm' : 'none'; d.notifyWa = !!d.customer;
   const t = ((ag.data && ag.data.activityTypes) || []).find(x=>/interven|onderhoud|herstel|service|depannage|dépannage/i.test(x.name)); if(t) d.activityTypeId = t.id;
   render();
@@ -9776,9 +9781,10 @@ function regieBlock(p){
     <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:6px; font-size:13px;">${modes.map(([k,l])=>`<label style="cursor:pointer;"><input type="radio" name="rgmode" value="${k}" ${S.mode===k?'checked':''} ${dis}> ${l}</label>`).join('')}</div>
     ${S.mode==='vast' ? '<div class="sub" style="margin-top:6px;">Dit overzicht is dan enkel ter info. Kies een van de andere twee om de uren, ritten en rijtijd te factureren.</div>' : `
     <div class="sub" style="margin-top:6px;">${S.mode==='volledig' ? 'Bij het doorschuiven naar "Administratie afgewerkt" maakt de cockpit de eindfactuur uit dit overzicht, min wat al gefactureerd is. Eerder factureren kan met de knop hieronder.' : 'Bij het doorschuiven stelt de cockpit voor om de regie mee op de factuur te zetten. Apart factureren kan ook hieronder.'}</div>
-    <div style="display:flex; gap:14px; align-items:end; flex-wrap:wrap; font-size:13px; margin-top:10px;">${inp('rate','UURTARIEF',P.rate)}${inp('kmPrice','PRIJS PER KM',P.kmPrice)}${inp('travelRate','UURTARIEF RIJTIJD',P.travelRate)}${inp('km','KM ENKELE RIT',R.km,60,' ')}${inp('min','MINUTEN ENKELE RIT',R.min,60,' ')}
+    <div style="display:flex; gap:14px; align-items:end; flex-wrap:wrap; font-size:13px; margin-top:10px;">${inp('rate','UURTARIEF',P.rate)}${inp('minHours','MINIMUM UREN',P.minHours||null,60,' ')}${inp('kmPrice','PRIJS PER KM',P.kmPrice)}${inp('travelRate','UURTARIEF RIJTIJD',P.travelRate)}${inp('km','KM ENKELE RIT',R.km,60,' ')}${inp('min','MINUTEN ENKELE RIT',R.min,60,' ')}
       <label><div class="k">BTW</div><select data-rgvat ${dis} style="padding:4px 6px;"><option value="">zoals de offerte</option><option value="0.06" ${S.vat===0.06?'selected':''}>6%</option><option value="0.21" ${S.vat===0.21?'selected':''}>21%</option></select></label></div>
-    <label style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:13px; cursor:pointer;"><input type="checkbox" data-rgpp ${P.perPerson?'checked':''} ${dis}> rijtijd per man aanrekenen <span class="sub">(kilometers altijd één keer per rit)</span></label>
+    <label style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:13px; cursor:pointer;"><input type="checkbox" data-rgpp ${P.perPerson?'checked':''} ${dis}> rijtijd per man aanrekenen <span class="sub">(kilometers altijd één keer per rit; het minimum telt per technieker per dag)</span></label>
+    ${d.regieProject ? `<div class="sub" style="margin-top:4px;">${d.told ? `✓ Tarieven aan de klant meegedeeld op ${esc(fmtDateTime(d.told.at))} (${esc(d.told.to||'')})${[['rate',P.rate],['kmPrice',P.kmPrice],['travelRate',P.travelRate==null?P.rate:P.travelRate],['minHours',P.minHours||0]].every(([k,v])=>Number((d.told.rates||{})[k]||0)===Number(v||0)) ? '' : '. <b style="color:#b5502b;">Let op: de prijzen hierboven wijken daarvan af.</b>'}` : '⚠ Deze tarieven werden nog niet per mail aan de klant meegedeeld.'}</div>` : ''}
     <div class="sub" style="margin-top:4px;">${R.address ? `Rit: ${esc(R.from)} naar ${esc(R.address)}${R.source?` (${esc(R.source)})`:''}. <a href="${esc(R.mapsUrl)}" target="_blank" rel="noopener">Nakijken in Google Maps ↗</a>${R.manual||R.source!=='Google Maps'?` <button class="backlink" data-rgroute ${dis}>opnieuw berekenen</button>`:''}${R.note?`<br>Google Maps kon niet gebruikt worden: ${esc(R.note)}`:''}` : ''}${R.error?` ⚠ ${esc(R.error)}`:''} Rijtijd leeg = hetzelfde als het uurtarief.</div>
     <div style="margin-top:10px; font-size:13px;">Nog te factureren: <b>${rgH(D.hours)}</b> werk · ${D.trips} rit${D.trips===1?'':'ten'} heen en terug: ${num(D.km)} km en ${rgH(D.travel)} rijtijd · <b>${eur2(D.total)}</b> excl. btw</div>
     ${D.blocked?`<div class="sub" style="margin-top:4px; color:#b5502b;">⚠ ${esc(D.blocked)}</div>`:''}${(D.warnings||[]).map(w=>`<div class="sub" style="margin-top:4px;">⚠ ${esc(w)}</div>`).join('')}
@@ -13096,7 +13102,7 @@ function bindMailSettings(main){
 }
 
 const SETTINGS_TABS = [
-  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['contactformulieren','Contactformulieren'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['verslagen','Bezoeksverslagen'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'], ['sluitingen','Sluitingsperiodes'],
+  ['algemeen','Algemeen'], ['gebruikers','Gebruikers'], ['mails','Klantmails'], ['mailbox','Mailbox & mappen'], ['contactformulieren','Contactformulieren'], ['documenten','Documenten'], ['keuringen','Keuringen'], ['offertemails','Offerte-mails'], ['tickets','Tickets'], ['tarieven','Tarieven'], ['interventies','Interventies'], ['leveranciers','Leverrappels'], ['werf','Werf & veiligheid'], ['verslagen','Bezoeksverslagen'], ['soorten','Soort werk'], ['agendaprive','Afgeschermde agenda\'s'], ['afwezig','Afwezigheidsmelding'], ['sluitingen','Sluitingsperiodes'],
 ];
 /** Instellingen → Sluitingsperiodes: melding in cockpitmails, sluitingstekst als autoreply, mailregel voor Outlook. */
 const cl = {data:null, loading:false, error:null, msg:'', busy:false, edit:null, removed:null, copied:null};
@@ -13304,6 +13310,24 @@ function settingsTab(){
   if(!state.settingsTab){ try{ state.settingsTab = localStorage.getItem('ecofinity_settings_tab') || 'algemeen'; }catch(e){ state.settingsTab = 'algemeen'; } }
   return SETTINGS_TABS.some(t=>t[0]===state.settingsTab) ? state.settingsTab : 'algemeen';
 }
+/** Instellingen → Tarieven */
+const tar = {v:null, loading:false, busy:false, msg:null};
+async function tarLoad(){ if(tar.loading) return; tar.loading = true; try{ const t = (await tarApi()).standard; tar.v = Object.fromEntries(TAR_KEYS.map(([k])=>[k, tarStr(t[k])])); tar.msg = null; }catch(err){ tar.msg = {ok:false, text:err.message}; tar.v = {}; } tar.loading = false; if(state.view==='settings') render(); }
+function tarPanel(){
+  if(!canFin()) return '<div class="panel"><div class="sub">De tarieven worden beheerd door kantoor.</div></div>';
+  if(!tar.v){ if(!tar.loading) setTimeout(tarLoad,0); return '<div class="panel"><div class="sub">Laden…</div></div>'; }
+  const L = {rate:'Werk bij de klant, per uur per technieker', minHours:'Minimum aantal uren per technieker, per dag', kmPrice:'Verplaatsing, per km (heen en terug vanaf Michelbeke)', travelRate:'Verplaatsingstijd, per uur per technieker'};
+  return `<div class="panel"><h3>Regietarieven</h3><div class="sub" style="margin-bottom:10px;">Excl. btw. Bij regiewerk en betalende interventies komen ze in de mail aan de klant en op het project. Je kan ze per afspraak nog aanpassen. Een wijziging hier geldt voor nieuwe projecten; bestaande houden hun tarief.</div>
+    ${TAR_KEYS.map(([k,,u])=>`<label style="display:flex; gap:10px; align-items:center; font-size:13px; margin-bottom:8px;"><span style="flex:0 0 380px; max-width:60%;">${L[k]}</span><span>${u||'<span style="visibility:hidden;">€ </span>'}<input type="text" inputmode="decimal" data-tar="${k}" value="${esc(tar.v[k]||'')}" style="width:80px; padding:5px 7px; text-align:right;"></span></label>`).join('')}
+    <div style="display:flex; gap:10px; align-items:center; margin-top:10px;"><button class="q-btn" data-tarsave ${tar.busy?'disabled':''}>${tar.busy?'Bezig…':'Opslaan'}</button>${tar.msg?`<span class="sub" style="${tar.msg.ok?'':'color:#b5502b;'}">${tar.msg.ok?'✓ ':'⚠ '}${esc(tar.msg.text)}</span>`:''}</div></div>`;
+}
+function bindTar(main){
+  main.querySelectorAll('[data-tar]').forEach(el=>el.addEventListener('input', ()=>{ tar.v[el.dataset.tar] = el.value; }));
+  main.querySelectorAll('[data-tarsave]').forEach(b=>b.addEventListener('click', async ()=>{
+    tar.busy = true; tar.msg = null; render();
+    try{ const t = (await tarApi('', {...tar.v})).standard; tar.v = Object.fromEntries(TAR_KEYS.map(([k])=>[k, tarStr(t[k])])); tar.msg = {ok:true, text:'Opgeslagen'}; }catch(err){ tar.msg = {ok:false, text:err.message}; }
+    tar.busy = false; render(); }));
+}
 function viewSettings(){
   const tab = settingsTab();
   const tabs = `<div class="settings-tabs">${SETTINGS_TABS.map(([k,l])=>`<button class="settings-tab ${tab===k?'on':''}" data-settab="${k}">${l}</button>`).join('')}</div>`;
@@ -13313,6 +13337,7 @@ function viewSettings(){
   if(tab==='contactformulieren') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${contactFormsPanel()}`;
   if(tab==='documenten') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${docsSettingsSection()}`;
   if(tab==='tickets') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${tkSettingsPanel()}`;
+  if(tab==='tarieven') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${tarPanel()}`;
   if(tab==='interventies') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${ivSettingsPanel()}`;
   if(tab==='offertemails') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${qfPanel()}`;
   if(tab==='leveranciers') return `<div class="pagehead"><h1>Instellingen</h1></div>${tabs}${leverRappelPanel()}`;
@@ -15029,6 +15054,8 @@ function agNoticeBlock(d){
         <option value="none" ${mm==='none'?'selected':''}>Geen mail</option></select></label>
       <span class="sub">${mm==='invite' ? 'Tekst: Instellingen → Klantmails → Uitnodiging afspraak. Antwoordt de klant met een duidelijk akkoord, dan volgt de bevestigingsmail automatisch; belt hij, klik dan "Klant heeft bevestigd".' : mm==='confirm' ? 'Tekst: Instellingen → Klantmails → Bevestiging afspraak. Er gaat geen uitnodiging; een openstaande uitnodiging telt dan als bevestigd.' : mm==='changed' ? 'Tekst: Instellingen → Klantmails → Afspraak gewijzigd.' : ''}</span>
       <label style="display:flex; gap:6px; align-items:center; cursor:pointer;"><input type="checkbox" id="ag_notifyWa" ${d.notifyWa&&hasCust?'checked':''} ${hasCust?'':'disabled'}> WhatsApp-herinnering de avond ervoor (rond 18:00)${mm==='invite'||agInvitePending(d) ? ' <span class="sub">— enkel als de klant bevestigd heeft</span>' : ''}</label>
+      ${hasCust && mm!=='none' ? `<div><button class="backlink" data-agpv style="margin:0; font-size:12px;" ${d.pv&&d.pv.loading?'disabled':''}>${d.pv&&d.pv.loading?'Mail laden…':d.pv?'Voorbeeld vernieuwen':'Mail bekijken voor ze vertrekt'}</button></div>` : ''}
+      ${hasCust && mm!=='none' && d.pv && !d.pv.loading ? `<div style="border:1px solid var(--line); border-radius:8px; padding:10px; background:var(--paper);"><div class="sub">Aan: ${esc((d.pv.to||[]).join(', ')||'geen e-mailadres in Teamleader')}</div><b>${esc(d.pv.subject)}</b><div style="white-space:pre-wrap; margin-top:6px; font-size:12.5px; max-height:260px; overflow:auto;">${esc(d.pv.body)}</div></div>` : ''}
       ${!hasCust ? '<span class="sub">Kies een klant om hem te verwittigen.</span>' : ''}
       ${state.connected && cfg.mail===false && !cfg.loading ? '<span class="sub">⚠ Mailen is nog niet ingesteld (Microsoft 365).</span>' : ''}
       ${state.connected && cfg.whatsapp===false && !cfg.loading ? '<span class="sub">⚠ WhatsApp is nog niet gekoppeld: de herinnering wordt bewaard en vertrekt pas zodra de koppeling actief is (Instellingen → Klantmails).</span>' : ''}
@@ -15107,6 +15134,7 @@ function agCapture(){
   const dl = v('ag_dealId'); if(dl!==undefined) d.dealId = dl || null;
   const rt = v('ag_regieTitle'); if(rt!==undefined) d.regieTitle = rt;
   const rv = document.querySelector('[name="ag_regieVat"]:checked'); if(rv) d.regieVat = rv.value;
+  document.querySelectorAll('[data-agrate]').forEach(el=>{ if(d.rates) d.rates[el.dataset.agrate] = el.value; });
   const vt = v('ag_vt'); if(vt!==undefined) d.vtChoice = vt;
   const nm = document.getElementById('ag_mailMode'); if(nm && !nm.disabled) d.mailMode = nm.value;
   const nw = document.getElementById('ag_notifyWa'); if(nw && !nw.disabled) d.notifyWa = nw.checked;
@@ -15177,15 +15205,68 @@ function agCustProjects(d){
 /* Regiewerk in de Planning: afspraak zonder offerte; de cockpit maakt (of kiest) een regieproject, de werkbon komt daar op. */
 const agIsRegie = d => d.regieOn!=null ? d.regieOn : String(d.dealId||'').startsWith('regie-');
 const agOpenRegie = d => agCustProjects(d).filter(p=>isRegieProject(p) && (!p.closed || p.dealId===d.dealId));
+/* Regietarieven: standaard uit Instellingen → Tarieven, per regieproject bewaard en meegedeeld in de mail. */
+const TAR_KEYS = [['rate','WERK / UUR','€ '],['minHours','MINIMUM UREN',''],['kmPrice','PER KM','€ '],['travelRate','VERPLAATSING / UUR','€ ']];
+const TAR_DEMO = {rate:65, kmPrice:1, travelRate:30, minHours:1};
+const tarStr = v => v==null ? '' : String(v).replace('.',',');
+async function tarApi(path, body){
+  if(!state.connected) return {standard: body ? {...TAR_DEMO, ...body} : TAR_DEMO, project:null};
+  const r = await fetch(state.apiBase + '/api/werk/regie/tarieven' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined);
+  const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j;
+}
+/** Tarieven bij het gekozen regieproject (of de standaard) in het venster zetten. */
+async function agLoadRates(d){
+  const key = String(d.dealId||'').startsWith('regie-') ? d.dealId : 'nieuw'; if(d.ratesFor===key) return; d.ratesFor = key; d.rates = null; d.told = null; d.pv = null;
+  try{
+    const j = await tarApi(key==='nieuw' ? '' : '?deal=' + encodeURIComponent(key)); if(ag.dlg!==d || d.ratesFor!==key) return; agCapture();
+    const t = (j.project && j.project.rates) || j.standard; d.rates = Object.fromEntries(TAR_KEYS.map(([k])=>[k, tarStr(t[k])])); d.told = (j.project && j.project.told) || null; d.ratesErr = null;
+  }catch(err){ if(ag.dlg===d) d.ratesErr = 'Tarieven konden niet geladen worden: ' + err.message; }
+  if(ag.dlg===d) render();
+}
+function agRates(d){
+  if(!d.rates) return null; const out = {};
+  for(const [k,l] of TAR_KEYS){ const t = String(d.rates[k]==null?'':d.rates[k]).replace(/[€\s]/g,'').replace(',','.'), n = Number(t); if(t==='' || !(n>=0) || (k==='rate' && !n)) throw new Error(`Vul een geldig bedrag in bij "${l.toLowerCase()}".`); out[k] = n; }
+  return out;
+}
+function agRatesBlock(d){
+  if(d.ratesErr) return `<div class="warnbox crit" style="margin-top:8px;">${esc(d.ratesErr)}</div>`;
+  if(!d.rates){ setTimeout(()=>{ if(ag.dlg===d) agLoadRates(d); },0); return '<div class="sub" style="margin-top:8px;">Tarieven laden…</div>'; }
+  const mm = d.mailMode || 'none', told = d.told, same = told && TAR_KEYS.every(([k])=>tarStr((told.rates||{})[k])===String(d.rates[k]).trim());
+  return `<div class="k" style="margin:10px 0 3px;">TARIEVEN <span class="sub" style="text-transform:none; letter-spacing:0;">— excl. btw, per technieker; komen in de mail en op de factuur</span></div>
+    <div style="display:flex; gap:12px; flex-wrap:wrap; font-size:13px;">${TAR_KEYS.map(([k,l,u])=>`<label><div class="sub" style="font-size:11px;">${l}</div>${u}<input type="text" inputmode="decimal" data-agrate="${k}" value="${esc(d.rates[k])}" style="width:64px; padding:4px 6px; text-align:right;"></label>`).join('')}</div>
+    <div class="sub" style="margin-top:4px;">${told ? `✓ Meegedeeld op ${esc(fmtDateTime(told.at))} aan ${esc(told.to||'')}.${same?'':' <b style="color:#b5502b;">De bedragen hierboven zijn intussen anders.</b>'}` : ''}${mm==='none' && !same ? ` <span style="color:#b5502b;">⚠ Zonder mail krijgt de klant ${told?'de nieuwe':'deze'} tarieven niet.</span>` : ''}</div>`;
+}
+async function agMailPreview(){
+  const d = ag.dlg; if(!d || d.busy) return; agCapture(); d.error = null;
+  if(!state.connected){ d.pv = {subject:'(demo)', body:'De voorbeeldmail werkt enkel met een live koppeling.', to:[]}; return render(); }
+  try{
+    const regie = agIsRegie(d) && d.customer; d.pv = {loading:true}; render();
+    const r = await fetch(state.apiBase + '/api/agenda/mail-voorbeeld', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({kind:'afspraak', title:d.title||'Afspraak', date:d.date, endDate:d.endDate && d.endDate > d.date ? d.endDate : null, start:d.start, end:d.end, userIds:d.userIds.length?d.userIds:[agMembers().all[0].id],
+      customer: d.customer && d.customer.id ? {type:d.customer.type, id:d.customer.id, name:d.customer.name} : null, dealId:d.dealId||null, mode:d.mailMode, regieRates: regie ? agRates(d) : null, previous: d.mailMode==='changed' && d.orig ? {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null} : null})});
+    const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); if(ag.dlg!==d) return; agCapture(); d.pv = j;
+  }catch(err){ if(ag.dlg===d){ d.pv = null; d.error = err.message; } }
+  render();
+}
+/** Interventie: garantie of betalend (= regieproject) kiezen voor ze ingepland wordt. */
+function agIvBlock(d){
+  if(!d.interventionId || !d.customer) return '';
+  const done = d.ivOrig==='regie' || String(d.dealId||'').startsWith('regie-');
+  return `<div class="k" style="margin:10px 0 3px;">FACTURATIE VAN DE INTERVENTIE</div><div style="display:flex; gap:16px; font-size:13px;">${[['garantie','Garantie (niet factureren)'],['regie','Betalend (regie)']].map(([v,l])=>`<label style="cursor:pointer;"><input type="radio" name="ag_ivb" value="${v}" ${(d.ivBilling||'')===v?'checked':''} ${done?'disabled':''}> ${l}</label>`).join('')}</div>`;
+}
 function agRegieBlock(d){
-  if(!d.customer || d.interventionId || (d.invite && d.invite.projectId) || d.proposal) return '';
-  const on = agIsRegie(d), open = agOpenRegie(d), isNew = on && !String(d.dealId||'').startsWith('regie-');
-  return `<label style="display:flex; gap:8px; align-items:center; margin-top:10px; font-size:13px; cursor:pointer;"><input type="checkbox" id="ag_regie" ${on?'checked':''}><b>Regiewerk</b> <span class="sub">— geen offerte: factureren volgens de werkbon</span></label>
-    ${on ? `<div style="border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:6px;">
+  if(d.interventionId) return agIvBlock(d) + (d.customer && agIsRegie(d) ? agRegieInner(d) : '');
+  if(!d.customer || (d.invite && d.invite.projectId) || d.proposal) return '';
+  const on = agIsRegie(d);
+  return `<label style="display:flex; gap:8px; align-items:center; margin-top:10px; font-size:13px; cursor:pointer;"><input type="checkbox" id="ag_regie" ${on?'checked':''}><b>Regiewerk</b> <span class="sub">— geen offerte: factureren volgens de werkbon</span></label>${on ? agRegieInner(d) : ''}`;
+}
+function agRegieInner(d){
+  const open = agOpenRegie(d), isNew = !String(d.dealId||'').startsWith('regie-');
+  return `<div style="border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:6px;">
       ${open.length ? `<div class="k" style="margin-bottom:3px;">REGIEPROJECT</div><select id="ag_regieProj" style="width:100%; margin-bottom:8px;"><option value="">+ nieuw regieproject</option>${open.map(p=>`<option value="${esc(p.dealId)}" ${p.dealId===d.dealId?'selected':''}>${esc(p.projectTitle||'Regie')} · ${esc((phaseByCode(p.currentPhaseCode)||{}).label||'')}</option>`).join('')}</select>` : ''}
       ${isNew ? `<div class="k" style="margin-bottom:3px;">NAAM VAN HET PROJECT</div><input type="text" id="ag_regieTitle" maxlength="150" value="${esc(d.regieTitle||'')}" placeholder="leeg = titel van de afspraak" style="width:100%; margin-bottom:8px;">
-      <div style="font-size:13px;"><span class="k">BTW</span> ${[['0.06','6%'],['0.21','21%']].map(([v,l])=>`<label style="margin-left:12px; cursor:pointer;"><input type="radio" name="ag_regieVat" value="${v}" ${d.regieVat===v?'checked':''}> ${l}</label>`).join('')}${d.regieVatSrc?` <span class="sub">${esc(d.regieVatSrc)}</span>`:''}</div>` : ''}
-      <div class="sub" style="margin-top:6px;">De werkbon uit de cockpit en de uren die voor deze afspraak al in Teamleader staan, komen vanzelf op dit project. Daar maak je nadien de factuur.</div></div>` : ''}`;
+      <div style="font-size:13px;"><span class="k">BTW</span> ${[['0.06','6%'],['0.21','21%']].map(([v,l])=>`<label style="margin-left:12px; cursor:pointer;"><input type="radio" name="ag_regieVat" value="${v}" ${d.regieVat===v?'checked':''}> ${l}</label>`).join('')}${d.regieVatSrc?`  <span class="sub">${esc(d.regieVatSrc)}</span>`:''}</div>` : ''}
+      ${agRatesBlock(d)}
+      <div class="sub" style="margin-top:6px;">De werkbon uit de cockpit en de uren die voor deze afspraak al in Teamleader staan, komen vanzelf op dit project. Daar maak je nadien de factuur.</div></div>`;
 }
 async function agRegieVat(d){
   if(d.regieVat || d.regieVatFor===d.customer.id) return; d.regieVatFor = d.customer.id;
@@ -15203,7 +15284,7 @@ function agProjectMissing(d){
   return 'Werk moet op een project staan. Kies het project, of vink "Regiewerk" aan als er geen offerte is.';
 }
 function agProjectPicker(d){
-  if(agIsRegie(d) && d.customer) return agRegieBlock(d);
+  if(d.interventionId || (agIsRegie(d) && d.customer)) return agRegieBlock(d);
   const miss = agProjectMissing(d);
   return agProjectSelect(d) + agRegieBlock(d) + (miss ? `<div class="sub" style="margin-top:6px; color:#b5502b;">⚠ ${esc(miss)}</div>` : '');
 }
@@ -15261,6 +15342,14 @@ async function agSave(){
   if(body.kind==='afspraak' && body.customer && agIsRegie(d) && !String(d.dealId||'').startsWith('regie-')){
     if(!d.regieVat){ d.error = 'Kies het btw-tarief voor het regiewerk.'; return render(); }
     body.dealId = null; body.regie = {title: (d.regieTitle||'').trim() || body.title.trim(), vat:Number(d.regieVat)};
+  }
+  if(body.kind==='afspraak' && body.customer && agIsRegie(d)){
+    if(!d.rates){ d.error = d.ratesErr || 'De tarieven worden nog geladen, probeer zo opnieuw.'; return render(); }
+    try{ body.regieRates = agRates(d); }catch(e){ d.error = e.message; return render(); }
+  }
+  if(d.interventionId && d.customer){
+    if(d.mode==='new' && !d.ivBilling){ d.error = 'Kies of deze interventie onder garantie valt of betalend is.'; return render(); }
+    if(d.ivBilling==='garantie') body.ivBilling = 'garantie';
   }
   const projInv = d.mode==='edit' && d.invite && d.invite.projectId ? d.invite : null;
   if(body.kind==='afspraak' && !d.proposal && (body.customer || body.dealId)) body.notify = projInv ? { mail:false, invite:false, whatsapp: !!d.notifyWa } : { mail: d.mailMode==='confirm' || d.mailMode==='changed', invite: d.mailMode==='invite', whatsapp: !!d.notifyWa };
@@ -15488,6 +15577,9 @@ function bindAgenda(main){
   q('#ag_dealId').forEach(sel=>sel.addEventListener('change', ()=>{ agCapture(); render(); }));
   q('#ag_regie').forEach(el=>el.addEventListener('change', ()=>{ const d = ag.dlg; agCapture(); d.regieOn = el.checked; d.vtDirty = true;
     const open = agOpenRegie(d); d.dealId = el.checked && open.length===1 ? open[0].dealId : null; if(el.checked && d.vtChoice && d.vtChoice!=='werk') d.vtChoice = ''; render(); if(el.checked) agRegieVat(d); }));
+  q('[data-agpv]').forEach(b=>b.addEventListener('click', agMailPreview));
+  q('[data-agrate]').forEach(el=>el.addEventListener('change', ()=>{ const d = ag.dlg; if(!d) return; const again = d.pv && !d.pv.loading; agCapture(); if(again) agMailPreview(); else render(); }));
+  q('[name="ag_ivb"]').forEach(el=>el.addEventListener('change', ()=>{ const d = ag.dlg; agCapture(); d.error = null; d.ivBilling = el.value; d.regieOn = el.value==='regie'; const o = agOpenRegie(d); d.dealId = d.regieOn && o.length===1 ? o[0].dealId : null; render(); if(d.regieOn) agRegieVat(d); }));
   q('#ag_regieProj').forEach(el=>el.addEventListener('change', ()=>{ agCapture(); ag.dlg.dealId = el.value || null; render(); }));
   q('[data-agproject]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agproject; ag.dlg = null; openProject(id); }));
   const cq = main.querySelector('#agCustQ'); if(cq) cq.addEventListener('input', ()=>agSearchCust(cq.value));
@@ -15610,6 +15702,7 @@ function render(){
   bindTkSettings(main);
   main.querySelectorAll('[data-ivgodash]').forEach(b=>b.addEventListener('click', ()=>goTo('interventions')));
   bindAgPriv(); bindOoo(); bindCl(); if(state.view==='deliveries') bindDeliveries(); bindNas();
+  bindTar(main);
   main.querySelectorAll('[data-settab]').forEach(b=>b.addEventListener('click',()=>{ state.settingsTab = b.dataset.settab; try{ localStorage.setItem('ecofinity_settings_tab', state.settingsTab); }catch(e){} render(); window.scrollTo(0,0); }));
   bindContactForms(main);
   bindMailFolders(main);

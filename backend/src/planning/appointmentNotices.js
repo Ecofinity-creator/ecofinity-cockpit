@@ -11,6 +11,8 @@
  *    is de afspraak intussen verzet of geannuleerd, dan gaat er niets.
  */
 const T = require('../mail/mailTemplates');
+const { cleanTariffs, tariffText } = require('../regie/tariffs');
+const { isRegieDeal } = require('../regie/regieDeal');
 const { DEFAULT_REMINDER_TEXT, REMINDER_FIELDS } = require('../whatsapp/whatsappClient');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 const { phoneKey } = require('../calls/phoneNumber');
@@ -79,6 +81,13 @@ function purposeOf(ev, who = {}) {
   if (ok(fromDeal)) return lowerFirst(fromDeal);
   return 'een bezoek ter plaatse';
 }
+/** Mailtekst invullen; bij regiewerk komen de tarieven op {tarieven} of anders onderaan. Pure functie, getest. */
+function mailText(tpl, vars, tariffs = null) {
+  const own = /\{tarieven\}/.test(tpl.body || ''); const text = tariffs ? tariffText(tariffs) : '';
+  const v = vars; const put = (t) => String(t || '').replace(/\{tarieven\}/g, () => text); // leeg mag: geen regiewerk
+  const body = T.stripSignature(T.render(put(tpl.body), v)) + (text && !own ? `\n\n${text}` : '');
+  return { subject: T.render(put(tpl.subject), v), body: body.replace(/\n{3,}/g, '\n\n') };
+}
 const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
 /** Sleutel van het tijdstip dat met de klant vastligt (zelfde vorm als in schema.sql). */
@@ -108,8 +117,8 @@ function mobileOf(...people) {
 }
 
 class AppointmentNotices {
-  constructor({ pool, client, mailService, whatsapp, agendaSource, agenda = null }) {
-    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource, agenda });
+  constructor({ pool, client, mailService, whatsapp, agendaSource, agenda = null, regie = null }) {
+    Object.assign(this, { pool, client, mailService, whatsapp, agendaSource, agenda, regie });
     this._running = false;
   }
 
@@ -341,6 +350,27 @@ class AppointmentNotices {
     return out;
   }
 
+  /** Mail zoals ze zou vertrekken, zonder iets te versturen. mode: confirm | invite | changed; rates: tarieven uit het venster. */
+  async preview(ev, { mode = 'confirm', previous = null, rates = null } = {}) {
+    if (!ev.customer && !ev.dealId) throw fail(400, 'Kies eerst een klant.');
+    const code = { invite: 'afv', changed: 'afsw' }[mode] || 'afs';
+    const who = await this._who(ev.customer, isRegieDeal(ev.dealId) && ev.customer ? null : ev.dealId);
+    const tpl = T.resolveTemplate(await this.mailService.listTemplates(), code, []);
+    if (!tpl || !tpl.enabled) throw fail(409, 'Deze mail staat uit in Instellingen → Klantmails.');
+    const own = !rates && this.regie ? await this.regie.tariffsFor(ev.dealId) : null;
+    return { to: who.emails.slice(0, 2), ...mailText(tpl, this._vars(ev, who, previous), rates ? cleanTariffs(rates) : own && own.rates) };
+  }
+
+  _vars(ev, who, before) {
+    const multi = ev.endDate && ev.endDate !== ev.date;
+    return {
+      aanspreking: who.aanspreking, afspraak: purposeOf(ev, who),
+      afspraakdatum: multi ? `${dayName(ev.date)} ${T.fmtDate(ev.date)} tot en met ${dayName(ev.endDate)} ${T.fmtDate(ev.endDate)}` : `${dayName(ev.date)} ${T.fmtDate(ev.date)}`,
+      uur: (multi ? ', telkens' : '') + uurText(ev.start, ev.end),
+      vorigeafspraak: previousText(before, ev),
+    };
+  }
+
   async _sendMail(eventId, ev, who, author, change = null, forceCode = null) {
     const ms = this.mailService;
     if (!ms || !ms.configured) return { error: 'Mailen is niet ingesteld (Microsoft 365).' };
@@ -352,15 +382,9 @@ class AppointmentNotices {
     const tpl = T.resolveTemplate(await ms.listTemplates(), code, []);
     const label = { afsw: 'Afspraak gewijzigd', afs: 'Bevestiging afspraak', afv: 'Uitnodiging afspraak' }[code];
     if (!tpl || !tpl.enabled) return { error: `De mail "${label}" staat uit in Instellingen.` };
-    const multi = ev.endDate && ev.endDate !== ev.date;
-    const vars = {
-      aanspreking: who.aanspreking, afspraak: purposeOf(ev, who),
-      afspraakdatum: multi ? `${dayName(ev.date)} ${T.fmtDate(ev.date)} tot en met ${dayName(ev.endDate)} ${T.fmtDate(ev.endDate)}` : `${dayName(ev.date)} ${T.fmtDate(ev.date)}`,
-      uur: (multi ? ', telkens' : '') + uurText(ev.start, ev.end),
-      vorigeafspraak: previousText(change && change.before, ev),
-    };
-    const subject = T.render(tpl.subject, vars);
-    const body = T.stripSignature(T.render(tpl.body, vars)).replace(/\n{3,}/g, '\n\n');
+    // regiewerk: de tarieven die op het project staan gaan mee, zo factureren we wat de klant gelezen heeft
+    const rg = this.regie ? await this.regie.tariffsFor(ev.dealId) : null;
+    const { subject, body } = mailText(tpl, this._vars(ev, who, change && change.before), rg && rg.rates);
     const missing = [...new Set([...T.missingFields(subject), ...T.missingFields(body)])];
     if (missing.length) return { error: `De mailtekst gebruikt velden die hier niet bestaan: ${missing.join(', ')}.` };
     const bcc = ms.constructor.bccList(await ms.getSettings());
@@ -376,6 +400,7 @@ class AppointmentNotices {
       return { error: err.message };
     }
     await log('sent', null);
+    if (rg) await this.regie.markTold(ev.dealId, { to: to.join(', '), rates: rg.rates }).catch((e) => console.warn('[agenda] tarieven meegedeeld:', e.message));
     await this.pool.query('UPDATE appointment_notices SET mail_to = $2, mail_at = now(), mail_error = NULL WHERE event_id = $1', [eventId, to.join(', ')]);
     return { sent: true, to };
   }
@@ -445,4 +470,4 @@ class AppointmentNotices {
   }
 }
 
-module.exports = { purposeOf, AppointmentNotices, mobileOf, brusselsNow, previousText };
+module.exports = { mailText, purposeOf, AppointmentNotices, mobileOf, brusselsNow, previousText };

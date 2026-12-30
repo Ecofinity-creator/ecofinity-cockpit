@@ -69,7 +69,7 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     if (!interventions || !ivId || !out || !out.id) return out;
     try {
       const ev = validateEventInput(req.body, { requireType: false });
-      await interventions.linkEvent(ivId, out.id, { ...ev, userNames: Array.isArray(req.body.userNames) ? req.body.userNames.map((x) => String(x).slice(0, 60)) : null }, author(req));
+      await interventions.linkEvent(ivId, out.id, { ...ev, userNames: Array.isArray(req.body.userNames) ? req.body.userNames.map((x) => String(x).slice(0, 60)) : null, warranty: req.body.ivBilling === 'garantie' }, author(req));
       out.interventionLinked = true;
     } catch (e) { console.warn('[agenda] interventie koppelen:', e.message); out.interventionError = e.message; }
     return out;
@@ -82,12 +82,20 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
   };
   const withRegie = async (req, save) => {
     const r = req.body && req.body.regie;
-    if (!r) return withHours(req, await save());
+    if (!r) {
+      // bestaand regieproject: de tarieven uit het venster eerst op het project, daarna pas de mail
+      if (req.body && req.body.regieRates && notices && notices.regie && String(req.body.dealId || '').startsWith('regie-')) {
+        validateEventInput(req.body, { requireType: false });
+        await notices.regie.setTariffs(String(req.body.dealId), req.body.regieRates, author(req));
+      }
+      return withHours(req, await save());
+    }
     const c = (req.body || {}).customer;
     if (!regieProjects) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
     if (!c || !c.id) throw Object.assign(new Error('Kies eerst een klant voor het regiewerk.'), { status: 400 });
     validateEventInput(req.body, { requireType: false });
-    const p = await regieProjects.create({ customerId: String(c.id), customer: c, title: r.title, vat: r.vat, stage: 'gepland', day: req.body.date }, author(req));
+    const p = await regieProjects.create({ customerId: String(c.id), customer: c, title: r.title, vat: r.vat, stage: 'gepland', day: req.body.date, rates: req.body.regieRates || null,
+      ticketId: interventions && req.body.interventionId ? await interventions.ticketOf(req.body.interventionId, String(c.id)) : null }, author(req));
     req.body.dealId = p.dealId;
     let out;
     try { out = await save(); out.regieProject = p; } catch (e) {
@@ -95,6 +103,12 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
     }
     return withHours(req, out);
   };
+  // mail bekijken voor ze vertrekt
+  router.post('/mail-voorbeeld', wrap(async (req) => {
+    if (!notices) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
+    const b = req.body || {}; const pv = b.previous && /^\d{4}-\d{2}-\d{2}$/.test(String(b.previous.date || '')) ? b.previous : null;
+    return notices.preview(validateEventInput(b, { requireType: false }), { mode: b.mode, previous: pv, rates: b.regieRates || null });
+  }));
   router.post('/events', wrap(async (req) => saved(req, await linkIv(req, await withNotice(req, await withRegie(req, () => agenda.create(req.body || {}, author(req))))))));
   router.put('/events/:id', wrap(async (req) => { await guard(req); return saved(req, await linkIv(req, await withNotice(req, await withRegie(req, () => agenda.update(req.params.id, req.body || {}, author(req)))))); }));
   router.get('/events/:id/notice', wrap(async (req) => { await guard(req); return { notice: notices ? await notices.get(String(req.params.id)) : null }; }));

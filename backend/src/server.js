@@ -394,7 +394,7 @@ async function main() {
     app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
     // bevestigingsmail bij inplannen + WhatsApp-herinnering de avond ervoor
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
-      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda,
+      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda, regie: billing.regie,
     });
     agenda.notices = appointmentNotices;
     // afwezigheidsmelding in Outlook bij verlof uit Teamleader (Graph: MailboxSettings.ReadWrite)

@@ -1743,6 +1743,7 @@ CREATE TABLE IF NOT EXISTS project_regie (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE project_regie ADD COLUMN IF NOT EXISTS told JSONB; -- tarieven aan de klant meegedeeld: {at, to, rates}
 ALTER TABLE project_regie ADD COLUMN IF NOT EXISTS route JSONB; -- berekende enkele rit van het magazijn naar de werf
 -- Welke uren, ritten en materialen al op een regiefactuur staan
 CREATE TABLE IF NOT EXISTS regie_invoices (
