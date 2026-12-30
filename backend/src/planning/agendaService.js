@@ -646,6 +646,16 @@ class AgendaService {
         };
       }
     } catch (e) { console.warn('[agenda] voorstellen projecten:', e.message); }
+    // dag en uur liggen vast met de klant (bevestigingsmail of akkoord): merkteken in de Planning
+    try {
+      const all = [...items, ...local];
+      const agreed = this.notices && this.notices.agreed ? await this.notices.agreed(all) : new Map();
+      for (const it of all) {
+        if (it.invite && !it.invite.confirmed) continue;
+        if (agreed.has(it.id)) it.agreed = agreed.get(it.id);
+        else if (it.invite && it.invite.projectId) it.agreed = { at: it.invite.confirmedAt };
+      }
+    } catch (e) { console.warn('[agenda] bevestigde afspraken:', e.message); }
     await applyEventProjects((sql, p) => this._q(sql, p), [...items, ...local]); // regieprojecten kent Teamleader niet
     // soort afspraak (bezoek/werk/taak) + verslag aanwezig/ontbrekend
     await annotateEvents((sql, p) => this._q(sql, p), [...items, ...local], { activityTypes });

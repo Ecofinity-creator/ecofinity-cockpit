@@ -81,6 +81,9 @@ function purposeOf(ev, who = {}) {
 }
 const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
+/** Sleutel van het tijdstip dat met de klant vastligt (zelfde vorm als in schema.sql). */
+const slotKey = (date, start) => `${d10(date)}|${start ? String(start).slice(0, 5).padStart(5, '0') : ''}`;
+
 /** Uitnodigingsstatus (null = geen uitnodiging verstuurd). */
 function inviteOf(r) {
   if (!r || !r.invite_at) return null;
@@ -231,6 +234,21 @@ class AppointmentNotices {
     return new Map(r.rows.map((x) => [x.event_id, inviteOf(x)]));
   }
 
+  /**
+   * Afspraken waarvan dag en uur met de klant vastliggen (bevestigingsmail verstuurd of klant akkoord).
+   * Is de afspraak intussen verzet zonder nieuwe bevestiging, dan telt ze niet mee.
+   */
+  async agreed(events) {
+    if (!events || !events.length) return new Map();
+    const r = await this.pool.query('SELECT event_id, agreed_for, agreed_at FROM appointment_notices WHERE event_id = ANY($1) AND agreed_for IS NOT NULL', [events.map((e) => e.id)]);
+    const by = new Map(r.rows.map((x) => [x.event_id, x]));
+    return new Map(events.filter((e) => by.has(e.id) && by.get(e.id).agreed_for === slotKey(e.date, e.start)).map((e) => [e.id, { at: by.get(e.id).agreed_at || null }]));
+  }
+
+  async _setAgreed(eventId, key) {
+    await this.pool.query('UPDATE appointment_notices SET agreed_for = $2, agreed_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END WHERE event_id = $1', [eventId, key]);
+  }
+
   /** Openstaande uitnodigingen (nog niet bevestigd, nog niet voorbij) die naar dit adres gemaild werden. */
   async pendingInvitesFor(address, today = brusselsNow().date) {
     const r = await this.pool.query(
@@ -262,9 +280,11 @@ class AppointmentNotices {
     if (!r || !r.invite_at) throw fail(404, 'Voor deze afspraak werd geen uitnodiging verstuurd.');
     if (!confirmed) {
       await this.pool.query('UPDATE appointment_notices SET confirmed_at = NULL, confirmed_by = NULL WHERE event_id = $1', [eventId]);
+      await this._setAgreed(eventId, null);
       return { ok: true, confirmed: false };
     }
     await this.pool.query('UPDATE appointment_notices SET confirmed_at = now(), confirmed_by = $2 WHERE event_id = $1', [eventId, author]);
+    await this._setAgreed(eventId, slotKey(r.date, r.start_time));
     const out = { ok: true, confirmed: true, mail: null };
     if (mail) {
       const date = d10(r.date);
@@ -308,11 +328,13 @@ class AppointmentNotices {
       out.mail = await this._sendMail(eventId, ev, who, author, null, 'afv');
       if (out.mail && out.mail.sent) {
         await this.pool.query('UPDATE appointment_notices SET invite_at = now(), confirmed_at = NULL, confirmed_by = NULL, reply_at = NULL, reply_from = NULL, reply_text = NULL, reply_status = NULL WHERE event_id = $1', [eventId]);
+        await this._setAgreed(eventId, null);
         out.invite = { pending: true };
         if (whatsapp && out.whatsapp && !out.whatsapp.error) out.whatsapp = { planned: 'na bevestiging door de klant' };
       }
     } else if (mail) {
       out.mail = await this._sendMail(eventId, ev, who, author, changed ? { before } : null);
+      if (out.mail && out.mail.sent) await this._setAgreed(eventId, slotKey(ev.date, ev.start));
       // een (nieuwe) bevestiging maakt een openstaande uitnodiging bevestigd
       if (out.mail && out.mail.sent) await this.pool.query('UPDATE appointment_notices SET confirmed_at = COALESCE(confirmed_at, now()), confirmed_by = COALESCE(confirmed_by, $2) WHERE event_id = $1 AND invite_at IS NOT NULL', [eventId, author]);
     }

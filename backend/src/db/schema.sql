@@ -1007,6 +1007,13 @@ ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_at TIMESTAMPTZ;
 ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_from TEXT;
 ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_text TEXT;
 ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS reply_status TEXT;
+-- tijdstip dat met de klant vastligt ("2026-12-16|08:00"); wijkt de afspraak daarvan af, dan is ze niet meer bevestigd
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS agreed_for TEXT;
+ALTER TABLE appointment_notices ADD COLUMN IF NOT EXISTS agreed_at TIMESTAMPTZ;
+UPDATE appointment_notices
+   SET agreed_for = to_char(date, 'YYYY-MM-DD') || '|' || COALESCE(lpad(start_time, 5, '0'), ''), agreed_at = COALESCE(confirmed_at, mail_at)
+ WHERE agreed_for IS NULL
+   AND ((invite_at IS NOT NULL AND confirmed_at IS NOT NULL) OR (invite_at IS NULL AND mail_at IS NOT NULL AND updated_at <= mail_at));
 
 -- Deal in Teamleader terug op open/verloren gezet (bv. nieuwe offerte nodig): uit alle actieve
 -- lijsten, project blijft bewaard (gearchiveerd). Wordt gewist zodra de deal opnieuw gewonnen is.
