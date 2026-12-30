@@ -257,6 +257,11 @@ class BillingService {
       data.forEach((i, n) => all.set(i.id || `${page}-${n}`, i));
       if (data.length < 100) break;
     }
+    // in de cockpit gekoppelde facturen: ook meetellen, anders zou dezelfde schijf nog eens gefactureerd worden
+    if (row.local_only && row.project_id) {
+      const ids = (await this.pool.query('SELECT invoice_id FROM invoice_project_links WHERE project_id = $1', [row.project_id])).rows.map((r) => r.invoice_id).filter((id) => !all.has(id));
+      if (ids.length) for (const i of ((await this.client.call('invoices.list', { filter: { ids }, page: { size: 100, number: 1 } })) || {}).data || []) if (ids.includes(i.id)) all.set(i.id, i);
+    }
     return [...all.values()].map(BillingService.invoiceView);
   }
 

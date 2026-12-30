@@ -11668,24 +11668,84 @@ function draftCheckSection(d){
   // afgesloten project met een concept = factuur die nog verstuurd moet worden, geen fout: niet tonen
   const closedOnes = ys.draftList.filter(x=>((d.draftDiagnosis||{})[x.id]||{}).closed);
   const rows = ys.draftList.filter(x=>!closedOnes.includes(x)).map(x => {
-    const age = ageOf(x), reasons = [];
+    const age = ageOf(x), reasons = []; let loose = false;
     const dg = (d.draftDiagnosis || {})[x.id];
-    if(!linked.has(x.id) && !(dg && dg.linkedProjectId)) reasons.push(dg && dg.reason ? dg.reason : 'niet gekoppeld aan een lopend project');
+    if(!linked.has(x.id) && !(dg && dg.linkedProjectId)) loose = !!reasons.push(dg && dg.reason ? dg.reason : 'niet gekoppeld aan een lopend project');
     if(age!=null && age > DRAFT_MAX_AGE_DAYS) reasons.push(`${age} dagen oud`);
-    return {x, age, reasons};
+    return {x, age, reasons, loose};
   }).filter(r => r.reasons.length).sort((a,b) => (b.age||0) - (a.age||0));
   const sum = rows.reduce((t,r)=>t+(r.x.totalExcl||0),0);
   const fmtD = v => v ? v.split('-').reverse().join('/') : '—';
   const note = d.pendingProjects ? ` · facturen van ${d.pendingProjects} project${d.pendingProjects===1?'':'en'} worden nog opgehaald, de lijst kan nog korter worden` : '';
   const head = `<div class="fin-sec"><h2>Controle conceptfacturen</h2><span class="sub">${ys.draftList.length} concepten in Teamleader · ${rows.length} na te kijken${closedOnes.length?` · ${closedOnes.length} van afgesloten projecten niet getoond (${eur0(closedOnes.reduce((t,x)=>t+(x.totalExcl||0),0))}, nog te versturen)`:''}${note}</span></div>`;
-  if(!rows.length) return head + `<div class="sub" style="margin-bottom:8px;">✓ Alle concepten hangen aan een lopend project en zijn recent (max. ${DRAFT_MAX_AGE_DAYS} dagen).</div>`;
-  return head + `
+  const said = dlk.msg ? `<div class="warnbox" style="margin-bottom:8px;${dlk.msg.ok?' background:#EEF5E6; border-color:#5a9a23; color:#2F3A2A;':''}">${dlk.msg.ok?'✓ ':'⚠ '}${esc(dlk.msg.text)}</div>` : '';
+  if(!rows.length) return head + said + `<div class="sub" style="margin-bottom:8px;">✓ Alle concepten hangen aan een lopend project en zijn recent (max. ${DRAFT_MAX_AGE_DAYS} dagen).</div>`;
+  return head + said + `
     <div class="warnbox" style="margin-bottom:8px;">Deze concepten tellen mee in de gecorrigeerde omzet (${eur0(sum)} excl. btw).
-      <b>Niet gekoppeld</b>: het bedrag wordt niet afgetrokken van "Uitgevoerd, nog te factureren" en kan dus dubbel tellen. Koppel het concept aan het project in Teamleader.
+      <b>Niet gekoppeld</b>: het bedrag wordt niet afgetrokken van "Uitgevoerd, nog te factureren" en kan dus dubbel tellen. Klik op "Koppelen" en kies het project.
       <b>Oud</b>: mogelijk een kladversie die niet verstuurd wordt. Verwijder het in Teamleader als het niet meer nodig is.</div>
-    <table class="ledger"><thead><tr><th>Klant</th><th>Datum</th><th class="r">Bedrag excl. btw</th><th>Na te kijken</th></tr></thead><tbody>
-      ${rows.map(r=>`<tr><td>${esc(r.x.customer || 'Onbekende klant')}</td><td>${fmtD(r.x.date || r.x.createdAt)}${r.x.date?'':' <span class="sub">(geen factuurdatum)</span>'}</td><td class="r">${eur0(r.x.totalExcl)}</td><td>${esc(r.reasons.join(' · '))}</td></tr>`).join('')}
+    <table class="ledger"><thead><tr><th>Klant</th><th>Datum</th><th class="r">Bedrag excl. btw</th><th>Na te kijken</th><th></th></tr></thead><tbody>
+      ${rows.map(r=>`<tr><td>${esc(r.x.customer || 'Onbekende klant')}</td><td>${fmtD(r.x.date || r.x.createdAt)}${r.x.date?'':' <span class="sub">(geen factuurdatum)</span>'}</td><td class="r">${eur0(r.x.totalExcl)}</td><td>${esc(r.reasons.join(' · '))}</td><td style="white-space:nowrap; text-align:right;">${r.loose ? `<button class="q-btn" data-dlk="${esc(r.x.id)}" aria-expanded="${dlk.id===r.x.id}">Koppelen</button> ` : ''}<a class="q-btn ghost" href="${esc(draftUrl(r.x))}" target="_blank" rel="noopener" title="Concept openen in Teamleader" style="text-decoration:none;">Openen ↗</a></td></tr>${dlk.id===r.x.id ? dlkPanel() : ''}`).join('')}
     </tbody></table>`;
+}
+/* ---------- concept aan een project koppelen ---------- */
+const dlk = {id:null, q:'', items:null, busy:false, error:null, msg:null, seq:0};
+const draftUrl = x => x.url && /^https:\/\/focus\.teamleader\.eu\//.test(x.url) ? x.url : 'https://focus.teamleader.eu/invoice_detail.php?id=' + encodeURIComponent(x.id);
+async function dlkLoad(){
+  const n = ++dlk.seq, id = dlk.id; dlk.error = null;
+  try{
+    let items;
+    if(!state.connected){ const s = dlk.q.toLowerCase(); items = activeProjects().filter(p=>p.projectId && (s ? (p.customer+' '+(p.type||'')).toLowerCase().includes(s) : p.customer===(((fin.data.yearSummary.draftList||[]).find(x=>x.id===id))||{}).customer)).slice(0,25)
+      .map(p=>({projectId:p.projectId, title:p.projectTitle||p.type, customer:p.customer, phase:p.currentPhaseCode, orderedOn:p.dealClosedAt, linkable:true})); }
+    else{
+      const r = await fetch(`${state.apiBase}/api/finance/concepten/${encodeURIComponent(id)}/projecten?q=${encodeURIComponent(dlk.q.trim())}`); const j = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); items = j.projects;
+    }
+    if(n!==dlk.seq) return; dlk.items = items;
+  }catch(err){ if(n!==dlk.seq) return; dlk.items = []; dlk.error = err.message; }
+  dlkRender();
+}
+/** Opnieuw tekenen zonder de cursor in het zoekveld te verliezen. */
+function dlkRender(){
+  if(state.view!=='finance') return;
+  const a = document.activeElement, pos = a && a.id==='dlkQ' ? a.selectionStart : null;
+  render();
+  if(pos!=null){ const el = document.getElementById('dlkQ'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
+}
+async function dlkLink(projectId){
+  const it = (dlk.items||[]).find(p=>p.projectId===projectId), x = ((fin.data.yearSummary||{}).draftList||[]).find(d=>d.id===dlk.id); if(!it || !x || dlk.busy) return;
+  const norm = s => String(s||'').toLowerCase().split(/\s+/).sort().join(' ');
+  if(!confirm(`Concept van ${x.customer||'onbekende klant'} (${eur0(x.totalExcl)}) koppelen aan "${it.title||'project'}" van ${it.customer}?${norm(x.customer)!==norm(it.customer) ? '\n\nLet op: dit project staat op een andere klantnaam.' : ''}`)) return;
+  dlk.busy = true; dlk.error = null; render();
+  try{
+    let j = {closed:false};
+    if(state.connected){
+      const r = await fetch(`${state.apiBase}/api/finance/concepten/${encodeURIComponent(dlk.id)}/koppelen`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({projectId})});
+      j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+    }else (fin.data.draftDiagnosis = fin.data.draftDiagnosis || {})[dlk.id] = {linkedProjectId:projectId};
+    dlk.msg = {ok:!j.warning, text: j.warning || `Concept van ${x.customer||'onbekende klant'} gekoppeld aan "${it.title||'project'}"${j.closed ? '. Dat project is afgesloten: het concept telt nu bij "nog te versturen"' : ''}.`};
+    Object.assign(dlk, {id:null, q:'', items:null, busy:false});
+    if(state.connected) await loadFinance(false); else render();
+  }catch(err){ dlk.busy = false; dlk.error = err.message; render(); }
+}
+function dlkPanel(){
+  const its = dlk.items;
+  return `<tr><td colspan="5" style="background:var(--paper);">
+    ${dlk.error ? `<div class="warnbox crit" style="margin-bottom:8px;">${esc(dlk.error)}</div>` : ''}
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;"><b>Koppelen aan project</b>
+      <input id="dlkQ" type="search" value="${esc(dlk.q)}" placeholder="Zoek een andere klant of project…" aria-label="Zoek project" style="flex:1; min-width:220px; max-width:380px; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);">
+      <button class="q-btn ghost" data-dlkclose>Sluiten</button></div>
+    ${!its ? '<div class="sub">Projecten laden…</div>' : !its.length ? `<div class="sub">${dlk.q.trim() ? 'Geen project gevonden.' : 'Deze klant heeft geen project in de cockpit. Zoek hierboven op een andere naam, of open het concept in Teamleader.'}</div>`
+      : its.map(p=>{ const ph = phaseByCode(p.phase); return `<div style="display:flex; gap:10px; align-items:center; padding:6px 0; border-top:1px solid var(--line);"><div style="flex:1; min-width:0;"><b>${esc(p.title||'Project')}</b> · ${esc(p.customer||'')}
+        <div class="sub">${p.closed ? 'afgesloten' : esc(ph ? ph.label : 'onbekende fase')}${p.orderedOn ? ' · besteld '+String(p.orderedOn).slice(0,10).split('-').reverse().join('/') : ''}${p.totalExcl!=null ? ' · '+eur0(p.totalExcl) : ''}${p.linkable ? '' : ' · niet te koppelen vanuit de cockpit'}</div></div>
+        <button class="q-btn" data-dlkpick="${esc(p.projectId)}" ${dlk.busy||!p.linkable?'disabled':''}>${dlk.busy?'Bezig…':'Koppelen'}</button></div>`; }).join('')}
+  </td></tr>`;
+}
+function bindDraftLinks(main){
+  main.querySelectorAll('[data-dlk]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.getAttribute('data-dlk'); if(dlk.busy) return; Object.assign(dlk, {id: dlk.id===id ? null : id, q:'', items:null, error:null, msg:null}); render(); if(dlk.id) dlkLoad(); }));
+  main.querySelectorAll('[data-dlkclose]').forEach(b=>b.addEventListener('click', ()=>{ if(dlk.busy) return; dlk.id = null; dlk.seq++; render(); }));
+  main.querySelectorAll('[data-dlkpick]').forEach(b=>b.addEventListener('click', ()=>dlkLink(b.getAttribute('data-dlkpick'))));
+  const q = main.querySelector('#dlkQ'); if(q) q.addEventListener('input', ()=>{ dlk.q = q.value; clearTimeout(dlk.t); dlk.t = setTimeout(dlkLoad, 300); });
 }
 function finRows(codes, list){
   const inv = (fin.data && fin.data.projects) || {};
@@ -12707,7 +12767,7 @@ function viewFinance(){
 }
 function bindFinance(main){
   if(state.view!=='finance') return;
-  bindLedgerFix(main);
+  bindLedgerFix(main); bindDraftLinks(main);
   const y = main.querySelector('#finYear');
   if(y) y.addEventListener('change', ()=>{ fin.year = Number(y.value); fin.loaded = false; fin.data = null; loadFinance(false); });
   main.querySelectorAll('[data-ykmode]').forEach(b=>b.addEventListener('click', ()=>{ yk.mode = b.getAttribute('data-ykmode'); render(); }));

@@ -7,7 +7,7 @@ const { parseAmount, setExtraCost, setCostIgnored } = require('../billing/extraC
  * /api/finance — financiële opvolging (enkel lezen). Enkel vanuit de cockpit-origins,
  * omdat het om bedrijfscijfers gaat.
  */
-function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null, supplierTurnover = null, openWork = null }) {
+function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null, timeService = null, ledgerFix = null, profile = null, regieProjects = null, noProject = null, supplierTurnover = null, openWork = null, draftLinks = null }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -55,6 +55,22 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
   router.get('/rekeningnummers', ledger(() => ledgerFix.status()));
   router.post('/rekeningnummers/nakijken', ledger(() => ledgerFix.startScan()));
   router.post('/rekeningnummers/aanvullen', express.json(), ledger((req) => ledgerFix.fix((req.body || {}).ids, (req.user && req.user.name) || null)));
+
+  // conceptfactuur aan een project koppelen (Controle conceptfacturen)
+  const UID = /^[0-9a-f-]{36}$/i;
+  const dl = (fn) => async (req, res) => {
+    try {
+      if (!draftLinks) throw Object.assign(new Error('Niet beschikbaar.'), { status: 503 });
+      if (!UID.test(req.params.id)) throw Object.assign(new Error('Ongeldige factuur.'), { status: 400 });
+      res.json(await fn(req));
+    } catch (err) { res.status(err.status || 502).json({ error: err.message }); }
+  };
+  router.get('/concepten/:id/projecten', dl((req) => draftLinks.candidates(req.params.id, req.query.q)));
+  router.post('/concepten/:id/koppelen', express.json(), dl((req) => {
+    const pid = String((req.body || {}).projectId || '');
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(pid)) throw Object.assign(new Error('Ongeldig project.'), { status: 400 });
+    return draftLinks.link(req.params.id, pid, (req.user && req.user.name) || null);
+  }));
 
   router.get('/overview', async (req, res) => {
     try { res.json(await overview(req, false)); } catch (err) { res.status(502).json({ error: err.message }); }

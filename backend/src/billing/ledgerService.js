@@ -151,7 +151,7 @@ class LedgerService {
       this._q(`SELECT d.deal_id, d.customer, d.title AS deal_title, d.deal_closed_at::text AS ordered, d.reference, COALESCE(d.customer_tl_id, d.customer_id) AS cid, d.customer_id, p.project_id, p.legacy_project_id, p.project_title, p.closed, f.total_excl, f.taxes, n.deal_id AS skipped
         FROM deals d LEFT JOIN projects p ON p.deal_id = d.deal_id LEFT JOIN deal_financials f ON f.deal_id = d.deal_id LEFT JOIN deal_no_project n ON n.deal_id = d.deal_id WHERE d.reopened_at IS NULL`),
       this._q('SELECT id, kind, number, status, invoice_date::text AS invoice_date, excl::float8 AS excl, incl::float8 AS incl, customer_id, customer_name, project_ref, deal_ref, invoice_ref, title, offer_ref, step, settled::float8 AS settled, step_total::float8 AS step_total, web_url FROM tl_invoices'),
-      this._q('SELECT i.invoice_id, p.deal_id FROM cockpit_invoices i JOIN projects p ON p.project_id = i.project_id WHERE i.invoice_id IS NOT NULL'),
+      this._q('SELECT i.invoice_id, p.deal_id FROM cockpit_invoices i JOIN projects p ON p.project_id = i.project_id WHERE i.invoice_id IS NOT NULL UNION SELECT l.invoice_id, p.deal_id FROM invoice_project_links l JOIN projects p ON p.project_id = l.project_id'),
       this._q('SELECT i.invoice_id, p.deal_id FROM regie_invoices i JOIN projects p ON p.project_id = i.project_id'),
       this._q('SELECT invoice_id, title FROM loose_orders WHERE invoice_id IS NOT NULL'),
       this._q('SELECT key, data FROM ledger_edits'), this._q('SELECT id, customer_id, customer_name, created_at FROM ledger_items'),
