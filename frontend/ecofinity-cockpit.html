@@ -550,6 +550,7 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 /* Planning: weergavekeuze, volledig scherm, week- en maandoverzicht */
 .rw-c .warnbox .backlink, .warnbox .backlink{margin:0;} .rw-c{padding:12px 14px; margin-bottom:10px;} .rw-c.done{background:#F4F9EF;} .rw-h{display:flex; gap:12px; align-items:center; flex-wrap:wrap;} .rw-h input[type=checkbox]{width:17px; height:17px;}
 .rw-bar{position:sticky; bottom:0; display:flex; gap:14px; align-items:center; justify-content:flex-end; padding:12px 14px; background:#fff; border:1px solid var(--line-strong); border-radius:6px; margin-top:12px;}
+#updBar{position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:900; display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:center; max-width:92vw; padding:11px 16px; background:#fff; border:1px solid var(--steel); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.2); font-size:14px;}
 .bc-weeks{display:flex; gap:8px; flex-wrap:wrap; align-items:center;} .bc-weeks.trial{margin-top:8px;}
 .bc-w{all:unset; cursor:pointer; box-sizing:border-box; min-width:128px; padding:8px 11px; border:1px solid var(--line); border-left:4px solid #b9c2b3; border-radius:6px; background:#fff; font-size:13px;} .bc-w span{display:block; font-size:12px; color:var(--ink-soft);}
 .bc-w.on{box-shadow:0 0 0 2px var(--steel);} .bc-w:focus-visible{outline:2px solid var(--steel-dark);} .bc-w.todo{border-left-color:#c0562e;} .bc-w.wacht{border-left-color:#E8A33D;} .bc-w.ok,.bc-w.dicht{border-left-color:#5E9E3A;} .bc-w.dicht{background:#F4F9EF;}
@@ -1014,8 +1015,8 @@ async function doLogout(){
   const base = state.apiBase || auth.url;
   try{ if(base) await fetch(base + '/api/auth/logout', {method:'POST'}); }catch(e){}
   setToken(null);
-  PROJECTS = FALLBACK_PROJECTS; state.connected = false;
-  if(base) needLogin(base);
+  // volledig herladen: zo blijft er niets van dit account in het geheugen voor wie zich daarna aanmeldt
+  location.reload();
 }
 function recoveryCodesHtml(codes){
   return `<div class="mono" style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px 18px; font-size:15px; margin:10px 0 14px; padding:12px; background:var(--paper-raised); border:1px solid var(--line-strong);">${codes.map(c=>`<span>${esc(c)}</span>`).join('')}</div>`;
@@ -9792,7 +9793,7 @@ function bindBillCheck(main){
    WACHT OP ANTWOORD — mails waarop binnen x dagen antwoord moet komen
    ============================================================ */
 const awr = { data:null, loading:false, error:null, msg:null, dlg:null, all:false, set:null, busy:false, denied:false, t:null };
-const awrSees = () => !auth.user || auth.user.role==='admin' || (!!awr.data && !awr.denied);
+const awrSees = () => !state.connected || (!!auth.user && (auth.user.role==='admin' || (!!awr.data && !awr.denied))); // pas tonen als we weten wie er aangemeld is
 async function awrApi(path, body){ const r = await fetch(state.apiBase + '/api/wacht-op-antwoord' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(j.error || ('HTTP '+r.status)), {status:r.status}); return j; }
 function awrDemo(){
   const t = todayIso(), I = (id, status, name, subject, sent, due, x) => ({id, status, subject, to:[name.toLowerCase().replace(/\W+/g,'.')+'@voorbeeld.be'], cc:[], name, preview:'Kan u ons hiervoor een prijs bezorgen?', link:null, sentAt:agAdd(t,sent)+'T09:00:00Z', days:5, dueOn:agAdd(t,due), late:due<0, reminders:0, lastReminder:null, autoRemind:true, note:null, dealId:null, dealLabel:null, text:`Beste,\n\nOp ${fmt(agAdd(t,sent))} stuurde ik u onderstaande mail over "${subject}". Ik heb daar nog geen antwoord op gekregen.\n\nAlvast bedankt.`, custom:false, ...x});
@@ -9805,12 +9806,28 @@ async function awrLoad(quiet){
   try{ awr.data = state.connected ? await awrApi() : awrDemo(); awr.error = null; awr.denied = false; }catch(e){ if(e.status===403) awr.denied = true; awr.error = e.message; }
   awr.loading = false; if(state.view==='awaiting') render(); else renderNav();
 }
+/* ---------- nieuwe versie: melding met knop om te herladen ---------- */
+const upd = { shown:false, busy:false };
+/** Is de pagina op de server duidelijk nieuwer dan deze? (servers verschillen soms enkele seconden) */
+const updNewer = (server, mine) => { const a = Date.parse(server||''), b = Date.parse(mine||''); return !!a && !!b && a - b > 60000; };
+async function updCheck(){
+  if(upd.shown || upd.busy || !/^https?:$/.test(location.protocol) || document.visibilityState==='hidden') return; upd.busy = true;
+  try{ const r = await _origFetch(location.pathname, {method:'HEAD', cache:'no-store'}); if(r.ok && updNewer(r.headers.get('last-modified'), document.lastModified)) updShow(); }catch(e){ /* geen netwerk: volgende keer */ }
+  upd.busy = false;
+}
+function updShow(){
+  if(upd.shown) return; upd.shown = true; const el = document.createElement('div'); el.id = 'updBar'; el.setAttribute('role','status');
+  el.innerHTML = '<span>Er is een nieuwe versie van de cockpit.</span><button class="q-btn" data-updgo>Nu herladen</button><button class="q-btn ghost" data-updlater>Later</button>'; document.body.appendChild(el);
+  el.querySelector('[data-updgo]').addEventListener('click', async e=>{ e.target.disabled = true; e.target.textContent = 'Herladen…'; try{ await _origFetch(location.href.split('#')[0], {cache:'reload'}); }catch(x){ /* gewoon herladen */ } location.reload(); });
+  el.querySelector('[data-updlater]').addEventListener('click', ()=>{ el.remove(); setTimeout(()=>{ upd.shown = false; updCheck(); }, 30*60000); });
+}
+setInterval(updCheck, 5*60000); document.addEventListener('visibilitychange', updCheck); setTimeout(updCheck, 15000);
 function awrBadge(){ const n = awr.data ? awr.data.items.filter(i=>['bellen','nakijken','fout'].includes(i.status)).length : 0; return n ? ` <span class="mono navcount" style="margin-left:auto;">${n}</span>` : ''; }
 const AWR_GROUPS = [['fout','Er ging iets mis','todo'],['nakijken','Nakijken: er kwam een andere mail van deze persoon','wacht'],['bellen','Geen antwoord: bellen','todo'],['wacht','Wacht op antwoord','klaar'],['antwoord','Antwoord gekregen','ok'],['klaar','Afgerond','ok']];
 function viewAwaiting(){
   if(!awr.data && !awr.loading && !awr.error) setTimeout(()=>awrLoad(), 0);
   const d = awr.data, head = `<div class="pagehead"><h1>Wacht op antwoord</h1><div class="desc">Mails waarop je antwoord verwacht. Komt er niets, dan stuurt de cockpit een vriendelijke herinnering uit jouw naam.</div></div>`;
-  if(!d) return head + (awr.error ? `<div class="warnbox crit">${esc(awr.error)}</div>` : '<div class="sub">Laden…</div>');
+  if(!d) return head + (awr.error ? `<div class="warnbox crit">${esc(awr.error)} <button class="backlink" data-awretry>opnieuw proberen</button></div>` : '<div class="sub">Laden…</div>');
   const s = d.settings, dis = awr.busy?'disabled':'', ago = i => { const n = Math.round((Date.parse(d.today)-Date.parse(String(i.sentAt).slice(0,10)))/864e5); return n<=0?'vandaag':n===1?'gisteren':`${n} dagen geleden`; };
   const when = i => i.status!=='wacht' ? '' : i.dueOn<=d.today ? '<b style="color:#8a4b0f;">herinnering vertrekt op de eerstvolgende werkdag</b>' : `herinnering vanaf ${bcDay(i.dueOn)}`;
   const b = (a, id, l, main) => `<button class="q-btn ${main?'':'ghost'}" data-awa="${a}|${id}" ${dis} style="padding:4px 9px;">${l}</button>`;
@@ -9863,6 +9880,7 @@ async function awrOpenAdd(){
 }
 function bindAwaiting(main){
   const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); })), val = id => (document.getElementById(id)||{}).value;
+  on('[data-awretry]','click', ()=>{ awr.error = null; awrLoad(); });
   on('[data-awadd]','click', awrOpenAdd); on('[data-awall]','click', ()=>{ awr.all = !awr.all; render(); }); on('[data-awx]','click', ()=>{ awr.dlg = null; render(); });
   on('[data-awset]','click', ()=>{ awr.set = awr.set ? null : {...awr.data.settings}; render(); });
   on('[data-aws]','change', el=>{ const k = el.dataset.aws; (awr.set = awr.set||{...awr.data.settings})[k] = el.type==='checkbox' ? el.checked : el.type==='number' ? Number(el.value) : el.value; });
