@@ -1856,3 +1856,35 @@ CREATE TABLE IF NOT EXISTS ledger_excel (
   uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   data        JSONB NOT NULL
 );
+
+-- Leeskopie van de Teamleader-agenda: snel zoeken, en de controle "Alles gefactureerd?" ziet ook verwijderde afspraken (gone_at)
+CREATE TABLE IF NOT EXISTS agenda_copy (
+  event_id         TEXT PRIMARY KEY,
+  title            TEXT,
+  description      TEXT,
+  date             DATE NOT NULL,
+  end_date         DATE NOT NULL,
+  start_time       TEXT,
+  end_time         TEXT,
+  user_ids         TEXT[] NOT NULL DEFAULT '{}',
+  customer         JSONB,
+  deal_id          TEXT,
+  activity_type_id TEXT,
+  search           TEXT NOT NULL DEFAULT '',
+  gone_at          TIMESTAMPTZ,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agenda_copy_end ON agenda_copy(end_date);
+-- "Alles gefactureerd?": niet te factureren, altijd met reden. key: e:<afspraak>, u:<uren>, w:<werkbon>
+CREATE TABLE IF NOT EXISTS billing_check_exempt (
+  key        TEXT PRIMARY KEY,
+  reason     TEXT NOT NULL,
+  author     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Nagekeken en afgesloten weken (maandag)
+CREATE TABLE IF NOT EXISTS billing_check_weeks (
+  week      DATE PRIMARY KEY,
+  closed_by TEXT,
+  closed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

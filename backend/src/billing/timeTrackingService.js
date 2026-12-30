@@ -366,4 +366,10 @@ TimeTrackingService.prototype.unassignEntries = async function unassignEntries(i
   return { undone: r.rowCount };
 };
 
+/** Medewerkers wier uren niet meetellen (Instellingen); nog niets ingesteld: Steven en Isabel. */
+TimeTrackingService.prototype.excludedUsers = async function excludedUsers() {
+  const v = ((await this.pool.query("SELECT value FROM settings WHERE key = 'finance_settings'")).rows[0] || {}).value || {};
+  return Array.isArray(v.excludedUsers) ? v.excludedUsers : (await this.userList()).filter((u) => /^(steven|isabel)\b/i.test(u.name)).map((u) => u.id);
+};
+
 module.exports = { TimeTrackingService, refsOf };
