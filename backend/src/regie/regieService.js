@@ -176,23 +176,32 @@ class RegieService {
   }
 
   /** Voor de conceptfactuur bij het doorschuiven: null bij een project met vaste prijs. */
-  async part(projectId) {
+  /** until: enkel het werk t/m die dag (wekelijkse facturatie). */
+  async part(projectId, { until = null } = {}) {
     const state = await this.state(projectId); if (state.mode === 'vast') return null;
     const p = await this._project(projectId); const { entries, wos, open } = await this._load(p); const billed = await this._billed(p.project_id);
-    const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days, await this._prices(state), await this._route(p.project_id, state), p.project_title || p.deal_title);
+    const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days.filter((x) => !until || x.date <= until), await this._prices(state), await this._route(p.project_id, state), p.project_title || p.deal_title);
     if (open.length) d.warnings.push(`${open.length} urenregistratie${open.length === 1 ? '' : 's'} van deze klant ${open.length === 1 ? 'hoort' : 'horen'} nog bij geen project: kijk dat na op de projectpagina.`);
     return { ...d, mode: state.mode, vat: state.vat, billedIds: billed.invoices.map((i) => i.id) };
   }
 
   /** Aparte conceptfactuur: regie bovenop de offerte, of tussentijds bij een project volledig in regie. Wat erop staat, komt niet meer op de eindfactuur. */
-  async invoice(projectId, author) {
+  /** expected: totaal dat de gebruiker zag. prices: { lijnnummer: prijs } voor materiaal dat nog op € 0 staat. */
+  async invoice(projectId, author, { until = null, expected = null, prices = {} } = {}) {
     const p = await this._project(projectId); if (this._busy.has(p.project_id)) throw fail(409, 'Er wordt al een factuur gemaakt.');
     this._busy.add(p.project_id);
     try {
-      const d = await this.part(p.project_id); if (!d) throw fail(409, 'Dit project staat op "vaste prijs": kies eerst een regievorm.');
+      const d = await this.part(p.project_id, { until }); if (!d) throw fail(409, 'Dit project staat op "vaste prijs": kies eerst een regievorm.');
       const tk = d.mode === 'volledig' ? (await this.pool.query('SELECT t.number FROM projects p JOIN tickets t ON t.id = p.ticket_id WHERE p.project_id = $1', [p.project_id])).rows[0] : null;
       if (tk) throw fail(409, `Dit project wordt samen gefactureerd met ticket ${tk.number}: maak de factuur in het ticket.`);
       if (d.blocked) throw fail(409, d.blocked);
+      if (expected != null && Math.abs(Number(expected) - d.total) > 0.005) throw fail(409, 'De bedragen zijn intussen gewijzigd. Kijk het overzicht opnieuw na.');
+      for (const [i, v] of Object.entries(prices || {})) {
+        const l = /^\d{1,3}$/.test(i) ? d.lines[Number(i)] : null; const n = Number(v);
+        if (!l || l.amount !== 0 || !Number.isFinite(n) || n < 0 || n > 100000) throw fail(400, 'Ongeldige prijs bij het materiaal.');
+        l.amount = r2(n);
+      }
+      d.total = r2(d.lines.reduce((s, l) => s + r2(l.quantity * l.amount), 0));
       const r = await this.billing.draftRegie(p.project_id, d);
       await this.mark(p.project_id, r.invoiceId, d.keys, d.total, author);
       return { created: true, ...r, totalExcl: d.total, warnings: [...d.warnings, ...(r.warnings || [])], overview: await this.get(p.project_id) };

@@ -389,6 +389,9 @@ async function main() {
     // "Alles gefactureerd?": elke afspraak vanaf 1 januari met één status
     const billingCheck = new (require('./billing/billingCheck').BillingCheckService)({ pool, agenda, ledger: ledgerService, openWork, time: timeService });
     app.use('/api/finance/controle', require('./api/billingCheckRoutes')({ check: billingCheck, excludedUsers: () => timeService.excludedUsers(), allowedOrigins: config.allowedOrigins }));
+    // regiewerken van de week in één keer factureren
+    const regieWeek = new (require('./regie/regieWeek').RegieWeekService)({ pool, regie: billing.regie, ticketBilling: tickets.ticketBilling, check: billingCheck, excludedUsers: () => timeService.excludedUsers() });
+    app.use('/api/finance/regie-week', require('./api/regieWeekRoutes')({ week: regieWeek, allowedOrigins: config.allowedOrigins }));
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints, agenda });
     // Offerte-opvolging: afgelopen bezoeken uit de agenda voorstellen als opvolging
     const { QuoteVisitService } = require('./quotes/quoteVisitService');
