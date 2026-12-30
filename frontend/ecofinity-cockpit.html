@@ -8655,7 +8655,7 @@ async function confirmKanbanAdvance(){
       }
       newCode = data.currentPhaseCode || a.to;
       a.keuringRes = data.keuring || null;
-      a.dealInfo = !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
+      a.dealInfo = data.takenOver ? ' Het project was in Teamleader al afgesloten en loopt nu verder in de cockpit.' : !data.deal ? '' : data.deal.moved ? ` Deal → "${data.deal.to}".`
         : data.deal.error ? ` ⚠ Deal niet verzet: ${data.deal.error}` : data.deal.reason ? ` Deal niet verzet: ${data.deal.reason}.` : '';
       if(p && data.closed) p.closed = true;
       a.invoiceInfo = !data.invoice ? '' : data.invoice.created ? ` 🧾 Conceptfactuur aangemaakt (${data.invoice.installment.label}${canFin() ? ', '+eur2(data.invoice.totalExcl) : ''}).${data.invoice.deliveryAddress ? ` 📍 Leveradres: ${data.invoice.deliveryAddress}.` : ''}${(data.invoice.deliveryWarnings||[]).map(w=>' ⚠ '+w).join('')}`

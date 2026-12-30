@@ -65,10 +65,10 @@ const { DeliveryMailService } = require('../src/materials/deliveryMailService');
   assert.deepStrictEqual(mails.at(-1).attachments.map((a) => a.name), ['SO143641.pdf']);
   // herstel van oude mails: bijlagen aanvullen en pdf in het dossier; verdwenen mail niet blijven proberen
   const upd = []; const saved = []; const q0 = pool.query;
-  pool.query = async (sql, p) => { if (/NOT attachments_checked/.test(sql)) return { rows: [{ id: 1, graph_id: 'g1', mailbox: 'x', state: 'linked', project_id: 'a' }, { id: 2, graph_id: 'weg', mailbox: 'x', state: 'linked', project_id: 'a' }] }; if (/attachments_checked = TRUE/.test(sql)) { upd.push(p[0]); return { rows: [] }; } return q0(sql, p); };
-  const g0 = svc.graph; svc.graph = async (url) => { if (/\/weg\//.test(url)) throw Object.assign(new Error('weg'), { status: 404 }); return g0(url); };
+  pool.query = async (sql, p) => { if (/NOT attachments_found/.test(sql)) return { rows: [{ id: 1, graph_id: 'g1', mailbox: 'x', state: 'linked', project_id: 'a' }, { id: 2, graph_id: 'weg', mailbox: 'x', state: 'linked', project_id: 'a' }, { id: 3, graph_id: 'weg', message_key: 'dlv:<v1@x>', mailbox: 'x', state: 'linked', project_id: 'b' }] }; if (/attachments_found = TRUE/.test(sql)) { upd.push(p[0]); return { rows: [] }; } return q0(sql, p); };
+  const g0 = svc.graph; svc.graph = async (url) => { if (/internetMessageId/.test(url)) return { value: [{ id: 'verplaatst' }] }; if (/\/weg\//.test(url)) throw Object.assign(new Error('weg'), { status: 404 }); return g0(url); };
   svc._saveDocs = async (row, pid) => saved.push([row.id, pid, row.attachments.length]);
-  assert.strictEqual(await svc.repairAttachments(), 1);
-  assert.deepStrictEqual(upd, [1, 2]); assert.deepStrictEqual(saved, [[1, 'a', 1]]);
+  assert.strictEqual(await svc.repairAttachments(), 2);
+  assert.deepStrictEqual(upd, [1, 2, 3]); assert.deepStrictEqual(saved, [[1, 'a', 1], [3, 'b', 1]]);
   console.log('deliveryMailService OK');
 })().catch((e) => { console.error(e); process.exit(1); });

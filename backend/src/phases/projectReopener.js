@@ -6,7 +6,7 @@
  *    Teamleader gesloten of verwijderd is, blijft het op het bord. In Teamleader verandert er niets, ook niet aan de deal.
  */
 const { PHASES, phaseByCode, resolvePhaseCode } = require('./phaseModel');
-const { resolveProjectScheme, pickAcceptedQuotation } = require('../billing/billingPlan');
+const { resolveProjectScheme, pickAcceptedQuotation, detectScheme } = require('../billing/billingPlan');
 const { isRegieDeal } = require('../regie/regieDeal');
 
 const MAIN = PHASES.filter((ph) => !ph.optional).map((ph) => ph.code);
@@ -38,6 +38,21 @@ class ProjectReopener {
     const after = await this.projectsRepo.getProjectRow(row.project_id);
     if (!after || after.current_phase_code !== '05') throw fail(409, `Terugzetten lukte niet: het project staat nu op "${((after && phaseByCode(after.current_phase_code)) || {}).label || '?'}".`);
     return after;
+  }
+
+  /**
+   * Het project is in Teamleader afgesloten of verwijderd, maar loopt hier nog: verder als cockpit-project, op dezelfde fase.
+   * Zelfde facturatieschema als de cockpit tot dan gebruikte. In Teamleader verandert er niets.
+   */
+  async takeOver(row, author) {
+    const idx = MAIN.indexOf(row.current_phase_code); if (idx < 0) throw fail(409, 'Dit project staat niet in een gewone fase.');
+    let scheme = row.billing_scheme || null;
+    if (!scheme && !isRegieDeal(row.deal_id)) { try { scheme = detectScheme(await this.dealsApi.getDeal(row.deal_id)); } catch (e) { scheme = null; } }
+    await this.projectsRepo.reopenLocal(row.project_id, MAIN.slice(0, idx), scheme, author);
+    await this.syncEngine.saveProjectSnapshot(row.deal_id, { id: row.project_id, title: row.project_title, phases: [] }, null, { localOnly: true, legacyProjectId: row.legacy_project_id });
+    await this._log(row.project_id, 'takeover', row.current_phase_code, author);
+    console.log(`[fase] ${row.project_id}: in Teamleader afgesloten, loopt verder als cockpit-project (${author || 'onbekend'})`);
+    return this.projectsRepo.getProjectRow(row.project_id);
   }
 
   async _row(projectId) {
