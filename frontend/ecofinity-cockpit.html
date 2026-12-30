@@ -6941,8 +6941,20 @@ function viewDeliveries(){
       <div class="desc">Orderbevestigingen en leveringsmails van leveranciers uit ${esc(d.mailbox||'de mailbox')}. Is het project zeker, dan koppelt de cockpit de mail automatisch: leverdatum en leverancier bij het project, status en track &amp; trace op de kaart, PDF in het dossier (map Leveringen). Fasen verschuif je zelf na controle van de levering. Hieronder de mails die nog toegewezen moeten worden.</div></div>
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
       <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dlvall ${dlv.showAll?'checked':''}> ook gekoppelde en genegeerde (laatste 60 dagen)</label>
+      <button class="pill-btn" data-dlvscan ${dlv.scan?'disabled':''} title="Mails van de laatste 7 dagen opnieuw nakijken op leveringsmails">${dlv.scan?'Bezig met nakijken…':'Laatste 7 dagen opnieuw nakijken'}</button>
       <span class="sub">${esc(dlv.msg)}</span></div>
     ${rows || `<div class="panel"><div class="sub">${open ? '' : '✓ Niets toe te wijzen.'}</div></div>`}`;
+}
+async function dlvRescan(){
+  if(dlv.scan) return; dlv.scan = true; dlv.msg = ''; render();
+  try{
+    const r = await fetch(state.apiBase + '/api/leveringsmails/nakijken', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({days:7})});
+    const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+    const n = j.delivery + j.unknown;
+    dlv.msg = `${n ? `✓ ${n} nieuwe leveringsmail${n===1?'':'s'} gevonden: ${j.linked} gekoppeld, ${j.pending + j.unknown} toe te wijzen.` : (j.errors||[]).length ? '' : '✓ Geen gemiste leveringsmails gevonden.'}${(j.errors||[]).length ? ' ⚠ ' + j.errors.join(' · ') : ''}`;
+    if(j.linked) setTimeout(refreshCockpitData, 800);
+  }catch(err){ dlv.msg = '⚠ ' + err.message; }
+  dlv.scan = false; await loadDeliveries(); if(state.view==='deliveries') render();
 }
 function bindDeliveries(){
   const q = (sel, fn, ev='click') => document.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
@@ -6952,6 +6964,7 @@ function bindDeliveries(){
   q('[data-dlvsup]', el=>{ dlv.sup[el.dataset.dlvsup] = el.value; }, 'change');
   q('[data-dlvcand]', el=>{ const id = el.dataset.dlvcand; const di = document.querySelector(`[data-dlvdate="${id}"]`); dlvCall(id, 'link', {projectId: el.dataset.pid, deliveryDate: di && di.value ? di.value : null}); });
   q('[data-dlvlink]', el=>{ const id = el.dataset.dlvlink; const pid = dlv.pick[id]; if(!pid){ dlv.msg = '⚠ Kies eerst een project.'; render(); return; } const di = document.querySelector(`[data-dlvdate="${id}"]`); dlvCall(id, 'link', {projectId: pid, deliveryDate: di && di.value ? di.value : null}); });
+  q('[data-dlvscan]', dlvRescan);
   q('[data-dlvignore]', el=>dlvCall(el.dataset.dlvignore, 'ignore'));
   document.querySelectorAll('[data-dlvatt]').forEach(el=>el.addEventListener('click', async e=>{
     e.preventDefault();

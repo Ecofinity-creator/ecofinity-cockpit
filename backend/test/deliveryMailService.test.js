@@ -59,5 +59,12 @@ const { DeliveryMailService } = require('../src/materials/deliveryMailService');
   assert.ok(calls.some((u) => u.includes('/users/info%40ecofinity.eu/messages/m7/attachments')));
   assert.deepStrictEqual(projUpd.at(-1), ['a', null, null], 'status niet teruggezet naar bevestigd');
   assert.deepStrictEqual(followups.at(-1)[1].deliveryDate, '2026-12-22');
+  // opnieuw nakijken: gemiste mail komt erbij, gekende mails blijven zoals ze waren
+  suppliers.push({ id: 9, name: 'Project Zero', email: null, reminder_email: null, mail_domains: null });
+  const n0 = mails.length; svc.extraMailboxes = ['info@ecofinity.eu'];
+  svc.graph = async (url) => (/mailFolders\/inbox/.test(url) ? { value: url.includes('steven') ? [msg('m8', 'dieter@project-zero.be', 'PROJECT ZERO BV Delivery Order Ref P0WH/SHIP/51138', 'uw bestelling: SO143641'), msg('m1', 'administratie@meb.mee.com', 'Uw bestelling Davy Pollaert is geladen')] : [] } : { value: [] });
+  const rs = await svc.rescan({ days: 7 });
+  assert.deepStrictEqual([rs.messages, rs.delivery, rs.pending, rs.errors.length, mails.length], [2, 1, 1, 0, n0 + 1]);
+  assert.strictEqual(mails.at(-1).supplier_id, 9);
   console.log('deliveryMailService OK');
 })().catch((e) => { console.error(e); process.exit(1); });

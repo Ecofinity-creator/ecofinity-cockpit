@@ -63,3 +63,18 @@ console.log('deliveryMailParse OK');
   assert.ok(!P.looksLikeSupplierMail('Vraag over de levering van mijn warmtepomp'));
   console.log('orderbevestiging OK');
 }
+
+// Project Zero (Odoo): "Delivery Order", geen maildomein ingevuld bij de leverancier
+{
+  const subject = 'PROJECT ZERO BV Delivery Order Ref P0WH/SHIP/51138';
+  const body = 'De goederen worden momenteel voorbereid voor verzending, eerstdaags worden deze verzonden. Hierbij een overzicht van de zending en de eventuele backorders van uw bestelling: SO143641 - P0WH/SHIP/51138';
+  assert.ok(P.looksLikeSupplierMail(subject));
+  assert.ok(!P.looksLikeSupplierMail(`RE: ${subject}`));
+  const e = P.extract({ subject, body, receivedAt: '2026-12-30T08:35:00Z' });
+  assert.strictEqual(e.orderNo, 'SO143641'); assert.strictEqual(e.shipmentNo, 'P0WH/SHIP/51138');
+  const sup = [{ id: 1, name: 'Project Zero BV' }, { id: 2, name: 'Facq', mail_domains: 'facq.be' }];
+  assert.strictEqual(P.supplierFor('dieter@project-zero.be', sup).id, 1);
+  assert.strictEqual(P.supplierFor('jan@project.be', sup), null);
+  assert.strictEqual(P.supplierFor('jan@gmail.com', sup), null);
+  assert.ok(P.matchProjects({ refs: [], fullText: body, orderNo: e.orderNo }, [{ projectId: 'a', customer: 'Jan Peeters', orderRef: 'SO143641' }]).auto);
+}

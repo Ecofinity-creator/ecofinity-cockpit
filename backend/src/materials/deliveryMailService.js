@@ -131,6 +131,35 @@ class DeliveryMailService {
     return stats;
   }
 
+  /** Mails van de laatste dagen opnieuw nakijken (gemist of leverancier pas later toegevoegd). Wat al in de lijst zat, blijft zoals het is. */
+  async rescan({ days = 7 } = {}) {
+    if (this._rescanning) throw fail(409, 'Er loopt al een controle.');
+    const n = Math.min(Math.max(Math.round(Number(days)) || 7, 1), 30);
+    const since = new Date(Date.now() - n * 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
+    const out = { days: n, messages: 0, delivery: 0, linked: 0, pending: 0, unknown: 0, errors: [] };
+    this._rescanning = true;
+    try {
+      for (const mb of [...new Set([this.mailbox, ...this.extraMailboxes].filter(Boolean))]) {
+        try {
+          const all = [];
+          let url = this._u(`/mailFolders/inbox/messages?$select=id,subject,from,receivedDateTime,internetMessageId,bodyPreview,isDraft,hasAttachments,webLink&$filter=receivedDateTime+ge+${since}&$top=50`, mb);
+          for (let page = 0; page < 20 && url; page += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            const j = await this.graph(url);
+            all.push(...(j.value || []).filter((m) => !m.isDraft)); url = j['@odata.nextLink'] || null;
+          }
+          all.sort((a, b) => String(a.receivedDateTime).localeCompare(String(b.receivedDateTime))); // oudste eerst: status gaat enkel vooruit
+          // eslint-disable-next-line no-await-in-loop
+          const st = await this.handleInbox(all, { mailbox: mb, fullText: async (m) => {
+            try { const j = await this.graph(this._u(`/messages/${encodeURIComponent(m.id)}?$select=body`, mb)); return (j.body && j.body.content) || m.bodyPreview || ''; } catch (e) { return m.bodyPreview || ''; }
+          } });
+          out.messages += all.length; for (const k of ['delivery', 'linked', 'pending', 'unknown']) out[k] += st[k];
+        } catch (e) { out.errors.push(`${mb}: ${e.message}`); }
+      }
+      return out;
+    } finally { this._rescanning = false; }
+  }
+
   async _insert(m, { state, supplier, ex = {}, refs = [], atts = [], candidates = [], mb = null }) {
     const from = m.from && m.from.emailAddress ? m.from.emailAddress : {};
     const r = await this.pool.query(`INSERT INTO delivery_mails (message_key, graph_id, web_link, received_at, from_address, from_name, subject, supplier_id,

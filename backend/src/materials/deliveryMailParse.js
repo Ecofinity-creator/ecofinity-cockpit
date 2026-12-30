@@ -44,7 +44,7 @@ function firstDate(t) {
 }
 
 /** Sterker signaal, enkel op het onderwerp: voor afzenders die (nog) geen gekende leverancier zijn. */
-const STRONG_SUBJECT = /(orderbevestiging|bestelbevestiging|opdrachtbevestiging|order\s*confirmation|auftragsbest|leveringsbon|leverbon|pakbon|delivery\s*note|packing\s*slip|\bis\s+(geladen|verzonden|verstuurd|onderweg)|(bestelling|order|levering|zending)\b.{0,40}\b(verzonden|geladen|onderweg|klaar|geleverd|shipped|dispatched))/i;
+const STRONG_SUBJECT = /(orderbevestiging|bestelbevestiging|opdrachtbevestiging|order\s*confirmation|auftragsbest|leveringsbon|leverbon|pakbon|delivery\s*(note|order)|packing\s*slip|\bis\s+(geladen|verzonden|verstuurd|onderweg)|(bestelling|order|levering|zending)\b.{0,40}\b(verzonden|geladen|onderweg|klaar|geleverd|shipped|dispatched))/i;
 function looksLikeSupplierMail(subject) {
   const s = String(subject || '');
   return !/^\s*(re|antw|aw|fw|fwd|tr|wg)\s*:/i.test(s) && STRONG_SUBJECT.test(s);
@@ -83,7 +83,10 @@ function extract({ subject = '', body = '', pdfText = '', receivedAt = null } = 
   const tracking = urls.find((u) => /track|trace|zending|shipment|sendung|colis|parcel|order\b/i.test(u)) || null;
   const ship = /\b(zending|zendingsnummer|shipment|tracking(?:\s*number)?|trackid|vrachtbrief|colli\s*nr)\s*[:#]?\s*([A-Z0-9-]{5,})/i.exec(all);
   const order = /\b(bestel(ling)?(nummer|nr)?|order(nummer|nr| number| no)?|ordernr|uw\s+order|leveringsbon|leverbon|delivery\s*note)\s*[:#]?\s*([0-9][0-9A-Z-]{4,})/i.exec(all);
-  return { status, date, dateSource, trackingUrl: tracking, shipmentNo: ship ? ship[2] : null, orderNo: order ? order[5] : null };
+  // nummers zoals Odoo ze maakt (bv. Project Zero): SO143641 en P0WH/SHIP/51138
+  const so = /\bSO\d{5,}\b/.exec(all);
+  const odooShip = /\b[A-Z0-9]{2,8}\/(?:SHIP|OUT)\/\d{3,}\b/.exec(all);
+  return { status, date, dateSource, trackingUrl: tracking, shipmentNo: ship ? ship[2] : odooShip ? odooShip[0] : null, orderNo: order ? order[5] : so ? so[0] : null };
 }
 
 /** Referenties die wij opgaven (klantnaam, werfreferentie). */
@@ -143,6 +146,8 @@ function supplierDomains(s) {
   for (const v of [s.email, s.reminder_email]) { const d = domainOf(v); if (d) list.push(d); }
   return [...new Set(list.filter((d) => /\./.test(d)))];
 }
+/** "Project Zero BV" -> "projectzero" (om te vergelijken met het afzenderdomein project-zero.be). */
+const plainName = (s) => norm(s).replace(/\b(b\.?v\.?b\.?a|b\.?v|n\.?v|s\.?a|s\.?r\.?l|gmbh|belgium|belgie)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
 function supplierFor(fromAddress, suppliers) {
   const d = domainOf(fromAddress);
   if (!d) return null;
@@ -152,7 +157,11 @@ function supplierFor(fromAddress, suppliers) {
       if ((d === dom || d.endsWith(`.${dom}`)) && dom.length > len) { best = s; len = dom.length; }
     }
   }
-  return best;
+  if (best) return best;
+  // geen maildomein ingevuld: het domein is letterlijk de naam van de leverancier
+  const label = d.split('.').slice(-2)[0].replace(/[^a-z0-9]/g, '');
+  const same = label.length >= 5 ? suppliers.filter((s) => plainName(s.name) === label) : [];
+  return same.length === 1 ? same[0] : null;
 }
 
 module.exports = { isoWeekMonday, looksLikeSupplierMail, looksLikeDelivery, extract, references, matchProjects, supplierFor, supplierDomains, domainOf, firstDate, nameKeys };
