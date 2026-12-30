@@ -15,7 +15,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ID_RE = /^[A-Za-z0-9-]{1,80}$/;
 const MODES = ['vast', 'bovenop', 'volledig'];
-const KEY_RE = /^[uw]:[A-Za-z0-9-]{1,64}$/;
+const KEY_RE = /^[uwm]:[A-Za-z0-9-]{1,64}$/;
 const DAY_RE = /^20\d\d-\d\d-\d\d$/;
 const TZ = 'Europe/Brussels';
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
@@ -52,7 +52,7 @@ function regieLines(days, { rate, kmPrice, travelRate, perPerson, minHours = 0, 
   const lines = []; const keys = []; let hours = 0; let km = 0; let travel = 0; let trips = 0; let materials = 0;
   for (const d of days) {
     const rows = d.rows.filter((r) => r.on && !r.billed); const section = [/^regie/i.test(title) ? null : 'Regiewerken', title, fmtDate(d.date)].filter(Boolean).join(' ');
-    const add = (l) => lines.push({ section, ...l });
+    const add = (l) => lines.push({ section, date: d.date, ...l });
     // per technieker één lijn; de uren op een werkbon zijn die van alle mannen samen: gelijk verdelen over wie er was
     const split = (r) => { const l = [...new Set(String(r.user || '').split(',').map((x) => x.trim()).filter(Boolean))]; return l.length ? l : ['technieker']; };
     const who = new Map(); rows.forEach((r) => { const l = split(r); const part = r2(r.hours / l.length); l.forEach((x, i) => who.set(x, r2((who.get(x) || 0) + (i ? part : r.hours - part * (l.length - 1))))); });
@@ -72,7 +72,7 @@ function regieLines(days, { rate, kmPrice, travelRate, perPerson, minHours = 0, 
       for (const [description, quantity] of list) if (quantity > 0) { add({ description, quantity, unit: 'uur', amount: price }); travel += quantity; }
       km += dist; trips += d.trips; keys.push(`t:${d.date}`);
     }
-    for (const m of d.materials) if (!m.billed) { add({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); }
+    for (const m of d.materials) if (!m.billed && m.on !== false) { add({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); }
   }
   return { lines, keys, hours: r2(hours), km: r2(km), travel: r2(travel), trips, materials, total: r2(lines.reduce((s, l) => s + r2(l.quantity * l.amount), 0)) };
 }
@@ -90,7 +90,7 @@ function buildDays({ entries = [], workOrders = [], state = {}, billed = new Set
   const timed = new Set([...days.keys()]);
   for (const w of workOrders) {
     const d = day(w.date); const double = timed.has(w.date); const key = `w:${w.id}`;
-    d.orders.push(w); d.materials.push(...(w.materials || []).map((m) => ({ desc: m.desc, qty: Number(m.qty) || 1, ref: w.ref, key: `m:${w.id}`, billed: billed.has(`m:${w.id}`) })));
+    d.orders.push(w); d.materials.push(...(w.materials || []).map((m) => ({ desc: m.desc, qty: Number(m.qty) || 1, ref: w.ref, key: `m:${w.id}`, on: !off[`m:${w.id}`], billed: billed.has(`m:${w.id}`) })));
     if (w.hours > 0) d.rows.push({ key, kind: 'werkbon', ref: w.ref, workOrderId: w.id, user: w.technicians || w.createdBy || null, start: w.start, end: w.end, hours: r2(w.hours), text: w.text || '', invoiceable: null, double, on: key in off ? !off[key] : !double, billed: billed.has(key) });
   }
   const out = [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => {
@@ -104,6 +104,14 @@ function buildDays({ entries = [], workOrders = [], state = {}, billed = new Set
   const users = new Map(); out.forEach((d) => d.rows.filter((x) => x.on).forEach((x) => users.set(x.user || 'Onbekend', r2((users.get(x.user || 'Onbekend') || 0) + x.hours))));
   return { days: out, totals: { hours: r2(out.reduce((s, d) => s + d.hours, 0)), trips: out.reduce((s, d) => s + d.trips, 0), days: out.filter((d) => d.hours > 0).length, materials: out.reduce((s, d) => s + d.materials.length, 0),
     users: [...users].map(([name, hours]) => ({ name, hours })).sort((a, b) => b.hours - a.hours) } };
+}
+
+/** Dag voor de lijst "Regie factureren": wat er nog te kiezen valt (niets meer = null). Uitgevinkt: hours = wat er niet op komt. */
+function daySummary(d) {
+  const rows = d.rows.filter((r) => !r.billed && r.hours > 0 && !(r.double && !r.on)); const mats = d.materials.filter((m) => !m.billed);
+  if (!rows.length && !mats.length && !(d.trips > 0 && !d.tripBilled)) return null;
+  const on = rows.some((r) => r.on) || mats.some((m) => m.on !== false) || (d.trips > 0 && !d.tripBilled); const use = rows.filter((r) => r.on || !on);
+  return { date: d.date, on, hours: r2(use.reduce((s, r) => s + r.hours, 0)), who: firstNames([...new Set(use.map((r) => r.user).filter(Boolean))].join(', ')) };
 }
 
 /** Afspraken waarvoor iemand geen uren registreerde (pure functie, getest). */
@@ -181,9 +189,10 @@ class RegieService {
   async part(projectId, { until = null } = {}) {
     const state = await this.state(projectId); if (state.mode === 'vast') return null;
     const p = await this._project(projectId); const { entries, wos, open } = await this._load(p); const billed = await this._billed(p.project_id);
-    const d = this._draft(buildDays({ entries, workOrders: wos, state, billed: billed.set }).days.filter((x) => !until || x.date <= until), await this._prices(state), await this._route(p.project_id, state), p.project_title || p.deal_title);
+    const days = buildDays({ entries, workOrders: wos, state, billed: billed.set }).days.filter((x) => !until || x.date <= until);
+    const d = this._draft(days, await this._prices(state), await this._route(p.project_id, state), p.project_title || p.deal_title);
     if (open.length) d.warnings.push(`${open.length} urenregistratie${open.length === 1 ? '' : 's'} van deze klant ${open.length === 1 ? 'hoort' : 'horen'} nog bij geen project: kijk dat na op de projectpagina.`);
-    return { ...d, mode: state.mode, vat: state.vat, billedIds: billed.invoices.map((i) => i.id) };
+    return { ...d, days: days.map(daySummary).filter(Boolean), mode: state.mode, vat: state.vat, billedIds: billed.invoices.map((i) => i.id) };
   }
 
   /** Aparte conceptfactuur: regie bovenop de offerte, of tussentijds bij een project volledig in regie. Wat erop staat, komt niet meer op de eindfactuur. */
@@ -294,6 +303,20 @@ class RegieService {
     await this.time.assignEntry(entryId, (await this._project(projectId)).project_id); return this.get(projectId);
   }
 
+  /** Volledige dag wel of niet factureren: uren, werkbonnen, materiaal en verplaatsing samen. Blijft bewaard op het project. */
+  async setDay(projectId, { date, on } = {}, author = null) {
+    if (!DAY_RE.test(String(date || '')) || typeof on !== 'boolean') throw fail(400, 'Ongeldige dag.');
+    const p = await this._project(projectId); const { entries, wos } = await this._load(p); const state = await this.state(p.project_id);
+    const d = buildDays({ entries, workOrders: wos, state, billed: (await this._billed(p.project_id)).set }).days.find((x) => x.date === date); if (!d) throw fail(404, 'Op die dag staat er niets op dit project.');
+    const off = { ...state.off }; const trips = { ...state.trips };
+    // uren van een werkbon naast uren uit Teamleader blijven uit: anders telt hetzelfde werk dubbel
+    d.rows.filter((r) => !r.billed).forEach((r) => { off[r.key] = on ? !!r.double : true; }); d.materials.filter((m) => !m.billed).forEach((m) => { off[m.key] = !on; });
+    if (!d.tripBilled) { if (on) delete trips[date]; else trips[date] = 0; }
+    await this.pool.query(`INSERT INTO project_regie (project_id, data, updated_by, updated_at) VALUES ($1, $2, $3, now())
+      ON CONFLICT (project_id) DO UPDATE SET data = project_regie.data || EXCLUDED.data, updated_by = EXCLUDED.updated_by, updated_at = now()`, [p.project_id, JSON.stringify({ off, trips }), author || null]);
+    return { ok: true };
+  }
+
   /** Uren ("u:<id>") en werkbonnen ("w:<id>") naar een ander project, ook van een andere klant. Wat al op een regiefactuur staat, blijft. */
   async move(projectId, { keys, to } = {}, author = null) {
     const p = await this._project(projectId); const list = Array.isArray(keys) ? [...new Set(keys.map(String))] : [];
@@ -326,4 +349,4 @@ class RegieService {
   }
 }
 
-module.exports = { RegieService, buildDays, regieLines, firstNames, missingHours, cleanState };
+module.exports = { RegieService, buildDays, regieLines, firstNames, missingHours, cleanState, daySummary };
