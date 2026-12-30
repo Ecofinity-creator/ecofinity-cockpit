@@ -6,7 +6,7 @@ assert.deepStrictEqual(['2027-01-04', '2027-01-10', '2027-01-08'].map(lastSunday
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
   const { RegieService } = require('../src/regie/regieService'); const { RegieProjectService } = require('../src/regie/regieProjectService');
   const ProjectsRepo = require('../src/db/repositories/projectsRepo'); const SE = require('../src/sync/syncEngine'); const SyncEngine = SE.SyncEngine || SE;
-  const wipe = async () => { for (const q of ["DELETE FROM regie_invoices WHERE invoice_id LIKE 'rw-%'", "DELETE FROM work_orders WHERE customer_id = 'rw-c'", "DELETE FROM time_entries WHERE id LIKE 'rw-%'",
+  const wipe = async () => { for (const q of ["DELETE FROM tl_invoices WHERE id LIKE 'rw-%'", "DELETE FROM invoice_project_links WHERE invoice_id LIKE 'rw-%'", "DELETE FROM regie_invoices WHERE invoice_id LIKE 'rw-%'", "DELETE FROM work_orders WHERE customer_id = 'rw-c'", "DELETE FROM time_entries WHERE id LIKE 'rw-%'",
     "DELETE FROM project_regie WHERE project_id IN (SELECT p.project_id FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE d.customer_id = 'rw-c')", "DELETE FROM deals WHERE customer_id = 'rw-c'"]) await pool.query(q); }; // eslint-disable-line no-await-in-loop
   await wipe();
   const client = { call: async (e) => (e === 'contacts.info' ? { data: { first_name: 'An', last_name: 'Test' } } : { data: { id: 'x' } }), listAll: async () => [] };
@@ -24,6 +24,10 @@ assert.deepStrictEqual(['2027-01-04', '2027-01-10', '2027-01-08'].map(lastSunday
 
   let l = await mine(); assert.strictEqual(l.until, '2027-01-10'); assert.deepStrictEqual([l.item.hours, l.item.from, l.item.to, l.item.open.map((o) => o.key), l.missing], [2, '2027-01-05', '2027-01-05', ['e:a'], 1]);
   assert.strictEqual((await mine('2027-01-14')).item.hours, 3); assert.strictEqual((await mine('2030-01-01')).until, '2027-01-14', 'nooit in de toekomst');
+  // losse factuur zonder project sinds het eerste werk: melden; ouder of al gekoppeld: niet
+  await pool.query("INSERT INTO tl_invoices (id, status, number, invoice_date, excl, customer_id, project_ref) VALUES ('rw-a','draft',NULL,'2027-01-13',95,'rw-c',NULL), ('rw-b','booked','1','2026-12-01',9,'rw-c',NULL), ('rw-d','booked','2','2027-01-13',9,'rw-c','pr'), ('rw-e','booked','3','2027-01-13',9,'rw-c',NULL)");
+  await pool.query("INSERT INTO invoice_project_links (invoice_id, project_id) VALUES ('rw-e', $1)", [p.projectId]);
+  l = await mine(); assert.deepStrictEqual([l.item.loose.map((i) => i.id), l.item.old, l.item.ids], [['rw-a'], false, undefined]);
   const d = await week.detail({ key, now }); assert.deepStrictEqual(d.lines.map((x) => [x.quantity, x.amount]), [[2, 65], [20, 1], [1, 30], [2, 0]]); assert.deepStrictEqual([d.total, d.blocked, d.vat], [180, null, 0.21]);
   // bedrag gewijzigd, foute prijs: geen factuur
   await assert.rejects(week.invoice({ key, expected: 179 }, 'S', now), (e) => e.status === 409); await assert.rejects(week.invoice({ key }, 'S', now), (e) => e.status === 400);
