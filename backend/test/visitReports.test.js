@@ -199,21 +199,26 @@ assert.ok(/Wat werd er besproken en afgesproken\?:\nPrijs te hoog/.test(txt));
   await pool.query("UPDATE agenda_members SET user_id = (SELECT id FROM users WHERE email = 'koen@ecofinity.eu') WHERE id = 9901").catch(() => {});
   const sent = [];
   reports.mailService = { configured: true, mailer: { send: async (m) => sent.push(m) } };
-  const evening = new Date('2026-12-21T18:30:00Z'); // 19:30 Brussel
+  reports.ccEmail = 'steven@ecofinity.eu';
   const realDay = reports.getAgenda;
-  reports.getAgenda = () => ({ ...agenda, week: (f, t) => agenda.week('2026-12-21', '2026-12-21'), lookups: () => agenda.lookups(), invalidate: () => {} });
-  await reports.runReminders({ now: evening });
-  await reports.runReminders({ now: evening });
+  reports.getAgenda = () => ({ ...agenda, week: (f, t) => (f <= '2026-12-21' && t >= '2026-12-21' ? agenda.week('2026-12-21', '2026-12-21') : { events: [] }), lookups: () => agenda.lookups(), invalidate: () => {} });
   const at = async (iso) => { const n = sent.length; await reports.runReminders({ now: new Date(iso) }); return sent.length - n; };
-  assert.equal(await at('2026-12-27T18:30:00Z'), 0, 'na zes dagen nog niet');
-  assert.equal(await at('2026-12-28T18:30:00Z'), 1, 'na een week opnieuw'); assert.equal(await at('2026-12-28T19:00:00Z'), 0, 'niet twee keer');
-  const weekly = sent.pop(); assert.ok(/al meer dan een week \(1\)|al een week/.test(weekly.subject + weekly.html) && /21\/12\/2026/.test(weekly.html), weekly.subject);
-  assert.equal(await at('2026-12-30T18:30:00Z'), 0, 'niet elke dag'); assert.equal(await at('2027-01-05T18:30:00Z'), 1, 'gemiste avond wordt ingehaald, een week na de vorige'); sent.pop();
-  reports.getAgenda = realDay;
-  assert.equal(sent.length, 1, 'één mail, niet twee keer');
-  assert.deepEqual(sent[0].to, ['koen@ecofinity.eu']);
-  assert.ok(/werkbon ontbreekt/.test(sent[0].html));
-  assert.equal((await reports.runReminders({ now: new Date('2026-12-21T10:00:00Z') })).sent, 0, 'overdag niet');
+  assert.equal(await at('2026-12-21T18:30:00Z'), 0, 'niet meer de avond zelf');
+  assert.equal(await at('2026-12-22T05:30:00Z'), 0, 'niet voor 7:30');
+  assert.equal(await at('2026-12-22T07:30:00Z'), 1, 'de ochtend nadien'); assert.equal(await at('2026-12-22T08:30:00Z'), 0, 'niet twee keer');
+  assert.deepEqual(sent.at(-1).to, ['koen@ecofinity.eu']); assert.ok(!sent.at(-1).cc && /werkbon ontbreekt/.test(sent.at(-1).html));
+  reports._remDay = null; assert.equal(await at('2026-12-22T09:00:00Z'), 0, 'ook niet na een herstart');
+  assert.equal(await at('2026-12-25T07:30:00Z'), 0, 'na vier dagen nog niet');
+  const okMail = reports.mailService; reports.mailService = { configured: true, mailer: { send: async () => { throw new Error('storing'); } } };
+  assert.equal(await at('2026-12-26T07:30:00Z'), 0); reports.mailService = okMail;
+  assert.equal(await at('2026-12-26T07:40:00Z'), 1, 'na 5 dagen; mislukte mail opnieuw geprobeerd');
+  assert.deepEqual(sent.at(-1).cc, ['steven@ecofinity.eu']); assert.match(sent.at(-1).subject, /Tweede herinnering/); assert.match(sent.at(-1).html, /21\/12\/2026/);
+  assert.equal(await at('2027-01-01T07:30:00Z'), 0, 'niet elke dag'); assert.equal(await at('2027-01-02T07:30:00Z'), 1, 'daarna elke week'); assert.deepEqual(sent.at(-1).cc, ['steven@ecofinity.eu']);
+  assert.equal(await at('2027-03-01T07:30:00Z'), 1, 'ook na meer dan 42 dagen');
+  // niemand met een e-mailadres: na 5 dagen naar Steven zelf
+  await pool.query('DELETE FROM report_reminders'); const em = reports._emails; reports._emails = async () => [];
+  assert.equal(await at('2026-12-23T07:30:00Z'), 0); assert.equal(await at('2026-12-27T07:30:00Z'), 1); assert.deepEqual([sent.at(-1).to, sent.at(-1).cc], [['steven@ecofinity.eu'], undefined]);
+  reports._emails = em; reports.getAgenda = realDay;
 
   // sjablonen bewaren
   await assert.rejects(reports.saveTemplates(DEFAULT_TEMPLATES, { role: 'user' }), /supervisors/);

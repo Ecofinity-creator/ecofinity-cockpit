@@ -4052,7 +4052,7 @@ function vrView(){
     const rows = vro.missing || [];
     return `${head}
       ${vro.missError ? `<div class="warnbox crit" style="margin-bottom:12px;">${esc(vro.missError)}</div>` : ''}
-      <div class="sub" style="margin-bottom:8px;">Afspraken van de laatste 5 weken die voorbij zijn, maar nog geen verslag of werkbon hebben. De technieker krijgt dezelfde avond een herinnering, en daarna elke week opnieuw (tot vier weken).${vro.missLoading?' Laden…':''}</div>
+      <div class="sub" style="margin-bottom:8px;">Afspraken van de laatste 5 weken die voorbij zijn, maar nog geen verslag of werkbon hebben. De technieker krijgt de ochtend nadien een herinnering, na 5 dagen opnieuw met Steven in cc, en daarna elke week.${vro.missLoading?' Laden…':''}</div>
       <table class="ledger"><thead><tr><th>Datum</th><th>Klant / afspraak</th><th>Soort</th><th>Ontbreekt</th><th>Ingepland</th><th></th></tr></thead><tbody>
       ${rows.map(m=>`<tr>
         <td style="white-space:nowrap;">${fmt(m.date)}${m.start?`<div class="sub">${esc(m.start)}${m.end?'–'+esc(m.end):''}</div>`:''}</td>
@@ -15191,9 +15191,21 @@ async function agRegieVat(d){
   if(d.regieVat || d.regieVatFor===d.customer.id) return; d.regieVatFor = d.customer.id;
   const v = await regieVat(d.customer); if(!v || ag.dlg!==d) return; agCapture(); if(!d.regieVat){ d.regieVat = v.vat; d.regieVatSrc = v.src; render(); }
 }
+/** Werk moet op een project staan (nacalculatie en facturatie). Een interventie en een voorstel vanuit de Kanban hebben hun eigen koppeling. */
+function agProjectMissing(d){
+  if((d.kind||'afspraak')!=='afspraak' || d.proposal || d.interventionId || (d.invite && d.invite.projectId)) return null;
+  const auto = agAutoVt(d);
+  if((d.vtChoice || auto.type)!=='werk' || (!d.vtChoice && /^(interventie|uitvoering van een project)$/.test(auto.reason||''))) return null;
+  if(d.mode==='edit' && d.visitTypeReason==='interventie') return null;
+  if(!d.customer && !d.dealId) return 'Werk moet aan een klant en een project gekoppeld zijn. Kies eerst de klant, of zet de soort op "Taak" als dit intern werk is.';
+  if(d.customer && agIsRegie(d)) return null;
+  if(d.dealId && (String(d.dealId).startsWith('regie-') || agProjectFor(d.dealId))) return null;
+  return 'Werk moet op een project staan. Kies het project, of vink "Regiewerk" aan als er geen offerte is.';
+}
 function agProjectPicker(d){
   if(agIsRegie(d) && d.customer) return agRegieBlock(d);
-  return agProjectSelect(d) + agRegieBlock(d);
+  const miss = agProjectMissing(d);
+  return agProjectSelect(d) + agRegieBlock(d) + (miss ? `<div class="sub" style="margin-top:6px; color:#b5502b;">⚠ ${esc(miss)}</div>` : '');
 }
 function agProjectSelect(d){
   const list = agCustProjects(d).filter(p=>!isRegieProject(p) || p.dealId===d.dealId);
@@ -15260,6 +15272,7 @@ async function agSave(){
   }
   if(body.notify && d.mode==='edit' && d.mailMode==='changed'){ body.notify.changed = true; if(d.orig) body.notify.previous = {date:d.orig.date, start:d.orig.start||null, end:d.orig.end||null}; }
   if(!body.title.trim()){ d.error = 'Geef de afspraak een titel.'; return render(); }
+  const noProj = agProjectMissing(d); if(noProj){ d.error = noProj; return render(); }
   const blocked = body.kind==='afspraak' && body.userIds.map(id=>{ for(let x=body.date; x<=(body.endDate||body.date); x=agAdd(x,1)){ if(agLeaveAt(id,x)) return id; } return null; }).find(Boolean);
   if(blocked){ d.error = `${agUserName(blocked)} heeft verlof of werkt niet in die periode. Er kan dan niets ingepland worden.`; return render(); }
   if(!body.userIds.length){ d.error = 'Kies minstens één medewerker.'; return render(); }

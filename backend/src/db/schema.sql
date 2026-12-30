@@ -1475,6 +1475,7 @@ CREATE TABLE IF NOT EXISTS report_reminders (
   sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (event_id, day, to_email)
 );
+ALTER TABLE report_reminders ADD COLUMN IF NOT EXISTS cc BOOLEAN NOT NULL DEFAULT FALSE; -- tweede herinnering, met Steven in cc
 
 -- LMRA ook bij een afspraak zonder project (bv. interventie); koppeling met de afspraak.
 ALTER TABLE site_assessments ALTER COLUMN project_id DROP NOT NULL;

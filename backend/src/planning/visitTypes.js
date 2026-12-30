@@ -14,9 +14,26 @@ const TYPE_LABEL = { bezoek: 'Bezoek', werk: 'Werk', taak: 'Taak' };
 /** Ontbrekende verslagen pas tellen vanaf de invoering (oude afspraken hebben er nooit een gehad). */
 const FEATURE_START = '2026-12-19';
 const MISSING_LOOKBACK_DAYS = 35;
-/** Herinnering: de avond zelf, daarna elke week opnieuw zolang verslag of werkbon ontbreekt, tot vier weken. */
+/**
+ * Herinnering (beslissing 30/12/2026): de ochtend nadien, na 5 kalenderdagen opnieuw met Steven in cc,
+ * daarna elke week met cc zolang verslag of werkbon ontbreekt.
+ */
+const REMIND_CC_DAYS = 5;
 const REMIND_EVERY_DAYS = 7;
-const REMIND_MAX_DAYS = 28;
+const REMIND_MAX_DAYS = 82;
+
+const dayDiff = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 864e5);
+/**
+ * Welke herinnering is vandaag aan de beurt? null | 'eerste' | 'cc'. Pure functie.
+ * endDay/today: 'YYYY-MM-DD'; sent: eerder verstuurde herinneringen aan deze persoon [{ day, cc }].
+ */
+function reminderStage(endDay, today, sent = []) {
+  const age = dayDiff(endDay, today);
+  if (age < 1) return null;
+  if (age < REMIND_CC_DAYS) return sent.length ? null : 'eerste';
+  const lastCc = sent.filter((s) => s.cc).map((s) => s.day).sort().pop();
+  return !lastCc || dayDiff(lastCc, today) >= REMIND_EVERY_DAYS ? 'cc' : null;
+}
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const RE = {
@@ -125,4 +142,4 @@ async function annotateEvents(q, events, { activityTypes = [], now = new Date() 
   return events;
 }
 
-module.exports = { REMIND_EVERY_DAYS, REMIND_MAX_DAYS, VISIT_TYPES, TYPE_LABEL, FEATURE_START, MISSING_LOOKBACK_DAYS, deriveVisitType, typeFromText, isEnded, reportMissing, requirements, annotateEvents, nowLocal };
+module.exports = { reminderStage, REMIND_CC_DAYS, REMIND_EVERY_DAYS, REMIND_MAX_DAYS, VISIT_TYPES, TYPE_LABEL, FEATURE_START, MISSING_LOOKBACK_DAYS, deriveVisitType, typeFromText, isEnded, reportMissing, requirements, annotateEvents, nowLocal };

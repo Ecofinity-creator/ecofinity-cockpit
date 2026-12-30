@@ -336,7 +336,7 @@ async function main() {
     lmraService.events = workOrders; // LMRA vanuit een afspraak (ook zonder project)
     visitReports = new (require('./planning/visitReportService').VisitReportService)({
       pool, workOrders, getAgenda: () => woHolder.agenda, notes: new QuotesApi(client), mailService,
-      appUrl: process.env.APP_URL || undefined,
+      appUrl: process.env.APP_URL || undefined, ccEmail: process.env.REPORT_REMINDER_CC || config.mail.watchMailbox,
     });
     app.use('/api/werk/verslagen', require('./api/visitReportRoutes')({ reports: visitReports, allowedOrigins: config.allowedOrigins }));
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });

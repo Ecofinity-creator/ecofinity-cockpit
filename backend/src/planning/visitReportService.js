@@ -13,7 +13,7 @@ const PDFDocument = require('pdfkit');
 const Sig = require('../mail/mailSignature');
 const { decoratePages } = require('../safety/lmraService');
 const { technicianNames } = require('../workorders/workOrderService');
-const { REMIND_EVERY_DAYS, REMIND_MAX_DAYS, VISIT_TYPES, TYPE_LABEL, MISSING_LOOKBACK_DAYS, annotateEvents, requirements, reportMissing } = require('./visitTypes');
+const { reminderStage, REMIND_CC_DAYS, REMIND_MAX_DAYS, FEATURE_START, VISIT_TYPES, TYPE_LABEL, MISSING_LOOKBACK_DAYS, annotateEvents, requirements, reportMissing } = require('./visitTypes');
 
 const SETTINGS_KEY = 'visit_report_templates';
 const TZ = 'Europe/Brussels';
@@ -156,7 +156,8 @@ class VisitReportService {
    * workOrders: WorkOrderService (afspraak ophalen + teamleden), getAgenda: () => AgendaService,
    * notes: { addDealNote }, quoteVisits: QuoteVisitService, mailService, appUrl
    */
-  constructor({ pool, workOrders, getAgenda = () => null, notes = null, quoteVisits = null, mailService = null, appUrl = null }) {
+  constructor({ pool, workOrders, getAgenda = () => null, notes = null, quoteVisits = null, mailService = null, appUrl = null, ccEmail = null }) {
+    this.ccEmail = ccEmail ? String(ccEmail).toLowerCase() : null; // in cc bij de tweede herinnering
     this.pool = pool;
     this.workOrders = workOrders;
     this.getAgenda = getAgenda;
@@ -418,57 +419,75 @@ class VisitReportService {
     return [...out];
   }
 
-  /** 's Avonds (18–21 u): per medewerker één mail met wat vandaag ontbreekt, en wat al een week of langer ontbreekt (wekelijks). */
+  /**
+   * 's Ochtends (7:30–12 u), één keer per dag: per medewerker één mail met de werkbonnen en verslagen die ontbreken
+   * (zie reminderStage). Is er van niemand een e-mailadres gekend, dan gaat ze na 5 dagen enkel naar ccEmail.
+   */
   async runReminders({ now = new Date() } = {}) {
     if (!this.mailService || !this.mailService.configured || !this.getAgenda()) return { sent: 0, skipped: true };
-    const hm = FMT_HM.format(now);
-    if (hm < '18:00' || hm > '21:00' || this._remRunning) return { sent: 0 };
+    const hm = FMT_HM.format(now); const today = FMT_DAY.format(now);
+    if (hm < '07:30' || hm > '12:00' || this._remRunning || this._remDay === today) return { sent: 0 };
     this._remRunning = true;
-    let sent = 0;
+    let sent = 0; let failed = 0;
     try {
-      const today = FMT_DAY.format(now);
-      const week = await this.getAgenda().week(addDays(today, -(REMIND_MAX_DAYS + 6)), today); // +6: ook ingehaald als er een avond niets vertrok
-      const endDay = (e) => e.endDate || e.date; const weekAgo = addDays(today, -REMIND_EVERY_DAYS);
-      const todo = week.events.filter((e) => reportMissing(e, now) && (endDay(e) === today || endDay(e) <= weekAgo))
-        .sort((x, y) => (endDay(x) + (x.start || '')).localeCompare(endDay(y) + (y.start || '')));
+      const endDay = (e) => e.endDate || e.date;
+      // de Planning geeft hoogstens 42 dagen per keer
+      const seen = new Map(); let to = today; const oldest = addDays(today, -REMIND_MAX_DAYS);
+      while (to >= oldest && to >= FEATURE_START) {
+        const from = [addDays(to, -40), FEATURE_START, oldest].sort().pop();
+        // eslint-disable-next-line no-await-in-loop
+        for (const e of (await this.getAgenda().week(from, to)).events) if (reportMissing(e, now) && endDay(e) < today) seen.set(String(e.id), e);
+        to = addDays(from, -1);
+      }
+      const todo = [...seen.values()].sort((x, y) => (endDay(x) + (x.start || '')).localeCompare(endDay(y) + (y.start || '')));
+      const hist = todo.length ? (await this._q("SELECT event_id, to_char(day, 'YYYY-MM-DD') AS day, to_email, cc FROM report_reminders WHERE status = 'sent' AND event_id = ANY($1)", [todo.map((e) => String(e.id))])).rows : [];
+      const cc = this.ccEmail;
       const byMail = new Map();
       for (const e of todo) {
         // eslint-disable-next-line no-await-in-loop
-        for (const m of await this._emails(e.userIds)) {
+        const mails = await this._emails(e.userIds);
+        const nobody = !mails.length;
+        for (const m of nobody && cc ? [cc] : mails) {
+          const stage = reminderStage(endDay(e), today, hist.filter((h) => h.event_id === String(e.id) && h.to_email === m));
+          if (!stage || (nobody && stage !== 'cc')) continue;
           if (!byMail.has(m)) byMail.set(m, []);
-          byMail.get(m).push(e);
+          byMail.get(m).push({ e, stage, nobody });
         }
       }
-      for (const [to, evs] of byMail) {
+      for (const [to2, list] of byMail) {
         const claimed = [];
-        for (const e of evs) {
+        for (const x of list) {
           // eslint-disable-next-line no-await-in-loop
-          const c = await this._q(`INSERT INTO report_reminders (event_id, day, to_email) SELECT $1, $2::date, $3
-            WHERE NOT EXISTS (SELECT 1 FROM report_reminders r WHERE r.event_id = $1 AND r.to_email = $3 AND r.status = 'sent' AND r.day > $2::date - ${REMIND_EVERY_DAYS})
-            ON CONFLICT DO NOTHING RETURNING event_id`, [String(e.id), today, to]);
-          if (c.rows.length) claimed.push(e);
+          const c = await this._q(`INSERT INTO report_reminders (event_id, day, to_email, cc) VALUES ($1, $2::date, $3, $4)
+            ON CONFLICT (event_id, day, to_email) DO UPDATE SET status = 'sent', error = NULL, cc = EXCLUDED.cc WHERE report_reminders.status = 'failed' RETURNING event_id`, [String(x.e.id), today, to2, x.stage === 'cc']);
+          if (c.rows.length) claimed.push(x);
         }
-        if (!claimed.length) continue;
-        const line = (e) => {
-          const what = requirements(e.visitType).report === 'werkbon' ? 'werkbon' : 'bezoeksverslag';
-          const link = `${this.appUrl}#/${what === 'werkbon' ? 'werkbonnen/afspraak' : 'verslagen/afspraak'}/${encodeURIComponent(e.id)}`;
-          return `<li><b>${escHtml(e.customer ? e.customer.name || e.title : e.title)}</b> (${endDay(e) === today ? '' : `${endDay(e).split('-').reverse().join('/')} `}${escHtml(e.start || '')}) – ${what} ontbreekt · <a href="${link}">invullen</a></li>`;
-        };
-        const late = claimed.filter((e) => endDay(e) !== today); const fresh = claimed.filter((e) => endDay(e) === today); const mv = (l) => (l.length > 1 ? 'en' : '');
-        const html = `<p>Hallo,</p>${late.length ? `<p><b>Voor deze afspraak${mv(late)} ontbreekt al een week of langer een werkbon of verslag.</b> Zonder werkbon kan het werk vergeten worden bij de facturatie:</p><ul>${late.map(line).join('')}</ul>` : ''}
-          ${fresh.length ? `<p>Voor deze afspraak${mv(fresh)} van vandaag ontbreekt nog een verslag:</p><ul>${fresh.map(line).join('')}</ul>` : ''}
-          <p>Vul ${claimed.length > 1 ? 'ze' : 'het'} in via de Ecofinity-app → <b>Werkbonnen</b>.</p>
-          <p style="color:#777; font-size:12px;">Was dit geen bezoek of werk? Zet de soort van de afspraak dan op "Taak".</p>`;
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          await this.mailService.mailer.send({ to: [to], subject: late.length ? `Herinnering: werkbon of verslag ontbreekt al een week of langer (${late.length})` : `Verslag ontbreekt (${claimed.length})`, html });
-          sent += 1;
-        } catch (err) {
-          // eslint-disable-next-line no-await-in-loop
-          await this._q("UPDATE report_reminders SET status = 'failed', error = $3 WHERE day = $1 AND to_email = $2 AND event_id = ANY($4)", [today, to, String(err.message).slice(0, 300), claimed.map((e) => String(e.id))]).catch(() => {});
-          console.warn('[verslagen] herinnering mislukt:', err.message);
+        // eerst de gewone, dan apart die met cc: Steven krijgt enkel wat echt blijft liggen
+        for (const stage of ['eerste', 'cc']) {
+          const part = claimed.filter((x) => x.stage === stage);
+          if (!part.length) continue;
+          const line = ({ e, nobody }) => {
+            const what = requirements(e.visitType).report === 'werkbon' ? 'werkbon' : 'bezoeksverslag';
+            const link = `${this.appUrl}#/${what === 'werkbon' ? 'werkbonnen/afspraak' : 'verslagen/afspraak'}/${encodeURIComponent(e.id)}`;
+            return `<li><b>${escHtml(e.customer ? e.customer.name || e.title : e.title)}</b> (${endDay(e).split('-').reverse().join('/')} ${escHtml(e.start || '')}) – ${what} ontbreekt · <a href="${link}">invullen</a>${nobody ? ' <i>(geen e-mailadres gekend van wie ingepland was)</i>' : ''}</li>`;
+          };
+          const n = part.length; const late = stage === 'cc'; const withCc = late && cc && cc !== to2;
+          const html = `<p>Hallo,</p><p>${late ? `<b>Voor ${n > 1 ? 'deze afspraken' : 'deze afspraak'} ontbreekt al ${REMIND_CC_DAYS} dagen of langer een werkbon of verslag.</b> Zonder werkbon kunnen we het werk niet factureren.` : `Voor ${n > 1 ? 'deze afspraken' : 'deze afspraak'} ontbreekt nog een werkbon of verslag:`}</p><ul>${part.map(line).join('')}</ul>
+            <p>Vul ${n > 1 ? 'ze' : 'het'} vandaag nog in via de Ecofinity-app → <b>Werkbonnen</b>.</p>
+            <p style="color:#777; font-size:12px;">Was dit geen bezoek of werk? Zet de soort van de afspraak dan op "Taak".</p>`;
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await this.mailService.mailer.send({ to: [to2], ...(withCc ? { cc: [cc] } : {}), subject: late ? `Tweede herinnering: werkbon of verslag ontbreekt (${n})` : `Werkbon of verslag ontbreekt (${n})`, html });
+            sent += 1;
+          } catch (err) {
+            failed += 1;
+            // eslint-disable-next-line no-await-in-loop
+            await this._q("UPDATE report_reminders SET status = 'failed', error = $3 WHERE day = $1 AND to_email = $2 AND event_id = ANY($4)", [today, to2, String(err.message).slice(0, 300), part.map((x) => String(x.e.id))]).catch(() => {});
+            console.warn('[verslagen] herinnering mislukt:', err.message);
+          }
         }
       }
+      if (!failed) this._remDay = today; // mislukt: volgende ronde opnieuw proberen
     } finally { this._remRunning = false; }
     if (sent) console.log(`[verslagen] ${sent} herinnering(en) ontbrekend verslag verstuurd`);
     return { sent };
