@@ -8,6 +8,8 @@
  * Leest met Mail.Read (Graph); wijzigt nooit iets aan de mails zelf.
  */
 const { isAutomatic, cleanText, companyDomain } = require('./mailboxWatcher');
+const T = require('./mailTemplates');
+const Sig = require('./mailSignature');
 const { isHoliday } = require('../planning/outOfOfficeService');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -58,16 +60,24 @@ function classify(item, msg) {
   return known || (colleague && !BULK.test(from)) ? 'nakijken' : null;
 }
 
+/** Persoonlijke handtekening: enkel gekende velden, ingekort; e-mailadres moet kloppen. Leeg veld = regel weglaten. */
+function signatureOf(v, cur) {
+  if (!v || typeof v !== 'object') return cur || null;
+  const s = {}; for (const k of Sig.FIELDS) if (v[k] != null) s[k] = String(v[k]).trim().slice(0, 200);
+  if (s.email && !EMAIL_RE.test(s.email)) throw fail(400, 'Ongeldig e-mailadres in de handtekening.');
+  return s;
+}
+
 function cleanSettings(b = {}, cur = DEFAULTS) {
   const int = (v, min, max, d) => { const n = parseInt(v, 10); return Number.isInteger(n) && n >= min && n <= max ? n : d; };
   const text = (v, d) => { const t = String(v == null ? d : v).replace(/\r/g, '').trim().slice(0, 4000); if (!t) throw fail(400, 'De tekst van de herinnering mag niet leeg zijn.'); return t; };
-  return { enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, hold: typeof b.hold === 'boolean' ? b.hold : cur.hold, days: int(b.days, 1, 60, cur.days), max: int(b.max, 0, 5, cur.max), first: text(b.first, cur.first), next: text(b.next, cur.next) };
+  return { enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, hold: typeof b.hold === 'boolean' ? b.hold : cur.hold, days: int(b.days, 1, 60, cur.days), max: int(b.max, 0, 5, cur.max), signature: signatureOf(b.signature, cur.signature), first: text(b.first, cur.first), next: text(b.next, cur.next) };
 }
 
 class AwaitReplyService {
   /** mailer: verstuurt vanuit de mailbox zelf; mailService: handtekening + ochtendmail vanaf het gewone adres. */
-  constructor({ pool, mailbox, graph, mailer, mailService, quoteService = null, dealsFor = null, funnelActive = async () => false, closures = null, cockpitUrl = '', ownDomains = ['ecofinity.eu'] }) {
-    Object.assign(this, { pool, graph, mailer, mailService, quoteService, dealsFor, funnelActive, closures, cockpitUrl, ownDomains }); this.mailbox = low(mailbox); this._running = false; this.lastRun = null;
+  constructor({ pool, mailbox, graph, mailer, mailService, quoteService = null, dealsFor = null, funnelActive = async () => false, closures = null, ownerName = 'Steven De Guchteneire', cockpitUrl = '', ownDomains = ['ecofinity.eu'] }) {
+    Object.assign(this, { pool, graph, mailer, mailService, quoteService, dealsFor, funnelActive, closures, ownerName, cockpitUrl, ownDomains }); this.mailbox = low(mailbox); this._running = false; this.lastRun = null;
   }
 
   get configured() { return !!(this.mailbox && this.mailer && this.mailer.configured); }
@@ -77,6 +87,14 @@ class AwaitReplyService {
   _own(a) { return this.ownDomains.some((d) => a.endsWith(`@${d}`)) || /@track\.teamleader\./.test(a); }
 
   _base() { return `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(this.mailbox)}`; }
+
+  /** Handtekening van de eigenaar van de mailbox; tot ze ingevuld is: naam uit de mailbox, de rest zoals bij de cockpitmails. */
+  async signature(s) {
+    const base = this.mailService.getSettings ? (await this.mailService.getSettings()).signature : {};
+    return Sig.normalizeSignature({ ...base, name: this.ownerName, title: '', email: this.mailbox, ...(s.signature || {}) });
+  }
+
+  async _compose(text, s) { return { html: T.toHtml(T.stripSignature(text), Sig.signatureHtml(await this.signature(s))), attachments: [Sig.logoAttachment()] }; }
 
   async settings() { const r = await this._q('SELECT value FROM settings WHERE key = $1', [KEY]); return cleanSettings((r[0] && r[0].value) || {}); }
 
@@ -102,13 +120,13 @@ class AwaitReplyService {
   /** Wat al binnenkwam opnieuw bekijken voor één zaak. */
   async _recheck(id) {
     const row = await this._withFrom(await this._q('SELECT * FROM awaited_mails WHERE id = $1', [id]));
-    for (const x of await this._messages(row[0].sent_at)) if (adr(x.from) && !this._own(adr(x.from))) await this._incoming(x, row); // eslint-disable-line no-await-in-loop
+    for (const x of await this._messages(row[0].sent_at)) if (adr(x.from) && adr(x.from) !== this.mailbox) await this._incoming(x, row); // eslint-disable-line no-await-in-loop
     return row[0].status;
   }
 
   /** Ontvangen mails sinds deze zaak: hieruit duidt Steven zelf het antwoord aan. */
   async received(id) {
-    const it = await this._item(id); const l = (await this._messages(it.sent_at)).filter((m) => { const a = adr(m.from); return a && !this._own(a) && !isAutomatic(m); });
+    const it = await this._item(id); const l = (await this._messages(it.sent_at)).filter((m) => { const a = adr(m.from); return a && (!this._own(a) || it.to_emails.includes(a)) && a !== this.mailbox && !isAutomatic(m); });
     return { items: l.reverse().slice(0, 300).map((m) => ({ id: m.id, from: adr(m.from), name: (m.from.emailAddress.name || '').slice(0, 120), subject: m.subject || '(geen onderwerp)', preview: String(m.bodyPreview || '').slice(0, 140), at: m.receivedDateTime })) };
   }
 
@@ -121,7 +139,10 @@ class AwaitReplyService {
   }
 
   _people(msg) {
-    const ext = (l) => [...new Set((l || []).map(adr).filter((a) => EMAIL_RE.test(a) && !this._own(a)))];
+    const all = [...(msg.toRecipients || []), ...(msg.ccRecipients || [])].map(adr); const outside = all.some((a) => EMAIL_RE.test(a) && !this._own(a)); const [user, domain] = this.mailbox.split('@');
+    const self = (a) => a === this.mailbox || (a.startsWith(`${user}+`) && a.endsWith(`@${domain}`)) || /@track\.teamleader\./.test(a);
+    // ging de mail enkel naar collega's, dan wachten we op een collega
+    const ext = (l) => [...new Set((l || []).map(adr).filter((a) => EMAIL_RE.test(a) && (outside ? !this._own(a) : !self(a))))];
     const to = ext(msg.toRecipients); const cc = ext(msg.ccRecipients).filter((a) => !to.includes(a));
     const first = (msg.toRecipients || []).find((r) => to.includes(adr(r)));
     return { to: to.length ? to : cc, cc: to.length ? cc : [], name: (first && first.emailAddress.name && !first.emailAddress.name.includes('@') && first.emailAddress.name.slice(0, 120)) || null };
@@ -176,7 +197,9 @@ class AwaitReplyService {
   }
 
   async _incoming(msg, open) {
-    const hits = open.filter((it) => OPEN.includes(it.status)).map((it) => [it, classify(it, msg)]).filter((x) => x[1]);
+    const sender = adr(msg.from); const inside = this._own(sender) && !/^(postmaster|mailer-daemon|microsoftexchange)/.test(sender); // Exchange meldt 'onbestelbaar' vanaf een eigen adres
+    // een collega telt enkel als antwoord op een mail die naar hem ging, niet als hij meeschrijft in een gesprek met een klant
+    const hits = open.filter((it) => OPEN.includes(it.status) && (!inside || it.to_emails.includes(sender))).map((it) => [it, classify(it, msg)]).filter((x) => x[1] && !(inside && x[1] === 'nakijken'));
     const clear = hits.some((x) => x[1] === 'antwoord'); // duidelijk antwoord op één zaak: andere zaken bij dezelfde firma niet op "nakijken" zetten
     for (const [it, what] of hits) {
       if (clear && what === 'nakijken') continue;
@@ -204,7 +227,7 @@ class AwaitReplyService {
           const it = open.find((x) => x.conversation_id && x.conversation_id === m.conversationId && ['wacht', 'bellen'].includes(x.status) && new Date(m.sentDateTime) > new Date(x.sent_at));
           if (it) { const due = addDays(dayOf(m.sentDateTime), it.days); await this.pool.query('UPDATE awaited_mails SET due_on = GREATEST(due_on, $2::date), updated_at = now() WHERE id = $1 AND due_on < $2::date', [it.id, due]); }
         }
-      } else if (from && !this._own(from)) await this._incoming(m, open);
+      } else if (from) await this._incoming(m, open);
       /* eslint-enable no-await-in-loop */
     }
     await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [CURSOR, JSON.stringify({ at: now.toISOString() })]);
@@ -226,7 +249,7 @@ class AwaitReplyService {
   /** Eén herinnering, vanuit de mailbox zelf. Eerst reserveren: nooit twee keer dezelfde. */
   async _send(it, s, { by = 'automatisch', text = null, now = new Date() } = {}) {
     const n = it.reminders + 1; const body = text || this._text(it, s);
-    const mail = await this.mailService._compose(body); const quote = await this._quote(it);
+    const mail = await this._compose(body, s); const quote = await this._quote(it);
     if (!(await this._q('INSERT INTO awaited_mail_reminders (mail_id, n, sent_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING n', [it.id, n, by])).length) throw fail(409, 'Deze herinnering is al vertrokken.');
     try {
       await this.mailer.send({ to: it.to_emails, cc: it.cc_emails, subject: /^\s*(re|antw)\s*:/i.test(it.subject) ? it.subject : `RE: ${it.subject}`, html: mail.html + quote, attachments: mail.attachments, inReplyTo: it.message_key.includes('@') ? it.message_key : null });
@@ -275,7 +298,8 @@ class AwaitReplyService {
   async list(now = new Date()) {
     const rows = await this._withFrom(await this._q(`SELECT *, due_on::text AS due FROM awaited_mails WHERE status = ANY($1) OR updated_at > now() - interval '14 days' ORDER BY due_on, id`, [OPEN])); const today = dayOf(now);
     const s = await this.settings(); const [u, d] = this.mailbox.split('@');
-    return { configured: this.configured, mailbox: this.mailbox, tag: this.mailbox ? `${u}+${s.days}@${d}` : null, settings: s, lastRun: this.lastRun, today,
+    s.signature = await this.signature(s); const closing = this.closures ? (await this.closures.active(now).catch(() => [])).find((c) => c.from <= today && c.to >= today) : null;
+    return { configured: this.configured, mailbox: this.mailbox, tag: this.mailbox ? `${u}+${s.days}@${d}` : null, settings: s, closedUntil: closing ? closing.to : null, lastRun: this.lastRun, today,
       items: rows.map((r) => ({ id: r.id, status: r.status, subject: r.subject, to: r.to_emails, cc: r.cc_emails, name: r.to_name, preview: r.preview, link: r.web_link, sentAt: r.sent_at, days: r.days, dueOn: r.due, late: r.due < today, reminders: r.reminders, lastReminder: r.last_reminder, autoRemind: r.auto_remind,
         note: r.note, replyAt: r.reply_at, replyFrom: r.reply_from, replyPreview: r.reply_preview, replyLink: r.reply_link, dealId: r.deal_id, dealLabel: r.deal_label, answerers: r.answerers, text: this._text(r, s), custom: !!r.custom_text })) };
   }
@@ -295,7 +319,7 @@ class AwaitReplyService {
     if (!/^[A-Za-z0-9_\-=+/]{10,500}$/.test(String(graphId || ''))) throw fail(400, 'Ongeldige mail.');
     const m = await this.graph(`${this._base()}/messages/${encodeURIComponent(graphId)}?$select=${SELECT}`);
     if (adr(m.from) !== this.mailbox || m.isDraft) throw fail(400, 'Dit is geen verzonden mail.');
-    const id = await this._track(m, n); if (!id) throw fail(409, 'Deze mail wordt al opgevolgd, of ging enkel naar collega’s.');
+    const id = await this._track(m, n); if (!id) throw fail(409, 'Deze mail wordt al opgevolgd, of ging enkel naar jezelf.');
     return { ok: true, id, status: await this._recheck(id) };
   }
 
@@ -309,8 +333,8 @@ class AwaitReplyService {
     else if (action === 'van') { await this._remember(it, from, author); if (OPEN.includes(it.status)) return { ok: true, status: await this._recheck(it.id) }; } else if (action === 'nietvan') await this.pool.query('DELETE FROM awaited_reply_from WHERE address = ANY($1) AND reply_from = $2', [[...it.to_emails, ...it.cc_emails], low(from)]);
     else if (action === 'antwoord') {
       if (!/^[A-Za-z0-9_\-=+/]{10,500}$/.test(String(graphId || ''))) throw fail(400, 'Ongeldige mail.');
-      const m = await this.graph(`${this._base()}/messages/${encodeURIComponent(graphId)}?$select=${SELECT}`); const a = adr(m.from); if (!a || this._own(a)) throw fail(400, 'Dit is geen ontvangen mail.');
-      if (remember !== false && !it.to_emails.includes(a)) await this._remember(it, a, author);
+      const m = await this.graph(`${this._base()}/messages/${encodeURIComponent(graphId)}?$select=${SELECT}`); const a = adr(m.from); if (!a || a === this.mailbox) throw fail(400, 'Dit is geen ontvangen mail.');
+      if (remember !== false && !it.to_emails.includes(a) && !this._own(a)) await this._remember(it, a, author);
       await set("status = 'antwoord', reply_at = $2, reply_from = $3, reply_preview = $4, reply_link = $5", [m.receivedDateTime, a, String(m.bodyPreview || '').slice(0, 300), m.webLink || null]);
     }
     else if (action === 'uitstellen') { needDays(); await set("status = 'wacht', due_on = $2, announced_at = NULL", [addDays(dayOf(now), d)]); } else if (action === 'wachten') {
@@ -330,7 +354,7 @@ class AwaitReplyService {
   async test() {
     if (!this.configured) throw fail(503, 'De mailbox is nog niet gekoppeld.');
     const s = await this.settings();
-    try { await this.mailer.send({ to: [this.mailbox], subject: 'Test: herinneringen vanuit de cockpit', ...(await this.mailService._compose(this._text({ subject: 'Prijsaanvraag (voorbeeld)', sent_at: new Date(), reminders: 0 }, s))) }); } catch (e) { throw fail(409, `Versturen vanaf ${this.mailbox} lukt niet: ${e.message}`); }
+    try { await this.mailer.send({ to: [this.mailbox], subject: 'Test: herinneringen vanuit de cockpit', ...(await this._compose(this._text({ subject: 'Prijsaanvraag (voorbeeld)', sent_at: new Date(), reminders: 0 }, s), s)) }); } catch (e) { throw fail(409, `Versturen vanaf ${this.mailbox} lukt niet: ${e.message}`); }
     return { ok: true, to: this.mailbox };
   }
 }

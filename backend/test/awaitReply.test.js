@@ -27,7 +27,7 @@ assert.throws(() => cleanSettings({ first: ' ' }), (e) => e.status === 400); ass
   const inn = (conv, day, from, x = {}) => ({ id: `in-${conv}-${day}`, internetMessageId: `<in-${conv}-${day}>`, conversationId: conv, subject: 'RE: x', from: A(from), receivedDateTime: `${day}T09:30:00Z`, bodyPreview: 'hier is de prijs', ...x });
   const get = async (n) => (await s.list()).items.find((i) => i.subject === `Prijs ${n}`); const rem = () => pool.query("UPDATE settings SET value = '{\"at\":\"2027-01-01T00:00:00Z\"}' WHERE key = 'await_reply_cursor'");
 
-  await s.run(at('2027-01-04', '09:05')); box = [sent('a', '2027-01-04', 'jan@maes.be'), sent('b', '2027-01-04', 'piet@pee.be'), sent('c', '2027-01-04', 'klant@reeks.be'), sent('d', '2027-01-04', 'x@y.be', { bccRecipients: [] }), sent('e', '2027-01-04', 'isabel@ecofinity.eu')];
+  await s.run(at('2027-01-04', '09:05')); box = [sent('a', '2027-01-04', 'jan@maes.be'), sent('b', '2027-01-04', 'piet@pee.be'), sent('c', '2027-01-04', 'klant@reeks.be'), sent('d', '2027-01-04', 'x@y.be', { bccRecipients: [] }), sent('e', '2027-01-04', 'steven@ecofinity.eu')];
   let r = await s.run(at('2027-01-04', '09:10')); assert.strictEqual(r.added, 3, 'enkel gemerkte mails naar buiten'); await s.run(at('2027-01-04', '09:12')); assert.strictEqual((await s.list()).items.length, 3, 'geen dubbels');
   assert.strictEqual((await get('a')).dueOn, '2027-01-09'); assert.strictEqual((await get('c')).autoRemind, false);
   // zaterdag: niets; maandag: ochtendmail, dan pas om 13 u; b antwoordde intussen
@@ -60,5 +60,13 @@ assert.throws(() => cleanSettings({ first: ' ' }), (e) => e.status === 400); ass
   const got = (await s.received(hid)).items; assert.strictEqual(got.length, 1); box[2].id = 'graph-in-nieuw'; await s.act(hid, { action: 'antwoord', graphId: 'graph-in-nieuw' }); assert.deepStrictEqual([(await get('h')).status, (await get('h')).replyFrom, (await get('k')).answerers], ['antwoord', 'els@holding.eu', ['els@holding.eu']]);
   // antwoord op de ene zaak zet de andere bij dezelfde firma niet op nakijken
   const w = await s._withFrom((await pool.query("SELECT * FROM awaited_mails WHERE subject = 'Prijs k'")).rows); const two = [{ ...w[0], id: 0, conversation_id: 'cc', status: 'wacht' }, w[0]]; await s._incoming(inn('cc', '2027-02-03', 'els@holding.eu'), two); assert.deepStrictEqual(two.map((x) => x.status), ['antwoord', 'wacht']);
+  // mail naar een collega: volgen, en enkel zijn antwoord telt; een collega die meeschrijft bij een klant is geen antwoord
+  await wipe(); box = [sent('m', '2027-02-01', 'isabel@ecofinity.eu'), sent('n', '2027-02-01', 'klant@ext.be'), inn('c-n', '2027-02-02', 'isabel@ecofinity.eu'), inn('ander', '2027-02-02', 'isabel@ecofinity.eu', { subject: 'Iets anders' })]; for (const n of ['m', 'n']) await s.add({ graphId: `graph-id-${n}`, days: 5 }); // eslint-disable-line no-await-in-loop
+  assert.deepStrictEqual([(await get('m')).status, (await get('n')).status], ['wacht', 'wacht']); box.push(inn('c-m', '2027-02-03', 'isabel@ecofinity.eu')); assert.strictEqual(await s._recheck((await get('m')).id), 'antwoord');
+  box.push(inn('c-n', '2027-02-04', 'microsoftexchange329e@ecofinity.eu', { subject: 'Onbestelbaar: Prijs n' })); assert.strictEqual(await s._recheck((await get('n')).id), 'fout');
+  // eigen handtekening
+  let l = await s.list(at('2027-01-20')); assert.deepStrictEqual([l.settings.signature.name, l.settings.signature.email, l.closedUntil], ['Steven De Guchteneire', 'steven@ecofinity.eu', '2027-01-21']);
+  await s.saveSettings({ signature: { ...l.settings.signature, title: 'Zaakvoerder <x>' } }); await s.test(); const tm = out[out.length - 1]; assert.match(tm.html, /Steven De Guchteneire/); assert.match(tm.html, /Zaakvoerder &lt;x&gt;/); assert.ok(!/Ecofinity-team/.test(tm.html)); assert.strictEqual(tm.attachments[0].isInline, true);
+  await assert.rejects(s.saveSettings({ signature: { email: 'x' } }), (e) => e.status === 400);
   await wipe(); await pool.end(); console.log('AWAIT REPLY TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
