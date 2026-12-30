@@ -9792,7 +9792,10 @@ function bindBillCheck(main){
 /* ============================================================
    WACHT OP ANTWOORD — mails waarop binnen x dagen antwoord moet komen
    ============================================================ */
-const awr = { data:null, loading:false, error:null, msg:null, dlg:null, all:false, set:null, busy:false, denied:false, t:null };
+const awr = { data:null, loading:false, error:null, msg:null, dlg:null, all:false, set:null, busy:false, denied:false, t:null, at:0 };
+/** Lijst vers houden, maar nooit onder iemands handen: niet met een venster, instellingen of zoekveld open. */
+const awrIdle = () => state.view==='awaiting' && state.connected && !awr.loading && !awr.busy && !awr.dlg && !awr.set && document.visibilityState!=='hidden';
+setInterval(()=>{ if(awrIdle() && Date.now()-awr.at > 55000) awrLoad(true); }, 60000);
 const awrSees = () => !state.connected || (!!auth.user && (auth.user.role==='admin' || (!!awr.data && !awr.denied))); // pas tonen als we weten wie er aangemeld is
 async function awrApi(path, body){ const r = await fetch(state.apiBase + '/api/wacht-op-antwoord' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(j.error || ('HTTP '+r.status)), {status:r.status}); return j; }
 function awrDemo(){
@@ -9804,7 +9807,7 @@ function awrDemo(){
 async function awrLoad(quiet){
   if(awr.loading) return; awr.loading = true; if(!quiet && state.view==='awaiting') render();
   try{ awr.data = state.connected ? await awrApi() : awrDemo(); awr.error = null; awr.denied = false; }catch(e){ if(e.status===403) awr.denied = true; awr.error = e.message; }
-  awr.loading = false; if(state.view==='awaiting') render(); else renderNav();
+  awr.loading = false; awr.at = Date.now(); if(state.view==='awaiting') render(); else renderNav();
 }
 /* ---------- nieuwe versie: melding met knop om te herladen ---------- */
 const upd = { shown:false, busy:false };
@@ -9826,6 +9829,7 @@ function awrBadge(){ const n = awr.data ? awr.data.items.filter(i=>['bellen','na
 const AWR_GROUPS = [['fout','Er ging iets mis','todo'],['nakijken','Nakijken: er kwam een andere mail van deze persoon','wacht'],['bellen','Geen antwoord: bellen','todo'],['wacht','Wacht op antwoord','klaar'],['antwoord','Antwoord gekregen','ok'],['klaar','Afgerond','ok']];
 function viewAwaiting(){
   if(!awr.data && !awr.loading && !awr.error) setTimeout(()=>awrLoad(), 0);
+  else if(awr.data && awrIdle() && Date.now()-awr.at > 20000) setTimeout(()=>{ if(awrIdle() && Date.now()-awr.at > 20000) awrLoad(true); }, 0); // scherm opnieuw geopend
   const d = awr.data, head = `<div class="pagehead"><h1>Wacht op antwoord</h1><div class="desc">Mails waarop je antwoord verwacht. Komt er niets, dan stuurt de cockpit een vriendelijke herinnering uit jouw naam.</div></div>`;
   if(!d) return head + (awr.error ? `<div class="warnbox crit">${esc(awr.error)} <button class="backlink" data-awretry>opnieuw proberen</button></div>` : '<div class="sub">Laden…</div>');
   const s = d.settings, dis = awr.busy?'disabled':'', ago = i => { const n = Math.round((Date.parse(d.today)-Date.parse(String(i.sentAt).slice(0,10)))/864e5); return n<=0?'vandaag':n===1?'gisteren':`${n} dagen geleden`; };
@@ -9840,6 +9844,7 @@ function viewAwaiting(){
   return `${head}${!d.configured?'<div class="warnbox crit" style="margin-bottom:10px;">De mailbox is nog niet gekoppeld.</div>':''}${d.closedUntil?`<div class="warnbox" style="margin-bottom:10px;">Ecofinity is gesloten tot en met ${fmt(d.closedUntil)}. Tot dan vertrekken er geen automatische herinneringen; antwoorden worden wel herkend.</div>`:''}${!s.enabled?'<div class="warnbox" style="margin-bottom:10px;">De opvolging staat uit (zie Instellingen hieronder).</div>':''}
     ${awr.error?`<div class="warnbox crit" style="margin-bottom:10px;">${esc(awr.error)}</div>`:''}${d.lastRun&&d.lastRun.errors&&d.lastRun.errors.length?`<div class="warnbox" style="margin-bottom:10px;">⚠ Laatste controle: ${esc(d.lastRun.errors.join(' · '))}</div>`:''}${awr.msg?`<div class="warnbox" style="margin-bottom:10px;">✓ ${esc(awr.msg)}</div>`:''}
     <div class="panel" style="padding:12px 14px; margin-bottom:14px; font-size:13px;">Een mail opvolgen? Zet <b>${esc(d.tag||'')}</b> in <b>BCC</b>. Het getal is het aantal dagen, dus +10 wordt 10 dagen. Vergeten? Kies de mail achteraf: <button class="q-btn" data-awadd ${dis} style="padding:4px 10px; margin-left:4px;">Verzonden mail opvolgen…</button></div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;"><button class="pill-btn" data-awcheck ${dis}>Nu controleren</button><span class="sub">${d.lastRun?`Mailbox laatst gelezen om ${new Date(d.lastRun.at).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}`:''}</span></div>
     ${g.filter(x=>x[2]!=='ok'||awr.all).map(([k,l,c,items])=>`<div class="fin-sec" style="margin-top:16px;"><h2><i class="bc-dot ${c}"></i>${l} (${items.length})</h2></div><div style="overflow-x:auto;"><table class="ledger bc-t"><thead><tr><th style="width:190px;">Aan</th><th>Mail</th><th style="width:200px;">Deal</th><th style="width:180px;">Verstuurd</th><th style="width:290px;"></th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div>`).join('')}
     ${d.items.length===okN?'<div class="panel" style="padding:16px;">Er staat niets open.</div>':''}${okN?`<button class="backlink" data-awall style="margin-top:14px;">${awr.all?'Verberg':'Toon'} beantwoord en afgerond (${okN})</button>`:''}
     <details style="margin-top:20px;" ${awr.set?'open':''}><summary style="cursor:pointer; font-size:13px;" data-awset>Instellingen</summary>${awrSet()}</details>${awrDlg()}`;
@@ -9880,6 +9885,7 @@ async function awrOpenAdd(){
 }
 function bindAwaiting(main){
   const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); })), val = id => (document.getElementById(id)||{}).value;
+  on('[data-awcheck]','click', ()=>awrDo(()=>awrApi('/controleren', {}), 'Mailbox gecontroleerd.'));
   on('[data-awretry]','click', ()=>{ awr.error = null; awrLoad(); });
   on('[data-awadd]','click', awrOpenAdd); on('[data-awall]','click', ()=>{ awr.all = !awr.all; render(); }); on('[data-awx]','click', ()=>{ awr.dlg = null; render(); });
   on('[data-awset]','click', ()=>{ awr.set = awr.set ? null : {...awr.data.settings}; render(); });

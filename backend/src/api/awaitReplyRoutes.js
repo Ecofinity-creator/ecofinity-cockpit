@@ -20,6 +20,7 @@ module.exports = function buildAwaitReplyRouter({ service, allowedOrigins }) {
   router.get('/:id/ontvangen', wrap((req) => service.received(req.params.id)));
   router.post('/', wrap((req) => service.add(req.body || {})));
   router.post('/instellingen', wrap(async (req) => ({ settings: await service.saveSettings(req.body || {}) })));
+  router.post('/controleren', wrap(() => service.checkNow()));
   router.post('/test', wrap(() => service.test()));
   router.post('/:id', wrap((req) => service.act(req.params.id, req.body || {}, (req.user && req.user.name) || null)));
   return router;

@@ -295,6 +295,14 @@ class AwaitReplyService {
   }
 
   // ---------- scherm ----------
+  /** Knop "Nu controleren": enkel lezen, er vertrekt niets. */
+  async checkNow(now = new Date()) {
+    if (!this.configured) throw fail(503, 'De mailbox is nog niet gekoppeld.');
+    if (this._running) throw fail(409, 'De cockpit is net aan het controleren. Probeer het over een halve minuut opnieuw.');
+    this._running = true;
+    try { const r = await this.scan(now); this.lastRun = { at: now.toISOString(), sent: 0, errors: [], ...r }; return { ok: true, ...r }; } finally { this._running = false; }
+  }
+
   async list(now = new Date()) {
     const rows = await this._withFrom(await this._q(`SELECT *, due_on::text AS due FROM awaited_mails WHERE status = ANY($1) OR updated_at > now() - interval '14 days' ORDER BY due_on, id`, [OPEN])); const today = dayOf(now);
     const s = await this.settings(); const [u, d] = this.mailbox.split('@');
