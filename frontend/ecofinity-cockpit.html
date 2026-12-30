@@ -548,6 +548,8 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 
 .cp-sec h4{margin:18px 0 6px;} .cp-sec .cp-t{margin-bottom:6px;}
 /* Planning: weergavekeuze, volledig scherm, week- en maandoverzicht */
+.rw-c .warnbox .backlink, .warnbox .backlink{margin:0;} .rw-c{padding:12px 14px; margin-bottom:10px;} .rw-c.done{background:#F4F9EF;} .rw-h{display:flex; gap:12px; align-items:center; flex-wrap:wrap;} .rw-h input[type=checkbox]{width:17px; height:17px;}
+.rw-bar{position:sticky; bottom:0; display:flex; gap:14px; align-items:center; justify-content:flex-end; padding:12px 14px; background:#fff; border:1px solid var(--line-strong); border-radius:6px; margin-top:12px;}
 .bc-weeks{display:flex; gap:8px; flex-wrap:wrap; align-items:center;} .bc-weeks.trial{margin-top:8px;}
 .bc-w{all:unset; cursor:pointer; box-sizing:border-box; min-width:128px; padding:8px 11px; border:1px solid var(--line); border-left:4px solid #b9c2b3; border-radius:6px; background:#fff; font-size:13px;} .bc-w span{display:block; font-size:12px; color:var(--ink-soft);}
 .bc-w.on{box-shadow:0 0 0 2px var(--steel);} .bc-w:focus-visible{outline:2px solid var(--steel-dark);} .bc-w.todo{border-left-color:#c0562e;} .bc-w.wacht{border-left-color:#E8A33D;} .bc-w.ok,.bc-w.dicht{border-left-color:#5E9E3A;} .bc-w.dicht{background:#F4F9EF;}
@@ -1359,6 +1361,7 @@ const NAV = [
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
     {key:'billcheck', label:'Alles gefactureerd?'},
+    {key:'regieweek', label:'Regie factureren'},
     {key:'ledger', label:'Facturatieoverzicht'},
     {key:'margins', label:'Marge per project'},
     {key:'profile', label:'Bedrijfsprofiel'},
@@ -1379,7 +1382,7 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['billcheck','mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['billcheck','regieweek','mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
@@ -9728,7 +9731,7 @@ function viewBillCheck(){
       ${wk && !wk.trial ? (wk.closedBy ? `<span class="sub">Afgesloten door ${esc(wk.closedBy)}</span><button class="q-btn ghost" data-bcclose="0">Heropenen</button>` : `<button class="q-btn" data-bcclose="1" ${wk.todo||!wk.over?'disabled':''} title="${!wk.over?'Deze week is nog bezig':wk.todo?'Los eerst alle open punten op':''}">Week afsluiten</button>`) : ''}<button class="pill-btn" data-bcfresh>Vernieuwen</button></div>
     ${wk && wk.closedBy && wk.todo ? '<div class="warnbox" style="margin-bottom:10px;">⚠ Na het afsluiten kwam er nog iets bij.</div>' : ''}
     ${!rows.length && !bc.loading ? `<div class="panel" style="padding:16px;">${wk ? 'Geen voorbije afspraken in deze week.' : d.today < d.start ? `De controle start op ${fmt(d.start)}. Kijk gerust al eens in een proefweek hierboven.` : 'Niets te doen: alles is gefactureerd of heeft een reden.'}</div>` : ''}
-    ${order.filter(k=>groups.get(k)[0].level!=='ok' || bc.all).map(k=>{ const l = groups.get(k), [label] = BC_ST[k]; return `<div class="fin-sec" style="margin-top:18px;"><h2><i class="bc-dot ${k==='klaar'?'klaar':l[0].level}"></i>${label} (${l.length})</h2></div><div style="overflow-x:auto;"><table class="ledger bc-t"><thead><tr><th style="width:120px;">Dag</th><th>Klant</th><th style="width:150px;">Wie</th><th style="width:200px;">Project</th><th style="width:350px;"></th></tr></thead><tbody>${l.map(line).join('')}</tbody></table></div>`; }).join('')}
+    ${order.filter(k=>groups.get(k)[0].level!=='ok' || bc.all).map(k=>{ const l = groups.get(k), [label] = BC_ST[k]; return `<div class="fin-sec" style="margin-top:18px;"><h2><i class="bc-dot ${k==='klaar'?'klaar':l[0].level}"></i>${label} (${l.length})</h2>${k==='klaar'?'<button class="backlink" data-bcrw>Samen factureren →</button>':''}</div><div style="overflow-x:auto;"><table class="ledger bc-t"><thead><tr><th style="width:120px;">Dag</th><th>Klant</th><th style="width:150px;">Wie</th><th style="width:200px;">Project</th><th style="width:350px;"></th></tr></thead><tbody>${l.map(line).join('')}</tbody></table></div>`; }).join('')}
     ${okN ? `<button class="backlink" data-bcall style="margin-top:16px;">${bc.all?'Verberg':'Toon'} wat in orde is (${okN})</button>` : ''}
     ${d.tasks && d.tasks.length ? `<details style="margin-top:18px;"><summary class="sub" style="cursor:pointer;">Taken zonder klant, vallen buiten de controle (${d.tasks.length})</summary><div class="sub" style="margin-top:6px; line-height:1.7;">${d.tasks.map(t=>`${bcDay(t.date)} ${esc(t.start||'')} · ${esc(t.title)}${t.who?` · ${esc(t.who)}`:''}`).join('<br>')}</div></details>` : ''}`}${bcDlg()}`;
 }
@@ -9774,6 +9777,7 @@ function bindBillCheck(main){
   const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); }));
   on('[data-bcw]','click', el=>{ bc.week = el.dataset.bcw||null; bc.msg = null; bcLoad(); });
   on('[data-bcfresh]','click', ()=>{ bc.msg = null; bcLoad(true); });
+  on('[data-bcrw]','click', ()=>{ rw.d = null; goTo('regieweek'); });
   on('[data-bcall]','click', ()=>{ bc.all = !bc.all; render(); });
   on('[data-bca]','click', el=>{ const i = el.dataset.bca.indexOf('|'); bcAct(el.dataset.bca.slice(0,i), el.dataset.bca.slice(i+1)); });
   on('[data-bcclose]','click', el=>{ const c = el.dataset.bcclose==='1'; bcDo(()=>bcApi('/week', {week:bc.week, closed:c}), c ? 'Week afgesloten.' : 'Week heropend.'); });
@@ -9782,6 +9786,84 @@ function bindBillCheck(main){
   main.querySelectorAll('[data-bcp]').forEach(el=>el.addEventListener('change', ()=>{ const t = document.getElementById('bcTitle'); if(t) bc.dlg.title = t.value; bc.dlg.pid = el.value; render(); }));
   main.querySelectorAll('[data-bcv]').forEach(el=>el.addEventListener('change', ()=>{ bc.dlg.vat = el.value; }));
   const w = document.getElementById('bcWhy'); if(w){ w.addEventListener('input', ()=>{ bc.dlg.reason = w.value; }); w.addEventListener('keydown', e=>{ if(e.key==='Enter') bcSave(); }); }
+}
+/* ============================================================
+   REGIE FACTUREREN — alle regiewerken van de week in één lijst
+   ============================================================ */
+const rw = { d:null, until:null, loading:false, error:null, det:{}, sel:new Set(), open:new Set(), prices:{}, done:{}, busy:null, seq:0 };
+async function rwApi(path, body){ const r = await fetch(state.apiBase + '/api/finance/regie-week' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; }
+function rwDemo(){
+  const t = todayIso(), mon = agAdd(agMonday(t),-7), it = (key, customer, title, x) => ({key, customer, ticket:null, projects:[{id:key, dealId:null, title, final:false}], from:mon, to:agAdd(mon,2), hours:4, open:[], ...x});
+  return {until:agAdd(mon,6), today:t, lastSunday:agAdd(mon,6), missing:1, later:['Familie Claeys'], items:[it('p:1','Familie Peeters','Regie: lekkage herstellen'), it('p:2','BV Maes','Regie: extra stopcontacten'), it('p:3','Familie Willems','Regie: leidingwerk',{open:[{key:'e:1', state:'verslag', date:agAdd(mon,3), title:'Leidingwerk afwerken', who:'Arne'}]}),
+    it('t:4','Familie De Smet','Interventie boiler',{ticket:{id:4, number:'TK-2027-0004', subject:'Boiler geeft fout'}})]};
+}
+function rwDemoDet(key){
+  const S = 'Regiewerken 04/01/2027', L = (description, quantity, unit, amount) => ({section:S, description, quantity, unit, amount}), l = [L('Werkuren Arne',4,'uur',65), L('Verplaatsing heen en terug',24,'km',1), L('Verplaatsingstijd Arne heen en terug',0.6,'uur',30)]; if(key==='p:2') l.push(L('Stopcontact Niko',3,null,0));
+  return {key, lines:l, total:302, warnings:[], vat:0.21, blocked: key==='t:4' ? 'Regieproject Interventie boiler: het werk staat nog niet op "Uitvoering afgewerkt"' : null};
+}
+const rwClean = x => { const d = (rw.det[x.key]||{}).d; return !!d && !d.blocked && d.total>0 && !x.open.length && !x.projects.some(p=>p.final) && !rwNoPrice(x.key).length; };
+const rwCan = x => { const d = (rw.det[x.key]||{}).d; return !!d && !d.blocked && d.total>=0 && d.lines.length>0 && !(rw.done[x.key]||{}).id; };
+const rwPrice = (key, i) => { const v = String((rw.prices[key]||{})[i]==null ? '' : rw.prices[key][i]).replace(/[€\s]/g,'').replace(',','.'); return v==='' ? null : Number(v); };
+const rwNoPrice = key => { const d = (rw.det[key]||{}).d; return d ? d.lines.map((l,i)=>l.amount===0 && rwPrice(key,i)==null ? i : -1).filter(i=>i>=0) : []; };
+const rwTotal = key => { const d = (rw.det[key]||{}).d; return d ? d.lines.reduce((s,l,i)=>s + Math.round((l.amount===0 ? rwPrice(key,i)||0 : l.amount)*l.quantity*100)/100, 0) : 0; };
+const rwEur = n => '€ ' + Number(n||0).toLocaleString('nl-BE',{minimumFractionDigits:2, maximumFractionDigits:2});
+async function rwLoad(keep){
+  const seq = ++rw.seq; rw.loading = true; rw.error = null; if(!keep){ rw.det = {}; rw.sel.clear(); rw.prices = {}; rw.done = {}; } if(state.view==='regieweek') render();
+  try{ const d = state.connected ? await rwApi(rw.until ? '?tot='+rw.until : '') : rwDemo(); if(seq!==rw.seq) return; rw.d = d; rw.until = d.until; }
+  catch(e){ if(seq!==rw.seq) return; rw.error = e.message; }
+  rw.loading = false; if(state.view==='regieweek') render(); if(!rw.d || rw.error) return;
+  const todo = rw.d.items.map(x=>x.key).filter(k=>!rw.det[k]);
+  const next = async () => { while(todo.length && seq===rw.seq){ const k = todo.shift(); await rwDetail(k, seq); } }; await Promise.all([next(), next()]);
+}
+async function rwDetail(key, seq){
+  rw.det[key] = {loading:true}; let r;
+  try{ r = {d: state.connected ? await rwApi('/detail?' + new URLSearchParams({key, tot:rw.until})) : rwDemoDet(key)}; }catch(e){ r = {error:e.message}; }
+  if(seq!=null && seq!==rw.seq) return; rw.det[key] = r; const x = rw.d.items.find(i=>i.key===key); if(x && rwClean(x)) rw.sel.add(key);
+  if(state.view==='regieweek' && !(document.activeElement && document.activeElement.matches('[data-rwprice]'))) render();
+}
+const RW_WHY = {verslag:'werkbon of verslag ontbreekt', project:'nog geen project', uren:'geen uren op het project', interventie:'betalend of garantie nog te kiezen'};
+function viewRegieWeek(){
+  if(!rw.d && !rw.loading && !rw.error) setTimeout(()=>rwLoad(), 0);
+  const d = rw.d, head = `<div class="pagehead"><h1>Regie factureren</h1><div class="desc">Alle regiewerken die nog te factureren zijn. Vink aan en maak de concepten in één keer. Nakijken, boeken en versturen doe je in Teamleader.</div></div>`;
+  if(!d) return head + (rw.error ? `<div class="warnbox crit">${esc(rw.error)} <button class="backlink" data-rwretry>opnieuw proberen</button></div>` : '<div class="sub">Laden…</div>');
+  const sel = d.items.filter(x=>rw.sel.has(x.key) && rwCan(x)), tot = sel.reduce((s,x)=>s+rwTotal(x.key),0), wait = d.items.filter(x=>(rw.det[x.key]||{loading:true}).loading).length, dis = rw.busy?'disabled':'';
+  const card = x => { const t = rw.det[x.key]||{loading:true}, v = t.d, done = rw.done[x.key], can = rwCan(x), open = rw.open.has(x.key) || (v && rwNoPrice(x.key).length>0 && !done), np = rwNoPrice(x.key).length;
+    const lines = !v || !open ? '' : `<div style="overflow-x:auto; margin-top:8px;"><table class="ledger" style="font-size:13px;"><tbody>${v.lines.map((l,i)=>`${l.section && (!i || v.lines[i-1].section!==l.section) ? `<tr><td colspan="4" style="background:#F4F7EF;"><b>${esc(l.section)}</b></td></tr>` : ''}<tr><td style="white-space:normal;">${esc(l.description)}</td><td class="r">${String(l.quantity).replace('.',',')} ${esc(l.unit||'')}</td><td class="r">${l.amount===0 && !x.ticket && !done ? `<input type="text" inputmode="decimal" data-rwprice="${esc(x.key)}|${i}" value="${esc((rw.prices[x.key]||{})[i]==null?'':rw.prices[x.key][i])}" placeholder="prijs" aria-label="Prijs per stuk voor ${esc(l.description)}" ${dis} style="width:80px; text-align:right; padding:3px 6px;">` : rwEur(l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)}</td><td class="r">${rwEur((l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)*l.quantity)}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="panel rw-c ${done&&done.id?'done':''}"><div class="rw-h"><input type="checkbox" data-rwsel="${esc(x.key)}" ${rw.sel.has(x.key)&&can?'checked':''} ${dis||(can?'':'disabled')} aria-label="${esc(x.customer)} factureren">
+      <div style="flex:1; min-width:220px;"><b style="font-size:14px;">${esc(x.customer)}</b><div class="sub">${x.ticket?`Ticket ${esc(x.ticket.number)}: ${esc(x.ticket.subject||'')} · `:''}${x.projects.map(p=>`<a href="#" data-rwproj="${esc(p.dealId||'')}">${esc(p.title)}</a>`).join(', ')}</div><div class="sub">${x.from===x.to?bcDay(x.from):`${bcDay(x.from)} – ${bcDay(x.to)}`} · ${owH(x.hours)}${v&&v.vat!=null?` · ${Math.round(v.vat*100)}% btw`:''}</div></div>
+      <div style="text-align:right; white-space:nowrap;"><b style="font-size:15px;" data-rwtot="${esc(x.key)}">${v ? rwEur(rwTotal(x.key)) : t.error ? '—' : '…'}</b><div class="sub">excl. btw</div></div>${v?`<button class="q-btn ghost" data-rwopen="${esc(x.key)}">${open?'Verberg':'Details'}</button>`:''}</div>
+      ${done ? (done.id ? `<div class="warnbox">✓ Concept gemaakt. <a href="${esc(draftUrl({id:done.id}))}" target="_blank" rel="noopener">Openen in Teamleader →</a>${(done.warnings||[]).map(w=>`<div>⚠ ${esc(w)}</div>`).join('')}</div>` : `<div class="warnbox crit">Niet gemaakt: ${esc(done.error)}</div>`) : `
+      ${t.error?`<div class="warnbox crit">${esc(t.error)}</div>`:''}${v&&v.blocked?`<div class="warnbox crit">${esc(v.blocked)}</div>`:''}${np?`<div class="warnbox">⚠ ${np} materiaallijn${np===1?'':'en'} zonder prijs. ${x.ticket?'Vul ze in op het concept.':'Vul ze hieronder in, anders staan ze op € 0 op het concept.'}</div>`:''}
+      ${x.projects.some(p=>p.final)?'<div class="warnbox">⚠ Dit project kreeg al een eindfactuur. Kijk na of dit werk daar niet op staat.</div>':''}${x.open.length?`<div class="warnbox">⚠ Nog niet volledig bij deze klant: ${x.open.map(o=>`${bcDay(o.date)} ${esc(o.title||'')}${o.who?` (${esc(o.who)})`:''}, ${RW_WHY[o.state]||''}`).join(' · ')}. <button class="backlink" data-rwcheck>Oplossen →</button></div>`:''}${v?v.warnings.map(w=>`<div class="warnbox">⚠ ${esc(w)}</div>`).join(''):''}`}${lines}</div>`; };
+  return `${head}${rw.error?`<div class="warnbox crit" style="margin-bottom:10px;">${esc(rw.error)}</div>`:''}
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;"><span style="font-size:13px;">Werk tot en met</span><div class="ag-seg"><button class="${d.until===d.lastSunday?'on':''}" data-rwuntil="${d.lastSunday}" ${dis}>zondag ${fmt(d.lastSunday).slice(0,5)}</button><button class="${d.until===d.today?'on':''}" data-rwuntil="${d.today}" ${dis}>vandaag</button></div><input type="date" id="rwDate" value="${d.until}" max="${d.today}" ${dis} aria-label="Werk tot en met" style="padding:4px 6px;"><button class="pill-btn" data-rwretry ${dis}>Vernieuwen</button>${rw.loading?'<span class="sub">Laden…</span>':wait?`<span class="sub">Bedragen berekenen, nog ${wait}…</span>`:''}</div>
+    ${d.missing?`<div class="warnbox" style="margin-bottom:12px;">⚠ Er ${d.missing===1?'ontbreekt nog 1 werkbon':`ontbreken nog ${d.missing} werkbonnen`} tot en met deze dag. <button class="backlink" data-rwcheck>Bekijken in "Alles gefactureerd?" →</button></div>`:''}
+    ${d.items.map(card).join('') || '<div class="panel" style="padding:16px;">Geen regiewerk te factureren tot en met deze dag.</div>'}
+    ${d.later.length?`<div class="sub" style="margin-top:8px;">Pas na deze dag gewerkt: ${esc(d.later.join(', '))}.</div>`:''}
+    ${d.items.length?`<div class="rw-bar"><span><b>${sel.length}</b> aangevinkt · <b id="rwSum">${rwEur(tot)}</b> excl. btw</span><button class="q-btn" data-rwgo ${dis||(sel.length?'':'disabled')}>${rw.busy?esc(rw.busy):`${sel.length||''} concept${sel.length===1?'':'en'} maken in Teamleader`}</button></div>`:''}`;
+}
+async function rwGo(){
+  if(rw.busy) return; const list = rw.d.items.filter(x=>rw.sel.has(x.key) && rwCan(x)); if(!list.length) return;
+  for(const x of list) for(const i of Object.keys(rw.prices[x.key]||{})){ const v = rwPrice(x.key,i); if(v!=null && !(v>=0)){ rw.error = `Ongeldige prijs bij ${x.customer}.`; return render(); } }
+  const np = list.reduce((s,x)=>s+rwNoPrice(x.key).length,0), op = list.filter(x=>x.open.length).length;
+  if(!confirm(`${list.length} conceptfactu${list.length===1?'ur':'ren'} maken in Teamleader, samen ${rwEur(list.reduce((s,x)=>s+rwTotal(x.key),0))} excl. btw?${np?`\n\n${np} materiaallijn${np===1?'':'en'} staan nog op € 0.`:''}${op?`\n\nBij ${op} klant${op===1?'':'en'} ontbreekt nog iets.`:''}`)) return;
+  rw.error = null; const until = rw.until;
+  for(let n = 0; n<list.length; n++){ const x = list[n]; rw.busy = `Bezig, ${n+1} van ${list.length}…`; render();
+    const prices = {}; Object.keys(rw.prices[x.key]||{}).forEach(i=>{ const v = rwPrice(x.key,i); if(v!=null) prices[i] = v; });
+    try{ if(!state.connected) throw new Error('demo-modus, er wordt niets gemaakt.'); const r = await rwApi('/factuur', {key:x.key, until, expected:rw.det[x.key].d.total, prices}); rw.done[x.key] = {id:r.invoiceId, warnings:r.warnings}; rw.sel.delete(x.key); }
+    catch(e){ rw.done[x.key] = {error:e.message}; } }
+  rw.busy = null; bc.data = null; if(state.connected){ rgChanged(); mg.data = null; } render();
+}
+function bindRegieWeek(main){
+  const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); }));
+  on('[data-rwretry]','click', ()=>{ rw.error = null; rwLoad(); });
+  on('[data-rwuntil]','click', el=>{ rw.until = el.dataset.rwuntil; rwLoad(); }); on('#rwDate','change', el=>{ if(el.value){ rw.until = el.value; rwLoad(); } });
+  on('[data-rwsel]','change', el=>{ if(el.checked) rw.sel.add(el.dataset.rwsel); else rw.sel.delete(el.dataset.rwsel); render(); });
+  on('[data-rwopen]','click', el=>{ const k = el.dataset.rwopen; if(rw.open.has(k)) rw.open.delete(k); else rw.open.add(k); render(); });
+  on('[data-rwprice]','change', el=>{ const [k,i] = el.dataset.rwprice.split('|'); (rw.prices[k] = rw.prices[k]||{})[i] = el.value.trim(); rw.open.add(k); setTimeout(render, 0); });
+  on('[data-rwproj]','click', async el=>{ const id = el.dataset.rwproj; if(!id) return; if(!PROJECTS.some(p=>p.id===id)) await refreshCockpitData(); if(PROJECTS.some(p=>p.id===id)) openProject(id); });
+  on('[data-rwcheck]','click', ()=>{ bc.week = null; bc.data = null; goTo('billcheck'); });
+  on('[data-rwgo]','click', rwGo);
 }
 /* Excel van Isabel inlezen en vergelijken, zolang beide naast elkaar lopen */
 const LG_DIFF = [
@@ -15803,6 +15885,7 @@ function render(){
       case 'supturn': html = canFin() ? viewSupTurn() : viewDashboard(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
+      case 'regieweek': html = canFin() ? viewRegieWeek() : viewDashboard(); break;
       case 'billcheck': html = canFin() ? viewBillCheck() : viewDashboard(); break;
       case 'ledger': html = canFin() ? viewLedger() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
@@ -15878,6 +15961,7 @@ function render(){
   bindInvoiceHold(main);
   bindRegie(main);
   if(state.view==='billcheck') bindBillCheck(main);
+  if(state.view==='regieweek') bindRegieWeek(main);
   if(state.view==='ledger') bindLedger(main);
   bindNoProj(main);
   bindProjectClose(main);
