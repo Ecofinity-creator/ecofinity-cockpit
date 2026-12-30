@@ -9,7 +9,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const same = (a, b) => fingerprint({ ...a, project: null, deal: null }) === fingerprint({ ...b, project: null, deal: null });
 
 class DraftLinks {
-  constructor({ client, pool, financeService }) { Object.assign(this, { client, pool, finance: financeService }); }
+  constructor({ client, pool, financeService, material = null }) { Object.assign(this, { client, pool, finance: financeService, material }); }
 
   async _draft(id) {
     let inv;
