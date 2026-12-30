@@ -7,12 +7,14 @@ const it0 = { conversation_id: 'c1', subject: 'Prijs boiler', to_emails: ['jan@m
 assert.strictEqual(classify(it0, m0({ conversationId: 'c1' })), 'antwoord'); assert.strictEqual(classify(it0, m0({ subject: 'RE: prijs boiler' })), 'antwoord', 'nieuw gesprek, zelfde onderwerp'); assert.strictEqual(classify(it0, m0({ subject: 'Antw: Prijs boiler', from: A('els@maes.be') })), 'antwoord', 'collega antwoordt');
 assert.strictEqual(classify(it0, m0()), 'nakijken'); assert.strictEqual(classify(it0, m0({ from: A('x@ander.be') })), null); assert.strictEqual(classify(it0, m0({ subject: 'Prijs boiler', from: A('x@ander.be') })), null, 'onbekende met zelfde onderwerp'); assert.strictEqual(classify(it0, m0({ conversationId: 'c1', receivedDateTime: '2027-01-04T08:00:00Z' })), null, 'ouder dan de mail');
 assert.strictEqual(classify(it0, m0({ conversationId: 'c1', subject: 'Automatisch antwoord: Prijs boiler' })), 'automatisch'); assert.strictEqual(classify(it0, m0({ from: A('postmaster@maes.be'), subject: 'Undeliverable: Prijs boiler' })), 'bounce');
+assert.strictEqual(classify(it0, m0({ from: A('els@maes.be'), subject: 'Offerte 88' })), 'nakijken', 'collega, ander onderwerp'); assert.strictEqual(classify(it0, m0({ from: A('nieuwsbrief@maes.be') })), null);
+const al = { ...it0, answerers: ['els@gmail.com', '@holding.eu'] }; assert.strictEqual(classify(al, m0({ from: A('els@gmail.com'), subject: 'RE: Prijs boiler' })), 'antwoord'); assert.strictEqual(classify(al, m0({ from: A('x@sales.holding.eu') })), 'nakijken'); assert.strictEqual(classify(al, m0({ from: A('x@nietholding.eu') })), null); assert.strictEqual(classify(it0, m0({ from: A('els@gmail.com') })), null);
 assert.throws(() => cleanSettings({ first: ' ' }), (e) => e.status === 400); assert.deepStrictEqual([cleanSettings({ days: 0, max: 9 }).days, cleanSettings({ max: 0 }).max], [5, 0]);
 
 (async () => {
   if (!process.env.TEST_DATABASE_URL) { console.log('AWAIT REPLY TESTS OK (zonder database)'); return; }
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
-  const wipe = async () => { await pool.query('DELETE FROM awaited_mails'); await pool.query("DELETE FROM settings WHERE key IN ('await_reply','await_reply_cursor')"); };
+  const wipe = async () => { await pool.query('DELETE FROM awaited_mails'); await pool.query('DELETE FROM awaited_reply_from'); await pool.query("DELETE FROM settings WHERE key IN ('await_reply','await_reply_cursor')"); };
   await wipe(); let box = []; let down = false; const out = []; let refuse = null; const own = [];
   const graph = async (url) => {
     if (down) throw new Error('graph plat'); const one = /messages\/([^?]+)\?/.exec(url); if (one) return /uniqueBody/.test(url) ? { uniqueBody: { content: 'Beste, graag prijs <2 stuks>' } } : box.find((m) => m.id === decodeURIComponent(one[1]));
@@ -49,5 +51,14 @@ assert.throws(() => cleanSettings({ first: ' ' }), (e) => e.status === 400); ass
   box.push(inn('c-d', '2027-01-06', 'x@y.be')); assert.ok((await s.recent({ days: 14 })).items); assert.strictEqual((await s.add({ graphId: 'graph-id-d', days: 5 })).status, 'antwoord'); await assert.rejects(s.add({ graphId: 'graph-id-d', days: 5 }), (e) => e.status === 409); await assert.rejects(s.add({ graphId: 'graph-id-e', days: 5 }), (e) => e.status === 409);
   await s.act((await get('d')).id, { action: 'wachten', days: 3 }, null, at('2027-01-25')); assert.deepStrictEqual([(await get('d')).status, (await get('d')).dueOn], ['wacht', '2027-01-28']);
   for (const b of [{ action: 'x' }, { action: 'uitstellen', days: 0 }]) await assert.rejects(s.act((await get('g')).id, b), (e) => e.status === 400); // eslint-disable-line no-await-in-loop
+  // centraal adres: iemand anders antwoordt
+  await wipe(); box = [sent('h', '2027-02-01', 'prijzen@groot.be'), sent('k', '2027-02-01', 'prijzen@groot.be'), inn('nieuw', '2027-02-02', 'els@holding.eu', { subject: 'Offerte 88' })]; for (const n of ['h', 'k']) await s.add({ graphId: `graph-id-${n}`, days: 5 }); // eslint-disable-line no-await-in-loop
+  assert.strictEqual((await get('h')).status, 'wacht'); const hid = (await get('h')).id;
+  for (const from of ['@gmail.com', 'geen adres', 'isabel@ecofinity.eu', '']) await assert.rejects(s.act(hid, { action: 'van', from }), (e) => e.status === 400); // eslint-disable-line no-await-in-loop
+  assert.strictEqual((await s.act(hid, { action: 'van', from: '@Holding.eu' })).status, 'nakijken', 'wat al binnen was telt meteen'); assert.deepStrictEqual((await get('k')).answerers, ['@holding.eu'], 'onthouden voor elke mail naar dat adres');
+  await s.act(hid, { action: 'nietvan', from: '@holding.eu' }); assert.deepStrictEqual((await get('h')).answerers, []);
+  const got = (await s.received(hid)).items; assert.strictEqual(got.length, 1); box[2].id = 'graph-in-nieuw'; await s.act(hid, { action: 'antwoord', graphId: 'graph-in-nieuw' }); assert.deepStrictEqual([(await get('h')).status, (await get('h')).replyFrom, (await get('k')).answerers], ['antwoord', 'els@holding.eu', ['els@holding.eu']]);
+  // antwoord op de ene zaak zet de andere bij dezelfde firma niet op nakijken
+  const w = await s._withFrom((await pool.query("SELECT * FROM awaited_mails WHERE subject = 'Prijs k'")).rows); const two = [{ ...w[0], id: 0, conversation_id: 'cc', status: 'wacht' }, w[0]]; await s._incoming(inn('cc', '2027-02-03', 'els@holding.eu'), two); assert.deepStrictEqual(two.map((x) => x.status), ['antwoord', 'wacht']);
   await wipe(); await pool.end(); console.log('AWAIT REPLY TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

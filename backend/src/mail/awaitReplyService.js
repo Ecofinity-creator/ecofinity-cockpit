@@ -2,7 +2,7 @@
  * "Wacht op antwoord": mails uit één mailbox (steven@) waarop binnen x dagen een antwoord moet komen.
  *  - Aanduiden: bij het versturen steven+5@… in BCC (5 = aantal kalenderdagen), of achteraf in de cockpit.
  *  - Antwoord in hetzelfde gesprek (of zelfde afzender en onderwerp) sluit de zaak. Een andere mail van dezelfde
- *    persoon zet ze op "nakijken": er vertrekt dan niets tot iemand gekeken heeft. Automatische antwoorden tellen niet.
+ *    persoon (of een collega, of iemand die Steven aanduidde als antwoorder) zet ze op "nakijken": er vertrekt dan niets tot iemand gekeken heeft. Automatische antwoorden tellen niet.
  *  - Geen antwoord: 's ochtends een mail aan Steven met wat die dag vertrekt, vanaf 13 u de herinnering zelf, vanuit zijn
  *    mailbox en in hetzelfde gesprek. Na het maximum: enkel nog "bellen".
  * Leest met Mail.Read (Graph); wijzigt nooit iets aan de mails zelf.
@@ -20,6 +20,7 @@ const DEFAULTS = {
 const SELECT = 'id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,internetMessageId,conversationId,bodyPreview,isDraft,webLink';
 const OPEN = ['wacht', 'nakijken', 'bellen', 'fout'];
 const BOUNCE = /undeliverable|onbestelbaar|niet (af)?geleverd|delivery status|delivery has failed|mail delivery failed|returned mail/i;
+const BULK = /^(news|nieuws|nieuwsbrief|newsletter|marketing|promo|mailing|facturen|invoice|invoices|boekhouding)[^@]*@/i;
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
 const FMT_HM = new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -47,12 +48,14 @@ function tagDays(msg, mailbox) {
 function classify(item, msg) {
   if (new Date(msg.receivedDateTime) <= new Date(item.sent_at)) return null;
   const from = adr(msg.from); const same = !!item.conversation_id && msg.conversationId === item.conversation_id; const topic = bareSubject(item.subject); const sameTopic = topic.length > 2 && bareSubject(msg.subject) === topic;
-  const people = [...(item.to_emails || []), ...(item.cc_emails || [])]; const known = people.includes(from);
+  const people = [...(item.to_emails || []), ...(item.cc_emails || [])];
+  // answerers: zelf aangeduid wie er antwoordt voor een centraal adres (adres of @domein)
+  const known = people.includes(from) || (item.answerers || []).some((x) => (x.startsWith('@') ? from.endsWith(x) || from.endsWith(`.${x.slice(1)}`) : x === from));
   if (BOUNCE.test(msg.subject || '') || /^(postmaster|mailer-daemon|microsoftexchange)/.test(from)) return same || (topic.length > 5 && low(msg.subject).includes(topic)) ? 'bounce' : null;
   const colleague = people.some((p) => companyDomain(p) && companyDomain(p) === companyDomain(from));
   if (isAutomatic(msg)) return same || known ? 'automatisch' : null;
   if (same || (sameTopic && (known || colleague))) return 'antwoord';
-  return known ? 'nakijken' : null;
+  return known || (colleague && !BULK.test(from)) ? 'nakijken' : null;
 }
 
 function cleanSettings(b = {}, cur = DEFAULTS) {
@@ -80,6 +83,33 @@ class AwaitReplyService {
   async saveSettings(body) {
     const s = cleanSettings(body, await this.settings());
     await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [KEY, JSON.stringify(s)]); return s;
+  }
+
+  /** Wie er voor deze adressen kan antwoorden (answerers) bij de zaken zetten. */
+  async _withFrom(items) {
+    const all = [...new Set(items.flatMap((i) => [...i.to_emails, ...i.cc_emails]))]; const l = all.length ? await this._q('SELECT address, reply_from FROM awaited_reply_from WHERE address = ANY($1) ORDER BY reply_from', [all]) : [];
+    for (const i of items) i.answerers = [...new Set(l.filter((x) => i.to_emails.includes(x.address) || i.cc_emails.includes(x.address)).map((x) => x.reply_from))];
+    return items;
+  }
+
+  async _remember(it, from, author) {
+    const v = low(from); const dom = v.startsWith('@') ? v.slice(1) : null;
+    if (dom ? !companyDomain(dom) : !EMAIL_RE.test(v)) throw fail(400, dom ? 'Geef een bedrijfsdomein, bv. @leverancier.be. Een algemeen domein zoals gmail kan niet.' : 'Geef een geldig e-mailadres, of @domein.');
+    if (this._own(dom ? `x@${dom}` : v)) throw fail(400, 'Dit is een eigen adres.');
+    for (const a of it.to_emails) if (a !== v) await this.pool.query('INSERT INTO awaited_reply_from (address, reply_from, author) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [a, v, author]); // eslint-disable-line no-await-in-loop
+  }
+
+  /** Wat al binnenkwam opnieuw bekijken voor één zaak. */
+  async _recheck(id) {
+    const row = await this._withFrom(await this._q('SELECT * FROM awaited_mails WHERE id = $1', [id]));
+    for (const x of await this._messages(row[0].sent_at)) if (adr(x.from) && !this._own(adr(x.from))) await this._incoming(x, row); // eslint-disable-line no-await-in-loop
+    return row[0].status;
+  }
+
+  /** Ontvangen mails sinds deze zaak: hieruit duidt Steven zelf het antwoord aan. */
+  async received(id) {
+    const it = await this._item(id); const l = (await this._messages(it.sent_at)).filter((m) => { const a = adr(m.from); return a && !this._own(a) && !isAutomatic(m); });
+    return { items: l.reverse().slice(0, 300).map((m) => ({ id: m.id, from: adr(m.from), name: (m.from.emailAddress.name || '').slice(0, 120), subject: m.subject || '(geen onderwerp)', preview: String(m.bodyPreview || '').slice(0, 140), at: m.receivedDateTime })) };
   }
 
   // ---------- lezen ----------
@@ -146,9 +176,10 @@ class AwaitReplyService {
   }
 
   async _incoming(msg, open) {
-    for (const it of open) {
-      if (!OPEN.includes(it.status)) continue;
-      const what = classify(it, msg); if (!what) continue;
+    const hits = open.filter((it) => OPEN.includes(it.status)).map((it) => [it, classify(it, msg)]).filter((x) => x[1]);
+    const clear = hits.some((x) => x[1] === 'antwoord'); // duidelijk antwoord op één zaak: andere zaken bij dezelfde firma niet op "nakijken" zetten
+    for (const [it, what] of hits) {
+      if (clear && what === 'nakijken') continue;
       const from = adr(msg.from); const text = String(msg.bodyPreview || '').slice(0, 300);
       if (what === 'automatisch') { it.note = `Automatisch antwoord op ${fmt(dayOf(msg.receivedDateTime))}: ${text}`.slice(0, 300); await this.pool.query('UPDATE awaited_mails SET note = $2, updated_at = now() WHERE id = $1', [it.id, it.note]); continue; } // eslint-disable-line no-await-in-loop
       if (what === 'bounce') { it.status = 'fout'; await this.pool.query("UPDATE awaited_mails SET status = 'fout', note = $2, updated_at = now() WHERE id = $1", [it.id, 'De mail kon niet afgeleverd worden. Kijk het adres na.']); continue; } // eslint-disable-line no-await-in-loop
@@ -162,13 +193,13 @@ class AwaitReplyService {
   async scan(now = new Date()) {
     const cur = (await this._q('SELECT value FROM settings WHERE key = $1', [CURSOR]))[0]; const since = cur && cur.value.at ? new Date(new Date(cur.value.at).getTime() - 10 * 60000) : new Date(now.getTime() - 10 * 60000);
     const msgs = await this._messages(since); let added = 0;
-    const open = await this._q('SELECT * FROM awaited_mails WHERE status = ANY($1)', [OPEN]);
+    const open = await this._withFrom(await this._q('SELECT * FROM awaited_mails WHERE status = ANY($1)', [OPEN]));
     for (const m of msgs) {
       const from = adr(m.from);
       if (from === this.mailbox) {
         const days = tagDays(m, this.mailbox);
         /* eslint-disable no-await-in-loop */
-        if (days) { const id = await this._track(m, days); if (id) { added += 1; const row = (await this._q('SELECT * FROM awaited_mails WHERE id = $1', [id]))[0]; const i = open.findIndex((x) => x.id === id); if (i >= 0) open[i] = row; else open.push(row); } } else {
+        if (days) { const id = await this._track(m, days); if (id) { added += 1; const row = (await this._withFrom(await this._q('SELECT * FROM awaited_mails WHERE id = $1', [id])))[0]; const i = open.findIndex((x) => x.id === id); if (i >= 0) open[i] = row; else open.push(row); } } else {
           // zelf nog iets gestuurd in dat gesprek: de termijn begint opnieuw (geldt ook voor onze eigen herinnering)
           const it = open.find((x) => x.conversation_id && x.conversation_id === m.conversationId && ['wacht', 'bellen'].includes(x.status) && new Date(m.sentDateTime) > new Date(x.sent_at));
           if (it) { const due = addDays(dayOf(m.sentDateTime), it.days); await this.pool.query('UPDATE awaited_mails SET due_on = GREATEST(due_on, $2::date), updated_at = now() WHERE id = $1 AND due_on < $2::date', [it.id, due]); }
@@ -242,11 +273,11 @@ class AwaitReplyService {
 
   // ---------- scherm ----------
   async list(now = new Date()) {
-    const rows = await this._q(`SELECT *, due_on::text AS due FROM awaited_mails WHERE status = ANY($1) OR updated_at > now() - interval '14 days' ORDER BY due_on, id`, [OPEN]); const today = dayOf(now);
+    const rows = await this._withFrom(await this._q(`SELECT *, due_on::text AS due FROM awaited_mails WHERE status = ANY($1) OR updated_at > now() - interval '14 days' ORDER BY due_on, id`, [OPEN])); const today = dayOf(now);
     const s = await this.settings(); const [u, d] = this.mailbox.split('@');
     return { configured: this.configured, mailbox: this.mailbox, tag: this.mailbox ? `${u}+${s.days}@${d}` : null, settings: s, lastRun: this.lastRun, today,
       items: rows.map((r) => ({ id: r.id, status: r.status, subject: r.subject, to: r.to_emails, cc: r.cc_emails, name: r.to_name, preview: r.preview, link: r.web_link, sentAt: r.sent_at, days: r.days, dueOn: r.due, late: r.due < today, reminders: r.reminders, lastReminder: r.last_reminder, autoRemind: r.auto_remind,
-        note: r.note, replyAt: r.reply_at, replyFrom: r.reply_from, replyPreview: r.reply_preview, replyLink: r.reply_link, dealId: r.deal_id, dealLabel: r.deal_label, text: this._text(r, s), custom: !!r.custom_text })) };
+        note: r.note, replyAt: r.reply_at, replyFrom: r.reply_from, replyPreview: r.reply_preview, replyLink: r.reply_link, dealId: r.deal_id, dealLabel: r.deal_label, answerers: r.answerers, text: this._text(r, s), custom: !!r.custom_text })) };
   }
 
   /** Recente verzonden mails die nog niet opgevolgd worden. */
@@ -265,18 +296,23 @@ class AwaitReplyService {
     const m = await this.graph(`${this._base()}/messages/${encodeURIComponent(graphId)}?$select=${SELECT}`);
     if (adr(m.from) !== this.mailbox || m.isDraft) throw fail(400, 'Dit is geen verzonden mail.');
     const id = await this._track(m, n); if (!id) throw fail(409, 'Deze mail wordt al opgevolgd, of ging enkel naar collega’s.');
-    const row = await this._q('SELECT * FROM awaited_mails WHERE id = $1', [id]);
-    for (const x of await this._messages(m.sentDateTime)) if (adr(x.from) && !this._own(adr(x.from))) await this._incoming(x, row); // eslint-disable-line no-await-in-loop
-    return { ok: true, id, status: row[0].status };
+    return { ok: true, id, status: await this._recheck(id) };
   }
 
   async _item(id) { const n = Number(id); const r = Number.isInteger(n) && n > 0 ? (await this._q('SELECT * FROM awaited_mails WHERE id = $1', [n]))[0] : null; if (!r) throw fail(404, 'Niet gevonden.'); return r; }
 
-  /** actie: klaar | uitstellen (dagen) | wachten (dagen, opnieuw beginnen) | nu (tekst) | tekst | deal | auto */
-  async act(id, { action, days, text, deal, on } = {}, author = null, now = new Date()) {
+  /** actie: klaar | uitstellen (dagen) | wachten (dagen, opnieuw beginnen) | nu (tekst) | tekst | deal | auto | van (wie antwoordt er) | nietvan | antwoord (deze ontvangen mail) */
+  async act(id, { action, days, text, deal, on, from, graphId, remember } = {}, author = null, now = new Date()) {
     const it = await this._item(id); const d = parseInt(days, 10); const needDays = () => { if (!(d >= 1 && d <= 60)) throw fail(400, 'Geef een aantal dagen tussen 1 en 60.'); };
     const body = String(text == null ? '' : text).replace(/\r/g, '').trim().slice(0, 4000); const set = (sql, p = []) => this.pool.query(`UPDATE awaited_mails SET ${sql}, updated_at = now() WHERE id = $1`, [it.id, ...p]);
     if (action === 'klaar') await set("status = 'klaar'");
+    else if (action === 'van') { await this._remember(it, from, author); if (OPEN.includes(it.status)) return { ok: true, status: await this._recheck(it.id) }; } else if (action === 'nietvan') await this.pool.query('DELETE FROM awaited_reply_from WHERE address = ANY($1) AND reply_from = $2', [[...it.to_emails, ...it.cc_emails], low(from)]);
+    else if (action === 'antwoord') {
+      if (!/^[A-Za-z0-9_\-=+/]{10,500}$/.test(String(graphId || ''))) throw fail(400, 'Ongeldige mail.');
+      const m = await this.graph(`${this._base()}/messages/${encodeURIComponent(graphId)}?$select=${SELECT}`); const a = adr(m.from); if (!a || this._own(a)) throw fail(400, 'Dit is geen ontvangen mail.');
+      if (remember !== false && !it.to_emails.includes(a)) await this._remember(it, a, author);
+      await set("status = 'antwoord', reply_at = $2, reply_from = $3, reply_preview = $4, reply_link = $5", [m.receivedDateTime, a, String(m.bodyPreview || '').slice(0, 300), m.webLink || null]);
+    }
     else if (action === 'uitstellen') { needDays(); await set("status = 'wacht', due_on = $2, announced_at = NULL", [addDays(dayOf(now), d)]); } else if (action === 'wachten') {
       needDays(); await set("status = 'wacht', days = $2, due_on = $3, reminders = 0, announced_at = NULL, note = NULL, reply_at = NULL, reply_from = NULL, reply_preview = NULL, reply_link = NULL, auto_remind = TRUE", [d, addDays(dayOf(now), d)]); await this.pool.query('DELETE FROM awaited_mail_reminders WHERE mail_id = $1', [it.id]);
     } else if (action === 'tekst') await set('custom_text = $2', [body || null]);

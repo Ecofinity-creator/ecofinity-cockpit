@@ -1929,3 +1929,11 @@ CREATE TABLE IF NOT EXISTS awaited_mail_reminders (
   at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (mail_id, n)
 );
+-- Wie antwoordt er voor een (centraal) adres? reply_from = e-mailadres of @domein; onthouden voor volgende mails naar dat adres
+CREATE TABLE IF NOT EXISTS awaited_reply_from (
+  address    TEXT NOT NULL,
+  reply_from TEXT NOT NULL,
+  author     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (address, reply_from)
+);

@@ -17,6 +17,7 @@ module.exports = function buildAwaitReplyRouter({ service, allowedOrigins }) {
   router.get('/', wrap(() => service.list()));
   router.get('/verzonden', wrap((req) => service.recent({ days: req.query.dagen })));
   router.get('/deals', wrap(async (req) => ({ items: await service.searchDeals(String(req.query.q || '').slice(0, 80)) })));
+  router.get('/:id/ontvangen', wrap((req) => service.received(req.params.id)));
   router.post('/', wrap((req) => service.add(req.body || {})));
   router.post('/instellingen', wrap(async (req) => ({ settings: await service.saveSettings(req.body || {}) })));
   router.post('/test', wrap(() => service.test()));
