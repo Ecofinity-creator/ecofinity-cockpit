@@ -5,6 +5,7 @@ const cust = { id: 'c', type: 'contact', name: 'An' }; const s = (x, ctx) => { c
 assert.strictEqual(s({ report: false }), 'verslag'); assert.strictEqual(s({ report: false }, { exempt: 'Niet doorgegaan' }), 'vrij');
 assert.strictEqual(s({ visitType: 'taak', customer: null }), null, 'taak zonder klant telt niet mee'); assert.strictEqual(s({ visitType: 'taak' }), 'taakklant');
 assert.strictEqual(s({ visitType: 'bezoek' }), 'bezoek'); assert.strictEqual(s({ visitType: 'bezoek', customer: null }), 'klant'); assert.strictEqual(s({}), 'project'); assert.strictEqual(s({ customer: null }), 'klant'); assert.strictEqual(s({ kind: 'weg' }), 'weg');
+assert.strictEqual(s({ visitType: 'bezoek', worked: true }), 'project', 'bezoek met werkbon is werk'); assert.strictEqual(s({ visitType: 'bezoek', worked: true }, { project: { mode: 'vast', closed: false } }), 'vast');
 // interventies
 assert.strictEqual(s({}, { intervention: { billing: 'garantie' } }), 'garantie'); assert.strictEqual(s({}, { intervention: { billing: 'betalend' } }), 'klaar'); assert.strictEqual(s({}, { intervention: { billing: 'te_bepalen' } }), 'interventie');
 assert.strictEqual(s({}, { intervention: { billing: 'betalend', invoice: { state: 'concept' } } }), 'concept');

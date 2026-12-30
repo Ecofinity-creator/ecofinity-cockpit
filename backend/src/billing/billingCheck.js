@@ -53,6 +53,7 @@ function fixedStatus({ day, closed, bill }) {
 /**
  * Status van één voorbije afspraak (of werkbon zonder afspraak). Pure functie, getest.
  * x: { kind, visitType, report, customer, dealId, day }
+ * worked: bezoek met werkbon in plaats van bezoeksverslag, niet enkel door kantoor (Steven, Isabel)
  * ctx: { exempt, intervention {billing, invoice}, project {closed, mode}, bill, regie {rows, materials} }
  */
 function decide(x, ctx = {}) {
@@ -60,12 +61,13 @@ function decide(x, ctx = {}) {
   if (x.kind === 'weg') return st('weg');
   if (x.visitType === 'taak') return x.customer || x.dealId ? st('taakklant') : null; // zonder klant: korte lijst onderaan
   if (!x.report) return st('verslag');
-  if (x.visitType === 'bezoek') return x.customer || x.dealId ? st('bezoek') : st('klant');
+  // een technieker die op "bezoek" een werkbon maakte, heeft gewerkt: dat gaat gewoon de facturatiecontrole in
+  if (x.visitType === 'bezoek' && !x.worked) return x.customer || x.dealId ? st('bezoek') : st('klant');
   const iv = ctx.intervention;
   if (iv && iv.billing === 'garantie') return st('garantie');
   if (iv && iv.billing === 'betalend') return iv.invoice ? invoiced([iv.invoice]) : st('klaar', 'interventie');
   if (iv && iv.billing === 'te_bepalen' && !ctx.project) return st('interventie');
-  if (!ctx.project) return x.customer ? st('project') : st('klant');
+  if (!ctx.project) return x.customer ? st('project', x.worked ? 'bezoek met werkbon' : null) : st('klant');
   if (ctx.project.mode !== 'vast') return regieStatus({ ...(ctx.regie || { rows: [] }), mode: ctx.project.mode });
   return fixedStatus({ day: x.day, closed: ctx.project.closed, bill: ctx.bill });
 }
@@ -152,7 +154,7 @@ class BillingCheckService {
         if (live.some((x) => x.date === e.date && ((x.customer && e.customer && x.customer.id === e.customer.id) || (x.dealId && x.dealId === e.dealId)))) continue;
       } else if (!isEnded(e, now)) continue;
       const wp = own.map((o) => byProject.get(o.project_id) || byDeal.get(o.deal_id)).find(Boolean);
-      const project = byDeal.get(e.dealId) || wp || null; const x = { ...e, kind: e.goneAt ? 'weg' : 'afspraak', eventId: e.id, day, project, who: names(e.userIds) };
+      const project = byDeal.get(e.dealId) || wp || null; const x = { ...e, kind: e.goneAt ? 'weg' : 'afspraak', worked: e.visitType === 'bezoek' && e.workOrder && !e.visitReportId && e.userIds.some((u) => !excluded.includes(u)), eventId: e.id, day, project, who: names(e.userIds) };
       const orderKeys = new Set(own.flatMap((o) => [`w:${o.id}`, `m:${o.id}`]));
       const regie = project && project.mode !== 'vast' ? pick(project, { from: e.date, to: day, test: (k) => orderKeys.has(k) || e.userIds.includes(entryUser.get(k)) }) : null;
       const status = decide(x, { exempt: free.has(key) ? free.get(key).reason : null, intervention: ivBy.get(e.id), project, bill: project && bills.get(project.deal_id), regie });

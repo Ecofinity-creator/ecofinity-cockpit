@@ -9679,7 +9679,7 @@ const BC_ST = { // status -> [label, kleur, uitleg]
   interventie:['Interventie: betalend of garantie?','todo'], uren:['Geen uren op dit project','todo'], uit:['Uren staan uitgevinkt','todo'], extra:['Werk na de laatste factuur','todo'],
   openvast:['Project afgewerkt, nog te factureren','todo'], weg:['Afspraak verwijderd','todo'], klaar:['Klaar om te factureren','klaar'], concept:['Concept staat klaar','wacht'],
   gefactureerd:['Gefactureerd','ok'], vast:['Vaste prijs, via project','ok'], garantie:['Garantie','ok'], bezoek:['Bezoek','ok'], vrij:['Niet te factureren','ok'] };
-const BC_WHY = ['Niet doorgegaan','Commercieel gebaar','Garantie','Fout van ons, geen aanrekening','Al via een andere factuur aangerekend'];
+const BC_WHY = ['Gewoon bezoek, niets aan te rekenen','Niet doorgegaan','Commercieel gebaar','Garantie','Fout van ons, geen aanrekening','Al via een andere factuur aangerekend'];
 async function bcApi(path, body){ const r = await fetch(state.apiBase + '/api/finance/controle' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; }
 function bcDemo(){
   const t = todayIso(), mon = agMonday(t), R = (n, day, state, level, x) => ({key:'e:d'+n, eventId:'d'+n, week:mon, date:day, endDate:day, start:'08:00', end:'12:00', visitType:'werk', kind:'afspraak', state, level, note:null, project:null, ...x}), c = (id,name)=>({id, type:'contact', name}), d = i=>agAdd(mon,i);
@@ -9701,6 +9701,7 @@ const bcDay = d => `${AG_DAYS[agDow(d)]} ${fmt(d).slice(0,5)}`;
 function bcActions(r){
   const b = (a, l, ghost=true) => `<button class="q-btn ${ghost?'ghost':''}" data-bca="${a}|${esc(r.key)}" style="padding:4px 9px;">${l}</button>`, out = [];
   if(r.state==='taakklant') out.push(b('werk','Is werk',false), b('bezoek','Is bezoek'));
+  if(r.eventId && r.kind!=='weg' && !r.customer && ['verslag','klant'].includes(r.state)) out.push(b('taak','Is interne taak'));
   if(['project','extra'].includes(r.state)) out.push(b('project', r.state==='extra'?'Ander project…':'Project kiezen…', false));
   if(r.state==='uren') out.push(b('project','Ander project…'));
   if(r.project && ['klaar','uit','uren','extra','openvast','concept'].includes(r.state)) out.push(b('open','Project openen', !['klaar','openvast','uit'].includes(r.state)));
@@ -9746,13 +9747,14 @@ async function bcDo(fn, msg){
   bc.msg = null; bc.error = null;
   try{ const r = state.connected ? await fn() : {}; bc.dlg = null; bc.msg = state.connected ? (typeof msg==='function' ? msg(r||{}) : msg) : 'Demo-modus: er is niets bewaard.'; }
   catch(e){ if(bc.dlg){ bc.dlg.busy = false; bc.dlg.error = e.message; } else bc.error = e.message; return render(); }
-  if(state.connected){ rgChanged(); mg.data = null; } await bcLoad();
+  if(state.connected){ rgChanged(); mg.data = null; } await bcLoad(true);
 }
 async function bcAct(a, key){
   const r = ((bc.data||{}).rows||[]).find(x=>x.key===key); if(!r) return;
   if(a==='open'){ const id = r.project && r.project.dealId; if(!PROJECTS.some(p=>p.id===id)) await refreshCockpitData(); if(PROJECTS.some(p=>p.id===id)) openProject(id); else { bc.error = 'Dit project staat niet in de cockpit.'; render(); } return; }
   if(a==='iv') return goTo('interventions');
   if(a==='plan'){ state.view = 'agenda'; agf.open = false; agf.hit = r.eventId; ag.anchor = r.date; if(ag.mode==='maand') ag.mode = 'week'; if(agDow(r.date)>=5) ag.showWeekend = true; await agLoad(false); const el = document.querySelector('.found'); if(el) el.scrollIntoView({block:'center', inline:'nearest'}); return; }
+  if(a==='taak') return bcDo(()=>vrPost('/soort/' + encodeURIComponent(r.eventId), {type:'taak'}), 'Staat nu als interne taak en valt buiten de controle.');
   if(a==='werk' || a==='bezoek') return bcDo(()=>vrPost('/soort/' + encodeURIComponent(r.eventId), {type:a}), a==='werk' ? 'Staat nu als werk: er hoort een werkbon bij.' : 'Staat nu als bezoek: er hoort een verslag bij.');
   if(a==='terug') return bcDo(()=>bcApi('/reden', {key, reason:null}), 'Telt opnieuw mee.');
   if(a==='reden'){ bc.dlg = {mode:'reden', row:r, reason:'', busy:false, error:null}; return render(); }
