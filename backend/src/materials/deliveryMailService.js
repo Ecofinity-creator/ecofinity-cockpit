@@ -69,6 +69,20 @@ class DeliveryMailService {
     return (j.value || []).filter((a) => !a.isInline || isPdf(a));
   }
 
+  /** Bijlagen van een bewaarde mail; is die intussen naar een andere map verplaatst (nieuw id), dan zoeken op het vaste mailnummer. */
+  async _attachmentsAnywhere(row) {
+    try { return await this._attachments(row.graph_id, row.mailbox); } catch (e) {
+      const mid = String(row.message_key || '').replace(/^dlv:/, '');
+      if (e.status !== 404 || !/^<.+>$/.test(mid)) throw e;
+      const j = await this.graph(this._u(`/messages?$select=id&$filter=${encodeURIComponent(`internetMessageId eq '${mid.replace(/'/g, "''")}'`)}`, row.mailbox));
+      const id = j.value && j.value[0] && j.value[0].id;
+      if (!id) throw e;
+      await this.pool.query('UPDATE delivery_mails SET graph_id = $2 WHERE id = $1', [row.id, id]);
+      row.graph_id = id;
+      return this._attachments(id, row.mailbox);
+    }
+  }
+
   async _attachmentBytes(graphId, attId, mb) {
     const a = await this.graph(this._u(`/messages/${encodeURIComponent(graphId)}/attachments/${encodeURIComponent(attId)}`, mb));
     return a && a.contentBytes ? Buffer.from(a.contentBytes, 'base64') : null;
@@ -139,7 +153,7 @@ class DeliveryMailService {
   async _insert(m, { state, supplier, ex = {}, refs = [], atts = [], candidates = [], mb = null }) {
     const from = m.from && m.from.emailAddress ? m.from.emailAddress : {};
     const r = await this.pool.query(`INSERT INTO delivery_mails (message_key, graph_id, web_link, received_at, from_address, from_name, subject, supplier_id,
-        status, delivery_date, date_source, tracking_url, shipment_no, order_no, refs, attachments, candidates, state, mailbox, attachments_checked)
+        status, delivery_date, date_source, tracking_url, shipment_no, order_no, refs, attachments, candidates, state, mailbox, attachments_found)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,TRUE) ON CONFLICT (message_key) DO NOTHING RETURNING id`,
     [nk(m), m.id, m.webLink || null, m.receivedDateTime || null, (from.address || '').toLowerCase(), from.name || null, String(m.subject || '').slice(0, 300),
       supplier ? supplier.id : null, ex.status || null, ex.date || null, ex.dateSource || null, ex.trackingUrl || null, ex.shipmentNo || null, ex.orderNo || null,
@@ -210,13 +224,13 @@ class DeliveryMailService {
     if (this._repairing) return 0;
     this._repairing = true; let n = 0;
     try {
-      const rows = (await this.pool.query("SELECT * FROM delivery_mails WHERE NOT attachments_checked AND state IN ('linked','pending') ORDER BY id DESC LIMIT $1", [max])).rows;
+      const rows = (await this.pool.query("SELECT * FROM delivery_mails WHERE NOT attachments_found AND state IN ('linked','pending') ORDER BY id DESC LIMIT $1", [max])).rows;
       for (const row of rows) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          const atts = row.graph_id ? (await this._attachments(row.graph_id, row.mailbox)).map((a) => ({ id: a.id, name: a.name, contentType: a.contentType, size: a.size })) : [];
+          const atts = row.graph_id ? (await this._attachmentsAnywhere(row)).map((a) => ({ id: a.id, name: a.name, contentType: a.contentType, size: a.size })) : [];
           // eslint-disable-next-line no-await-in-loop
-          await this.pool.query('UPDATE delivery_mails SET attachments = $2, attachments_checked = TRUE WHERE id = $1', [row.id, JSON.stringify(atts)]);
+          await this.pool.query('UPDATE delivery_mails SET attachments = $2, attachments_found = TRUE WHERE id = $1', [row.id, JSON.stringify(atts)]);
           if (!atts.length) continue;
           n += 1;
           // eslint-disable-next-line no-await-in-loop
@@ -225,7 +239,7 @@ class DeliveryMailService {
           // mail intussen verplaatst of verwijderd: niet blijven proberen; andere fout: volgende ronde
           if (e.status !== 404) throw e;
           // eslint-disable-next-line no-await-in-loop
-          await this.pool.query('UPDATE delivery_mails SET attachments_checked = TRUE WHERE id = $1', [row.id]);
+          await this.pool.query('UPDATE delivery_mails SET attachments_found = TRUE WHERE id = $1', [row.id]);
         }
       }
       if (n) console.log(`[levering] bijlagen alsnog opgehaald voor ${n} mail(s)`);

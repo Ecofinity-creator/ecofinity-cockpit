@@ -471,7 +471,21 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
 
       // Project met cockpit-beheerde fasen (in Teamleader enkel facturatieschijven): fase in de cockpit
       // op klaar zetten, niets naar de projectmodule van Teamleader.
-      const row = await projectsRepo.getProjectRow(projectId);
+      let row = await projectsRepo.getProjectRow(projectId);
+      const legacyId = row && row.cockpit_managed ? null : await projectsRepo.getLegacyProjectId(projectId);
+      const aliases = legacyId ? await settingsRepo.getPhaseAliases() : null;
+      const byCode = new Map();
+      if (legacyId) for (const ph of await projectsApi.listLegacyPhases(legacyId)) {
+        const code = resolvePhaseCode(ph.title, aliases);
+        if (code && !byCode.has(code)) byCode.set(code, ph);
+      }
+      const current = PHASES.map((p) => ({ code: p.code, ph: byCode.get(p.code) })).find((x) => x.ph && !x.ph.closed);
+      // in Teamleader (net) afgesloten of verwijderd, hier nog lopend: verder in de cockpit in plaats van vastlopen
+      let takenOver = false;
+      if (legacyId && !current && row && reopener) {
+        if (row.closed) throw fail(409, 'Dit project is intussen afgesloten in Teamleader. Open het project in de cockpit en klik op "Heropenen" om verder te gaan.');
+        if (row.current_phase_code === from) { row = await reopener.takeOver(row, author); takenOver = true; }
+      }
       if (row && row.cockpit_managed) {
         if (row.closed) throw fail(409, 'Dit project is al afgewerkt.');
         if (row.current_phase_code !== from) throw fail(409, `De fase is intussen gewijzigd (nu: "${(phaseByCode(row.current_phase_code) || {}).label || '?'}"). Er werd niets aangepast.`);
@@ -494,20 +508,10 @@ function buildPhaseAdvanceRouter({ syncEngine, projectsApi, projectsRepo, settin
           if (legacy) await syncEngine.syncByLegacyProjectId(legacy); else await syncEngine.syncOneDeal(row.deal_id);
         } catch (err) { console.error('[fase] herberekenen mislukt:', err.message); }
         const after = await projectsRepo.getProjectRow(projectId);
-        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: keuring && keuring.ok ? '06a' : (after ? after.current_phase_code : null), closed: after ? after.closed : null, deal: null, invoice, mail, appointment, keuring });
+        return res.json({ ok: true, closedPhaseCode: from, currentPhaseCode: keuring && keuring.ok ? '06a' : (after ? after.current_phase_code : null), closed: after ? after.closed : null, deal: null, invoice, mail, appointment, keuring, takenOver });
       }
 
-      const legacyId = await projectsRepo.getLegacyProjectId(projectId);
       if (!legacyId) throw fail(409, 'Dit project werd (nog) niet teruggevonden in de projectmodule van Teamleader. Zet de fase in Teamleader zelf op klaar.');
-
-      const aliases = await settingsRepo.getPhaseAliases();
-      const phases = await projectsApi.listLegacyPhases(legacyId);
-      const byCode = new Map();
-      for (const ph of phases) {
-        const code = resolvePhaseCode(ph.title, aliases);
-        if (code && !byCode.has(code)) byCode.set(code, ph);
-      }
-      const current = PHASES.map((p) => ({ code: p.code, ph: byCode.get(p.code) })).find((x) => x.ph && !x.ph.closed);
       if (!current) throw fail(409, 'Alle fasen staan in Teamleader al op klaar.');
       if (current.code !== from) {
         throw fail(409, `De fase is intussen gewijzigd in Teamleader (nu: "${PHASES.find((p) => p.code === current.code).label}"). De Kanban wordt ververst; er werd niets aangepast.`);

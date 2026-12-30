@@ -1254,6 +1254,7 @@ CREATE TABLE IF NOT EXISTS delivery_mails (
 );
 ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS mailbox TEXT;
 ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS attachments_checked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS attachments_found BOOLEAN NOT NULL DEFAULT FALSE; -- ook gezocht in andere mailmappen
 -- leesbevestiging of "bekijk online" uit een mail is geen track & trace
 UPDATE delivery_mails SET tracking_url = NULL WHERE tracking_url ~* '/mail/(tracking/open|view)';
 UPDATE projects SET delivery_tracking_url = NULL WHERE delivery_tracking_url ~* '/mail/(tracking/open|view)';

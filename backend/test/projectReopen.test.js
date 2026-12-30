@@ -54,6 +54,17 @@ const { LedgerService } = require('../src/billing/ledgerService');
   await projectsRepo.setLocalPhaseDone('ro-c', '01', 'S'); await syncEngine.syncByLegacyProjectId('LC'); c = await row('c'); assert.equal(c.current_phase_code, '02');
   await assert.rejects(ro.reopen('ro-c', { phaseCode: '01' }), (e) => e.status === 409); await assert.rejects(ro.reopen('ro-c', { phaseCode: '03b' }), (e) => e.status === 400);
   assert.ok(new Date((await pool.query("SELECT entered_at FROM project_phase_history WHERE project_id = 'ro-c' AND phase_code = '01'")).rows[0].entered_at) > Date.now() - 60000, 'dagen in fase beginnen opnieuw');
+  // in Teamleader afgesloten terwijl het hier nog loopt (Els Peeters): zelfde stap gaat door als cockpit-project
+  await add('e', '05', { legacy: 'LE', done: ['01', '02', '03', '04'] }); await projectsRepo.setCockpitPhase('ro-e', '05b', 'x', true);
+  const express = require('express'); const app = express();
+  app.use('/f', require('../src/api/phaseAdvanceRoutes')({ syncEngine, projectsApi, projectsRepo, settingsRepo, pool, allowedOrigins: [], billing: null, reopener: ro }));
+  const srv = app.listen(0); const go = (id, from) => fetch(`http://127.0.0.1:${srv.address().port}/f/ro-${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fromPhaseCode: from, confirm: true, author: 'S' }) }).then(async (x) => [x.status, await x.json()]);
+  try {
+    const [st, j] = await go('e', '05'); assert.equal(st, 200, JSON.stringify(j)); assert.deepStrictEqual([j.currentPhaseCode, j.closed, j.takenOver], ['06', false, true]);
+    const e = await row('e'); assert.deepStrictEqual([e.local_only, e.closed, e.cockpit_phase_code], [true, false, null]); assert.ok(e.billing_scheme);
+    await syncEngine.syncByLegacyProjectId('LE'); assert.equal((await row('e')).current_phase_code, '06', 'blijft op het bord');
+    await add('f', '07', { closed: true, legacy: 'LF', done: ['01'] }); const [s2, j2] = await go('f', '05'); assert.equal(s2, 409); assert.match(j2.error, /Heropenen/);
+  } finally { srv.close(); }
   for (const q of ["DELETE FROM local_phase_done WHERE project_id LIKE 'ro-%'", "DELETE FROM phase_writes WHERE project_id LIKE 'ro-%'", "DELETE FROM projects WHERE project_id LIKE 'ro-%'", "DELETE FROM deals WHERE deal_id LIKE 'ro-%'"]) await pool.query(q);
   await pool.end(); console.log('PROJECT REOPEN TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
