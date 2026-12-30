@@ -1475,6 +1475,7 @@ CREATE TABLE IF NOT EXISTS report_reminders (
   sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (event_id, day, to_email)
 );
+ALTER TABLE report_reminders ADD COLUMN IF NOT EXISTS cc BOOLEAN NOT NULL DEFAULT FALSE; -- tweede herinnering, met Steven in cc
 
 -- LMRA ook bij een afspraak zonder project (bv. interventie); koppeling met de afspraak.
 ALTER TABLE site_assessments ALTER COLUMN project_id DROP NOT NULL;
@@ -1742,6 +1743,7 @@ CREATE TABLE IF NOT EXISTS project_regie (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE project_regie ADD COLUMN IF NOT EXISTS told JSONB; -- tarieven aan de klant meegedeeld: {at, to, rates}
 ALTER TABLE project_regie ADD COLUMN IF NOT EXISTS route JSONB; -- berekende enkele rit van het magazijn naar de werf
 -- Welke uren, ritten en materialen al op een regiefactuur staan
 CREATE TABLE IF NOT EXISTS regie_invoices (

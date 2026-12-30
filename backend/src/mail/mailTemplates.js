@@ -69,6 +69,7 @@ const PLACEHOLDERS = [
   { key: 'wachtenop', help: 'waarop we wachten (fase "Geleverd, wachten op OK")' },
   { key: 'afspraak', help: 'waarvoor we komen: titel van de afspraak zonder klantnaam, anders de titel van de deal, anders "een bezoek ter plaatse" (mails afspraak Planning)' },
   { key: 'afspraakdatum', help: 'datum van de afspraak, bv. "dinsdag 16 december 2026" (mail "Bevestiging afspraak")' },
+  { key: 'tarieven', help: 'de regietarieven van het project (mails afspraak Planning; leeg als het geen regiewerk is, en staat het veld er niet in, dan komen ze bij regiewerk onderaan de tekst)' },
   { key: 'vorigeafspraak', help: 'het vroegere tijdstip, bv. "Voorheen: dinsdag 16 december 2026 om 8:00." (mail "Afspraak gewijzigd"; leeg als niet gekend)' },
   { key: 'reviewlink', help: 'link naar jullie Google-reviewpagina (Instellingen)' },
 ];

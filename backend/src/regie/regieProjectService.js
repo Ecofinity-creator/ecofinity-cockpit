@@ -7,6 +7,7 @@
  */
 const { isRegieDeal, newRegieDealId } = require('./regieDeal');
 const { cleanState } = require('./regieService');
+const { cleanTariffs, getTariffs } = require('./tariffs');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
@@ -20,7 +21,7 @@ class RegieProjectService {
   constructor({ pool, projectsRepo, syncEngine, client = null }) { Object.assign(this, { pool, projectsRepo, syncEngine, client }); }
 
   /** Enkel het project: de uren wijst de gebruiker daarna toe in de keuzelijst. */
-  async create({ customerId, customer = null, title, vat, stage, ticketId = null, day = null } = {}, author = null) {
+  async create({ customerId, customer = null, title, vat, stage, ticketId = null, day = null, rates = null } = {}, author = null) {
     if (!ID_RE.test(String(customerId || ''))) throw fail(400, 'Ongeldige klant.');
     const name = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!name) throw fail(400, 'Geef het project een naam.');
@@ -29,7 +30,9 @@ class RegieProjectService {
     const tid = ticketId == null || ticketId === '' ? null : Number(ticketId);
     if (tid !== null && !(Number.isInteger(tid) && tid > 0)) throw fail(400, 'Ongeldig ticket.');
 
+    if (rates) cleanTariffs(rates); // fout tarief: niets aanmaken
     const dealId = newRegieDealId(); const projectId = `ck-${dealId}`;
+    const tariffs = cleanTariffs(rates || {}, await getTariffs(this.pool));
     const c = await this.pool.connect();
     try {
       await c.query('BEGIN');
@@ -55,9 +58,8 @@ class RegieProjectService {
         VALUES ($1,$2,$3,$4,FALSE,TRUE,TRUE,$5, now(), now(), $6)`, [projectId, dealId, name, stage === 'klaar' ? '06' : '05', SCHEME, tid]);
       if (tid) await c.query("INSERT INTO ticket_messages (ticket_id, kind, party, body, author) VALUES ($1,'system','intern',$2,$3)", [tid, `Regieproject "${name}" gekoppeld${author ? ` door ${author}` : ''} (wordt samen met dit ticket gefactureerd).`, author]);
       for (const code of STAGES[stage]) await c.query('INSERT INTO local_phase_done (project_id, phase_code, author) VALUES ($1,$2,$3)', [projectId, code, author]); // eslint-disable-line no-await-in-loop
-      // rijtijdtarief: het laatst gebruikte, zichtbaar ingevuld (bestaande projecten blijven zoals ze zijn)
-      const def = ((await c.query("SELECT value FROM settings WHERE key = 'regie_defaults'")).rows[0] || {}).value || {};
-      await c.query('INSERT INTO project_regie (project_id, data, updated_by) VALUES ($1,$2,$3)', [projectId, JSON.stringify(cleanState({ mode: 'volledig', vat: Number(vat), travelRate: def.travelRate })), author]);
+      // tarieven van vandaag op het project bewaren (een latere wijziging in Instellingen verandert dit project niet)
+      await c.query('INSERT INTO project_regie (project_id, data, updated_by) VALUES ($1,$2,$3)', [projectId, JSON.stringify(cleanState({ mode: 'volledig', vat: Number(vat), ...tariffs })), author]);
       await c.query('COMMIT');
     } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
 

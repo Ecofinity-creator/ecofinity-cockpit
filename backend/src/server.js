@@ -336,7 +336,7 @@ async function main() {
     lmraService.events = workOrders; // LMRA vanuit een afspraak (ook zonder project)
     visitReports = new (require('./planning/visitReportService').VisitReportService)({
       pool, workOrders, getAgenda: () => woHolder.agenda, notes: new QuotesApi(client), mailService,
-      appUrl: process.env.APP_URL || undefined,
+      appUrl: process.env.APP_URL || undefined, ccEmail: process.env.REPORT_REMINDER_CC || config.mail.watchMailbox,
     });
     app.use('/api/werk/verslagen', require('./api/visitReportRoutes')({ reports: visitReports, allowedOrigins: config.allowedOrigins }));
     interventions = new (require('./interventions/interventionService').InterventionService)({ pool, client, mailService, billing, replyMailbox: config.mail.replyMailbox });
@@ -394,7 +394,7 @@ async function main() {
     app.use('/api/oproep', require('./api/callRoutes')({ calls: callService, allowedOrigins: config.allowedOrigins }));
     // bevestigingsmail bij inplannen + WhatsApp-herinnering de avond ervoor
     appointmentNotices = new (require('./planning/appointmentNotices').AppointmentNotices)({
-      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda,
+      pool, client, mailService, whatsapp: new (require('./whatsapp/whatsappClient').WhatsAppClient)(), agenda, regie: billing.regie,
     });
     agenda.notices = appointmentNotices;
     // afwezigheidsmelding in Outlook bij verlof uit Teamleader (Graph: MailboxSettings.ReadWrite)
