@@ -31,7 +31,8 @@ const st = (state, note = null) => ({ state, level: LEVEL[state], note });
 const invoiced = (list) => { const l = list.filter(Boolean); const c = l.filter((i) => i.state === 'concept'); return c.length ? st('concept') : st('gefactureerd', l.map((i) => i.number).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(', ') || null); };
 
 /** Regiewerk: de uren en werkbonnen van deze afspraak op het project (pure functie, getest). */
-function regieStatus({ rows, materials = [], mode, noKeys }) {
+function regieStatus({ rows, materials: allMaterials = [], mode, noKeys }) {
+  const materials = allMaterials.filter((m) => m.on !== false || m.billed); // dag uitgevinkt in "Regie factureren"
   const on = rows.filter((r) => r.on);
   const open = on.filter((r) => !r.billed); const mat = materials.filter((m) => !m.billed);
   if (open.length) return st('klaar', hrs(open.reduce((s, r) => s + r.hours, 0)));

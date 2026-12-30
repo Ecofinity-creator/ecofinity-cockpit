@@ -29,6 +29,12 @@ assert.deepStrictEqual(['2027-01-04', '2027-01-10', '2027-01-08'].map(lastSunday
   await pool.query("INSERT INTO invoice_project_links (invoice_id, project_id) VALUES ('rw-e', $1)", [p.projectId]);
   l = await mine(); assert.deepStrictEqual([l.item.loose.map((i) => i.id), l.item.old, l.item.ids], [['rw-a'], false, undefined]);
   const d = await week.detail({ key, now }); assert.deepStrictEqual(d.lines.map((x) => [x.quantity, x.amount]), [[2, 65], [20, 1], [1, 30], [2, 0]]); assert.deepStrictEqual([d.total, d.blocked, d.vat], [180, null, 0.21]);
+  // dag uit- en weer aanvinken: uren, rit en materiaal samen
+  assert.deepStrictEqual(d.days, [{ date: '2027-01-05', on: true, hours: 2, who: 'Arne' }]); assert.ok(d.lines.every((x) => x.date === '2027-01-05'));
+  const u = await week.day({ key, date: '2027-01-05', on: false }, 'S', now); assert.deepStrictEqual([u.lines, u.total, u.days[0].on, u.days[0].hours], [[], 0, false, 2]); assert.ok(u.blocked); assert.ok(!(await mine()).item);
+  const again = await week.day({ key, date: '2027-01-05', on: true }, 'S', now); assert.deepStrictEqual([again.lines, again.total, again.vat], [d.lines, 180, 0.21], 'exact zoals voordien, niets dubbel');
+  for (const b of [{ key, date: 'x', on: true }, { key, date: '2027-01-05' }, { key: 't:1', date: '2027-01-05', on: true }]) await assert.rejects(week.day(b, 'S', now), (e) => e.status === 400); // eslint-disable-line no-await-in-loop
+  await assert.rejects(week.day({ key, date: '2027-01-06', on: false }, 'S', now), (e) => e.status === 404); reset = 0;
   // bedrag gewijzigd, foute prijs: geen factuur
   await assert.rejects(week.invoice({ key, expected: 179 }, 'S', now), (e) => e.status === 409); await assert.rejects(week.invoice({ key }, 'S', now), (e) => e.status === 400);
   for (const prices of [{ 3: -1 }, { 3: 'x' }, { 0: 5 }, { 99: 5 }]) await assert.rejects(week.invoice({ key, expected: 180, prices }, 'S', now), (e) => e.status === 400); // eslint-disable-line no-await-in-loop

@@ -33,7 +33,7 @@ class RegieWeekService {
     const rows = this.check ? (await this.check._data({ now, excluded: await this.excludedUsers() }).catch((e) => { console.warn('[regie per week] controle:', e.message); return { rows: [] }; })).rows : [];
     for (const p of projects) {
       const state = cleanState(p.data || {}); const { entries, wos } = await this.regie._load(p); // eslint-disable-line no-await-in-loop
-      const days = buildDays({ entries, workOrders: wos, state, billed: billed.get(p.project_id) || new Set() }).days.filter((d) => (!p.closed || d.date >= SINCE) && (d.rows.some((r) => r.on && !r.billed && r.hours > 0) || (d.trips > 0 && !d.tripBilled) || d.materials.some((m) => !m.billed)));
+      const days = buildDays({ entries, workOrders: wos, state, billed: billed.get(p.project_id) || new Set() }).days.filter((d) => (!p.closed || d.date >= SINCE) && (d.rows.some((r) => r.on && !r.billed && r.hours > 0) || (d.trips > 0 && !d.tripBilled) || d.materials.some((m) => !m.billed && m.on !== false)));
       const now2 = days.filter((d) => d.date <= to); if (days.length && !now2.length) later.push(p.customer); if (!now2.length) continue;
       const viaTicket = p.ticket_id && isRegieDeal(p.deal_id); const key = viaTicket ? `t:${p.ticket_id}` : `p:${p.project_id}`; const ids = [p.customer_id, p.customer_tl_id].filter(Boolean);
       if (!out.has(key)) out.set(key, { key, customer: p.customer, ticket: viaTicket ? { id: p.ticket_id, number: p.ticket, subject: p.subject } : null, projects: [], from: now2[0].date, to: now2[now2.length - 1].date, hours: 0, open: [], ids: [] });
@@ -64,7 +64,14 @@ class RegieWeekService {
     }
     const d = await this.regie.part(m[2], { until: this._until(until, now) }); if (!d) throw fail(409, 'Dit project staat op vaste prijs.');
     const blocked = d.blocked || (d.vat == null && d.mode === 'volledig' ? 'Kies het btw-tarief op de projectpagina.' : null);
-    return { key, lines: d.lines.map((l) => ({ description: l.description, quantity: l.quantity, unit: l.unit || null, amount: l.amount, section: l.section || null })), total: d.total, blocked, warnings: d.warnings.filter((w) => !/materiaallijn/.test(w)), vat: d.vat };
+    return { key, lines: d.lines.map((l) => ({ description: l.description, quantity: l.quantity, unit: l.unit || null, amount: l.amount, section: l.section || null, date: l.date || null })), days: d.days, total: d.total, blocked, warnings: d.warnings.filter((w) => !/materiaallijn/.test(w)), vat: d.vat };
+  }
+
+  /** Eén dag van een project wel of niet op de factuur; geeft de nieuwe lijnen terug. */
+  async day({ key, until, date, on } = {}, author = null, now = new Date()) {
+    const m = KEY_RE.exec(String(key || '')); if (!m || m[1] !== 'p') throw fail(400, 'Ongeldige regel.');
+    await this.regie.setDay(m[2], { date, on }, author); if (this.check) this.check.invalidate();
+    return this.detail({ key, until, now });
   }
 
   /** Conceptfactuur maken. expected = totaal dat de gebruiker zag; prices = { lijnnummer: prijs } voor materiaal zonder prijs. */

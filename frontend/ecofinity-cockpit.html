@@ -9911,7 +9911,7 @@ function bindAwaiting(main){
 /* ============================================================
    REGIE FACTUREREN — alle regiewerken van de week in één lijst
    ============================================================ */
-const rw = { d:null, until:null, loading:false, error:null, det:{}, sel:new Set(), open:new Set(), prices:{}, done:{}, busy:null, seq:0 };
+const rw = { msg:null, d:null, until:null, loading:false, error:null, det:{}, sel:new Set(), open:new Set(), prices:{}, done:{}, busy:null, seq:0 };
 async function rwApi(path, body){ const r = await fetch(state.apiBase + '/api/finance/regie-week' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; }
 function rwDemo(){
   const t = todayIso(), mon = agAdd(agMonday(t),-7), it = (key, customer, title, x) => ({key, customer, ticket:null, projects:[{id:key, dealId:null, title, final:false}], from:mon, to:agAdd(mon,2), hours:4, open:[], ...x});
@@ -9929,7 +9929,7 @@ const rwNoPrice = key => { const d = (rw.det[key]||{}).d; return d ? d.lines.map
 const rwTotal = key => { const d = (rw.det[key]||{}).d; return d ? d.lines.reduce((s,l,i)=>s + Math.round((l.amount===0 ? rwPrice(key,i)||0 : l.amount)*l.quantity*100)/100, 0) : 0; };
 const rwEur = n => '€ ' + Number(n||0).toLocaleString('nl-BE',{minimumFractionDigits:2, maximumFractionDigits:2});
 async function rwLoad(keep){
-  const seq = ++rw.seq; rw.loading = true; rw.error = null; if(!keep){ rw.det = {}; rw.sel.clear(); rw.prices = {}; rw.done = {}; } if(state.view==='regieweek') render();
+  const seq = ++rw.seq; rw.loading = true; rw.error = null; if(!keep){ rw.det = {}; rw.msg = null; rw.sel.clear(); rw.prices = {}; rw.done = {}; } if(state.view==='regieweek') render();
   try{ const d = state.connected ? await rwApi(rw.until ? '?tot='+rw.until : '') : rwDemo(); if(seq!==rw.seq) return; rw.d = d; rw.until = d.until; }
   catch(e){ if(seq!==rw.seq) return; rw.error = e.message; }
   rw.loading = false; if(state.view==='regieweek') render(); if(!rw.d || rw.error) return;
@@ -9949,19 +9949,29 @@ function viewRegieWeek(){
   if(!d) return head + (rw.error ? `<div class="warnbox crit">${esc(rw.error)} <button class="backlink" data-rwretry>opnieuw proberen</button></div>` : '<div class="sub">Laden…</div>');
   const sel = d.items.filter(x=>rw.sel.has(x.key) && rwCan(x)), tot = sel.reduce((s,x)=>s+rwTotal(x.key),0), wait = d.items.filter(x=>(rw.det[x.key]||{loading:true}).loading).length, dis = rw.busy?'disabled':'';
   const card = x => { const t = rw.det[x.key]||{loading:true}, v = t.d, done = rw.done[x.key], can = rwCan(x), open = rw.open.has(x.key) || (v && rwNoPrice(x.key).length>0 && !done), np = rwNoPrice(x.key).length;
-    const lines = !v || !open ? '' : `<div style="overflow-x:auto; margin-top:8px;"><table class="ledger" style="font-size:13px;"><tbody>${v.lines.map((l,i)=>`${l.section && (!i || v.lines[i-1].section!==l.section) ? `<tr><td colspan="4" style="background:#F4F7EF;"><b>${esc(l.section)}</b></td></tr>` : ''}<tr><td style="white-space:normal;">${esc(l.description)}</td><td class="r">${String(l.quantity).replace('.',',')} ${esc(l.unit||'')}</td><td class="r">${l.amount===0 && !x.ticket && !done ? `<input type="text" inputmode="decimal" data-rwprice="${esc(x.key)}|${i}" value="${esc((rw.prices[x.key]||{})[i]==null?'':rw.prices[x.key][i])}" placeholder="prijs" aria-label="Prijs per stuk voor ${esc(l.description)}" ${dis} style="width:80px; text-align:right; padding:3px 6px;">` : rwEur(l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)}</td><td class="r">${rwEur((l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)*l.quantity)}</td></tr>`).join('')}</tbody></table></div>`;
+    const lrow = (l,i) => `<tr><td style="white-space:normal;">${esc(l.description)}</td><td class="r">${String(l.quantity).replace('.',',')} ${esc(l.unit||'')}</td><td class="r">${l.amount===0 && !x.ticket && !done ? `<input type="text" inputmode="decimal" data-rwprice="${esc(x.key)}|${i}" value="${esc((rw.prices[x.key]||{})[i]==null?'':rw.prices[x.key][i])}" placeholder="prijs" aria-label="Prijs per stuk voor ${esc(l.description)}" ${dis} style="width:80px; text-align:right; padding:3px 6px;">` : rwEur(l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)}</td><td class="r">${rwEur((l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)*l.quantity)}</td></tr>`;
+    const days = v && !x.ticket && !done ? v.days||[] : [], dayRow = g => `<tr><td colspan="4" style="background:#F4F7EF;${g.on?'':' opacity:.6;'}"><label style="display:flex; gap:10px; align-items:center; cursor:pointer;"><input type="checkbox" data-rwday="${esc(x.key)}|${g.date}" ${g.on?'checked':''} ${dis||(t.saving?'disabled':'')} style="width:16px; height:16px;"><b>${bcDay(g.date)}${g.date.slice(0,4)!==d.today.slice(0,4)||x.old?`/${g.date.slice(0,4)}`:''}</b><span>${owH(g.hours)}${g.who?` · ${esc(g.who)}`:''}${g.on?'':' · niet factureren'}</span></label></td></tr>`;
+    const lines = !v || !open ? '' : `<div style="overflow-x:auto; margin-top:8px;">${days.length?`<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;"><span class="sub" style="flex:1; min-width:240px;">Vink een dag uit om ze niet te factureren. Dat blijft bewaard. Hoort ze bij een ander project of een andere klant, verplaats ze dan.</span><button class="q-btn ghost" data-rwmove="${esc(x.key)}" ${dis}>Verplaatsen naar ander project…</button></div>`:''}<table class="ledger" style="font-size:13px;"><tbody>${days.length ? days.map(g=>dayRow(g) + v.lines.map((l,i)=>l.date===g.date ? lrow(l,i) : '').join('')).join('') : v.lines.map((l,i)=>`${l.section && (!i || v.lines[i-1].section!==l.section) ? `<tr><td colspan="4" style="background:#F4F7EF;"><b>${esc(l.section)}</b></td></tr>` : ''}${lrow(l,i)}`).join('')}</tbody></table></div>`;
     return `<div class="panel rw-c ${done&&done.id?'done':''}"><div class="rw-h"><input type="checkbox" data-rwsel="${esc(x.key)}" ${rw.sel.has(x.key)&&can?'checked':''} ${dis||(can?'':'disabled')} aria-label="${esc(x.customer)} factureren">
-      <div style="flex:1; min-width:220px;"><b style="font-size:14px;">${esc(x.customer)}</b><div class="sub">${x.ticket?`Ticket ${esc(x.ticket.number)}: ${esc(x.ticket.subject||'')} · `:''}${x.projects.map(p=>`<a href="#" data-rwproj="${esc(p.dealId||'')}">${esc(p.title)}</a>`).join(', ')}</div><div class="sub">${x.from===x.to?bcDay(x.from):`${bcDay(x.from)} – ${bcDay(x.to)}`} · ${owH(x.hours)}${v&&v.vat!=null?` · ${Math.round(v.vat*100)}% btw`:''}</div></div>
+      <div style="flex:1; min-width:220px;"><b style="font-size:14px;">${esc(x.customer)}</b><div class="sub">${x.ticket?`Ticket ${esc(x.ticket.number)}: ${esc(x.ticket.subject||'')} · `:''}${x.projects.map(p=>`<a href="#" data-rwproj="${esc(p.dealId||'')}">${esc(p.title)}</a>`).join(', ')}</div><div class="sub">${x.from===x.to?bcDay(x.from):`${bcDay(x.from)} – ${bcDay(x.to)}`} · ${owH(v&&v.days&&!x.ticket ? v.days.filter(g=>g.on).reduce((a,g)=>a+g.hours,0) : x.hours)}${v&&v.vat!=null?` · ${Math.round(v.vat*100)}% btw`:''}</div></div>
       <div style="text-align:right; white-space:nowrap;"><b style="font-size:15px;" data-rwtot="${esc(x.key)}">${v ? rwEur(rwTotal(x.key)) : t.error ? '—' : '…'}</b><div class="sub">excl. btw</div></div>${v?`<button class="q-btn ghost" data-rwopen="${esc(x.key)}">${open?'Verberg':'Details'}</button>`:''}</div>
       ${done ? (done.id ? `<div class="warnbox">✓ Concept gemaakt. <a href="${esc(draftUrl({id:done.id}))}" target="_blank" rel="noopener">Openen in Teamleader →</a>${(done.warnings||[]).map(w=>`<div>⚠ ${esc(w)}</div>`).join('')}</div>` : `<div class="warnbox crit">Niet gemaakt: ${esc(done.error)}</div>`) : `
       ${t.error?`<div class="warnbox crit">${esc(t.error)}</div>`:''}${v&&v.blocked?`<div class="warnbox crit">${esc(v.blocked)}</div>`:''}${np?`<div class="warnbox">⚠ ${np} materiaallijn${np===1?'':'en'} zonder prijs. ${x.ticket?'Vul ze in op het concept.':'Vul ze hieronder in, anders staan ze op € 0 op het concept.'}</div>`:''}
-      ${x.projects.some(p=>p.final)?'<div class="warnbox">⚠ Dit project kreeg al een eindfactuur. Kijk na of dit werk daar niet op staat.</div>':''}${(x.loose||[]).length?`<div class="warnbox crit">⚠ Let op voor dubbel factureren. Deze klant heeft ${x.loose.length===1?'een factuur':'facturen'} zonder project sinds het begin van dit werk. Kijk na of het er al op staat: ${x.loose.slice(0,6).map(i=>`<a href="${esc(draftUrl({id:i.id}))}" target="_blank" rel="noopener">${i.draft?'concept':esc(i.number||'factuur')}</a> ${i.date?`${fmt(i.date)}, `:''}${rwEur(i.excl)}${i.title?` (${esc(i.title)})`:''}`).join(' · ')}${x.loose.length>6?` · en nog ${x.loose.length-6}`:''}</div>`:''}${x.old?`<div class="warnbox">⚠ Hier zit werk in van meer dan een maand oud (vanaf ${fmt(x.from)}). Kijk na of het niet al gefactureerd is.</div>`:''}${x.open.length?`<div class="warnbox">⚠ Nog niet volledig bij deze klant: ${x.open.map(o=>`${bcDay(o.date)} ${esc(o.title||'')}${o.who?` (${esc(o.who)})`:''}, ${RW_WHY[o.state]||''}`).join(' · ')}. <button class="backlink" data-rwcheck>Oplossen →</button></div>`:''}${v?v.warnings.map(w=>`<div class="warnbox">⚠ ${esc(w)}</div>`).join(''):''}${open&&!x.ticket&&x.projects[0]?`<div class="sub" style="margin-top:8px;">Klopt niet alles? <button class="backlink" data-rwproj="${esc(x.projects[0].dealId||'')}" style="margin:0;">Open het project</button> en vink daar uit wat al gefactureerd is, of verplaats uren naar een ander project.</div>`:''}`}${lines}</div>`; };
-  return `${head}${rw.error?`<div class="warnbox crit" style="margin-bottom:10px;">${esc(rw.error)}</div>`:''}
+      ${x.projects.some(p=>p.final)?'<div class="warnbox">⚠ Dit project kreeg al een eindfactuur. Kijk na of dit werk daar niet op staat.</div>':''}${(x.loose||[]).length?`<div class="warnbox crit">⚠ Let op voor dubbel factureren. Deze klant heeft ${x.loose.length===1?'een factuur':'facturen'} zonder project sinds het begin van dit werk. Kijk na of het er al op staat: ${x.loose.slice(0,6).map(i=>`<a href="${esc(draftUrl({id:i.id}))}" target="_blank" rel="noopener">${i.draft?'concept':esc(i.number||'factuur')}</a> ${i.date?`${fmt(i.date)}, `:''}${rwEur(i.excl)}${i.title?` (${esc(i.title)})`:''}`).join(' · ')}${x.loose.length>6?` · en nog ${x.loose.length-6}`:''}</div>`:''}${x.old?`<div class="warnbox">⚠ Hier zit werk in van meer dan een maand oud (vanaf ${fmt(x.from)}). Kijk na of het niet al gefactureerd is.</div>`:''}${x.open.length?`<div class="warnbox">⚠ Nog niet volledig bij deze klant: ${x.open.map(o=>`${bcDay(o.date)} ${esc(o.title||'')}${o.who?` (${esc(o.who)})`:''}, ${RW_WHY[o.state]||''}`).join(' · ')}. <button class="backlink" data-rwcheck>Oplossen →</button></div>`:''}${v?v.warnings.map(w=>`<div class="warnbox">⚠ ${esc(w)}</div>`).join(''):''}`}${lines}</div>`; };
+  return `${head}${rw.msg?`<div class="warnbox" style="margin-bottom:10px;">✓ ${esc(rw.msg)}</div>`:''}${rw.error?`<div class="warnbox crit" style="margin-bottom:10px;">${esc(rw.error)}</div>`:''}
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;"><span style="font-size:13px;">Werk tot en met</span><div class="ag-seg"><button class="${d.until===d.lastSunday?'on':''}" data-rwuntil="${d.lastSunday}" ${dis}>zondag ${fmt(d.lastSunday).slice(0,5)}</button><button class="${d.until===d.today?'on':''}" data-rwuntil="${d.today}" ${dis}>vandaag</button></div><input type="date" id="rwDate" value="${d.until}" max="${d.today}" ${dis} aria-label="Werk tot en met" style="padding:4px 6px;"><button class="pill-btn" data-rwretry ${dis}>Vernieuwen</button>${rw.loading?'<span class="sub">Laden…</span>':wait?`<span class="sub">Bedragen berekenen, nog ${wait}…</span>`:''}</div>
     ${d.missing?`<div class="warnbox" style="margin-bottom:12px;">⚠ Er ${d.missing===1?'ontbreekt nog 1 werkbon':`ontbreken nog ${d.missing} werkbonnen`} tot en met deze dag. <button class="backlink" data-rwcheck>Bekijken in "Alles gefactureerd?" →</button></div>`:''}
     ${d.items.map(card).join('') || '<div class="panel" style="padding:16px;">Geen regiewerk te factureren tot en met deze dag.</div>'}
     ${d.later.length?`<div class="sub" style="margin-top:8px;">Pas na deze dag gewerkt: ${esc(d.later.join(', '))}.</div>`:''}
-    ${d.items.length?`<div class="rw-bar"><span><b>${sel.length}</b> aangevinkt · <b id="rwSum">${rwEur(tot)}</b> excl. btw</span><button class="q-btn" data-rwgo ${dis||(sel.length?'':'disabled')}>${rw.busy?esc(rw.busy):`${sel.length||''} concept${sel.length===1?'':'en'} maken in Teamleader`}</button></div>`:''}`;
+    ${d.items.length?`<div class="rw-bar"><span><b>${sel.length}</b> aangevinkt · <b id="rwSum">${rwEur(tot)}</b> excl. btw</span><button class="q-btn" data-rwgo ${dis||(sel.length?'':'disabled')}>${rw.busy?esc(rw.busy):`${sel.length||''} concept${sel.length===1?'':'en'} maken in Teamleader`}</button></div>`:''}${rgm.d&&rgm.d.list?rgmDlg(rgm.d.p):''}`;
+}
+async function rwDay(key, date, on){
+  const t = rw.det[key]; if(!t || !t.d || t.saving || rw.busy) return; t.saving = true; rw.error = null; rw.open.add(key); render();
+  try{ if(!state.connected) throw new Error('demo-modus, er wordt niets bewaard.'); const d = await rwApi('/dag', {key, date, on, until:rw.until}); rw.det[key] = {d}; delete rw.prices[key]; rgChanged(); bc.data = null; }catch(e){ t.saving = false; rw.error = 'Niet bewaard: ' + e.message; }
+  if(state.view==='regieweek') render();
+}
+async function rwMove(key){
+  const p = {projectId:key.slice(2)}; rw.error = null; rw.msg = null; try{ const d = await rgCall(p); rgmOpen(p, d, true); }catch(e){ rw.error = e.message; render(); }
 }
 async function rwGo(){
   if(rw.busy) return; const list = rw.d.items.filter(x=>rw.sel.has(x.key) && rwCan(x)); if(!list.length) return;
@@ -9984,6 +9994,9 @@ function bindRegieWeek(main){
   on('[data-rwprice]','change', el=>{ const [k,i] = el.dataset.rwprice.split('|'); (rw.prices[k] = rw.prices[k]||{})[i] = el.value.trim(); rw.open.add(k); setTimeout(render, 0); });
   on('[data-rwproj]','click', async el=>{ const id = el.dataset.rwproj; if(!id) return; if(!PROJECTS.some(p=>p.id===id)) await refreshCockpitData(); if(PROJECTS.some(p=>p.id===id)) openProject(id); });
   on('[data-rwcheck]','click', ()=>{ bc.week = null; bc.data = null; goTo('billcheck'); });
+  on('[data-rwday]','change', el=>{ const [k,g] = el.dataset.rwday.split('|'); rwDay(k, g, el.checked); });
+  on('[data-rwmove]','click', el=>rwMove(el.dataset.rwmove));
+  if(rgm.d && rgm.d.list) bindRgm(main, rgm.d.p);
   on('[data-rwgo]','click', rwGo);
 }
 /* Excel van Isabel inlezen en vergelijken, zolang beide naast elkaar lopen */
@@ -10126,6 +10139,7 @@ function regieBlock(p){
 /* Uren of werkbonnen van dit regie-overzicht naar een ander project (ook van een andere klant), of naar een nieuw regieproject. */
 const rgm = { d:null, t:null };
 const rgmRows = () => { const g = rgm.d; return g.days.flatMap(x=>x.rows.filter(r=>!r.billed).map(r=>({...r, date:x.date}))); };
+const rgmCount = () => { const g = rgm.d; return `${g.sel.size} aangevinkt · ${rgH(rgmRows().filter(r=>g.sel.has(r.key)).reduce((s,r)=>s+r.hours,0))}`; };
 function rgmDlg(p){
   const g = rgm.d; if(!g || g.projectId!==p.projectId) return ''; const dis = g.busy?'disabled':'', rows = rgmRows(), n = g.sel.size, q = g.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), me = PROJECTS.find(x=>x.projectId===p.projectId)||p;
   const all = PROJECTS.filter(x=>x.projectId && x.projectId!==p.projectId), list = (q.length>=2 ? all.filter(x=>(t=>words.every(w=>t.includes(w)))([x.customer,x.projectTitle,x.type].join(' ').toLowerCase())) : all.filter(x=>x.customer===me.customer)).sort((a,b)=>(a.closed?1:0)-(b.closed?1:0) || String(b.dealClosedAt||'').localeCompare(String(a.dealClosedAt||'')));
@@ -10137,9 +10151,9 @@ function rgmDlg(p){
     : `<div class="k" style="margin:14px 0 4px;">NAAR WELK PROJECT?</div><input type="search" id="rgmQ" value="${esc(g.q)}" placeholder="Zoek een andere klant of een ander project…" aria-label="Zoek klant of project" autocomplete="off" ${dis} style="width:100%; box-sizing:border-box; padding:7px 9px; font-size:13px;">
       ${list.slice(0,12).map(x=>row(esc(x.projectTitle||x.type||'project'), `${esc(x.customer||'')} · ${x.closed?'afgewerkt':esc(phaseLabelOf(x))}`, `<button class="q-btn ghost" data-rgmto="${esc(x.projectId)}" ${off}>Verplaatsen</button>`)).join('') || '<div class="sub" style="margin-top:6px;">Geen project gevonden.</div>'}${list.length>12?`<div class="sub">Nog ${list.length-12} andere: typ meer van de naam.</div>`:''}
       ${canFin() ? `<div class="k" style="margin:14px 0 4px;">OF EEN NIEUW REGIEPROJECT VOOR</div>${q.length<2 ? '<div class="sub">Zoek hierboven de klant.</div>' : g.loading ? '<div class="sub">Klanten zoeken…</div>' : (g.found||[]).slice(0,8).map((x,i)=>row(esc(x.name), esc(x.address||''), `<button class="q-btn ghost" data-rgmnew="${i}" ${dis}>+ Regieproject</button>`)).join('') || '<div class="sub">Geen klant gevonden in Teamleader.</div>'}` : ''}`;
-  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Uren verplaatsen" style="max-height:88vh; overflow:auto; max-width:640px;"><h3>Uren naar een ander project</h3><div class="sub" style="margin-bottom:8px;">Vink aan wat niet bij "${esc(g.title)}" hoort. In Teamleader verandert er niets; in de cockpit tellen de uren en ritten mee op het nieuwe project.</div>
-    <div style="max-height:230px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:4px 10px;">${rows.map(r=>`<label style="display:flex; gap:10px; padding:5px 0; font-size:13px; cursor:pointer;"><input type="checkbox" data-rgmk="${esc(r.key)}" ${g.sel.has(r.key)?'checked':''} ${dis}><span style="width:100px; flex:none;">${dowDate(r.date)}</span><span style="flex:1; min-width:0;">${esc(r.user||'—')}${r.text?`<span class="sub"> · ${esc(r.text.replace(/\s+/g,' ').slice(0,90))}</span>`:''}</span><span style="white-space:nowrap;">${rgH(r.hours)}</span></label>`).join('')}</div>
-    <div class="sub" style="margin-top:6px;">${n} aangevinkt · ${rgH(rows.filter(r=>g.sel.has(r.key)).reduce((s,r)=>s+r.hours,0))}</div>
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Uren verplaatsen" data-rgmscroll="box" style="max-height:88vh; overflow:auto; max-width:640px;"><h3>Uren naar een ander project</h3><div class="sub" style="margin-bottom:8px;">Vink aan wat niet bij "${esc(g.title)}" hoort. In Teamleader verandert er niets; in de cockpit tellen de uren en ritten mee op het nieuwe project.</div>
+    <div data-rgmscroll="top" style="max-height:min(320px,40vh); overflow:auto; border:1px solid var(--line); border-radius:8px; padding:4px 10px;">${rows.map(r=>`<label style="display:flex; gap:10px; padding:5px 0; font-size:13px; cursor:pointer;"><input type="checkbox" data-rgmk="${esc(r.key)}" ${g.sel.has(r.key)?'checked':''} ${dis}><span style="width:100px; flex:none;">${dowDate(r.date)}</span><span style="flex:1; min-width:0;">${esc(r.user||'—')}${r.text?`<span class="sub" title="${esc(r.text)}" style="display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.text.replace(/\s+/g,' ').slice(0,120))}</span>`:''}</span><span style="white-space:nowrap;">${rgH(r.hours)}</span></label>`).join('')}</div>
+    <div class="sub" id="rgmN" style="margin-top:6px;">${rgmCount()}</div>
     ${target}${g.error?`<div class="warnbox crit" style="margin-top:8px;">${esc(g.error)}</div>`:''}
     <div class="row"><button class="q-btn ghost" data-rgmx ${dis}>Annuleren</button>${g.nw?`<button class="q-btn" data-rgmgo ${off}>${g.busy?'Bezig…':'Aanmaken en verplaatsen'}</button>`:''}</div></div></div>`;
 }
@@ -10148,10 +10162,25 @@ function rgmSearch(q){
   rgm.t = setTimeout(async ()=>{ let f = []; try{ const r = await fetch(state.apiBase + '/api/werk/customers?q=' + encodeURIComponent(q.trim())); f = await r.json(); if(!r.ok) throw new Error(f.error || ('HTTP '+r.status)); }catch(e){ f = []; if(rgm.d===g) g.error = e.message; }
     if(rgm.d!==g || g.q!==q) return; g.found = f; g.loading = false; const had = document.activeElement && document.activeElement.id==='rgmQ'; render(); const j = document.getElementById('rgmQ'); if(had && j){ j.focus(); j.setSelectionRange(q.length, q.length); } }, 350);
 }
+function rgmOpen(p, d, list){ rgm.d = {p, list, projectId:p.projectId, title:d.title, days:d.days, sel:new Set(), q:'', found:null, loading:false, nw:null, busy:false, error:null, made:null}; render(); }
+function bindRgm(main, p){
+  const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));
+  on('[data-rgmx]','click', ()=>{ clearTimeout(rgm.t); rgm.d = null; render(); });
+  on('[data-rgmk]','change', el=>{ if(el.checked) rgm.d.sel.add(el.dataset.rgmk); else rgm.d.sel.delete(el.dataset.rgmk); // niet hertekenen: de lijst blijft staan waar ze stond
+    const n = document.getElementById('rgmN'); if(n) n.textContent = rgmCount(); main.querySelectorAll('[data-rgmto],[data-rgmgo]').forEach(b=>{ b.disabled = !rgm.d.sel.size; }); });
+  main.querySelectorAll('[data-rgmscroll]').forEach(el=>{ const g = rgm.d, k = el.dataset.rgmscroll; if(!g) return; el.scrollTop = g[k]||0; el.addEventListener('scroll', ()=>{ g[k] = el.scrollTop; }); });
+  on('#rgmQ','input', el=>rgmSearch(el.value));
+  on('[data-rgmto]','click', el=>rgmMove(p, el.dataset.rgmto));
+  on('[data-rgmback]','click', ()=>{ rgm.d.nw = null; render(); });
+  on('#rgmTitle','input', el=>{ rgm.d.nw.title = el.value; });
+  on('[data-rgmvat]','change', el=>{ rgm.d.nw.vat = el.dataset.rgmvat; render(); });
+  on('[data-rgmnew]','click', async el=>{ const g = rgm.d, x = g.found[+el.dataset.rgmnew], nw = g.nw = {id:x.id, type:x.type, name:x.name, title:g.title, vat:null, src:null}; g.error = null; render(); const v = await regieVat({type:x.type, id:x.id}); if(v && rgm.d===g && g.nw===nw && !nw.vat){ nw.vat = v.vat; nw.src = v.src; render(); } });
+  on('[data-rgmgo]','click', ()=>{ const g = rgm.d; g.error = !g.nw.title.trim() ? 'Geef het project een naam.' : !g.nw.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render(); rgmMove(p); });
+}
 async function rgmMove(p, to){
   const g = rgm.d, st = rgState(p); if(g.busy || !g.sel.size) return; g.busy = true; g.error = null; render();
   try{ if(!to){ const r = await owApi('/regie', {customerId:g.nw.id, customer:{type:g.nw.type, id:g.nw.id}, title:g.nw.title.trim(), vat:Number(g.nw.vat), stage:'klaar', keys:[]}); to = r.projectId; g.made = to; }
-    const r = await rgCall(p, '/verplaatsen', {keys:[...g.sel], to}); rgm.d = null; st.d = r.overview; st.error = null; st.msg = `${r.moved} regel${r.moved===1?'':'s'} verplaatst naar "${r.to.title}" van ${r.to.customer}`; if(rgBus) rgBus.postMessage('uren'); rw.d = null; mg.data = null; bc.data = null; ow.data = null; refreshCockpitData(); }
+    const r = await rgCall(p, '/verplaatsen', {keys:[...g.sel], to}); rgm.d = null; st.d = r.overview; st.error = null; const msg = `${r.moved} regel${r.moved===1?'':'s'} verplaatst naar "${r.to.title}" van ${r.to.customer}`; if(rgBus) rgBus.postMessage('uren'); if(g.list){ state.rg = null; rw.msg = msg + '.'; delete rw.det['p:'+p.projectId]; if(g.made) delete rw.det['p:'+g.made]; else delete rw.det['p:'+to]; rwLoad(true); } else { st.msg = msg; rw.d = null; } mg.data = null; bc.data = null; ow.data = null; refreshCockpitData(); }
   catch(e){ g.busy = false; g.error = 'Niet verplaatst: ' + e.message + (g.made ? ' Het nieuwe regieproject bestaat al: zoek het hierboven en kies het.' : ''); if(g.made){ g.nw = null; refreshCockpitData(); } }
   render();
 }
@@ -10171,7 +10200,7 @@ function bindRegie(main){
   on('[data-rgretry]','click', ()=>{ st.error = null; render(); });
   on('[data-rgopen]','click', ()=>{ st.open = !st.open; st.touched = true; render(); if(st.open) rgMissing(p); });
   on('[data-rgbill]','click', ()=>{ st.open = true; st.touched = true; render(); const x = document.getElementById('rgBill'); if(x) x.scrollIntoView({block:'center'}); rgMissing(p); });
-  on('[data-rgon]','change', el=>save({off:{[el.dataset.rgon]: !el.checked}}));
+  on('[data-rgon]','change', el=>{ const k = el.dataset.rgon; save({off:{[k]: !el.checked, ...(el.checked && k.startsWith('w:') ? {['m:'+k.slice(2)]:false} : {})}}); });
   on('[data-rgtrips]','change', el=>{ const n = Math.max(0, Math.min(20, Math.round(Number(el.value)||0))); save({trips:{[el.dataset.rgtrips]: n}}); });
   on('[data-rgset]','change', el=>{ const k = el.dataset.rgset, t = el.value.replace(/[€\s]/g,'').replace(',','.'), v = t==='' ? null : Number(t); if(v!=null && !(v>=0)){ st.error = 'Dat is geen geldig getal.'; render(); return; }
     if(k==='km' || k==='min'){ const R = st.d.route||{}, n = {address:R.address||'werf', km:R.km, min:R.min, [k]:v}; if(v==null){ save({route:null}); return; } save({route:{...n, km:n.km==null?0:n.km, min:n.min==null?0:n.min}}); } else save({[k]:v}); });
@@ -10186,16 +10215,8 @@ function bindRegie(main){
   on('[data-rgassignall]','click', async ()=>{ const l = st.d.open; if(st.busy || !confirm(`${l.length} registratie${l.length===1?'':'s'} (${rgH(l.reduce((s,x)=>s+x.hours,0))}) op dit project zetten?`)) return; st.busy = true; render();
     try{ for(const x of l) st.d = await rgCall(p, '/toewijzen', {entryId:x.id}); st.error = null; }catch(err){ st.error = err.message; } st.busy = false; if(rgBus) rgBus.postMessage('uren'); render(); });
   on('[data-rgassign]','click', async el=>{ if(st.busy) return; st.busy = true; render(); try{ st.d = await rgCall(p, '/toewijzen', {entryId:el.dataset.rgassign}); st.error = null; }catch(err){ st.error = err.message; } st.busy = false; if(rgBus) rgBus.postMessage('uren'); render(); });
-  on('[data-rgmove]','click', ()=>{ rgm.d = {projectId:p.projectId, title:st.d.title, days:st.d.days, sel:new Set(), q:'', found:null, loading:false, nw:null, busy:false, error:null, made:null}; st.msg = null; render(); });
-  on('[data-rgmx]','click', ()=>{ clearTimeout(rgm.t); rgm.d = null; render(); });
-  on('[data-rgmk]','change', el=>{ if(el.checked) rgm.d.sel.add(el.dataset.rgmk); else rgm.d.sel.delete(el.dataset.rgmk); render(); });
-  on('#rgmQ','input', el=>rgmSearch(el.value));
-  on('[data-rgmto]','click', el=>rgmMove(p, el.dataset.rgmto));
-  on('[data-rgmback]','click', ()=>{ rgm.d.nw = null; render(); });
-  on('#rgmTitle','input', el=>{ rgm.d.nw.title = el.value; });
-  on('[data-rgmvat]','change', el=>{ rgm.d.nw.vat = el.dataset.rgmvat; render(); });
-  on('[data-rgmnew]','click', async el=>{ const g = rgm.d, x = g.found[+el.dataset.rgmnew], nw = g.nw = {id:x.id, type:x.type, name:x.name, title:g.title, vat:null, src:null}; g.error = null; render(); const v = await regieVat({type:x.type, id:x.id}); if(v && rgm.d===g && g.nw===nw && !nw.vat){ nw.vat = v.vat; nw.src = v.src; render(); } });
-  on('[data-rgmgo]','click', ()=>{ const g = rgm.d; g.error = !g.nw.title.trim() ? 'Geef het project een naam.' : !g.nw.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render(); rgmMove(p); });
+  on('[data-rgmove]','click', ()=>{ st.msg = null; rgmOpen(p, st.d, false); });
+  bindRgm(main, p);
   on('[data-rgprint]','click', ()=>rgPrint(st.d, st.notes));
   on('[data-rgnotes]','change', el=>{ st.notes = el.checked; });
   on('[data-rgcopy]','click', async ()=>{ try{ await navigator.clipboard.writeText(rgText(st.d, st.notes)); st.msg = 'gekopieerd'; }catch(err){ st.msg = null; st.error = 'Kopiëren lukt niet in deze browser.'; } render(); });

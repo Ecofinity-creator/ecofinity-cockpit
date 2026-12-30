@@ -12,6 +12,7 @@ module.exports = function buildRegieWeekRouter({ week, allowedOrigins }) {
   const until = (v) => (v ? String(v) : null);
   router.get('/', wrap((req) => week.list({ until: until(req.query.tot) })));
   router.get('/detail', wrap((req) => week.detail({ key: req.query.key, until: until(req.query.tot) })));
+  router.post('/dag', wrap((req) => week.day(req.body || {}, (req.user && req.user.name) || null)));
   router.post('/factuur', wrap((req) => week.invoice(req.body || {}, (req.user && req.user.name) || null)));
   return router;
 };
