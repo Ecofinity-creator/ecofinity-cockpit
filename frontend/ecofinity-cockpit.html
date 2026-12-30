@@ -466,6 +466,10 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-cell .hl{position:absolute; left:0; right:0; border-top:1px dashed #EDF1E8; pointer-events:none;}
 .ag-cell .hl.major{border-top:1px solid #E2E9DA;}
 .ag-ev{position:absolute; border-radius:6px; padding:3px 6px; color:#fff; font-size:11px; line-height:1.25; overflow:hidden; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.15); z-index:2;}
+.ag-ok{display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:50%; background:#5FB02A; color:#fff; border:1.5px solid #fff; font:700 10px/1 'Open Sans',sans-serif; box-sizing:content-box; vertical-align:middle;}
+.ag-ev > .ag-ok{position:absolute; top:2px; right:3px;}
+.ag-ev.okd{padding-right:24px;}
+.wb-c .ag-ok{width:12px; height:12px; font-size:9px; margin-right:2px;}
 .ag-ev:hover{filter:brightness(1.07); z-index:3;}
 .ag-ev.priv, .wb-c.ev.priv{cursor:default;}
 .ag-miss{display:inline-block; background:#c0562e; color:#fff; border-radius:3px; padding:0 3px; font-size:10px; font-weight:700; line-height:14px;}
@@ -4000,6 +4004,10 @@ const agVtCls = e => e.private ? 'vt-prive' : AG_VT[e.visitType] ? 'vt-' + e.vis
 const agMark = e => e.visitType==='taak' && !e.private
   ? `<span class="ag-chk ${e.done?'on':''}" role="checkbox" aria-checked="${!!e.done}" data-agdone="${esc(e.id)}" title="${e.done ? 'Klaar'+(e.doneBy?' ('+esc(e.doneBy)+')':'')+' — klik om terug open te zetten' : 'Klik om deze taak klaar te zetten'}">${e.done?'✓':''}</span>`
   : agVt(e);
+/** Dag en uur bevestigd aan/door de klant (niet meer tonen eens de afspraak afgewerkt is). */
+const agAgreed = e => !!(e.agreed && !e.private && !e.proposal && !(e.invite && !e.invite.confirmed) && !agFin(e));
+const agOk = e => agAgreed(e) ? '<span class="ag-ok" title="Bevestigd met de klant">✓</span>' : '';
+const agOkTitle = e => agAgreed(e) ? ` — bevestigd met de klant${e.agreed.at ? ' op '+fmtDateTime(e.agreed.at) : ''}` : '';
 const agMiss = e => e.reportMissing ? '<span class="ag-miss" title="Verplicht verslag ontbreekt">⚠</span> ' : '';
 const agVtTitle = e => e.visitType && AG_VT[e.visitType] ? ` — ${AG_VT[e.visitType].label}${e.reportMissing ? ' (verslag ontbreekt)' : e.report ? ' (verslag gemaakt)' : ''}` : '';
 const vro = { tab:'werkbonnen', items:null, source:null, loading:false, error:null, q:'', missing:null, missLoading:false, missError:null, dlg:null, tpl:null, tplLoading:false, tplEdit:null, tplMsg:null, tplBusy:false };
@@ -14660,9 +14668,9 @@ function agTimeCell(c, day, events, orphans, isT, we){
         const multi = e.endDate!==e.date ? ` · dag ${Math.round((Date.parse(day)-Date.parse(e.date))/864e5)+1}` : '';
         const fin = agFin(e), main = agLabel(e), sub = main!==e.title ? e.title : '';
         const waitInv = e.invite && !e.invite.confirmed;
-        return `<div class="ag-ev ${agVtCls(e)} ${c.multi?'pp':''} ${e.proposal||waitInv?'prop':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}"
+        return `<div class="ag-ev ${agVtCls(e)} ${c.multi?'pp':''} ${e.proposal||waitInv?'prop':''} ${agAgreed(e)?'okd':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}${esc(agOkTitle(e))}"
           style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); --p:${c.color};">
-          ${h < 40 ? `<div class="ti" style="white-space:nowrap;">${agMiss(e)}<span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${agMark(e)}<span class="ag-main">${esc(main)}</span></div>` : `<div class="t">${agMiss(e)}${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${!e.private && AG_VT[e.visitType] ? ' · '+AG_VT[e.visitType].label : ''}${e.workOrder?' · werkbon':''}</div>
+          ${agOk(e)}${h < 40 ? `<div class="ti" style="white-space:nowrap;">${agMiss(e)}<span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${agMark(e)}<span class="ag-main">${esc(main)}</span></div>` : `<div class="t">${agMiss(e)}${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${!e.private && AG_VT[e.visitType] ? ' · '+AG_VT[e.visitType].label : ''}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${agMark(e)}<span class="ag-main">${esc(main)}</span></div>`}
           ${h>54 && sub ? `<div class="cu">${esc(sub)}</div>` : ''}
           ${h>70 && (e.proposal || waitInv || pr) ? `<div class="tag">${e.proposal||waitInv ? (waitInv && e.invite.reply ? 'antwoord klant — nakijken' : 'wacht op bevestiging') : isRegieProject(pr) ? 'regie' : 'project'}</div>` : ''}
@@ -14733,7 +14741,7 @@ function agWeekBoard(days, cols, events, orphans){
       const echips = evs.map(e=>{
         const iv = agEventIv(e, day), fin = agFin(e);
         const multi = e.endDate!==e.date ? (day===e.date ? ' →' : ' ↳') : '';
-        return `<div class="wb-c ev ${agVtCls(e)} ${c.multi?'pp':''} ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--p:${c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}">${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agMark(e)}<span class="ag-main">${esc(agLabel(e))}</span>${multi}</div>`;
+        return `<div class="wb-c ev ${agVtCls(e)} ${c.multi?'pp':''} ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--p:${c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}${esc(agOkTitle(e))}">${agOk(e)}${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agMark(e)}<span class="ag-main">${esc(agLabel(e))}</span>${multi}</div>`;
       }).join('');
       const free = ld.amFree && ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|17">vrij</div>`
         : (ld.amFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|12">vm vrij</div>` : '') + (ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|13|17">nm vrij</div>` : '');
@@ -14788,7 +14796,7 @@ function viewAgenda(){
   const step = ag.mode==='dag' ? 'd' : ag.mode==='maand' ? 'm' : 'w';
   const legend = ag.mode==='maand'
     ? `<div class="ag-legend"><span><i class="lg s-vol"></i>vol (6 u of meer)</span><span><i class="lg s-half"></i>halve dag bezet</span><span><i class="lg s-deels"></i>deels bezet</span><span><i class="lg s-vrij"></i>vrij</span><span><i class="lg s-off"></i>verlof / werkt niet</span><span class="sub">Klik een dag om die week te openen.</span></div>`
-    : `<div class="ag-legend">${cols.length>1?'<span><b>rand links</b> = medewerker</span>':''}<span><i style="background:#2A72A6"></i>🗣 bezoek bij klant (verslag)</span><span><i style="background:#4A8420"></i>🔧 werk bij klant (werkbon)</span><span><i style="background:#F5F0FA; border:1px solid #C9B3DB; border-left:4px solid #8E5BB5; box-sizing:border-box"></i>taak (vink af = klaar)</span><span><i style="background:#4A8420; background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ lichter = afgewerkt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span><span><i style="background:#EEF0EB; border:1px dashed #CDD2C6"></i>werkt niet</span>${ag.mode==='week'?'<span><i style="background:transparent; border:1px dashed var(--steel)"></i>vrij dagdeel (klik om in te plannen)</span>':''}</div>`;
+    : `<div class="ag-legend">${cols.length>1?'<span><b>rand links</b> = medewerker</span>':''}<span><span class="ag-ok" style="margin-right:4px;">✓</span>bevestigd met klant</span><span><i style="background:#2A72A6"></i>🗣 bezoek bij klant (verslag)</span><span><i style="background:#4A8420"></i>🔧 werk bij klant (werkbon)</span><span><i style="background:#F5F0FA; border:1px solid #C9B3DB; border-left:4px solid #8E5BB5; box-sizing:border-box"></i>taak (vink af = klaar)</span><span><i style="background:#4A8420; background-image:linear-gradient(rgba(255,255,255,.58),rgba(255,255,255,.58))"></i>✓ lichter = afgewerkt</span><span><i style="background:repeating-linear-gradient(45deg,#8fb56a 0 4px,var(--steel) 4px 8px)"></i>voorstel, wacht op bevestiging</span><span><i style="background:#DADDD5; border:1px solid #C9CDC3"></i>verlof</span><span><i style="background:#EEF0EB; border:1px dashed #CDD2C6"></i>werkt niet</span>${ag.mode==='week'?'<span><i style="background:transparent; border:1px dashed var(--steel)"></i>vrij dagdeel (klik om in te plannen)</span>':''}</div>`;
   const body = !ag.data && ag.loading ? '<div class="sub" style="padding:20px">Agenda laden uit Teamleader…</div>'
     : !cols.length ? '<div class="sub" style="padding:20px">Geen medewerkers zichtbaar — kies er via "Team".</div>'
     : ag.mode==='dag' ? agTimeGrid(days, cols, events, orphans)
@@ -15204,7 +15212,7 @@ async function agSave(){
       const id = d.id || ('L'+Date.now());
       ag.data.events = ag.data.events.filter(x=>x.id!==id); ag.data.leave = agLeaves().filter(x=>x.id!==id);
       if(body.kind==='verlof') body.userIds.forEach(m=>ag.data.leave.push({id, memberId:m, source:'cockpit', status:'approved', date:body.date, endDate:body.endDate||body.date, start:body.start, end:body.end, label:body.title, description:body.description, userIds:body.userIds}));
-      else ag.data.events.push({id, visitType: d.vtChoice || agAutoVt(d).type, visitTypeSource: d.vtChoice?'manual':'auto', done:!!d.done, ...body, endDate: body.endDate||body.date, customer: d.customer, proposal:false, source: body.userIds.some(u=>!u.startsWith('x'))?'teamleader':'cockpit'});
+      else ag.data.events.push({id, visitType: d.vtChoice || agAutoVt(d).type, visitTypeSource: d.vtChoice?'manual':'auto', done:!!d.done, ...body, endDate: body.endDate||body.date, customer: d.customer, proposal:false, agreed: body.notify && body.notify.mail ? {at:new Date().toISOString()} : null, source: body.userIds.some(u=>!u.startsWith('x'))?'teamleader':'cockpit'});
     }else{
       const url = d.mode==='new' ? `${state.apiBase}/api/agenda/events` : `${state.apiBase}/api/agenda/events/${encodeURIComponent(d.id)}`;
       const r = await fetch(url, {method: d.mode==='new'?'POST':'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});

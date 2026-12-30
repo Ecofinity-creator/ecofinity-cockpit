@@ -40,6 +40,8 @@ function fakePool() {
       if (/^SELECT \* FROM appointment_notices WHERE wa_wanted/.test(sql)) return { rows: [...rows.values()].filter((r) => r.wa_wanted && !r.wa_status && r.date === p[0] && (!r.invite_at || r.confirmed_at)) };
       if (/^UPDATE appointment_notices SET wa_status = \$2/.test(sql)) { Object.assign(rows.get(p[0]), { wa_status: p[1], wa_error: p[2], wa_to: p[3] }); return { rows: [] }; }
       if (/^UPDATE appointment_notices SET wa_status = 'skipped'/.test(sql)) { const r = rows.get(p[0]); if (r && !r.wa_status) r.wa_status = 'skipped'; return { rows: [] }; }
+      if (/^UPDATE appointment_notices SET agreed_for/.test(sql)) { Object.assign(rows.get(p[0]), { agreed_for: p[1], agreed_at: p[1] ? new Date() : null }); return { rows: [] }; }
+      if (/^SELECT event_id, agreed_for/.test(sql)) return { rows: [...rows.values()].filter((r) => p[0].includes(r.event_id) && r.agreed_for) };
       throw new Error(`onverwachte query: ${sql}`);
     },
   };
@@ -80,9 +82,14 @@ function fakePool() {
   assert.strictEqual(pool.mails[0].status, 'sent');
 
   assert.strictEqual(pool.mails[0].code, 'afs');
+  // merkteken "bevestigd" in de Planning: enkel voor het tijdstip dat de klant kent
+  const isOk = async (id, e) => (await n.agreed([{ id, ...e }])).has(id);
+  assert.ok(await isOk(evId, ev));
+  assert.ok(!(await isOk(evId, { ...ev, date: '2026-12-17' })), 'verzet zonder mail: niet meer bevestigd');
   // afspraak verzet: mail "Afspraak gewijzigd" met het vroegere tijdstip (uit wat de Planning doorgeeft)
   const moved = await n.notify(evId, { ...ev, start: '09:30', end: '12:00' }, { mail: true, changed: true, previous: { date: '2026-12-16', start: '08:00', end: '12:00' } });
   assert.ok(moved.mail.sent);
+  assert.ok(await isOk(evId, { ...ev, start: '9:30' }) && !(await isOk(evId, ev)));
   assert.strictEqual(pool.mails[1].code, 'afsw');
   assert.ok(/gewijzigd/i.test(sentMails[1].subject + sentMails[1].html), sentMails[1].subject);
   assert.ok(sentMails[1].html.includes('van 9:30 tot 12:00') && sentMails[1].html.includes('Voorheen: woensdag 16 december 2026 om 8:00.'), sentMails[1].html);
@@ -124,11 +131,13 @@ function fakePool() {
   assert.ok(/past dit/i.test(sentMails[before].html), sentMails[before].html);
   assert.ok(pool.rows.get(invId).invite_at && !pool.rows.get(invId).confirmed_at);
   assert.strictEqual((await n.runReminders(new Date('2026-12-21T17:05:00Z'))).due, 0, 'onbevestigd: geen herinnering');
+  assert.ok(!(await isOk(invId, invEv)), 'uitnodiging alleen is geen bevestiging');
   // klant belt: bevestigd + bevestigingsmail (afs)
   const co = await n.confirm(invId, { mail: true, author: 'Isabel' });
   assert.ok(co.confirmed && co.mail.sent, JSON.stringify(co));
   assert.strictEqual(pool.mails[pool.mails.length - 1].code, 'afs');
   assert.strictEqual(pool.rows.get(invId).confirmed_by, 'Isabel');
+  assert.ok(await isOk(invId, invEv));
   assert.strictEqual((await n.runReminders(new Date('2026-12-21T17:05:00Z'))).sent, 1, 'bevestigd: herinnering vertrekt');
   await assert.rejects(() => n.confirm('geen', {}), /geen uitnodiging/);
   assert.ok(T.DEFAULT_TEMPLATES.afv && T.MAIL_PHASES.some((x) => x.code === 'afv'));
