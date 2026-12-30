@@ -20,7 +20,7 @@ const { DeliveryMailService } = require('../src/materials/deliveryMailService');
   } };
   const projectsRepo = { getProjectRow: async (id) => projects[id] || null, setFollowup: async (id, f, a) => followups.push([id, f, a]) };
   const calls = [];
-  const graph = async (url) => { calls.push(url); if (/\/attachments\?/.test(url)) return { value: [] }; return {}; };
+  const graph = async (url) => { calls.push(url); if (/\/m4\/attachments\?/.test(url)) return { value: [{ id: 'p', name: 'bon.pdf', size: 10, isInline: false }] }; if (/\/attachments\?/.test(url)) return { value: [] }; return {}; };
   const svc = new DeliveryMailService({ pool, projectsRepo, mailbox: 'steven@ecofinity.eu', graph });
   const msg = (id, from, subject, preview = '', att = false) => ({ id, internetMessageId: `<${id}>`, subject, from: { emailAddress: { address: from, name: 'x' } }, receivedDateTime: '2026-12-15T09:08:00Z', bodyPreview: preview, hasAttachments: att });
   const body = 'Beste klant,\nIn bijlage ontvangt u een overzicht van het materiaal dat voor u werd geladen.\nZending 99468221 is verzonden via GHEERAERT,\nLink: https://my.gheeraert.be/TrackOrder?TrackID=ME99468221';
@@ -59,12 +59,16 @@ const { DeliveryMailService } = require('../src/materials/deliveryMailService');
   assert.ok(calls.some((u) => u.includes('/users/info%40ecofinity.eu/messages/m7/attachments')));
   assert.deepStrictEqual(projUpd.at(-1), ['a', null, null], 'status niet teruggezet naar bevestigd');
   assert.deepStrictEqual(followups.at(-1)[1].deliveryDate, '2026-12-22');
-  // opnieuw nakijken: gemiste mail komt erbij, gekende mails blijven zoals ze waren
-  suppliers.push({ id: 9, name: 'Project Zero', email: null, reminder_email: null, mail_domains: null });
-  const n0 = mails.length; svc.extraMailboxes = ['info@ecofinity.eu'];
-  svc.graph = async (url) => (/mailFolders\/inbox/.test(url) ? { value: url.includes('steven') ? [msg('m8', 'dieter@project-zero.be', 'PROJECT ZERO BV Delivery Order Ref P0WH/SHIP/51138', 'uw bestelling: SO143641'), msg('m1', 'administratie@meb.mee.com', 'Uw bestelling Davy Pollaert is geladen')] : [] } : { value: [] });
-  const rs = await svc.rescan({ days: 7 });
-  assert.deepStrictEqual([rs.messages, rs.delivery, rs.pending, rs.errors.length, mails.length], [2, 1, 1, 0, n0 + 1]);
-  assert.strictEqual(mails.at(-1).supplier_id, 9);
+  // bijlagen: ook als de lijst hasAttachments=false zegt, en een "inline" pdf telt mee (een logo niet)
+  svc.graph = async (url) => (/attachments\?/.test(url) ? { value: [{ id: 'l', name: 'logo.png', contentType: 'image/png', size: 5, isInline: true }, { id: 'p', name: 'SO143641.pdf', contentType: 'application/pdf', size: 5, isInline: true }] } : {});
+  await svc.handleInbox([msg('m8', 'verkoop@facq.be', 'Uw levering', 'Uw levering is verzonden', false)], { fullText: async (m) => m.bodyPreview });
+  assert.deepStrictEqual(mails.at(-1).attachments.map((a) => a.name), ['SO143641.pdf']);
+  // herstel van oude mails: bijlagen aanvullen en pdf in het dossier; verdwenen mail niet blijven proberen
+  const upd = []; const saved = []; const q0 = pool.query;
+  pool.query = async (sql, p) => { if (/NOT attachments_checked/.test(sql)) return { rows: [{ id: 1, graph_id: 'g1', mailbox: 'x', state: 'linked', project_id: 'a' }, { id: 2, graph_id: 'weg', mailbox: 'x', state: 'linked', project_id: 'a' }] }; if (/attachments_checked = TRUE/.test(sql)) { upd.push(p[0]); return { rows: [] }; } return q0(sql, p); };
+  const g0 = svc.graph; svc.graph = async (url) => { if (/\/weg\//.test(url)) throw Object.assign(new Error('weg'), { status: 404 }); return g0(url); };
+  svc._saveDocs = async (row, pid) => saved.push([row.id, pid, row.attachments.length]);
+  assert.strictEqual(await svc.repairAttachments(), 1);
+  assert.deepStrictEqual(upd, [1, 2]); assert.deepStrictEqual(saved, [[1, 'a', 1]]);
   console.log('deliveryMailService OK');
 })().catch((e) => { console.error(e); process.exit(1); });

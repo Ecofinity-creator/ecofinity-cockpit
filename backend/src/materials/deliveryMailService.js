@@ -27,6 +27,8 @@ async function pdfText(buffer) {
   try { const r = await parser.getText(); return String(r.text || '').slice(0, MAX_TEXT); } finally { try { await parser.destroy(); } catch (e) { /* */ } }
 }
 
+const isPdf = (a) => /pdf/i.test(a.contentType || '') || /\.pdf$/i.test(a.name || '');
+
 class DeliveryMailService {
   constructor({ pool, projectsRepo, documents = null, mailbox, graph }) {
     this.pool = pool; this.projectsRepo = projectsRepo; this.documents = documents;
@@ -63,7 +65,8 @@ class DeliveryMailService {
 
   async _attachments(graphId, mb) {
     const j = await this.graph(this._u(`/messages/${encodeURIComponent(graphId)}/attachments?$select=id,name,contentType,size,isInline`, mb));
-    return (j.value || []).filter((a) => !a.isInline);
+    // een pdf die de afzender als "inline" meestuurt, is toch een bijlage
+    return (j.value || []).filter((a) => !a.isInline || isPdf(a));
   }
 
   async _attachmentBytes(graphId, attId, mb) {
@@ -87,7 +90,9 @@ class DeliveryMailService {
         const supplier = P.supplierFor(from.address, suppliers);
         if (!supplier) {
           // onbekende afzender: enkel als het er duidelijk uitziet als een levering met een bijlage
-          if (!m.hasAttachments || !P.looksLikeSupplierMail(m.subject) || /@ecofinity\.eu$/i.test(from.address || '')) continue;
+          if (!P.looksLikeSupplierMail(m.subject) || /@ecofinity\.eu$/i.test(from.address || '')) continue;
+          // eslint-disable-next-line no-await-in-loop
+          if (!(await this._attachments(m.id, mb)).length) continue;
           // eslint-disable-next-line no-await-in-loop
           await this._insert(m, { state: 'unknown_supplier', supplier: null, mb });
           stats.unknown += 1;
@@ -96,11 +101,11 @@ class DeliveryMailService {
         // eslint-disable-next-line no-await-in-loop
         const body = await fullText(m);
         let pdf = ''; const atts = [];
-        if (m.hasAttachments) {
+        { // altijd opvragen: "hasAttachments" klopt niet in de lijst met nieuwe mails (delta)
           // eslint-disable-next-line no-await-in-loop
           for (const a of await this._attachments(m.id, mb)) {
             atts.push({ id: a.id, name: a.name, contentType: a.contentType, size: a.size });
-            if (/pdf/i.test(a.contentType || a.name) && a.size <= MAX_PDF && pdf.length < MAX_TEXT) {
+            if (isPdf(a) && a.size <= MAX_PDF && pdf.length < MAX_TEXT) {
               try {
                 // eslint-disable-next-line no-await-in-loop
                 const buf = await this._attachmentBytes(m.id, a.id, mb);
@@ -110,7 +115,7 @@ class DeliveryMailService {
             }
           }
         }
-        if (!P.looksLikeDelivery({ subject: m.subject, text: `${body}\n${pdf}` })) continue; // factuur, nieuwsbrief, ...
+        if (!P.looksLikeDelivery({ subject: m.subject, text: body, pdfText: pdf })) continue; // factuur, nieuwsbrief, ...
         stats.delivery += 1;
         const input = { subject: m.subject || '', body, pdfText: pdf, receivedAt: m.receivedDateTime };
         const ex = P.extract(input);
@@ -131,40 +136,11 @@ class DeliveryMailService {
     return stats;
   }
 
-  /** Mails van de laatste dagen opnieuw nakijken (gemist of leverancier pas later toegevoegd). Wat al in de lijst zat, blijft zoals het is. */
-  async rescan({ days = 7 } = {}) {
-    if (this._rescanning) throw fail(409, 'Er loopt al een controle.');
-    const n = Math.min(Math.max(Math.round(Number(days)) || 7, 1), 30);
-    const since = new Date(Date.now() - n * 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
-    const out = { days: n, messages: 0, delivery: 0, linked: 0, pending: 0, unknown: 0, errors: [] };
-    this._rescanning = true;
-    try {
-      for (const mb of [...new Set([this.mailbox, ...this.extraMailboxes].filter(Boolean))]) {
-        try {
-          const all = [];
-          let url = this._u(`/mailFolders/inbox/messages?$select=id,subject,from,receivedDateTime,internetMessageId,bodyPreview,isDraft,hasAttachments,webLink&$filter=receivedDateTime+ge+${since}&$top=50`, mb);
-          for (let page = 0; page < 20 && url; page += 1) {
-            // eslint-disable-next-line no-await-in-loop
-            const j = await this.graph(url);
-            all.push(...(j.value || []).filter((m) => !m.isDraft)); url = j['@odata.nextLink'] || null;
-          }
-          all.sort((a, b) => String(a.receivedDateTime).localeCompare(String(b.receivedDateTime))); // oudste eerst: status gaat enkel vooruit
-          // eslint-disable-next-line no-await-in-loop
-          const st = await this.handleInbox(all, { mailbox: mb, fullText: async (m) => {
-            try { const j = await this.graph(this._u(`/messages/${encodeURIComponent(m.id)}?$select=body`, mb)); return (j.body && j.body.content) || m.bodyPreview || ''; } catch (e) { return m.bodyPreview || ''; }
-          } });
-          out.messages += all.length; for (const k of ['delivery', 'linked', 'pending', 'unknown']) out[k] += st[k];
-        } catch (e) { out.errors.push(`${mb}: ${e.message}`); }
-      }
-      return out;
-    } finally { this._rescanning = false; }
-  }
-
   async _insert(m, { state, supplier, ex = {}, refs = [], atts = [], candidates = [], mb = null }) {
     const from = m.from && m.from.emailAddress ? m.from.emailAddress : {};
     const r = await this.pool.query(`INSERT INTO delivery_mails (message_key, graph_id, web_link, received_at, from_address, from_name, subject, supplier_id,
-        status, delivery_date, date_source, tracking_url, shipment_no, order_no, refs, attachments, candidates, state, mailbox)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (message_key) DO NOTHING RETURNING id`,
+        status, delivery_date, date_source, tracking_url, shipment_no, order_no, refs, attachments, candidates, state, mailbox, attachments_checked)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,TRUE) ON CONFLICT (message_key) DO NOTHING RETURNING id`,
     [nk(m), m.id, m.webLink || null, m.receivedDateTime || null, (from.address || '').toLowerCase(), from.name || null, String(m.subject || '').slice(0, 300),
       supplier ? supplier.id : null, ex.status || null, ex.date || null, ex.dateSource || null, ex.trackingUrl || null, ex.shipmentNo || null, ex.orderNo || null,
       JSON.stringify(refs), JSON.stringify(atts), JSON.stringify(candidates), state, mb || this.mailbox || null]);
@@ -206,7 +182,7 @@ class DeliveryMailService {
   /** PDF-bijlagen in het projectdossier, submap "Leveringen" (best effort). */
   async _saveDocs(row, projectId) {
     if (!this.documents || !this.documents.configured || !row.graph_id) return;
-    const pdfs = (row.attachments || []).filter((a) => /pdf/i.test(a.contentType || a.name) && a.size <= MAX_PDF);
+    const pdfs = (row.attachments || []).filter((a) => isPdf(a) && a.size <= MAX_PDF);
     if (!pdfs.length) return;
     try {
       const folder = await this.documents.ensureProjectFolder(projectId);
@@ -224,6 +200,37 @@ class DeliveryMailService {
       console.warn('[levering] PDF in dossier mislukt:', e.message);
       await this.pool.query('UPDATE delivery_mails SET error = $2 WHERE id = $1', [row.id, `dossier: ${e.message}`.slice(0, 400)]);
     }
+  }
+
+  /**
+   * Eenmalig herstel: mails van vóór de verbetering werden zonder hun bijlagen bewaard. In kleine porties alsnog ophalen;
+   * gekoppelde mails krijgen hun pdf in het dossier. Koppeling, datum en status blijven zoals ze zijn.
+   */
+  async repairAttachments(max = 10) {
+    if (this._repairing) return 0;
+    this._repairing = true; let n = 0;
+    try {
+      const rows = (await this.pool.query("SELECT * FROM delivery_mails WHERE NOT attachments_checked AND state IN ('linked','pending') ORDER BY id DESC LIMIT $1", [max])).rows;
+      for (const row of rows) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const atts = row.graph_id ? (await this._attachments(row.graph_id, row.mailbox)).map((a) => ({ id: a.id, name: a.name, contentType: a.contentType, size: a.size })) : [];
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query('UPDATE delivery_mails SET attachments = $2, attachments_checked = TRUE WHERE id = $1', [row.id, JSON.stringify(atts)]);
+          if (!atts.length) continue;
+          n += 1;
+          // eslint-disable-next-line no-await-in-loop
+          if (row.state === 'linked' && row.project_id && !row.doc_url) await this._saveDocs({ ...row, attachments: atts }, row.project_id);
+        } catch (e) {
+          // mail intussen verplaatst of verwijderd: niet blijven proberen; andere fout: volgende ronde
+          if (e.status !== 404) throw e;
+          // eslint-disable-next-line no-await-in-loop
+          await this.pool.query('UPDATE delivery_mails SET attachments_checked = TRUE WHERE id = $1', [row.id]);
+        }
+      }
+      if (n) console.log(`[levering] bijlagen alsnog opgehaald voor ${n} mail(s)`);
+      return n;
+    } finally { this._repairing = false; }
   }
 
   async unlink(id, user) {
@@ -277,7 +284,7 @@ class DeliveryMailService {
     const r = await this.pool.query(`SELECT m.*, s.name AS supplier_name, d.customer AS project_customer, p.project_title
       FROM delivery_mails m LEFT JOIN suppliers s ON s.id = m.supplier_id
       LEFT JOIN projects p ON p.project_id = m.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id
-      WHERE ${all ? "m.created_at > now() - interval '60 days'" : "m.state IN ('pending','unknown_supplier')"}
+      WHERE ${all ? "m.created_at > now() - interval '60 days'" : "(m.state IN ('pending','unknown_supplier') OR (m.state = 'linked' AND m.linked_by = 'automatisch' AND m.linked_at > now() - interval '7 days'))"}
       ORDER BY m.received_at DESC NULLS LAST LIMIT 200`);
     const projects = await this._activeProjects();
     return {

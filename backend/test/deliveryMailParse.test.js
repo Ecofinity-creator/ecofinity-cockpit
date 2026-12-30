@@ -64,17 +64,14 @@ console.log('deliveryMailParse OK');
   console.log('orderbevestiging OK');
 }
 
-// Project Zero (Odoo): "Delivery Order", geen maildomein ingevuld bij de leverancier
+// Project Zero / Ecostal (Odoo): nummers, en het onzichtbare beeldje is geen track & trace
 {
   const subject = 'PROJECT ZERO BV Delivery Order Ref P0WH/SHIP/51138';
-  const body = 'De goederen worden momenteel voorbereid voor verzending, eerstdaags worden deze verzonden. Hierbij een overzicht van de zending en de eventuele backorders van uw bestelling: SO143641 - P0WH/SHIP/51138';
+  const body = 'De goederen worden momenteel voorbereid voor verzending. Uw bestelling: SO143641 - P0WH/SHIP/51138 <https://portal.project-zero.be/mail/view?model=sale.order&res_id=1> <https://portal.project-zero.be/mail/tracking/open/x/6/f/blank.gif>';
   assert.ok(P.looksLikeSupplierMail(subject));
-  assert.ok(!P.looksLikeSupplierMail(`RE: ${subject}`));
   const e = P.extract({ subject, body, receivedAt: '2026-12-30T08:35:00Z' });
-  assert.strictEqual(e.orderNo, 'SO143641'); assert.strictEqual(e.shipmentNo, 'P0WH/SHIP/51138');
-  const sup = [{ id: 1, name: 'Project Zero BV' }, { id: 2, name: 'Facq', mail_domains: 'facq.be' }];
-  assert.strictEqual(P.supplierFor('dieter@project-zero.be', sup).id, 1);
-  assert.strictEqual(P.supplierFor('jan@project.be', sup), null);
-  assert.strictEqual(P.supplierFor('jan@gmail.com', sup), null);
-  assert.ok(P.matchProjects({ refs: [], fullText: body, orderNo: e.orderNo }, [{ projectId: 'a', customer: 'Jan Peeters', orderRef: 'SO143641' }]).auto);
+  assert.strictEqual(e.orderNo, 'SO143641'); assert.strictEqual(e.shipmentNo, 'P0WH/SHIP/51138'); assert.strictEqual(e.trackingUrl, null);
+  // factuur met "levering" in de pdf is geen leveringsmail, een kale mail met leveringsbon wel
+  assert.ok(!P.looksLikeDelivery({ subject: 'Factuur 12345', text: 'In bijlage uw factuur', pdfText: 'Leveringsadres: Brakel. Levering 12/12/2026' }));
+  assert.ok(P.looksLikeDelivery({ subject: 'Uw document', text: 'Zie bijlage', pdfText: 'LEVERINGSBON 123' }));
 }

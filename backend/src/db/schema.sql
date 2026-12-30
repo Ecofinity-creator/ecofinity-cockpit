@@ -1253,6 +1253,10 @@ CREATE TABLE IF NOT EXISTS delivery_mails (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS mailbox TEXT;
+ALTER TABLE delivery_mails ADD COLUMN IF NOT EXISTS attachments_checked BOOLEAN NOT NULL DEFAULT FALSE;
+-- leesbevestiging of "bekijk online" uit een mail is geen track & trace
+UPDATE delivery_mails SET tracking_url = NULL WHERE tracking_url ~* '/mail/(tracking/open|view)';
+UPDATE projects SET delivery_tracking_url = NULL WHERE delivery_tracking_url ~* '/mail/(tracking/open|view)';
 CREATE INDEX IF NOT EXISTS idx_delivery_mails_state ON delivery_mails(state);
 CREATE INDEX IF NOT EXISTS idx_delivery_mails_project ON delivery_mails(project_id);
 

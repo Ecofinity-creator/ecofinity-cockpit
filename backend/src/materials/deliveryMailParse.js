@@ -49,10 +49,14 @@ function looksLikeSupplierMail(subject) {
   const s = String(subject || '');
   return !/^\s*(re|antw|aw|fw|fwd|tr|wg)\s*:/i.test(s) && STRONG_SUBJECT.test(s);
 }
-/** Ziet dit eruit als een leveringsmail? */
-function looksLikeDelivery({ subject = '', text = '' } = {}) {
-  return DELIVERY_WORDS.test(`${subject}\n${text}`);
+const NO_DELIVERY = /\b(factuur|facturen|invoice|creditnota|credit\s*note|aanmaning|herinnering|rekeninguittreksel|offerte|prijsaanvraag)\b/i;
+/** Ziet dit eruit als een leveringsmail? De pdf telt enkel mee als de mail geen factuur, offerte, … is (daar staat ook "levering" in). */
+function looksLikeDelivery({ subject = '', text = '', pdfText = '' } = {}) {
+  if (DELIVERY_WORDS.test(`${subject}\n${text}`)) return true;
+  return !NO_DELIVERY.test(`${subject}\n${text}\n${String(pdfText).slice(0, 600)}`) && DELIVERY_WORDS.test(pdfText);
 }
+/** Link in een mail die geen track & trace is: leesbevestiging (onzichtbaar beeldje), afbeelding, "bekijk online". */
+const NOT_TRACKING = /\/mail\/(tracking\/open|view|unsubscribe)|\.(gif|png|jpe?g|svg|webp)(\?|$)|unsubscribe|uitschrijven/i;
 
 const DATE_LABEL = /(verwachte\s+lever(ings)?datum|voorziene\s+lever(ings)?datum|lever(ings)?datum|leverdag|levering\s+(op|voorzien|gepland)|verwachte\s+levering|wordt\s+geleverd\s+op|geleverd\s+op|afgeleverd\s+op|delivery\s+date|expected\s+delivery|date\s+de\s+livraison|liefertermin|lieferdatum)\s*[:\-]?\s*([^\n]{0,40})/ig;
 
@@ -80,10 +84,10 @@ function extract({ subject = '', body = '', pdfText = '', receivedAt = null } = 
     else if (status === 'verzonden') { date = nextWorkday(received); dateSource = 'geschat'; }
   }
   const urls = [...all.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)].map((m) => m[0].replace(/[.,;:]+$/, ''));
-  const tracking = urls.find((u) => /track|trace|zending|shipment|sendung|colis|parcel|order\b/i.test(u)) || null;
+  const tracking = urls.find((u) => !NOT_TRACKING.test(u) && /track|trace|zending|shipment|sendung|colis|parcel|order\b/i.test(u)) || null;
   const ship = /\b(zending|zendingsnummer|shipment|tracking(?:\s*number)?|trackid|vrachtbrief|colli\s*nr)\s*[:#]?\s*([A-Z0-9-]{5,})/i.exec(all);
   const order = /\b(bestel(ling)?(nummer|nr)?|order(nummer|nr| number| no)?|ordernr|uw\s+order|leveringsbon|leverbon|delivery\s*note)\s*[:#]?\s*([0-9][0-9A-Z-]{4,})/i.exec(all);
-  // nummers zoals Odoo ze maakt (bv. Project Zero): SO143641 en P0WH/SHIP/51138
+  // nummers zoals Odoo ze maakt (bv. Project Zero / Ecostal): SO143641 en P0WH/SHIP/51138
   const so = /\bSO\d{5,}\b/.exec(all);
   const odooShip = /\b[A-Z0-9]{2,8}\/(?:SHIP|OUT)\/\d{3,}\b/.exec(all);
   return { status, date, dateSource, trackingUrl: tracking, shipmentNo: ship ? ship[2] : odooShip ? odooShip[0] : null, orderNo: order ? order[5] : so ? so[0] : null };
@@ -146,8 +150,6 @@ function supplierDomains(s) {
   for (const v of [s.email, s.reminder_email]) { const d = domainOf(v); if (d) list.push(d); }
   return [...new Set(list.filter((d) => /\./.test(d)))];
 }
-/** "Project Zero BV" -> "projectzero" (om te vergelijken met het afzenderdomein project-zero.be). */
-const plainName = (s) => norm(s).replace(/\b(b\.?v\.?b\.?a|b\.?v|n\.?v|s\.?a|s\.?r\.?l|gmbh|belgium|belgie)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
 function supplierFor(fromAddress, suppliers) {
   const d = domainOf(fromAddress);
   if (!d) return null;
@@ -157,11 +159,7 @@ function supplierFor(fromAddress, suppliers) {
       if ((d === dom || d.endsWith(`.${dom}`)) && dom.length > len) { best = s; len = dom.length; }
     }
   }
-  if (best) return best;
-  // geen maildomein ingevuld: het domein is letterlijk de naam van de leverancier
-  const label = d.split('.').slice(-2)[0].replace(/[^a-z0-9]/g, '');
-  const same = label.length >= 5 ? suppliers.filter((s) => plainName(s.name) === label) : [];
-  return same.length === 1 ? same[0] : null;
+  return best;
 }
 
 module.exports = { isoWeekMonday, looksLikeSupplierMail, looksLikeDelivery, extract, references, matchProjects, supplierFor, supplierDomains, domainOf, firstDate, nameKeys };

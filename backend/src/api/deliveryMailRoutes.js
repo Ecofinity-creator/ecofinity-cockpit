@@ -21,7 +21,6 @@ function buildDeliveryMailRouter({ deliveries, allowedOrigins }) {
   };
   const who = (req) => (req.user && req.user.name) || (req.body && typeof req.body.author === 'string' ? req.body.author.slice(0, 80) : null);
   router.get('/', wrap((req) => deliveries.list({ all: req.query.all === '1' })));
-  router.post('/nakijken', wrap((req) => deliveries.rescan({ days: (req.body || {}).days })));
   router.post('/:id/link', wrap((req) => deliveries.link(req.params.id, { projectId: (req.body || {}).projectId, deliveryDate: (req.body || {}).deliveryDate, user: who(req) })));
   router.post('/:id/unlink', wrap((req) => deliveries.unlink(req.params.id, who(req))));
   router.post('/:id/ignore', wrap((req) => deliveries.ignore(req.params.id)));
