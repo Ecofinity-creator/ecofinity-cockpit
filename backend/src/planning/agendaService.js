@@ -234,19 +234,25 @@ class TeamleaderAgendaSource {
    * Afspraken die tot 3 weken voor de periode starten, worden nog meegenomen (meerdaags).
    */
   async list(from, to, { filter } = {}) {
+    const all = [];
+    await this.eachPage(from, (items) => { all.push(...items); }, { filter });
+    return all;
+  }
+
+  /** Bladzijde per bladzijde, nieuwste eerst. Geeft true als er tot voor `from` gelezen is (false: gestopt op maxPages). */
+  async eachPage(from, fn, { filter, maxPages = 40 } = {}) {
     const stopBefore = addDays(from, -22);
-    let all = [];
-    for (let page = 1; page <= 40; page += 1) {
+    for (let page = 1; page <= maxPages; page += 1) {
       const body = { page: { size: 100, number: page }, sort: [{ field: 'starts_at', order: 'desc' }] };
       if (filter) body.filter = filter;
       // eslint-disable-next-line no-await-in-loop
       const r = await this.client.call('events.list', body);
       const items = (r && r.data) || [];
-      all = all.concat(items);
+      await fn(items); // eslint-disable-line no-await-in-loop
       const last = items[items.length - 1];
-      if (items.length < 100 || !last || (last.starts_at && dateIn(last.starts_at) < stopBefore)) break;
+      if (items.length < 100 || !last || (last.starts_at && dateIn(last.starts_at) < stopBefore)) return true;
     }
-    return all;
+    return false;
   }
 
   /** Afspraken met deze tekst in titel/omschrijving, of van klanten met deze naam (alle data, nieuwste eerst per zoekopdracht). */
@@ -612,6 +618,7 @@ class AgendaService {
       const known = await this._knownStatus(items.map((it) => it.id));
       for (const it of items) it.done = notDone ? !notDone.has(it.id) : !!(known.get(it.id) || {}).done; // Teamleader antwoordt niet: laatst gekende status
       if (notDone) await this._saveDone(items, known);
+      if (this.copy) this.copy.save(items).catch((e) => console.warn('[agendakopie]', e.message));
       let leaves = []; let leaveError = null;
       try { leaves = await this._tlLeaves(users.map((u) => u.id), from, to); } catch (e) {
         leaveError = `Verlof uit Teamleader kon niet geladen worden (${e.message}).`; console.warn('[agenda]', leaveError);
@@ -689,10 +696,16 @@ class AgendaService {
   async search(q, { viewer = null } = {}) {
     const term = String(q || '').replace(/\s+/g, ' ').trim().slice(0, 80);
     if (term.length < 2) throw fail(400, 'Geef minstens twee letters in.');
-    const [found, local] = await Promise.all([this.source.search(term),
+    // eigen kopie van de agenda: meteen antwoord. Niets gevonden: toch in Teamleader kijken (nieuwe afspraak, naam anders geschreven)
+    const quick = async () => {
+      if (!this.copy || !(await this.copy.ready().catch(() => false))) return null;
+      const list = await this.copy.search(term).catch((e) => { console.warn('[agendakopie] zoeken:', e.message); return []; });
+      return list.length ? { items: list, names: new Map(), suggested: null } : null;
+    };
+    const [found, local] = await Promise.all([quick().then((x) => x || this.source.search(term)),
       this._q("SELECT * FROM agenda_local_events WHERE kind <> 'verlof' ORDER BY start_date DESC LIMIT 3000")]);
     const words = fold(term).split(' ');
-    const items = found.events.map(toItem); found.names.forEach((n, id) => this._names.set(id, n)); await this._fillNames(items);
+    const items = found.items || found.events.map(toItem); found.names.forEach((n, id) => this._names.set(id, n)); await this._fillNames(items);
     const ids = items.map((i) => i.id);
     if (ids.length) for (const r of (await this._q('SELECT tl_event_id, member_id FROM agenda_event_extras WHERE tl_event_id = ANY($1)', [ids])).rows) items.find((i) => i.id === r.tl_event_id).userIds.push(`x${r.member_id}`);
     items.push(...local.rows.map(localToItem).filter((e) => { const t = fold(`${e.title} ${(e.customer && e.customer.name) || ''} ${e.description}`); return words.every((w) => t.includes(w)); }));
@@ -802,6 +815,7 @@ class AgendaService {
     else {
       await this.source.cancel(id);
       await this._q('DELETE FROM agenda_event_extras WHERE tl_event_id = $1', [id]);
+      if (this.copy) await this.copy.gone(id).catch(() => {});
       // gekoppelde uitvoeringsafspraak niet laten verwijzen naar een geannuleerd event
       await this._q('DELETE FROM project_installations WHERE event_id = $1', [id]).catch(() => {});
     }

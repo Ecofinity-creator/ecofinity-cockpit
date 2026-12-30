@@ -548,6 +548,12 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 
 .cp-sec h4{margin:18px 0 6px;} .cp-sec .cp-t{margin-bottom:6px;}
 /* Planning: weergavekeuze, volledig scherm, week- en maandoverzicht */
+.bc-weeks{display:flex; gap:8px; flex-wrap:wrap; align-items:center;} .bc-weeks.trial{margin-top:8px;}
+.bc-w{all:unset; cursor:pointer; box-sizing:border-box; min-width:128px; padding:8px 11px; border:1px solid var(--line); border-left:4px solid #b9c2b3; border-radius:6px; background:#fff; font-size:13px;} .bc-w span{display:block; font-size:12px; color:var(--ink-soft);}
+.bc-w.on{box-shadow:0 0 0 2px var(--steel);} .bc-w:focus-visible{outline:2px solid var(--steel-dark);} .bc-w.todo{border-left-color:#c0562e;} .bc-w.wacht{border-left-color:#E8A33D;} .bc-w.ok,.bc-w.dicht{border-left-color:#5E9E3A;} .bc-w.dicht{background:#F4F9EF;}
+.bc-weeks.trial .bc-w{min-width:0; padding:4px 9px; opacity:.85;}
+.bc-dot{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; background:#c0562e;} .bc-dot.klaar{background:#2f7fb8;} .bc-dot.wacht{background:#E8A33D;} .bc-dot.ok{background:#5E9E3A;}
+table.ledger.bc-t{table-layout:fixed; min-width:980px;} .bc-t td{white-space:normal; vertical-align:top;} .bc-act{display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap;} .bc-act .q-btn{white-space:nowrap;}
 .lg-wrap{overflow:auto; max-height:calc(100vh - 230px); border:1px solid #bfbfbf; background:#fff;}
 .lg{border-collapse:separate; border-spacing:0; width:100%; font-family:Calibri,'Open Sans',Arial,sans-serif; font-size:13px; color:#000; line-height:1.25;}
 .lg th{position:sticky; top:0; z-index:2; background:#f2f2f2; border-bottom:1px solid #999; border-right:1px solid #d4d4d4; padding:4px 6px; text-align:left; font-weight:600; white-space:nowrap;}
@@ -1352,6 +1358,7 @@ const NAV = [
   ]},
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
     {key:'finance', label:'Overzicht'},
+    {key:'billcheck', label:'Alles gefactureerd?'},
     {key:'ledger', label:'Facturatieoverzicht'},
     {key:'margins', label:'Marge per project'},
     {key:'profile', label:'Bedrijfsprofiel'},
@@ -1372,7 +1379,7 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['billcheck','mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
@@ -9663,6 +9670,117 @@ function viewLedger(){
     ${d ? `<div class="lg-wrap"><table class="lg"><thead><tr>${['Klant','Offerte','Besteld','Omschrijving','Offertebedrag','Schijf','Excl. btw','Btw','Incl. btw','Factuur','Datum',''].map((h,i)=>`<th class="${[4,6,7,8].includes(i)?'r':''}">${h}</th>`).join('')}</tr></thead>${lgRows().map(lgCustomer).join('') || '<tbody><tr><td colspan="12" class="sub" style="padding:14px;">Niets gevonden.</td></tr></tbody>'}</table></div>
       ${d.found > d.customers.length ? `<button class="q-btn ghost" data-lgmore style="margin-top:10px;">Meer tonen (${d.found - d.customers.length})</button>` : ''}` : ''}${lgMoveDlg()}${lgCmpDlg()}`;
 }
+/* ============================================================
+   ALLES GEFACTUREERD? — elke afspraak vanaf 1 januari met één status
+   ============================================================ */
+const bc = { data:null, week:null, loading:false, error:null, msg:null, dlg:null, all:false, seq:0, timer:null };
+const BC_ST = { // status -> [label, kleur, uitleg]
+  verslag:['Werkbon of verslag ontbreekt','todo'], klant:['Klant ontbreekt','todo'], project:['Project ontbreekt','todo'], taakklant:['Taak bij een klant: werk of bezoek?','todo'],
+  interventie:['Interventie: betalend of garantie?','todo'], uren:['Geen uren op dit project','todo'], uit:['Uren staan uitgevinkt','todo'], extra:['Werk na de laatste factuur','todo'],
+  openvast:['Project afgewerkt, nog te factureren','todo'], weg:['Afspraak verwijderd','todo'], klaar:['Klaar om te factureren','klaar'], concept:['Concept staat klaar','wacht'],
+  gefactureerd:['Gefactureerd','ok'], vast:['Vaste prijs, via project','ok'], garantie:['Garantie','ok'], bezoek:['Bezoek','ok'], vrij:['Niet te factureren','ok'] };
+const BC_WHY = ['Niet doorgegaan','Commercieel gebaar','Garantie','Fout van ons, geen aanrekening','Al via een andere factuur aangerekend'];
+async function bcApi(path, body){ const r = await fetch(state.apiBase + '/api/finance/controle' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; }
+function bcDemo(){
+  const t = todayIso(), mon = agMonday(t), R = (n, day, state, level, x) => ({key:'e:d'+n, eventId:'d'+n, week:mon, date:day, endDate:day, start:'08:00', end:'12:00', visitType:'werk', kind:'afspraak', state, level, note:null, project:null, ...x}), c = (id,name)=>({id, type:'contact', name}), d = i=>agAdd(mon,i);
+  const rows = [R(1,d(0),'verslag','todo',{title:'Herstelling lek', customer:c('c1','Familie Peeters'), who:'Arne'}), R(2,d(0),'project','todo',{title:'Extra stopcontact', customer:c('c2','BV Maes'), who:'Peter'}),
+    R(3,d(1),'klaar','todo',{title:'Regie: leidingwerk', note:'7,5 u', customer:c('c3','Familie Willems'), who:'Arne, Jeffrey', project:{id:'p3', dealId:'DEAL-1026', title:'Regie: leidingwerk', regie:true}}), R(4,d(1),'weg','todo',{kind:'weg', title:'Onderhoud airco', customer:c('c4','Familie De Smet'), who:'Peter'}),
+    {...R(5,d(2),'project','todo',{title:'Extra stopcontact magazijn', note:'2,5 u', customer:c('c2','BV Maes'), who:'Peter'}), key:'u:5', eventId:null, kind:'uren', start:null},
+    R(6,d(2),'concept','wacht',{title:'Interventie boiler', customer:c('c5','Familie Claeys'), who:'Arne'}), R(7,d(3),'vast','ok',{title:'Plaatsing warmtepomp', note:'project loopt nog', customer:c('c6','Familie Janssens'), who:'Arne, Jeffrey', project:{id:'p6', dealId:'DEAL-1025', title:'Warmtepomp'}}), R(8,d(3),'bezoek','ok',{visitType:'bezoek', title:'Opmeting', customer:c('c7','Familie Vermeulen'), who:'Steven'})];
+  const n = l => rows.filter(r=>r.level===l).length, w = {week:mon, to:agAdd(mon,6), trial:false, total:rows.length, todo:n('todo'), wait:n('wacht'), ok:n('ok'), over:false, closedBy:null};
+  const prev = {...w, week:agAdd(mon,-7), to:agAdd(mon,-1), total:42, todo:0, wait:0, ok:42, over:true, closedBy:'Steven', closedAt:new Date().toISOString()};
+  return {start:'2027-01-01', today:t, week:bc.week, weeks:[prev, w], rows: bc.week===prev.week ? [] : bc.week ? rows : rows.filter(r=>r.level!=='ok'), tasks: bc.week===mon ? [{eventId:'t1', date:d(0), start:'08:00', title:'Overleg werfplanning', who:'Steven, Isabel'}] : [], projects:{c2:[{id:'p2', title:'Zonnepanelen', closed:true}]}, refreshedAt:new Date().toISOString()};
+}
+async function bcLoad(fresh){
+  const seq = ++bc.seq; clearTimeout(bc.timer); bc.loading = true; if(state.view==='billcheck') render();
+  try{ const d = state.connected ? await bcApi('?' + new URLSearchParams({...(bc.week?{week:bc.week}:{}), ...(fresh?{vers:'1'}:{})})) : bcDemo(); if(seq!==bc.seq) return; bc.data = d; bc.error = null; }
+  catch(e){ if(seq!==bc.seq) return; bc.error = e.message; }
+  bc.loading = false; if(state.view==='billcheck'){ render(); if(bc.data && bc.data.preparing) bc.timer = setTimeout(()=>{ if(state.view==='billcheck') bcLoad(); }, 30000); }
+}
+const bcDay = d => `${AG_DAYS[agDow(d)]} ${fmt(d).slice(0,5)}`;
+function bcActions(r){
+  const b = (a, l, ghost=true) => `<button class="q-btn ${ghost?'ghost':''}" data-bca="${a}|${esc(r.key)}" style="padding:4px 9px;">${l}</button>`, out = [];
+  if(r.state==='taakklant') out.push(b('werk','Is werk',false), b('bezoek','Is bezoek'));
+  if(['project','extra'].includes(r.state)) out.push(b('project', r.state==='extra'?'Ander project…':'Project kiezen…', false));
+  if(r.state==='uren') out.push(b('project','Ander project…'));
+  if(r.project && ['klaar','uit','uren','extra','openvast','concept'].includes(r.state)) out.push(b('open','Project openen', !['klaar','openvast','uit'].includes(r.state)));
+  if(r.state==='interventie' || (r.state==='klaar' && !r.project)) out.push(b('iv','Naar interventies',false));
+  if(r.eventId && r.kind!=='weg') out.push(b('plan', ['verslag','klant'].includes(r.state)?'Naar afspraak':'Planning', !['verslag','klant'].includes(r.state)));
+  if(r.state==='vrij') out.push(b('terug','Toch meetellen')); else if(r.level==='todo') out.push(b('reden','Niet factureren…'));
+  return out.join(' ');
+}
+function viewBillCheck(){
+  if(!bc.data && !bc.loading && !bc.error) setTimeout(()=>bcLoad(), 0);
+  const d = bc.data, wk = d && bc.week ? d.weeks.find(w=>w.week===bc.week) : null, real = d ? d.weeks.filter(w=>!w.trial) : [], trial = d ? d.weeks.filter(w=>w.trial) : [];
+  const chip = w => { const s = w.todo ? 'todo' : w.closedBy ? 'dicht' : w.wait ? 'wacht' : w.total ? 'ok' : ''; return `<button class="bc-w ${s} ${bc.week===w.week?'on':''}" data-bcw="${w.week}" title="${w.closedBy?`Afgesloten door ${esc(w.closedBy)}${w.todo?', maar er kwam iets bij':''}`:''}"><b>${fmt(w.week).slice(0,5)} – ${fmt(w.to).slice(0,5)}</b><span>${w.todo ? `${w.todo} te doen` : w.closedBy ? '✓ afgesloten' : w.wait ? `${w.wait} concept${w.wait===1?'':'en'}` : w.total ? 'alles in orde' : 'nog niets'}</span></button>`; };
+  const rows = d ? d.rows : [], groups = new Map(); [...rows].sort((a,b)=>({todo:0,wacht:1,ok:2}[a.level]-{todo:0,wacht:1,ok:2}[b.level])).forEach(r=>{ if(!groups.has(r.state)) groups.set(r.state, []); groups.get(r.state).push(r); });
+  const order = Object.keys(BC_ST).filter(k=>groups.has(k)), openTot = real.reduce((s,w)=>s+w.todo,0), okN = rows.filter(r=>r.level==='ok').length;
+  const line = r => `<tr><td style="white-space:nowrap;">${bcDay(r.date)}${r.endDate!==r.date?` – ${bcDay(r.endDate)}`:''}<div class="sub">${r.start?`${esc(r.start)}${r.end?` – ${esc(r.end)}`:''}`:''}</div></td>
+      <td><b>${esc((r.customer&&r.customer.name)||'(geen klant)')}</b><div class="sub">${esc(r.title||'')}${r.kind==='uren'?`${r.title?' · ':''}uren uit Teamleader zonder afspraak`:r.kind==='werkbon'?' · werkbon zonder afspraak':''}</div></td><td>${esc(r.who||'—')}</td>
+      <td>${r.project?`<a href="#" data-bca="open|${esc(r.key)}">${esc(r.project.title||'project')}</a>`:'<span class="sub">—</span>'}${r.note?`<div class="sub">${esc(r.note)}${r.exemptBy?` (${esc(r.exemptBy)})`:''}</div>`:''}</td><td style="text-align:right;"><div class="bc-act">${bcActions(r)}</div></td></tr>`;
+  return `<div class="pagehead"><h1>Alles gefactureerd?</h1><div class="desc">Elke afspraak vanaf 1 januari 2027, met wat er nog moet gebeuren. Is alles opgelost, dan sluit je de week af.</div></div>
+    ${bc.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(bc.error)}</div>` : ''}${bc.msg ? `<div class="warnbox" style="margin-bottom:10px;">✓ ${esc(bc.msg)}</div>` : ''}
+    ${!d ? '<div class="sub">Laden…</div>' : d.preparing ? '<div class="panel" style="padding:16px;">De agenda wordt voor de eerste keer ingelezen uit Teamleader. Dit duurt enkele minuten; het scherm ververst vanzelf.</div>' : `
+    <div class="bc-weeks"><button class="bc-w ${openTot?'todo':'ok'} ${bc.week?'':'on'}" data-bcw=""><b>Alles open</b><span>${openTot ? `${openTot} te doen` : 'niets te doen'}</span></button>${[...real].reverse().map(chip).join('')}</div>
+    ${trial.length ? `<div class="bc-weeks trial"><span class="sub">Proefweken (tellen niet mee):</span>${[...trial].reverse().map(chip).join('')}</div>` : ''}
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:10px 0;"><b>${wk ? `Week van ${fmt(wk.week)}` : 'Alles wat nog open staat'}</b><span class="sub">${bc.loading ? 'Laden…' : `${wk ? `${wk.total} in totaal · ` : ''}${d.refreshedAt ? `agenda bijgewerkt ${new Date(d.refreshedAt).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit'})}` : ''}`}</span><span style="flex:1;"></span>
+      ${wk && !wk.trial ? (wk.closedBy ? `<span class="sub">Afgesloten door ${esc(wk.closedBy)}</span><button class="q-btn ghost" data-bcclose="0">Heropenen</button>` : `<button class="q-btn" data-bcclose="1" ${wk.todo||!wk.over?'disabled':''} title="${!wk.over?'Deze week is nog bezig':wk.todo?'Los eerst alle open punten op':''}">Week afsluiten</button>`) : ''}<button class="pill-btn" data-bcfresh>Vernieuwen</button></div>
+    ${wk && wk.closedBy && wk.todo ? '<div class="warnbox" style="margin-bottom:10px;">⚠ Na het afsluiten kwam er nog iets bij.</div>' : ''}
+    ${!rows.length && !bc.loading ? `<div class="panel" style="padding:16px;">${wk ? 'Geen voorbije afspraken in deze week.' : d.today < d.start ? `De controle start op ${fmt(d.start)}. Kijk gerust al eens in een proefweek hierboven.` : 'Niets te doen: alles is gefactureerd of heeft een reden.'}</div>` : ''}
+    ${order.filter(k=>groups.get(k)[0].level!=='ok' || bc.all).map(k=>{ const l = groups.get(k), [label] = BC_ST[k]; return `<div class="fin-sec" style="margin-top:18px;"><h2><i class="bc-dot ${k==='klaar'?'klaar':l[0].level}"></i>${label} (${l.length})</h2></div><div style="overflow-x:auto;"><table class="ledger bc-t"><thead><tr><th style="width:120px;">Dag</th><th>Klant</th><th style="width:150px;">Wie</th><th style="width:200px;">Project</th><th style="width:350px;"></th></tr></thead><tbody>${l.map(line).join('')}</tbody></table></div>`; }).join('')}
+    ${okN ? `<button class="backlink" data-bcall style="margin-top:16px;">${bc.all?'Verberg':'Toon'} wat in orde is (${okN})</button>` : ''}
+    ${d.tasks && d.tasks.length ? `<details style="margin-top:18px;"><summary class="sub" style="cursor:pointer;">Taken zonder klant, vallen buiten de controle (${d.tasks.length})</summary><div class="sub" style="margin-top:6px; line-height:1.7;">${d.tasks.map(t=>`${bcDay(t.date)} ${esc(t.start||'')} · ${esc(t.title)}${t.who?` · ${esc(t.who)}`:''}`).join('<br>')}</div></details>` : ''}`}${bcDlg()}`;
+}
+function bcDlg(){
+  const g = bc.dlg; if(!g) return ''; const r = g.row, dis = g.busy?'disabled':'', cust = (r.customer && r.customer.name) || '';
+  const foot = (label) => `${g.error?`<div class="warnbox crit">${esc(g.error)}</div>`:''}<div class="row"><button class="q-btn ghost" data-bcx ${dis}>Annuleren</button><button class="q-btn" data-bcok ${dis}>${g.busy?'Bezig…':label}</button></div></div></div>`;
+  if(g.mode==='reden') return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Niet factureren"><h3>Niet factureren</h3><div class="sub" style="margin-bottom:10px;">${esc(cust)}${r.title?` · ${esc(r.title)}`:''} · ${bcDay(r.date)}${r.state==='verslag'?'. De technieker krijgt dan ook geen herinnering meer voor deze werkbon.':''}</div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">${BC_WHY.map(w=>`<button type="button" class="pill-btn" data-bcwhy="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+    <input type="text" id="bcWhy" maxlength="300" value="${esc(g.reason)}" placeholder="Waarom niet?" aria-label="Reden" ${dis} style="width:100%; box-sizing:border-box; padding:7px 9px;">${foot('Bewaren')}`;
+  const list = (bc.data.projects||{})[r.customer && r.customer.id] || [], radio = (v,l) => `<label style="display:flex; gap:8px; padding:6px 0; font-size:13px; cursor:pointer;"><input type="radio" name="bcp" data-bcp value="${esc(v)}" ${g.pid===v?'checked':''} ${dis}><span>${l}</span></label>`;
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-label="Project kiezen" style="max-height:88vh; overflow:auto;"><h3>Project voor ${esc(cust)}</h3><div class="sub" style="margin-bottom:8px;">${esc(r.title||'')} · ${bcDay(r.date)}. De werkbon en de uren van die dag gaan mee naar dit project.</div>
+    ${list.filter(p=>!r.project || p.id!==r.project.id).map(p=>radio(p.id, `<b>${esc(p.title)}</b> <span class="sub">${p.regie?'regie':'vaste prijs'}${p.closed?' · afgewerkt':''}</span>`)).join('')}${radio('nieuw','<b>+ Nieuw regieproject</b> <span class="sub">met de tarieven uit Instellingen</span>')}
+    ${g.pid==='nieuw' ? `<label style="display:block; margin:8px 0;"><div class="k">Naam van het project</div><input type="text" id="bcTitle" maxlength="150" value="${esc(g.title)}" ${dis} style="width:100%; box-sizing:border-box; padding:6px 8px;"></label><div style="font-size:13px;"><div class="k">Btw-tarief${g.src?` <span class="sub" style="text-transform:none; letter-spacing:0;">— ${esc(g.src)}</span>`:''}</div>${[['0.06','6%'],['0.21','21%']].map(([v,l])=>`<label style="margin-right:16px; cursor:pointer;"><input type="radio" name="bcv" data-bcv value="${v}" ${g.vat===v?'checked':''} ${dis}> ${l}</label>`).join('')}</div>` : ''}${foot('Bewaren')}`;
+}
+async function bcDo(fn, msg){
+  bc.msg = null; bc.error = null;
+  try{ const r = state.connected ? await fn() : {}; bc.dlg = null; bc.msg = state.connected ? (typeof msg==='function' ? msg(r||{}) : msg) : 'Demo-modus: er is niets bewaard.'; }
+  catch(e){ if(bc.dlg){ bc.dlg.busy = false; bc.dlg.error = e.message; } else bc.error = e.message; return render(); }
+  if(state.connected){ rgChanged(); mg.data = null; } await bcLoad();
+}
+async function bcAct(a, key){
+  const r = ((bc.data||{}).rows||[]).find(x=>x.key===key); if(!r) return;
+  if(a==='open'){ const id = r.project && r.project.dealId; if(!PROJECTS.some(p=>p.id===id)) await refreshCockpitData(); if(PROJECTS.some(p=>p.id===id)) openProject(id); else { bc.error = 'Dit project staat niet in de cockpit.'; render(); } return; }
+  if(a==='iv') return goTo('interventions');
+  if(a==='plan'){ state.view = 'agenda'; agf.open = false; agf.hit = r.eventId; ag.anchor = r.date; if(ag.mode==='maand') ag.mode = 'week'; if(agDow(r.date)>=5) ag.showWeekend = true; await agLoad(false); const el = document.querySelector('.found'); if(el) el.scrollIntoView({block:'center', inline:'nearest'}); return; }
+  if(a==='werk' || a==='bezoek') return bcDo(()=>vrPost('/soort/' + encodeURIComponent(r.eventId), {type:a}), a==='werk' ? 'Staat nu als werk: er hoort een werkbon bij.' : 'Staat nu als bezoek: er hoort een verslag bij.');
+  if(a==='terug') return bcDo(()=>bcApi('/reden', {key, reason:null}), 'Telt opnieuw mee.');
+  if(a==='reden'){ bc.dlg = {mode:'reden', row:r, reason:'', busy:false, error:null}; return render(); }
+  const g = bc.dlg = {mode:'project', row:r, pid:null, title:(r.title ? 'Regie: '+r.title : 'Regiewerken').slice(0,150), vat:null, src:null, busy:false, error:null}; render();
+  if(r.customer && r.customer.id){ const v = await regieVat({type:r.customer.type, id:r.customer.id}); if(v && bc.dlg===g && !g.busy && !g.vat){ g.vat = v.vat; g.src = v.src; const i = document.getElementById('bcTitle'); if(i) g.title = i.value; render(); } }
+}
+function bcSave(){
+  const g = bc.dlg; if(!g || g.busy) return; const key = g.row.key;
+  if(g.mode==='reden'){ g.reason = document.getElementById('bcWhy').value.trim(); g.error = g.reason.length<3 ? 'Geef een reden op.' : null; if(g.error) return render(); g.busy = true; render(); return bcDo(()=>bcApi('/reden', {key, reason:g.reason}), 'Gemarkeerd als niet te factureren.'); }
+  const t = document.getElementById('bcTitle'); if(t) g.title = t.value.trim();
+  g.error = !g.pid ? 'Kies een project.' : g.pid==='nieuw' && !g.title ? 'Geef het project een naam.' : g.pid==='nieuw' && !g.vat ? 'Kies het btw-tarief.' : null; if(g.error) return render();
+  g.busy = true; render();
+  const done = r => `Op het project gezet${r.hours ? `, met ${r.hours} urenregistratie${r.hours===1?'':'s'}` : ''}.`;
+  return bcDo(()=>g.pid==='nieuw' ? bcApi('/regie', {key, title:g.title, vat:Number(g.vat)}).then(r=>{ refreshCockpitData(); return r; }) : bcApi('/project', {key, projectId:g.pid}), done);
+}
+function bindBillCheck(main){
+  const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); }));
+  on('[data-bcw]','click', el=>{ bc.week = el.dataset.bcw||null; bc.msg = null; bcLoad(); });
+  on('[data-bcfresh]','click', ()=>{ bc.msg = null; bcLoad(true); });
+  on('[data-bcall]','click', ()=>{ bc.all = !bc.all; render(); });
+  on('[data-bca]','click', el=>{ const i = el.dataset.bca.indexOf('|'); bcAct(el.dataset.bca.slice(0,i), el.dataset.bca.slice(i+1)); });
+  on('[data-bcclose]','click', el=>{ const c = el.dataset.bcclose==='1'; bcDo(()=>bcApi('/week', {week:bc.week, closed:c}), c ? 'Week afgesloten.' : 'Week heropend.'); });
+  on('[data-bcx]','click', ()=>{ bc.dlg = null; render(); }); on('[data-bcok]','click', bcSave);
+  on('[data-bcwhy]','click', el=>{ document.getElementById('bcWhy').value = el.dataset.bcwhy; bc.dlg.reason = el.dataset.bcwhy; });
+  main.querySelectorAll('[data-bcp]').forEach(el=>el.addEventListener('change', ()=>{ const t = document.getElementById('bcTitle'); if(t) bc.dlg.title = t.value; bc.dlg.pid = el.value; render(); }));
+  main.querySelectorAll('[data-bcv]').forEach(el=>el.addEventListener('change', ()=>{ bc.dlg.vat = el.value; }));
+  const w = document.getElementById('bcWhy'); if(w){ w.addEventListener('input', ()=>{ bc.dlg.reason = w.value; }); w.addEventListener('keydown', e=>{ if(e.key==='Enter') bcSave(); }); }
+}
 /* Excel van Isabel inlezen en vergelijken, zolang beide naast elkaar lopen */
 const LG_DIFF = [
   ['missing','Niet in de Excel','Geboekt in Teamleader sinds januari 2026, maar niet teruggevonden in de Excel.'],
@@ -15683,6 +15801,7 @@ function render(){
       case 'supturn': html = canFin() ? viewSupTurn() : viewDashboard(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
+      case 'billcheck': html = canFin() ? viewBillCheck() : viewDashboard(); break;
       case 'ledger': html = canFin() ? viewLedger() : viewDashboard(); break;
       case 'margins': html = canFin() ? viewMargins() : viewDashboard(); break;
       case 'links': html = viewLinks(); break;
@@ -15756,6 +15875,7 @@ function render(){
   bindLocalProject(main);
   bindInvoiceHold(main);
   bindRegie(main);
+  if(state.view==='billcheck') bindBillCheck(main);
   if(state.view==='ledger') bindLedger(main);
   bindNoProj(main);
   bindProjectClose(main);

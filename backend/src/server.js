@@ -68,6 +68,7 @@ async function main() {
   let returnService = null;
   let timeService = null;
   let ledgerService = null;
+  let agendaCopy = null;
   let callService = null;
   let appointmentNotices = null;
   let outOfOffice = null;
@@ -383,6 +384,11 @@ async function main() {
     const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
     const agenda = new AgendaService({ pool, source: new TeamleaderAgendaSource(client) });
     woHolder.agenda = agenda;
+    agendaCopy = new (require('./planning/agendaCopy').AgendaCopy)({ pool, agenda });
+    agenda.copy = agendaCopy;
+    // "Alles gefactureerd?": elke afspraak vanaf 1 januari met één status
+    const billingCheck = new (require('./billing/billingCheck').BillingCheckService)({ pool, agenda, ledger: ledgerService, openWork, time: timeService });
+    app.use('/api/finance/controle', require('./api/billingCheckRoutes')({ check: billingCheck, excludedUsers: () => timeService.excludedUsers(), allowedOrigins: config.allowedOrigins }));
     const appointments = new (require('./planning/appointmentService').AppointmentService)({ pool, client, projectsRepo, openPoints, agenda });
     // Offerte-opvolging: afgelopen bezoeken uit de agenda voorstellen als opvolging
     const { QuoteVisitService } = require('./quotes/quoteVisitService');
@@ -692,6 +698,7 @@ async function main() {
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (ledgerService) ledgerService.run().catch((err) => console.warn(`[${source}] facturatieoverzicht mislukt:`, err.message));
+      if (agendaCopy) agendaCopy.run().catch((err) => console.warn(`[${source}] kopie van de agenda mislukt:`, err.message));
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));
       if (repairService) repairService.runDue().catch((err) => console.warn(`[${source}] rappels herstellingen mislukt:`, err.message));
       if (returnService) returnService.runDue().catch((err) => console.warn(`[${source}] rappels retours mislukt:`, err.message));

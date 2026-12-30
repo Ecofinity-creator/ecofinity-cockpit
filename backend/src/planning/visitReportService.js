@@ -439,6 +439,8 @@ class VisitReportService {
         for (const e of (await this.getAgenda().week(from, to)).events) if (reportMissing(e, now) && endDay(e) < today) seen.set(String(e.id), e);
         to = addDays(from, -1);
       }
+      // "niet te factureren" met reden (bv. niet doorgegaan): geen herinnering meer
+      for (const r of (await this._q("SELECT substr(key, 3) AS id FROM billing_check_exempt WHERE key LIKE 'e:%'").catch(() => ({ rows: [] }))).rows) seen.delete(r.id);
       const todo = [...seen.values()].sort((x, y) => (endDay(x) + (x.start || '')).localeCompare(endDay(y) + (y.start || '')));
       const hist = todo.length ? (await this._q("SELECT event_id, to_char(day, 'YYYY-MM-DD') AS day, to_email, cc FROM report_reminders WHERE status = 'sent' AND event_id = ANY($1)", [todo.map((e) => String(e.id))])).rows : [];
       const cc = this.ccEmail;
