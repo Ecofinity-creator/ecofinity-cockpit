@@ -1015,8 +1015,8 @@ async function doLogout(){
   const base = state.apiBase || auth.url;
   try{ if(base) await fetch(base + '/api/auth/logout', {method:'POST'}); }catch(e){}
   setToken(null);
-  PROJECTS = FALLBACK_PROJECTS; state.connected = false;
-  if(base) needLogin(base);
+  // volledig herladen: zo blijft er niets van dit account in het geheugen voor wie zich daarna aanmeldt
+  location.reload();
 }
 function recoveryCodesHtml(codes){
   return `<div class="mono" style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px 18px; font-size:15px; margin:10px 0 14px; padding:12px; background:var(--paper-raised); border:1px solid var(--line-strong);">${codes.map(c=>`<span>${esc(c)}</span>`).join('')}</div>`;
@@ -9827,7 +9827,7 @@ const AWR_GROUPS = [['fout','Er ging iets mis','todo'],['nakijken','Nakijken: er
 function viewAwaiting(){
   if(!awr.data && !awr.loading && !awr.error) setTimeout(()=>awrLoad(), 0);
   const d = awr.data, head = `<div class="pagehead"><h1>Wacht op antwoord</h1><div class="desc">Mails waarop je antwoord verwacht. Komt er niets, dan stuurt de cockpit een vriendelijke herinnering uit jouw naam.</div></div>`;
-  if(!d) return head + (awr.error ? `<div class="warnbox crit">${esc(awr.error)}</div>` : '<div class="sub">Laden…</div>');
+  if(!d) return head + (awr.error ? `<div class="warnbox crit">${esc(awr.error)} <button class="backlink" data-awretry>opnieuw proberen</button></div>` : '<div class="sub">Laden…</div>');
   const s = d.settings, dis = awr.busy?'disabled':'', ago = i => { const n = Math.round((Date.parse(d.today)-Date.parse(String(i.sentAt).slice(0,10)))/864e5); return n<=0?'vandaag':n===1?'gisteren':`${n} dagen geleden`; };
   const when = i => i.status!=='wacht' ? '' : i.dueOn<=d.today ? '<b style="color:#8a4b0f;">herinnering vertrekt op de eerstvolgende werkdag</b>' : `herinnering vanaf ${bcDay(i.dueOn)}`;
   const b = (a, id, l, main) => `<button class="q-btn ${main?'':'ghost'}" data-awa="${a}|${id}" ${dis} style="padding:4px 9px;">${l}</button>`;
@@ -9880,6 +9880,7 @@ async function awrOpenAdd(){
 }
 function bindAwaiting(main){
   const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, e=>{ if(ev==='click') e.preventDefault(); fn(el); })), val = id => (document.getElementById(id)||{}).value;
+  on('[data-awretry]','click', ()=>{ awr.error = null; awrLoad(); });
   on('[data-awadd]','click', awrOpenAdd); on('[data-awall]','click', ()=>{ awr.all = !awr.all; render(); }); on('[data-awx]','click', ()=>{ awr.dlg = null; render(); });
   on('[data-awset]','click', ()=>{ awr.set = awr.set ? null : {...awr.data.settings}; render(); });
   on('[data-aws]','change', el=>{ const k = el.dataset.aws; (awr.set = awr.set||{...awr.data.settings})[k] = el.type==='checkbox' ? el.checked : el.type==='number' ? Number(el.value) : el.value; });
