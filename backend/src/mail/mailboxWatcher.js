@@ -331,6 +331,7 @@ class MailboxWatcher {
       if (this.deliveries && inbox.length) {
         try { stats.deliveries = await this.deliveries.handleInbox(inbox, { fullText: (m) => this._fullText(m) }); } catch (e) { stats.errors.push(`leveringen: ${e.message}`); }
       }
+      if (this.deliveries && this.deliveries.repairAttachments) await this.deliveries.repairAttachments().catch((e) => stats.errors.push(`bijlagen leveringen: ${e.message}`));
       await this._process(batches, viewMails, stats);
       if (stats.views || stats.viewsUnmatched) console.log(`[mailbox] ${stats.views} offerte(s) bekeken gekoppeld${stats.viewsUnmatched ? `, ${stats.viewsUnmatched} niet gekoppeld` : ''}`);
       if (stats.matched || stats.errors.length) console.log(`[mailbox] ${this.mailbox}: ${stats.messages} nieuwe mails, ${stats.matched} van/aan klanten met open offerte (${stats.deals} deals, ${stats.shifted} opvolgdatums verschoven)${stats.errors.length ? ` · fouten: ${stats.errors.slice(0, 3).join(' | ')}` : ''}`);

@@ -6910,7 +6910,7 @@ function viewDeliveries(){
   const projOpts = sel => (d.projects||[]).slice().sort((a,b)=>String(a.customer).localeCompare(String(b.customer))).map(p=>`<option value="${esc(p.projectId)}" ${sel===p.projectId?'selected':''}>${esc(p.customer)}${p.title?' — '+esc(p.title):''} (${esc((phaseByCode(p.phase)||{}).label||p.phase)})</option>`).join('');
   const sups = ((mat.data&&mat.data.suppliers)||[]);
   if(!mat.data && !mat.loading) setTimeout(()=>{ try{ loadMaterials(); }catch(e){} },0);
-  const rows = d.items.filter(x=>dlv.showAll || x.state==='pending' || x.state==='unknown_supplier').map(x=>{
+  const rowOf = x=>{
     const busy = dlv.busy===x.id;
     const att = x.attachments.map(a=>`<a href="#" data-dlvatt="${x.id}" data-att="${esc(a.id)}">📎 ${esc(a.name)}</a>`).join(' ');
     const head = `<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:baseline;"><b>${esc(x.supplier ? x.supplier.name : (x.fromName || x.from))}</b><span>${esc(x.subject||'')}</span>
@@ -6935,14 +6935,18 @@ function viewDeliveries(){
         <span class="sub">levering</span><input type="date" data-dlvdate="${x.id}" value="${esc(dlv.date[x.id]!=null ? dlv.date[x.id] : (x.deliveryDate||''))}">
         <button class="pill-btn" data-dlvlink="${x.id}" ${busy?'disabled':''}>Koppelen</button>
         <button class="pill-btn" data-dlvignore="${x.id}" ${busy?'disabled':''}>Negeren</button></div></div>`;
-  }).join('');
+  };
+  const isOpen = x => x.state==='pending' || x.state==='unknown_supplier';
+  const rows = d.items.filter(x=>dlv.showAll || isOpen(x)).map(rowOf).join('');
+  const autos = dlv.showAll ? [] : d.items.filter(x=>!isOpen(x));
   const open = d.items.filter(x=>x.state==='pending'||x.state==='unknown_supplier').length;
   return `<div class="pagehead"><h1>Leveringsmails</h1>
       <div class="desc">Orderbevestigingen en leveringsmails van leveranciers uit ${esc(d.mailbox||'de mailbox')}. Is het project zeker, dan koppelt de cockpit de mail automatisch: leverdatum en leverancier bij het project, status en track &amp; trace op de kaart, PDF in het dossier (map Leveringen). Fasen verschuif je zelf na controle van de levering. Hieronder de mails die nog toegewezen moeten worden.</div></div>
     <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
       <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dlvall ${dlv.showAll?'checked':''}> ook gekoppelde en genegeerde (laatste 60 dagen)</label>
       <span class="sub">${esc(dlv.msg)}</span></div>
-    ${rows || `<div class="panel"><div class="sub">${open ? '' : '✓ Niets toe te wijzen.'}</div></div>`}`;
+    ${rows || `<div class="panel"><div class="sub">${open ? '' : '✓ Niets toe te wijzen.'}</div></div>`}
+    ${autos.length ? `<h2 style="font-size:16px; margin:22px 0 4px;">Automatisch gekoppeld (laatste 7 dagen)</h2><div class="sub" style="margin-bottom:10px;">Deze mails staan al bij het juiste project. Klopt er een niet, klik dan op "Loskoppelen".</div>${autos.map(rowOf).join('')}` : ''}`;
 }
 function bindDeliveries(){
   const q = (sel, fn, ev='click') => document.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, ()=>fn(el)));

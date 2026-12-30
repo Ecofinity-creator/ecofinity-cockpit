@@ -44,15 +44,19 @@ function firstDate(t) {
 }
 
 /** Sterker signaal, enkel op het onderwerp: voor afzenders die (nog) geen gekende leverancier zijn. */
-const STRONG_SUBJECT = /(orderbevestiging|bestelbevestiging|opdrachtbevestiging|order\s*confirmation|auftragsbest|leveringsbon|leverbon|pakbon|delivery\s*note|packing\s*slip|\bis\s+(geladen|verzonden|verstuurd|onderweg)|(bestelling|order|levering|zending)\b.{0,40}\b(verzonden|geladen|onderweg|klaar|geleverd|shipped|dispatched))/i;
+const STRONG_SUBJECT = /(orderbevestiging|bestelbevestiging|opdrachtbevestiging|order\s*confirmation|auftragsbest|leveringsbon|leverbon|pakbon|delivery\s*(note|order)|packing\s*slip|\bis\s+(geladen|verzonden|verstuurd|onderweg)|(bestelling|order|levering|zending)\b.{0,40}\b(verzonden|geladen|onderweg|klaar|geleverd|shipped|dispatched))/i;
 function looksLikeSupplierMail(subject) {
   const s = String(subject || '');
   return !/^\s*(re|antw|aw|fw|fwd|tr|wg)\s*:/i.test(s) && STRONG_SUBJECT.test(s);
 }
-/** Ziet dit eruit als een leveringsmail? */
-function looksLikeDelivery({ subject = '', text = '' } = {}) {
-  return DELIVERY_WORDS.test(`${subject}\n${text}`);
+const NO_DELIVERY = /\b(factuur|facturen|invoice|creditnota|credit\s*note|aanmaning|herinnering|rekeninguittreksel|offerte|prijsaanvraag)\b/i;
+/** Ziet dit eruit als een leveringsmail? De pdf telt enkel mee als de mail geen factuur, offerte, … is (daar staat ook "levering" in). */
+function looksLikeDelivery({ subject = '', text = '', pdfText = '' } = {}) {
+  if (DELIVERY_WORDS.test(`${subject}\n${text}`)) return true;
+  return !NO_DELIVERY.test(`${subject}\n${text}\n${String(pdfText).slice(0, 600)}`) && DELIVERY_WORDS.test(pdfText);
 }
+/** Link in een mail die geen track & trace is: leesbevestiging (onzichtbaar beeldje), afbeelding, "bekijk online". */
+const NOT_TRACKING = /\/mail\/(tracking\/open|view|unsubscribe)|\.(gif|png|jpe?g|svg|webp)(\?|$)|unsubscribe|uitschrijven/i;
 
 const DATE_LABEL = /(verwachte\s+lever(ings)?datum|voorziene\s+lever(ings)?datum|lever(ings)?datum|leverdag|levering\s+(op|voorzien|gepland)|verwachte\s+levering|wordt\s+geleverd\s+op|geleverd\s+op|afgeleverd\s+op|delivery\s+date|expected\s+delivery|date\s+de\s+livraison|liefertermin|lieferdatum)\s*[:\-]?\s*([^\n]{0,40})/ig;
 
@@ -80,10 +84,13 @@ function extract({ subject = '', body = '', pdfText = '', receivedAt = null } = 
     else if (status === 'verzonden') { date = nextWorkday(received); dateSource = 'geschat'; }
   }
   const urls = [...all.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)].map((m) => m[0].replace(/[.,;:]+$/, ''));
-  const tracking = urls.find((u) => /track|trace|zending|shipment|sendung|colis|parcel|order\b/i.test(u)) || null;
+  const tracking = urls.find((u) => !NOT_TRACKING.test(u) && /track|trace|zending|shipment|sendung|colis|parcel|order\b/i.test(u)) || null;
   const ship = /\b(zending|zendingsnummer|shipment|tracking(?:\s*number)?|trackid|vrachtbrief|colli\s*nr)\s*[:#]?\s*([A-Z0-9-]{5,})/i.exec(all);
   const order = /\b(bestel(ling)?(nummer|nr)?|order(nummer|nr| number| no)?|ordernr|uw\s+order|leveringsbon|leverbon|delivery\s*note)\s*[:#]?\s*([0-9][0-9A-Z-]{4,})/i.exec(all);
-  return { status, date, dateSource, trackingUrl: tracking, shipmentNo: ship ? ship[2] : null, orderNo: order ? order[5] : null };
+  // nummers zoals Odoo ze maakt (bv. Project Zero / Ecostal): SO143641 en P0WH/SHIP/51138
+  const so = /\bSO\d{5,}\b/.exec(all);
+  const odooShip = /\b[A-Z0-9]{2,8}\/(?:SHIP|OUT)\/\d{3,}\b/.exec(all);
+  return { status, date, dateSource, trackingUrl: tracking, shipmentNo: ship ? ship[2] : odooShip ? odooShip[0] : null, orderNo: order ? order[5] : so ? so[0] : null };
 }
 
 /** Referenties die wij opgaven (klantnaam, werfreferentie). */

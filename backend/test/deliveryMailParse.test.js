@@ -63,3 +63,15 @@ console.log('deliveryMailParse OK');
   assert.ok(!P.looksLikeSupplierMail('Vraag over de levering van mijn warmtepomp'));
   console.log('orderbevestiging OK');
 }
+
+// Project Zero / Ecostal (Odoo): nummers, en het onzichtbare beeldje is geen track & trace
+{
+  const subject = 'PROJECT ZERO BV Delivery Order Ref P0WH/SHIP/51138';
+  const body = 'De goederen worden momenteel voorbereid voor verzending. Uw bestelling: SO143641 - P0WH/SHIP/51138 <https://portal.project-zero.be/mail/view?model=sale.order&res_id=1> <https://portal.project-zero.be/mail/tracking/open/x/6/f/blank.gif>';
+  assert.ok(P.looksLikeSupplierMail(subject));
+  const e = P.extract({ subject, body, receivedAt: '2026-12-30T08:35:00Z' });
+  assert.strictEqual(e.orderNo, 'SO143641'); assert.strictEqual(e.shipmentNo, 'P0WH/SHIP/51138'); assert.strictEqual(e.trackingUrl, null);
+  // factuur met "levering" in de pdf is geen leveringsmail, een kale mail met leveringsbon wel
+  assert.ok(!P.looksLikeDelivery({ subject: 'Factuur 12345', text: 'In bijlage uw factuur', pdfText: 'Leveringsadres: Brakel. Levering 12/12/2026' }));
+  assert.ok(P.looksLikeDelivery({ subject: 'Uw document', text: 'Zie bijlage', pdfText: 'LEVERINGSBON 123' }));
+}
