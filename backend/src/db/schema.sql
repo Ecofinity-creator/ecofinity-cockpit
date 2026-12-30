@@ -1681,6 +1681,17 @@ CREATE TABLE IF NOT EXISTS invoice_ledger_fixes (
   author     TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Materiaal achteraan op een concept gezet (oude toestand bewaard)
+CREATE TABLE IF NOT EXISTS invoice_material_adds (
+  id         SERIAL PRIMARY KEY,
+  invoice_id TEXT NOT NULL,
+  before     JSONB NOT NULL,
+  lines      JSONB NOT NULL,
+  ok         BOOLEAN,
+  error      TEXT,
+  author     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- Mijn VerbouwPremie: toestellen (één keer per model), attest per project, en wie tekent
 CREATE TABLE IF NOT EXISTS premium_devices (
   id            SERIAL PRIMARY KEY,

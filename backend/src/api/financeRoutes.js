@@ -72,6 +72,10 @@ function buildFinanceRouter({ financeService, allowedOrigins, yukiService = null
     return draftLinks.link(req.params.id, pid, (req.user && req.user.name) || null);
   }));
 
+  // lijnen van een factuur lezen, en materiaal achteraan op een concept zetten
+  router.get('/concepten/:id/lijnen', dl((req) => draftLinks.material.lines(req.params.id)));
+  router.post('/concepten/:id/materiaal', express.json(), dl((req) => draftLinks.material.add(req.params.id, (req.body || {}).lines, (req.user && req.user.name) || null)));
+
   router.get('/overview', async (req, res) => {
     try { res.json(await overview(req, false)); } catch (err) { res.status(502).json({ error: err.message }); }
   });
