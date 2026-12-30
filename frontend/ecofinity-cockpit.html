@@ -466,6 +466,13 @@ input:focus, select:focus, textarea:focus{outline:2px solid var(--green-light); 
 .ag-cell .hl{position:absolute; left:0; right:0; border-top:1px dashed #EDF1E8; pointer-events:none;}
 .ag-cell .hl.major{border-top:1px solid #E2E9DA;}
 .ag-ev{position:absolute; border-radius:6px; padding:3px 6px; color:#fff; font-size:11px; line-height:1.25; overflow:hidden; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.15); z-index:2;}
+.ag-find{position:relative;}
+.ag-find input{font-family:'Open Sans'; font-size:13px; padding:5px 8px; width:210px; border:1px solid var(--line-strong);}
+.ag-find .box{position:absolute; top:calc(100% + 4px); left:0; z-index:30; width:min(440px,88vw); max-height:60vh; overflow:auto; background:#fff; border:1px solid var(--line-strong); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18); padding:6px;}
+.ag-find .hd{font-size:11px; color:var(--ink-soft); padding:6px 8px 2px; text-transform:uppercase; letter-spacing:.04em;}
+.ag-find button.r{display:block; width:100%; text-align:left; background:none; border:0; border-radius:6px; padding:6px 8px; font:13px 'Open Sans',sans-serif; color:inherit; cursor:pointer;}
+.ag-find button.r:hover, .ag-find button.r:focus-visible{background:#EEF5E6;}
+.ag-ev.found, .wb-c.ev.found{outline:3px solid #E8851C; outline-offset:-1px;}
 .ag-ok{display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:50%; background:#5FB02A; color:#fff; border:1.5px solid #fff; font:700 10px/1 'Open Sans',sans-serif; box-sizing:content-box; vertical-align:middle;}
 .ag-ev > .ag-ok{position:absolute; top:2px; right:3px;}
 .ag-ev.okd{padding-right:24px;}
@@ -14609,6 +14616,40 @@ function agDemoRange(from, to){
   out.events.forEach(e=>{ const v = agAutoVt(e); e.visitType = v.type; e.visitTypeSource = 'auto'; e.visitTypeReason = v.reason; e.report = !!(e.done || e.workOrder); });
   out.from = from; out.to = to; return out;
 }
+/* ---------- zoeken in alle afspraken ---------- */
+const agf = {q:'', res:null, loading:false, error:null, open:false, hit:null, t:null};
+function agFindRows(){
+  if(!agf.open || agf.q.trim().length<2) return '';
+  const row = x => { const who = (x.userIds||[]).map(agUserName).filter(Boolean).map(n=>n.split(' ')[0]).join(', ');
+    return `<button type="button" class="r" data-agfound="${esc(x.id)}|${x.date}"><b>${esc(x.customer||x.title)}</b> · ${AG_DAYS[agDow(x.date)]} ${fmt(x.date)} ${esc(x.start||'')}<div class="sub">${x.customer && x.title!==x.customer ? esc(x.title)+' · ' : ''}${esc(who)}</div></button>`; };
+  const r = agf.res, next = r ? r.items.filter(x=>!x.past) : [], past = r ? r.items.filter(x=>x.past) : [];
+  return `<div class="box">${agf.loading ? '<div class="sub" style="padding:8px;">Zoeken…</div>' : agf.error ? `<div class="sub" style="padding:8px; color:#b5502b;">⚠ ${esc(agf.error)}</div>` : !r ? '' : !r.items.length ? '<div class="sub" style="padding:8px;">Geen afspraken gevonden.</div>'
+    : `${r.suggested ? `<div class="sub" style="padding:6px 8px;">Geen exacte naam gevonden. Bedoelde je: ${esc(r.suggested.join(', '))}?</div>` : ''}${next.length ? `<div class="hd">Komende (${next.length})</div>${next.map(row).join('')}` : ''}${past.length ? `<div class="hd">Voorbij (${past.length})</div>${past.map(row).join('')}` : ''}${r.total>r.items.length ? `<div class="sub" style="padding:6px 8px;">Nog ${r.total-r.items.length} andere: maak de zoekopdracht specifieker.</div>` : ''}`}</div>`;
+}
+function agFindDraw(){ const b = document.getElementById('agFindRes'); if(b){ b.innerHTML = agFindRows(); b.querySelectorAll('[data-agfound]').forEach(x=>x.addEventListener('click', ()=>agFindGo(x.dataset.agfound))); } }
+function agFindInput(q){
+  agf.q = q; agf.open = true; agf.error = null; clearTimeout(agf.t);
+  if(q.trim().length<2){ agf.res = null; agf.loading = false; return agFindDraw(); }
+  agf.loading = true; agFindDraw();
+  agf.t = setTimeout(async ()=>{
+    try{
+      let j;
+      if(!state.connected){ const s = q.trim().toLowerCase(), t = todayIso(), l = ((ag.data&&ag.data.events)||[]).filter(e=>!e.private && (e.title+' '+((e.customer||{}).name||'')).toLowerCase().includes(s)); j = {total:l.length, items:l.map(e=>({...e, customer:(e.customer||{}).name||null, past:(e.endDate||e.date)<t}))}; }
+      else{ const r = await fetch(state.apiBase + '/api/agenda/zoeken?q=' + encodeURIComponent(q.trim())); j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); }
+      if(agf.q!==q) return; agf.res = j;
+    }catch(err){ if(agf.q!==q) return; agf.res = null; agf.error = err.message; }
+    agf.loading = false; agFindDraw();
+  }, 400);
+}
+/** Naar de week van de afspraak, met de afspraak omrand. Staat de medewerker verborgen, dan wordt hij weer getoond. */
+async function agFindGo(key){
+  const [id, date] = key.split('|'), x = ((agf.res||{}).items||[]).find(i=>i.id===id);
+  agf.open = false; agf.hit = id; ag.anchor = date; if(ag.mode==='maand') ag.mode = 'week'; if(agDow(date)>=5) ag.showWeekend = true;
+  if(x && (x.userIds||[]).length && x.userIds.every(u=>ag.hidden.includes(u))) ag.hidden = ag.hidden.filter(u=>!x.userIds.includes(u));
+  await agLoad(false);
+  const el = document.querySelector('.found'); if(el) el.scrollIntoView({block:'center', inline:'nearest'});
+}
+document.addEventListener('mousedown', e=>{ if(agf.open && !(e.target.closest && e.target.closest('.ag-find'))){ agf.open = false; agFindDraw(); } });
 async function agLoad(fresh){
   if(!ag.anchor) ag.anchor = todayIso();
   const {from, to} = agRange(); ag.from = from;
@@ -14757,7 +14798,7 @@ function agTimeCell(c, day, events, orphans, isT, we){
         const multi = e.endDate!==e.date ? ` · dag ${Math.round((Date.parse(day)-Date.parse(e.date))/864e5)+1}` : '';
         const fin = agFin(e), main = agLabel(e), sub = main!==e.title ? e.title : '';
         const waitInv = e.invite && !e.invite.confirmed;
-        return `<div class="ag-ev ${agVtCls(e)} ${c.multi?'pp':''} ${e.proposal||waitInv?'prop':''} ${agAgreed(e)?'okd':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}${esc(agOkTitle(e))}"
+        return `<div class="ag-ev ${agVtCls(e)} ${c.multi?'pp':''} ${e.proposal||waitInv?'prop':''} ${agAgreed(e)?'okd':''} ${agf.hit===e.id?'found':''} ${fin?'done':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${esc(agVtTitle(e))}${esc(agOkTitle(e))}"
           style="top:${top}px; height:${h}px; left:calc(${sg.lane*w}% + 3px); width:calc(${w}% - 6px); --p:${c.color};">
           ${agOk(e)}${h < 40 ? `<div class="ti" style="white-space:nowrap;">${agMiss(e)}<span class="t">${fin?'✓ ':''}${esc(e.start)}</span> ${agMark(e)}<span class="ag-main">${esc(main)}</span></div>` : `<div class="t">${agMiss(e)}${fin?'✓ ':''}${esc(e.start)}–${esc(e.end)}${multi}${!e.private && AG_VT[e.visitType] ? ' · '+AG_VT[e.visitType].label : ''}${e.workOrder?' · werkbon':''}</div>
           <div class="ti">${agMark(e)}<span class="ag-main">${esc(main)}</span></div>`}
@@ -14830,7 +14871,7 @@ function agWeekBoard(days, cols, events, orphans){
       const echips = evs.map(e=>{
         const iv = agEventIv(e, day), fin = agFin(e);
         const multi = e.endDate!==e.date ? (day===e.date ? ' →' : ' ↳') : '';
-        return `<div class="wb-c ev ${agVtCls(e)} ${c.multi?'pp':''} ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--p:${c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}${esc(agOkTitle(e))}">${agOk(e)}${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agMark(e)}<span class="ag-main">${esc(agLabel(e))}</span>${multi}</div>`;
+        return `<div class="wb-c ev ${agf.hit===e.id?'found':''} ${agVtCls(e)} ${c.multi?'pp':''} ${fin?'done':''} ${e.proposal||(e.invite&&!e.invite.confirmed)?'prop':''} ${e.private?'priv':''}" data-agev="${esc(e.id)}" style="--p:${c.color}" title="${esc(e.title)}${e.customer&&e.customer.name?' — '+esc(e.customer.name):''}${e.done?' — afgewerkt':''}${e.workOrder?' — werkbon gemaakt':''}${e.proposal?' — wacht op bevestiging':''}${esc(agVtTitle(e))}${esc(agOkTitle(e))}">${agOk(e)}${agMiss(e)}<span class="t">${fin?'✓ ':''}${agHHMM(Math.max(0,iv[0]))}–${agHHMM(Math.min(24,iv[1]))}</span> ${agMark(e)}<span class="ag-main">${esc(agLabel(e))}</span>${multi}</div>`;
       }).join('');
       const free = ld.amFree && ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|17">vrij</div>`
         : (ld.amFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|8|12">vm vrij</div>` : '') + (ld.pmFree ? `<div class="wb-c free" data-agfree="${day}|${esc(c.id)}|13|17">nm vrij</div>` : '');
@@ -14903,6 +14944,7 @@ function viewAgenda(){
       <button class="pill-btn" data-agnav="1${step}">›</button>
       <button class="pill-btn" data-agnav="0">Vandaag</button>
       <input type="date" id="agJump" value="${ag.anchor}" title="Ga naar datum" style="font-family:'Open Sans'; font-size:12px; padding:3px 6px; border:1px solid var(--line-strong);">
+      <div class="ag-find"><input type="search" id="agFind" value="${esc(agf.q)}" placeholder="Zoek klant of afspraak…" autocomplete="off" aria-label="Zoek in de agenda"><div id="agFindRes">${agFindRows()}</div></div>
       <span class="sp"></span>
       <span class="sub">${ag.error ? `<span style="color:var(--brick)">⚠ ${esc(ag.error)}</span>` : esc(ag.msg||'')}</span>
       ${ag.mode!=='dag' ? `<label class="sub" style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="agWeekend" ${ag.showWeekend?'checked':''}> weekend</label>` : ''}
@@ -15502,6 +15544,10 @@ function bindAgenda(main){
     const dt = new Date(Date.UTC(+a.slice(0,4), +a.slice(5,7)-1+n, 1)); agGo(dt.toISOString().slice(0,10));
   }));
   q('[data-agmode]').forEach(b=>b.addEventListener('click', ()=>{ ag.mode = b.dataset.agmode; agSavePrefs(); agLoad(false); }));
+  q('#agFind').forEach(el=>{ if(agf.foc){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } // de agenda ververst zichzelf: gewoon verder kunnen typen
+    el.addEventListener('focus', ()=>{ agf.foc = true; }); el.addEventListener('blur', ()=>setTimeout(()=>{ if(el.isConnected) agf.foc = false; },0));
+    el.addEventListener('input', ()=>agFindInput(el.value)); el.addEventListener('focus', ()=>{ if(agf.q.trim().length>1 && !agf.open){ agf.open = true; agFindDraw(); } }); el.addEventListener('keydown', e=>{ if(e.key==='Escape'){ agf.open = false; agFindDraw(); } if(e.key==='Enter'){ const f = document.querySelector('[data-agfound]'); if(f) f.click(); } }); });
+  if(agf.open) agFindDraw();
   q('[data-agfull]').forEach(b=>b.addEventListener('click', ()=>{ ag.full = !ag.full; agSavePrefs(); render(); }));
   q('[data-agday]').forEach(el=>el.addEventListener('click', ()=>{ ag.mode = 'dag'; agSavePrefs(); agGo(el.dataset.agday); }));
   q('[data-agmday]').forEach(el=>el.addEventListener('click', ()=>{ ag.mode = 'week'; agSavePrefs(); agGo(el.dataset.agmday); }));

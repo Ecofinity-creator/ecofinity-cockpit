@@ -27,6 +27,7 @@ function buildAgendaRouter({ agenda, notices, allowedOrigins, onSaved, intervent
   };
 
   router.get('/', wrap((req) => agenda.week(req.query.from, req.query.to, { fresh: req.query.fresh === '1', viewer: req.user || null })));
+  router.get('/zoeken', wrap((req) => agenda.search(req.query.q, { viewer: req.user || null })));
   const manager = (req) => { if (req.user && !['admin', 'supervisor'].includes(req.user.role)) throw Object.assign(new Error('Enkel voor supervisors en beheerders.'), { status: 403 }); };
   // afgeschermde agenda's (personeel ziet daar enkel "Bezet")
   router.get('/privacy', wrap(async (req) => { manager(req); return agenda.privacySettings(); }));

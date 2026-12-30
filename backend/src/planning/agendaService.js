@@ -16,6 +16,7 @@
 const { brusselsToUtc } = require('./appointmentService');
 const { annotateEvents } = require('./visitTypes');
 const { applyEventProjects, setEventProject } = require('./eventProject');
+const { searchCustomers } = require('../teamleader/customerSearch');
 const { isRegieDeal } = require('../regie/regieDeal');
 
 /** Marge rond de opgevraagde periode bij het ophalen van Teamleader-verlof (lang verlof). */
@@ -185,6 +186,7 @@ async function enforceAttendees(client, id, userIds) {
 const PRIVATE_KEY = 'agenda_private_members';
 const DEFAULT_PRIVATE_FIRST_NAMES = ['isabel', 'steven'];
 const normName = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const canSeeAll = (viewer) => !viewer || ['admin', 'supervisor'].includes(viewer.role);
 /** Standaardkeuze zolang niets bewaard is: teamleden met voornaam Isabel of Steven (pure functie, getest). */
 function defaultPrivateIds(people) {
@@ -245,6 +247,21 @@ class TeamleaderAgendaSource {
       if (items.length < 100 || !last || (last.starts_at && dateIn(last.starts_at) < stopBefore)) break;
     }
     return all;
+  }
+
+  /** Afspraken met deze tekst in titel/omschrijving, of van klanten met deze naam (alle data, nieuwste eerst per zoekopdracht). */
+  async search(q) {
+    const { results } = await searchCustomers(this.client, q);
+    const page = (filter) => this.client.call('events.list', { filter, page: { size: 50, number: 1 }, sort: [{ field: 'starts_at', order: 'desc' }] }).then((r) => (r && r.data) || []);
+    const custs = results.slice(0, 6); const words = fold(q).split(/\s+/).filter(Boolean); const out = new Map(); const errors = [];
+    // Teamleader negeert soms een filter: zelf nakijken of de afspraak echt past
+    const add = (list, ok) => list.filter((e) => e.starts_at && ok(e)).forEach((e) => out.set(e.id, e));
+    await Promise.all([
+      page({ term: q }).then((l) => add(l, (e) => { const t = fold(`${e.title} ${e.description || ''}`); return words.every((w) => t.includes(w)); })).catch((e) => errors.push(e.message)),
+      ...custs.map((c) => page({ link: { type: c.type, id: c.id } }).then((l) => add(l, (e) => (e.links || []).some((x) => x.id === c.id))).catch((e) => errors.push(e.message))),
+    ]);
+    if (!out.size && errors.length) throw new Error(errors[0]);
+    return { events: [...out.values()], names: new Map(custs.map((c) => [c.id, c.name])), suggested: custs.length && custs[0].suggested ? custs.map((c) => c.name) : null };
   }
 
   async create(ev) {
@@ -666,6 +683,23 @@ class AgendaService {
     };
     const ctx = await this._viewerCtx(viewer);
     return ctx ? redactWeek(out, ctx) : out;
+  }
+
+  /** Zoeken in alle afspraken: komende eerst (dichtstbij bovenaan), daarna voorbije (recentste bovenaan). Afgeschermde afspraken komen er niet in. */
+  async search(q, { viewer = null } = {}) {
+    const term = String(q || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (term.length < 2) throw fail(400, 'Geef minstens twee letters in.');
+    const [found, local] = await Promise.all([this.source.search(term),
+      this._q("SELECT * FROM agenda_local_events WHERE kind <> 'verlof' ORDER BY start_date DESC LIMIT 3000")]);
+    const words = fold(term).split(' ');
+    const items = found.events.map(toItem); found.names.forEach((n, id) => this._names.set(id, n)); await this._fillNames(items);
+    const ids = items.map((i) => i.id);
+    if (ids.length) for (const r of (await this._q('SELECT tl_event_id, member_id FROM agenda_event_extras WHERE tl_event_id = ANY($1)', [ids])).rows) items.find((i) => i.id === r.tl_event_id).userIds.push(`x${r.member_id}`);
+    items.push(...local.rows.map(localToItem).filter((e) => { const t = fold(`${e.title} ${(e.customer && e.customer.name) || ''} ${e.description}`); return words.every((w) => t.includes(w)); }));
+    const ctx = await this._viewerCtx(viewer); const today = dateIn(new Date().toISOString());
+    const seen = items.filter((e) => !ctx || !isHidden(e.userIds, ctx.privateIds, ctx.mine)).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+    const next = seen.filter((e) => e.endDate >= today); const past = seen.filter((e) => e.endDate < today).reverse();
+    return { total: seen.length, suggested: found.suggested, items: [...next.slice(0, 40), ...past.slice(0, 40)].map((e) => ({ id: e.id, title: e.title, date: e.date, endDate: e.endDate, start: e.start, end: e.end, customer: e.customer ? e.customer.name : null, userIds: e.userIds, past: e.endDate < today })) };
   }
 
   // ---------- schrijven ----------
