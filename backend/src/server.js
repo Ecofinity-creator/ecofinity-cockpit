@@ -285,7 +285,7 @@ async function main() {
     app.use('/api/finance/facturatie', require('./api/ledgerRoutes')({ ledger: ledgerService, allowedOrigins: config.allowedOrigins }));
     const regieProjects = new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client });
     const openWork = new (require('./regie/openWorkService').OpenWorkService)({ pool, client, timeService, regieProjects });
-    app.use('/api/finance', require('./api/financeRoutes')({ financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
+    app.use('/api/finance', require('./api/financeRoutes')({ draftLinks: new (require('./billing/draftLinks').DraftLinks)({ client, pool, financeService }), financeService, allowedOrigins: config.allowedOrigins, yukiService, timeService,
       noProject: new (require('./projects/dealsWithoutProject').DealsWithoutProject)({ pool, client }),
       regieProjects, openWork,
       profile: companyProfile,

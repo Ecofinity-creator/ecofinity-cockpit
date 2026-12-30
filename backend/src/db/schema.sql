@@ -146,6 +146,15 @@ CREATE TABLE IF NOT EXISTS cockpit_invoices (
   UNIQUE (project_id, installment)
 );
 
+-- Factuur die in de cockpit aan een cockpitproject gekoppeld werd (project bestaat niet in Teamleader).
+CREATE TABLE IF NOT EXISTS invoice_project_links (
+  invoice_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  author     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_project_links_project ON invoice_project_links(project_id);
+
 -- Financiële gegevens uit de aanvaarde offerte (cache).
 CREATE TABLE IF NOT EXISTS deal_financials (
   deal_id        TEXT PRIMARY KEY,
