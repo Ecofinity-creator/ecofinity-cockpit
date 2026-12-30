@@ -24,6 +24,7 @@ module.exports = function buildRegieRouter({ regie, allowedOrigins }) {
   router.get('/:projectId/zonder-uren', wrap((req) => regie.missing(req.params.projectId)));
   router.post('/:projectId', wrap((req) => regie.save(req.params.projectId, req.body || {}, name(req))));
   router.post('/:projectId/factuur', wrap((req) => regie.invoice(req.params.projectId, name(req))));
+  router.post('/:projectId/verplaatsen', wrap((req) => regie.move(req.params.projectId, req.body || {}, name(req))));
   router.post('/:projectId/toewijzen', wrap((req) => regie.assign(req.params.projectId, (req.body || {}).entryId)));
   return router;
 };
