@@ -37,6 +37,13 @@ assert.deepStrictEqual(['2027-01-04', '2027-01-10', '2027-01-08'].map(lastSunday
   assert.strictEqual(Number((await pool.query("SELECT amount_excl AS a FROM regie_invoices WHERE invoice_id = 'rw-1'")).rows[0].a), 205);
   // niets dubbel: weg uit de lijst, een tweede poging geeft niets, het latere werk blijft klaarstaan
   l = await mine(); assert.ok(!l.item && l.later.includes('An Test')); await assert.rejects(week.invoice({ key, expected: 180 }, 'S', now), (e) => e.status === 409); assert.strictEqual((await mine('2027-01-14')).item.hours, 1); assert.strictEqual(drafts.length, 1);
+  // uren naar een ander project (andere klant): weg bij dit project, erbij op het andere; wat gefactureerd is, blijft
+  regie.time._regieDate = async () => {};
+  const p2 = await rps.create({ customerId: 'rw-c', customer: { type: 'contact', id: 'rw-c' }, title: 'Ander werk', vat: 0.21, stage: 'klaar' }, 'S'); await pool.query("UPDATE deals SET customer_tl_id = NULL WHERE deal_id = $1", [p2.dealId]);
+  for (const [b, st] of [[{ keys: [], to: p2.projectId }, 400], [{ keys: ['x'], to: p2.projectId }, 400], [{ keys: ['u:rw-2'], to: p.projectId }, 400], [{ keys: ['u:rw-2'], to: 'bestaat-niet' }, 404], [{ keys: ['u:rw-1', 'u:rw-2'], to: p2.projectId }, 409], [{ keys: ['u:rw-2', 'u:weg'], to: p2.projectId }, 409]]) await assert.rejects(regie.move(p.projectId, b, 'S'), (e) => e.status === st); // eslint-disable-line no-await-in-loop
+  const at = async (id) => (await pool.query('SELECT manual_project_id AS m FROM time_entries WHERE id = $1', [id])).rows[0].m; assert.strictEqual(await at('rw-2'), p.projectId, 'alles of niets');
+  const mv = await regie.move(p.projectId, { keys: ['u:rw-2'], to: p2.projectId }, 'S'); assert.deepStrictEqual([mv.moved, mv.to.title, mv.overview.days.some((x) => x.date === '2027-01-12'), await at('rw-2'), await at('rw-1')], [1, 'Ander werk', false, p2.projectId, p.projectId]);
+  assert.strictEqual((await regie.get(p2.projectId)).totals.hours, 1);
   // via een ticket
   assert.strictEqual((await week.detail({ key: 't:7' })).total, 5); assert.strictEqual((await week.invoice({ key: 't:7', expected: 5 }, 'S')).invoiceId, 't7');
   await wipe(); await pool.end(); console.log('REGIE WEEK TESTS OK');

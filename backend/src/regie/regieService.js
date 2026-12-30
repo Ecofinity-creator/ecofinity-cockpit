@@ -7,6 +7,7 @@
  * Wat meetelt, het aantal verplaatsingen en de prijzen zijn per project aan te passen (project_regie).
  */
 const { toItem } = require('../planning/agendaService');
+const { setEventProject } = require('../planning/eventProject');
 const { isRegieDeal } = require('./regieDeal');
 const { cleanTariffs, getTariffs } = require('./tariffs');
 
@@ -291,6 +292,28 @@ class RegieService {
   async assign(projectId, entryId) {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(String(entryId || ''))) throw fail(400, 'Ongeldige registratie.');
     await this.time.assignEntry(entryId, (await this._project(projectId)).project_id); return this.get(projectId);
+  }
+
+  /** Uren ("u:<id>") en werkbonnen ("w:<id>") naar een ander project, ook van een andere klant. Wat al op een regiefactuur staat, blijft. */
+  async move(projectId, { keys, to } = {}, author = null) {
+    const p = await this._project(projectId); const list = Array.isArray(keys) ? [...new Set(keys.map(String))] : [];
+    if (!list.length || list.length > 500 || !list.every((k) => /^u:[A-Za-z0-9-]{1,64}$/.test(k) || /^w:\d{1,9}$/.test(k))) throw fail(400, 'Vink minstens één dag aan.');
+    const t = await this._project(to); if (t.project_id === p.project_id) throw fail(400, 'Kies een ander project.');
+    const { set } = await this._billed(p.project_id);
+    if (list.some((k) => set.has(k) || (k[0] === 'w' && set.has(`m:${k.slice(2)}`)))) throw fail(409, 'Dit werk staat al op een regiefactuur van dit project.');
+    const ids = (c) => list.filter((k) => k[0] === c).map((k) => k.slice(2)); const c = await this.pool.connect(); let hours; let wos;
+    try {
+      await c.query('BEGIN');
+      hours = (await c.query('UPDATE time_entries SET manual_project_id = $2 WHERE id = ANY($1::text[]) AND COALESCE(manual_project_id, project_id) = $3', [ids('u'), t.project_id, p.project_id])).rowCount;
+      wos = (await c.query('UPDATE work_orders SET project_id = $2, deal_id = $3 WHERE id = ANY($1::int[]) AND (project_id = $4 OR deal_id = $5) RETURNING event_id', [ids('w').map(Number), t.project_id, t.deal_id, p.project_id, p.deal_id])).rows;
+      if (hours + wos.length !== list.length) throw fail(409, 'Een deel van deze uren staat intussen niet meer op dit project. Vernieuw de pagina.');
+      // de afspraak onthoudt het project, anders verliest de werkbon het bij een aanpassing
+      for (const w of wos) if (w.event_id) await setEventProject((s, a) => c.query(s, a), w.event_id, t.deal_id, author); // eslint-disable-line no-await-in-loop
+      await c.query('COMMIT');
+    } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+    if (hours) for (const id of [p.project_id, t.project_id]) await this.time._regieDate(id); // eslint-disable-line no-await-in-loop
+    console.log(`[regie] ${list.length} regel(s) van ${p.project_id} naar ${t.project_id} (${author || 'onbekend'})`);
+    return { moved: list.length, to: { dealId: t.deal_id, title: t.project_title || t.deal_title, customer: t.customer }, overview: await this.get(p.project_id) };
   }
 
   /** Afspraken bij deze klant sinds de bestelling waarvoor iemand geen uren registreerde. */
