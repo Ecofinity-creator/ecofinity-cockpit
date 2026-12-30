@@ -11,6 +11,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' });
 const DAY_RE = /^20\d\d-\d\d-\d\d$/; const KEY_RE = /^(p|t):([A-Za-z0-9-]{1,80})$/;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const addDays = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 /** Laatste zondag voor vandaag: de vorige volledige week. */
 const lastSunday = (day) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() || 7)); return d.toISOString().slice(0, 10); };
 
@@ -35,11 +36,20 @@ class RegieWeekService {
       const days = buildDays({ entries, workOrders: wos, state, billed: billed.get(p.project_id) || new Set() }).days.filter((d) => (!p.closed || d.date >= SINCE) && (d.rows.some((r) => r.on && !r.billed && r.hours > 0) || (d.trips > 0 && !d.tripBilled) || d.materials.some((m) => !m.billed)));
       const now2 = days.filter((d) => d.date <= to); if (days.length && !now2.length) later.push(p.customer); if (!now2.length) continue;
       const viaTicket = p.ticket_id && isRegieDeal(p.deal_id); const key = viaTicket ? `t:${p.ticket_id}` : `p:${p.project_id}`; const ids = [p.customer_id, p.customer_tl_id].filter(Boolean);
-      if (!out.has(key)) out.set(key, { key, customer: p.customer, ticket: viaTicket ? { id: p.ticket_id, number: p.ticket, subject: p.subject } : null, projects: [], from: now2[0].date, to: now2[now2.length - 1].date, hours: 0, open: [] });
-      const x = out.get(key); x.projects.push({ id: p.project_id, dealId: p.deal_id, title: p.title, final: p.final && !viaTicket }); x.hours = r2(x.hours + now2.reduce((s, d) => s + d.rows.filter((r) => r.on && !r.billed).reduce((a, r) => a + r.hours, 0), 0));
+      if (!out.has(key)) out.set(key, { key, customer: p.customer, ticket: viaTicket ? { id: p.ticket_id, number: p.ticket, subject: p.subject } : null, projects: [], from: now2[0].date, to: now2[now2.length - 1].date, hours: 0, open: [], ids: [] });
+      const x = out.get(key); x.ids.push(...ids); x.projects.push({ id: p.project_id, dealId: p.deal_id, title: p.title, final: p.final && !viaTicket }); x.hours = r2(x.hours + now2.reduce((s, d) => s + d.rows.filter((r) => r.on && !r.billed).reduce((a, r) => a + r.hours, 0), 0));
       x.from = [x.from, now2[0].date].sort()[0]; x.to = [x.to, now2[now2.length - 1].date].sort().pop();
       // werk van deze klant waarvan de werkbon of het project nog ontbreekt: eerst oplossen, anders moet er later een tweede factuur komen
       for (const r of rows) if (['verslag', 'project', 'uren', 'interventie'].includes(r.state) && r.endDate <= to && ((r.project && r.project.id === p.project_id) || (!r.project && r.customer && ids.includes(r.customer.id))) && !x.open.some((o) => o.key === r.key)) x.open.push({ key: r.key, state: r.state, date: r.date, title: r.title, who: r.who });
+    }
+    // facturen van deze klant zonder project (rechtstreeks in Teamleader gemaakt), sinds het eerste werk: staat dit er misschien al op?
+    if (out.size) {
+      const inv = await this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.title, i.customer_id FROM tl_invoices i
+        WHERE i.kind = 'factuur' AND i.project_ref IS NULL AND i.deal_ref IS NULL AND i.customer_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM tl_invoices c WHERE c.kind = 'creditnota' AND c.invoice_ref = i.id AND c.excl >= i.excl)
+          AND NOT EXISTS (SELECT 1 FROM cockpit_invoices c WHERE c.invoice_id = i.id) AND NOT EXISTS (SELECT 1 FROM invoice_project_links c WHERE c.invoice_id = i.id) AND NOT EXISTS (SELECT 1 FROM regie_invoices c WHERE c.invoice_id = i.id)
+          AND NOT EXISTS (SELECT 1 FROM loose_orders c WHERE c.invoice_id = i.id) AND NOT EXISTS (SELECT 1 FROM interventions c WHERE c.invoice_id = i.id)
+        ORDER BY i.invoice_date NULLS LAST`, [[...out.values()].flatMap((x) => x.ids)]);
+      for (const x of out.values()) { x.loose = inv.filter((i) => x.ids.includes(i.customer_id) && (i.status === 'draft' || !i.date || i.date >= x.from)).map((i) => ({ id: i.id, number: i.number, draft: i.status === 'draft', date: i.date, excl: i.excl, title: i.title || '' })); x.old = x.from < addDays(to, -35); delete x.ids; }
     }
     const missing = rows.filter((r) => r.state === 'verslag' && r.visitType === 'werk' && r.endDate <= to && r.endDate >= SINCE).length;
     return { until: to, today: FMT_DAY.format(now), lastSunday: lastSunday(FMT_DAY.format(now)), items: [...out.values()], later: [...new Set(later)], missing };
