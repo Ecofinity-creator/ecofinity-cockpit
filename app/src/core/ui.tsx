@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { back } from './router';
 
-export function Page({ title, sub, backTo, actions, children }: { title: string; sub?: ReactNode; backTo?: string; actions?: ReactNode; children: ReactNode }) {
+export function Page({ title, sub, backTo, lead, actions, children }: { title: string; lead?: ReactNode; sub?: ReactNode; backTo?: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className="page">
       <header className="topbar">
         {backTo !== undefined ? <button className="iconbtn" aria-label="Terug" onClick={() => back(backTo)}>‹</button> : <span className="iconbtn-spacer" />}
+        {lead}
         <div className="topbar-title"><h1>{title}</h1>{sub ? <div className="topbar-sub">{sub}</div> : null}</div>
         <div className="topbar-actions">{actions}</div>
       </header>
