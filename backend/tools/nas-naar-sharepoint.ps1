@@ -18,6 +18,7 @@
     -ZonderArchief                    (Afgewerkte projecten nu nog niet kopieren)
     -EnkelArchief                     (enkel Afgewerkte projecten kopieren)
     -W "W:\"  -Y "Y:\"                (andere schijfletters)
+    -Opnieuw                          (ook mappen die volgens nas-gekopieerd.txt al klaar zijn opnieuw nakijken)
     -Aantal 3                         (proef: enkel de eerste 3 mappen, zonder archief)
 #>
 param(
@@ -26,12 +27,14 @@ param(
   [string]$Y = 'Y:\',
   [switch]$ZonderArchief,
   [switch]$EnkelArchief,
+  [switch]$Opnieuw,
   [int]$Aantal = 0
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$SMALL = 4MB
+$SMALL = 60MB                           # tot 60 MB in een keer; groter in stukken
+$PUTMAX = 240MB                         # Microsoft: hoogstens 250 MB in een keer
 $CHUNK = 10485760                       # 10 MB, veelvoud van 320 KiB (vereist door Microsoft)
 $SKIP_NAMES = @('thumbs.db', 'desktop.ini', '.ds_store')
 $SKIP_DIRS = '\\(@eaDir|#recycle|#snapshot|\.SynologyWorkingDirectory)(\\|$)'
@@ -80,16 +83,44 @@ function Graph($method, $uri, $body = $null, $tries = 5) {
   }
 }
 
+# Leesbare foutmelding van Microsoft (niet enkel "Bad Request")
+function ErrText($e) {
+  $m = $e.Exception.Message
+  if ($e.ErrorDetails -and $e.ErrorDetails.Message -match '"message"\s*:\s*"([^"]+)"') { $m = "$m [$($Matches[1])]" }
+  return $m
+}
+function ErrCode($e) { try { return [int]$e.Exception.Response.StatusCode } catch { return 0 } }
+
+# Inhoud van een SharePoint-map, een keer opgehaald: naam -> @{ id; size; folder }
+$listings = @{}
+function Listing([string]$parentId) {
+  if ($listings.ContainsKey($parentId)) { return $listings[$parentId] }
+  $l = @{}
+  $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/$parentId/children?`$select=id,name,size,folder&`$top=500"
+  while ($uri) {
+    $page = Graph GET $uri
+    foreach ($it in @($page.value)) { if ($it) { $l[[string]$it.name] = @{ id = $it.id; size = [int64]$it.size; folder = [bool]$it.folder } } }
+    $uri = $page.'@odata.nextLink'
+  }
+  $listings[$parentId] = $l
+  return $l
+}
+
 $folderCache = @{}
 function EnsureFolder([string]$parentId, [string]$name) {
   $key = "$parentId/$name"
   if ($folderCache.ContainsKey($key)) { return $folderCache[$key] }
+  $l = Listing $parentId
+  if ($l.ContainsKey($name) -and $l[$name].folder) { $folderCache[$key] = $l[$name].id; return $l[$name].id }
+  $new = $true
   try {
     $f = Graph POST "https://graph.microsoft.com/v1.0/drives/$driveId/items/$parentId/children" @{ name = $name; folder = @{}; '@microsoft.graph.conflictBehavior' = 'fail' }
   } catch {
+    $new = $false
     $f = Graph GET "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name)?`$select=id,name"
   }
   $folderCache[$key] = $f.id
+  if ($new) { $listings[$f.id] = @{} }   # net gemaakt = leeg
   return $f.id
 }
 
@@ -108,32 +139,54 @@ function ExistingSize([string]$parentId, [string]$name) {
 function FreeName([string]$parentId, [string]$name, [int64]$size) {
   $base = [System.IO.Path]::GetFileNameWithoutExtension($name)
   $ext = [System.IO.Path]::GetExtension($name)
+  $l = Listing $parentId
   for ($k = 0; $k -le 20; $k++) {
     $try = if ($k -eq 0) { $name } elseif ($k -eq 1) { "$base (NAS)$ext" } else { "$base (NAS $k)$ext" }
-    $there = ExistingSize $parentId $try
-    if ($there -eq $size) { return '' }
-    if ($there -lt 0) { return $try }
+    if (-not $l.ContainsKey($try)) { return $try }
+    if (-not $l[$try].folder -and $l[$try].size -eq $size) { return '' }
   }
   throw "Geen vrije naam gevonden voor $name"
 }
 
-function UploadFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
-  $modified = $file.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
-  if ($file.Length -le $SMALL) {
-    $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/content?@microsoft.graph.conflictBehavior=fail"
-    for ($i = 1; $i -le 5; $i++) {
-      try { $item = Invoke-MgGraphRequest -Method PUT -Uri $uri -InputFilePath $file.FullName -ContentType 'application/octet-stream'; break }
-      catch {
-        # vorige poging toch gelukt (antwoord verloren gegaan)? dan staat het bestand er al volledig
-        if ($i -gt 1 -and (ExistingSize $parentId $name) -eq $file.Length) { return }
-        if ($i -eq 5) { throw }
-        Start-Sleep -Seconds ([math]::Pow(2, $i))
-      }
+# Oorspronkelijke wijzigingsdatum zetten, per 20 samen (veel sneller dan een oproep per bestand)
+$dates = New-Object System.Collections.ArrayList
+function FlushDates {
+  if (-not $dates.Count) { return }
+  $todo = @($dates.ToArray()); $dates.Clear()
+  try {
+    $reqs = @(); $i = 0
+    foreach ($d in $todo) { $reqs += @{ id = "$i"; method = 'PATCH'; url = "/drives/$driveId/items/$($d.id)"; headers = @{ 'Content-Type' = 'application/json' }; body = @{ fileSystemInfo = @{ lastModifiedDateTime = $d.at } } }; $i++ }
+    $res = Graph POST 'https://graph.microsoft.com/v1.0/$batch' @{ requests = $reqs }
+    foreach ($x in @($res.responses)) {
+      if ([int]$x.status -ge 400) { $d = $todo[[int]$x.id]; try { Graph PATCH "https://graph.microsoft.com/v1.0/drives/$driveId/items/$($d.id)" @{ fileSystemInfo = @{ lastModifiedDateTime = $d.at } } | Out-Null } catch {} }
     }
-    try { Graph PATCH "https://graph.microsoft.com/v1.0/drives/$driveId/items/$($item.id)" @{ fileSystemInfo = @{ lastModifiedDateTime = $modified } } | Out-Null } catch {}
-    return
+  } catch {}   # enkel de datum: het bestand zelf staat er al
+}
+function QueueDate($id, [System.IO.FileInfo]$file) {
+  if (-not $id) { return }
+  [void]$dates.Add(@{ id = $id; at = $file.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ') })
+  if ($dates.Count -ge 20) { FlushDates }
+}
+
+function PutFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
+  $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/content?@microsoft.graph.conflictBehavior=fail"
+  for ($i = 1; $i -le 5; $i++) {
+    try { $item = Invoke-MgGraphRequest -Method PUT -Uri $uri -InputFilePath $file.FullName -ContentType 'application/octet-stream'; QueueDate $item.id $file; return }
+    catch {
+      $err = $_; $code = ErrCode $err
+      # vorige poging toch gelukt (antwoord verloren gegaan)? dan staat het bestand er al volledig
+      if ($i -gt 1 -and (ExistingSize $parentId $name) -eq $file.Length) { return }
+      if ($i -eq 5 -or $code -eq 400 -or $code -eq 409) { throw $err }
+      Start-Sleep -Seconds ([math]::Pow(2, $i))
+    }
   }
-  $session = Graph POST "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/createUploadSession" @{ item = @{ '@microsoft.graph.conflictBehavior' = 'fail'; fileSystemInfo = @{ lastModifiedDateTime = $modified } } }
+}
+
+function UploadFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
+  if ($file.Length -le $SMALL) { PutFile $file $parentId $name; return }
+  # geen fileSystemInfo in deze oproep: SharePoint weigert die (400); de datum komt nadien
+  try { $session = Graph POST "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/createUploadSession" @{ item = @{ '@microsoft.graph.conflictBehavior' = 'fail' } } }
+  catch { if ($file.Length -le $PUTMAX) { PutFile $file $parentId $name; return }; throw }
   $url = $session.uploadUrl
   $stream = [System.IO.File]::OpenRead($file.FullName)
   try {
@@ -141,15 +194,36 @@ function UploadFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name)
     $pos = 0L; $total = $file.Length
     while ($pos -lt $total) {
       $read = $stream.Read($buffer, 0, $CHUNK)
-      if ($read -eq $CHUNK) { $chunk = $buffer } else { $chunk = New-Object byte[] $read; [Array]::Copy($buffer, $chunk, $read) }
+      # let op: PowerShell ziet $CHUNK en $chunk als dezelfde variabele, vandaar $bytes
+      if ($read -eq $CHUNK) { $bytes = $buffer } else { $bytes = New-Object byte[] $read; [Array]::Copy($buffer, $bytes, $read) }
       $range = "bytes $pos-$($pos + $read - 1)/$total"
       for ($i = 1; $i -le 6; $i++) {
-        try { Invoke-RestMethod -Method Put -Uri $url -Body $chunk -Headers @{ 'Content-Range' = $range } -ContentType 'application/octet-stream' | Out-Null; break }
+        try { $res = Invoke-RestMethod -Method Put -Uri $url -Body $bytes -Headers @{ 'Content-Range' = $range } -ContentType 'application/octet-stream'; break }
         catch { if ($i -eq 6) { throw }; Start-Sleep -Seconds ([math]::Pow(2, $i)) }
       }
       $pos += $read
     }
+    if ($res -and $res.id) { QueueDate $res.id $file }
   } finally { $stream.Dispose() }
+}
+
+# Honderden logbestandjes van een toestel (een per minuut): samen in een zip in plaats van een voor een
+$LOGMAX = 500
+$ZIPNAME = 'Logbestanden.zip'
+function ZipLogs($logs, [string]$src) {
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $zipPath = Join-Path ([System.IO.Path]::GetTempPath()) ("nas-log-{0}.zip" -f [guid]::NewGuid())
+  $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+  try {
+    $z = 0
+    foreach ($lf in $logs) {
+      $z++
+      if ($z % 5000 -eq 0) { Log ("   zip: {0} van {1}" -f $z, $logs.Count) }
+      $entry = $lf.FullName.Substring($src.TrimEnd('\').Length).Trim('\').Replace('\', '/')
+      [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $lf.FullName, $entry)
+    }
+  } finally { $zip.Dispose() }
+  return $zipPath
 }
 
 # ---------- kopieren ----------
@@ -159,6 +233,15 @@ elseif ($ZonderArchief) { $jobs = @($jobs | Where-Object { -not $_.archive }) }
 # archief als laatste
 $jobs = @($jobs | Where-Object { -not $_.archive }) + @($jobs | Where-Object { $_.archive })
 if ($Aantal -gt 0) { $jobs = @($jobs | Where-Object { -not $_.archive } | Select-Object -First $Aantal) }
+
+# mappen die al volledig gekopieerd zijn niet opnieuw (ze kunnen intussen al gesorteerd zijn)
+if (-not $Opnieuw -and (Test-Path -LiteralPath $doneFile)) {
+  $done = @{}
+  foreach ($line in @(Get-Content -LiteralPath $doneFile -Encoding UTF8)) { $t = ([string]$line) -replace '\D', ''; if ($t) { $done[$t] = $true } }
+  $before = $jobs.Count
+  $jobs = @($jobs | Where-Object { -not $done.ContainsKey([string]$_.id) })
+  if ($before -ne $jobs.Count) { Log ("{0} map(pen) waren al volledig gekopieerd en worden overgeslagen." -f ($before - $jobs.Count)) 'Cyan' }
+}
 
 Log ("Start: {0} map(pen) uit het kopieerplan van {1}. Logboek: {2}" -f $jobs.Count, $planData.createdAt, $log) 'Cyan'
 $totBeside = 0; $totFiles = 0; $totSkipped = 0; $totErrors = 0; $totBytes = 0L
@@ -177,8 +260,25 @@ foreach ($job in $jobs) {
   # doelmap in SharePoint: bestaande mappen worden gebruikt, ontbrekende aangemaakt
   $base = $job.targetId
   try { foreach ($part in @($job.sub)) { if ($part) { $base = EnsureFolder $base (SafeName $part) } } }
-  catch { $totErrors++; Log ("   FOUT doelmap {0}: {1}" -f $job.target, $_.Exception.Message) 'Red'; continue }
+  catch { $totErrors++; Log ("   FOUT doelmap {0}: {1}" -f $job.target, (ErrText $_)) 'Red'; continue }
+  $logs = @($files | Where-Object { $_.Extension -eq '.log' })
+  if ($logs.Count -gt $LOGMAX) {
+    $zipPath = $null
+    try {
+      Log ("   {0} logbestanden gaan samen in {1}" -f $logs.Count, $ZIPNAME)
+      $zipPath = ZipLogs $logs $src
+      $zf = Get-Item -LiteralPath $zipPath
+      $free = FreeName $base $ZIPNAME $zf.Length
+      if ($free) { UploadFile $zf $base $free; (Listing $base)[$free] = @{ id = ''; size = [int64]$zf.Length; folder = $false }; $copied++; $totBytes += $zf.Length } else { $skipped++ }
+    } catch { $errors++; Log ("   FOUT {0}: {1}" -f $ZIPNAME, (ErrText $_)) 'Red' }
+    finally { if ($zipPath -and (Test-Path -LiteralPath $zipPath)) { Remove-Item -LiteralPath $zipPath -Force } }
+    $files = @($files | Where-Object { $_.Extension -ne '.log' })
+  }
+  if ($files.Count -gt 100) { Log ("   {0} bestanden, dit duurt even..." -f $files.Count) }
+  $seen = 0
   foreach ($f in $files) {
+    $seen++
+    if ($seen % 100 -eq 0) { Log ("   {0} van {1}" -f $seen, $files.Count) }
     try {
       $rel = $f.DirectoryName.Substring($src.TrimEnd('\').Length).Trim('\')
       $parent = $base
@@ -188,12 +288,14 @@ foreach ($job in $jobs) {
       if (-not $free) { $skipped++; continue }
       if ($free -ne $name) { $beside++; Log ("   Bestaat al met andere inhoud, NAS-versie komt ernaast: {0}" -f $free) 'Yellow' }
       UploadFile $f $parent $free
+      (Listing $parent)[$free] = @{ id = ''; size = [int64]$f.Length; folder = $false }
       $copied++; $totBytes += $f.Length
     } catch {
       $errors++
-      Log ("   FOUT {0}: {1}" -f $f.FullName, $_.Exception.Message) 'Red'
+      Log ("   FOUT {0}: {1}" -f $f.FullName, (ErrText $_)) 'Red'
     }
   }
+  FlushDates
   $totFiles += $copied; $totSkipped += $skipped; $totErrors += $errors; $totBeside += $beside
   Log ("   {0} gekopieerd, {1} stonden er al, {2} fout(en)" -f $copied, $skipped, $errors) $(if ($errors) { 'Yellow' } else { 'Green' })
   if (-not $errors) { Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8 }
