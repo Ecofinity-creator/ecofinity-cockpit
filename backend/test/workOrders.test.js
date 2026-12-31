@@ -128,6 +128,16 @@ assert.equal(v.signaturePng, undefined, 'handtekening-data niet in de lijst');
   await pool.query("DELETE FROM project_delivery_addresses WHERE project_id = 'wp1'");
   svc.client = { call: async () => { throw new Error('plat'); } }; svc._cust.clear();
   assert.match((await svc.place(`L${loc}`)).error, /klantfiche/);
+  { // klant kiezen in de Planning: adres, klantfiche en rijtijd vanaf een andere afspraak
+    const C = { K1: { first_name: 'An', last_name: 'Buur', web_url: 'https://focus.teamleader.eu/x?id=K1', addresses: [{ type: 'primary', address: { line_1: 'Dorp 2', postal_code: '9660', city: 'Brakel', country: 'BE' } }], telephones: [{ type: 'mobile', number: '+32470112233' }] }, K2: { name: 'Fout', web_url: 'javascript:alert(1)' } };
+    const s2 = new WorkOrderService({ pool, client: { call: async (ep, b) => { assert.match(ep, /^(contacts|companies)\.info$/); return { data: { id: b.id, ...C[b.id] } }; } } }); const asked = [];
+    s2.routes = { between: async (a, b) => { asked.push([a, b]); return { km: 3.2, min: 6, source: 'x' }; } }; s2.place = async () => ({ address: 'Start 1, 9620 Zottegem' });
+    const k = await s2.placeForCustomer({ type: 'contact', id: 'K1', from: 'L5' });
+    assert.deepStrictEqual([k.address, k.customer, k.webUrl, k.drive, k.phones.length], ['Dorp 2, 9660 Brakel', 'An Buur', C.K1.web_url, { km: 3.2, min: 6 }, 1]); assert.deepStrictEqual(asked, [['Start 1, 9620 Zottegem', 'Dorp 2, 9660 Brakel']]);
+    s2.routes.between = async () => { throw new Error('geen route'); }; assert.equal((await s2.placeForCustomer({ type: 'contact', id: 'K1', from: 'L5' })).drive, null);
+    const z = await s2.placeForCustomer({ type: 'company', id: 'K2', from: 'L5' }); assert.deepStrictEqual([z.address, z.webUrl, z.drive], [null, null, undefined]);
+    await assert.rejects(s2.placeForCustomer({ type: 'deal', id: 'K1' }), /Ongeldige klant/);
+  }
 
   // pdf en handtekening
   const p = await svc.pdf(s1.id);

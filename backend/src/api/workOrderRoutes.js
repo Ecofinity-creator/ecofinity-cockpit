@@ -8,6 +8,7 @@ const cors = require('cors');
  *   GET    /volgende            startscherm app: eigen eerstvolgende afspraak + rest van de dag + ontbrekende verslagen
  *   GET    /agenda              agenda in de app: komende drie weken per dag (?all=1 voor iedereen)
  *   GET    /afspraak/:eventId/plaats   adres, telefoon en project (werfinfo)
+ *   GET    /klant/:type/:id/plaats     zelfde voor een klant uit de Planning (?deal=, ?vanaf=<afspraak> = rijtijd van daar)
  *   GET    /afspraak/:eventId   afspraak + bestaande werkbon
  *   POST   /afspraak/:eventId   werkbon bij de afspraak bewaren (nieuw of aanvullen)
  *   GET    /:id                 één werkbon
@@ -45,6 +46,7 @@ function buildWorkOrderRouter({ workOrders, allowedOrigins }) {
   router.get('/volgende', wrap((req) => workOrders.next({ user: req.user })));
   router.get('/agenda', wrap((req) => workOrders.agendaDays({ user: req.user, mine: req.query.all !== '1' })));
   router.get('/afspraak/:eventId/plaats', wrap((req) => workOrders.place(req.params.eventId, req.user)));
+  router.get('/klant/:type/:id/plaats', wrap((req) => workOrders.placeForCustomer({ type: req.params.type, id: req.params.id, dealId: req.query.deal, from: req.query.vanaf }, req.user)));
   router.get('/afspraak/:eventId', wrap((req) => workOrders.forEvent(req.params.eventId, req.user)));
   router.post('/afspraak/:eventId', wrap((req) => workOrders.saveForEvent(req.params.eventId, req.body || {}, req.user)));
   router.get('/:id', wrap((req) => workOrders.get(req.params.id)));
