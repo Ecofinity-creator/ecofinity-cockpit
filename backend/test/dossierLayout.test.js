@@ -12,6 +12,12 @@ assert.strictEqual(D.projectForTech('Elektriciteit', P('Regiewerken elektricitei
 assert.strictEqual(D.projectForTech('Vloerverwarming', P('Warmtepomp', 'Vloerverwarming')), 'p1');
 const w1 = D.works([{ title: 'A', orderedAt: '2025-06-19' }, { title: 'B', orderedAt: '2025-09-01' }], [{ finished: false, target_name: 'Totaalproject technieken' }]);
 assert.strictEqual(D.bucket(w1, '2025'), null, 'één jaar: geen submappen');
+{ // Divine: "Vloerverwarming - aanpassing" een jaar later is nawerk, geen tweede werk
+  const ps = [{ title: 'Vloerverwarming', orderedAt: '2025-06-19' }, { title: 'Vloerverwarming - aanpassing', orderedAt: '2026-10-02' }, { title: 'Regiewerken elektriciteit', orderedAt: '2025-09-11' }];
+  assert.strictEqual(D.bucket(D.works(ps, []), '2025'), null); assert.strictEqual(D.workKey(ps[1], ps), '2025');
+  const q = [...ps, { title: 'Airco', orderedAt: '2027-01-02' }]; assert.strictEqual(D.workKey(ps[1], q), '2025'); assert.strictEqual(D.bucket(D.works(q, []), '2027'), '2027 Airco');
+  const r = [{ title: 'Onderhoud', orderedAt: '2024-01-01' }, { title: 'Herstelling', orderedAt: '2026-01-01' }]; assert.strictEqual(D.works(r, []).size, 2, 'enkel nawerk: gewoon per jaar');
+}
 const w2 = D.works([{ title: 'Zonnepanelen', orderedAt: '2023-02-01' }, { title: 'A', orderedAt: '2026-01-01' }, { title: 'B', orderedAt: '2026-02-01' }], [{ finished: true, target_name: 'Airco (afgewerkt)' }]);
 assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bucket(w2, k)), ['2023 Zonnepanelen', '2026 Bestelling', 'Airco (afgewerkt)']);
 
@@ -40,6 +46,7 @@ assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bu
   // Divine: 4 projecten in één jaar + totaalmap van de NAS (al volgens de oude indeling gesorteerd)
   const T = 'Totaalproject technieken'; const inbox = `${T}/00 Van NAS/Project`;
   const pj = { zon: project('Divine Crappé', '2025-06-19 Zonnepanelen', ['Veiligheid/LMRA.pdf']), wp: project('Divine Crappé', '2025-06-19 Geothermische warmtepomp', ['06 Documentatie & handleidingen/Premieattest.pdf']), reg: project('Divine Crappé', '2025-09-11 Regiewerken elektriciteit') };
+  put('Divine Crappé/04 As-built documentatie & handleidingen/2025 Bestelling/attest2.pdf');
   project('Divine Crappé', T, ['02 Technisch & plannen/Plan zolder.pdf', '02 Technisch & plannen/Plannen/IMG_1.jpeg'].map((x) => x));
   ["Elektriciteit/Elektrische Schema's/Divine.trik", 'Elektriciteit/notas.pdf', 'Zonnepanelen/Divine.pdf', 'Warmtepomp/flexo.pdf', 'Vloerverwarming/x.pdf', 'Bestaande_toestand.pdf', 'iets.zip'].forEach((x) => put(`Divine Crappé/${inbox}/${x}`));
   // Zwalm: gebouwen blijven samen
@@ -49,7 +56,7 @@ assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bu
   put('Karel/Batterij (afgewerkt)/00 Van NAS/Project/half.jpg'); put('Karel/Eigen map/iets.docx');
   put('_EPC op adres/EPC Type A - Dorp 1/00 Van NAS/Project/plan.pdf');
 
-  const proj = [['zon', 'Zonnepanelen', 'Divine Crappé', '2025-06-19'], ['wp', 'Geothermische warmtepomp', 'Divine Crappé', '2025-06-19'], ['reg', 'Regiewerken elektriciteit', 'Divine Crappé', '2025-09-11'], ['k23', 'Zonnepanelen', 'Karel', '2023-01-01'], ['k26', 'Airco', 'Karel', '2026-01-01']];
+  const proj = [['zon', 'Zonnepanelen', 'Divine Crappé', '2025-06-19'], ['wp', 'Geothermische warmtepomp', 'Divine Crappé', '2025-06-19'], ['reg', 'Regiewerken elektriciteit', 'Divine Crappé', '2025-09-11'], ['aan', 'Vloerverwarming - aanpassing', 'Divine Crappé', '2026-10-02'], ['k23', 'Zonnepanelen', 'Karel', '2023-01-01'], ['k26', 'Airco', 'Karel', '2026-01-01']];
   const row = (id, customer, target, o = {}) => ({ id, source: 'projecten', category: null, name: customer, finished: false, decision: null, chosen_project_id: null, auto_project_id: null, auto_customer: customer, target_customer: null, target_name: target, copied_at: new Date(Date.now() - 1000), ...o });
   const nas = [row(1, 'Divine Crappé', T, { category: 'Totaalprojecten technieken' }), row(2, 'Gemeente Zwalm', 'Algemeen'), row(3, 'Karel', 'Batterij (afgewerkt)', { finished: true, copied_at: null }), row(4, '_EPC op adres', 'EPC Type A - Dorp 1', { finished: true })];
   const done = new Map(); const sortedIds = [];
@@ -69,7 +76,7 @@ assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bu
 
   // proef met één klant
   let r = await svc.run({ customer: 'divine crappé' }); assert.deepStrictEqual([r.folders, r.errors], [1, []]);
-  assert.deepStrictEqual(files('Divine Crappé'), ['02 Algemene plannen/Bestaande_toestand.pdf', '02 Algemene plannen/Plan zolder.pdf', '02 Algemene plannen/Plannen/IMG_1.jpeg', '04 As-built documentatie & handleidingen/Premieattest.pdf',
+  assert.deepStrictEqual(files('Divine Crappé'), ['02 Algemene plannen/Bestaande_toestand.pdf', '02 Algemene plannen/Plan zolder.pdf', '02 Algemene plannen/Plannen/IMG_1.jpeg', '04 As-built documentatie & handleidingen/Premieattest.pdf', '04 As-built documentatie & handleidingen/attest2.pdf',
     '2025-06-19 Geothermische warmtepomp/Technisch & plannen/flexo.pdf', '2025-06-19 Zonnepanelen/Technisch & plannen/Divine.pdf', '2025-06-19 Zonnepanelen/Veiligheid/LMRA.pdf',
     "Elektriciteit/Technisch & plannen/Elektrische Schema's/Divine.trik", 'Elektriciteit/Technisch & plannen/notas.pdf', 'Nog te sorteren/iets.zip', 'Vloerverwarming/Technisch & plannen/x.pdf']);
   const dv = [...new Set(tree().filter((x) => x.startsWith('Divine Crappé/') && x.split('/')[1]).map((x) => x.split('/')[1]))];
