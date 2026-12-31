@@ -5,6 +5,8 @@ const cors = require('cors');
  * /api/werk/werkbonnen — werkbonnen (cockpit + app).
  *   GET    /                    overzicht (?from=&to=&source=interventie|planning&q=&followUp=1&limit=)
  *   GET    /afspraken           afspraken om een werkbon bij te maken (?all=1 voor iedereen, ?from=&to=)
+ *   GET    /volgende            startscherm app: eigen eerstvolgende afspraak + rest van de dag + ontbrekende verslagen
+ *   GET    /afspraak/:eventId/plaats   adres, telefoon en project (werfinfo)
  *   GET    /afspraak/:eventId   afspraak + bestaande werkbon
  *   POST   /afspraak/:eventId   werkbon bij de afspraak bewaren (nieuw of aanvullen)
  *   GET    /:id                 één werkbon
@@ -39,6 +41,8 @@ function buildWorkOrderRouter({ workOrders, allowedOrigins }) {
 
   router.get('/', wrap((req) => workOrders.list(req.query)));
   router.get('/afspraken', wrap((req) => workOrders.appointments({ user: req.user, mine: req.query.all !== '1', from: req.query.from, to: req.query.to })));
+  router.get('/volgende', wrap((req) => workOrders.next({ user: req.user })));
+  router.get('/afspraak/:eventId/plaats', wrap((req) => workOrders.place(req.params.eventId, req.user)));
   router.get('/afspraak/:eventId', wrap((req) => workOrders.forEvent(req.params.eventId, req.user)));
   router.post('/afspraak/:eventId', wrap((req) => workOrders.saveForEvent(req.params.eventId, req.body || {}, req.user)));
   router.get('/:id', wrap((req) => workOrders.get(req.params.id)));

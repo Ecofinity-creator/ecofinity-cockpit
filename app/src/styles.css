@@ -163,3 +163,13 @@ textarea.input { min-height: 90px; resize: vertical; }
 .qr-svg svg { width: 100%; height: 100%; display: block; }
 
 .recovery-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 14px; border: 1px solid var(--line, #ddd); border-radius: 12px; font-size: 16px; }
+
+/* Startscherm: volgende afspraak */
+.next { background: var(--paper); border: 2px solid var(--green); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+.next-when { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: var(--green-dark); }
+.next-who { font-size: 23px; font-weight: 700; line-height: 1.2; margin-top: 8px; overflow-wrap: anywhere; }
+.next-buttons, .place { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.place .btn, .next-buttons .btn { text-decoration: none; }
+.place-address { height: auto; min-height: 52px; padding: 9px 14px; justify-content: flex-start; text-align: left; }
+.place-address small { display: block; font-weight: 400; color: var(--ink-soft); }
+.next-later { margin-bottom: 14px; }

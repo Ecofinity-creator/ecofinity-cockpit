@@ -5,6 +5,7 @@ import { fmtDate, fmtDateTime } from '../../core/format';
 import { EventPhotos, PhotoSection } from '../../core/PhotoSection';
 import { SignaturePad } from '../../core/SignaturePad';
 import { openPdf } from '../../core/pdf';
+import { PlaceInfo } from './PlaceInfo';
 import { getForEvent, pdfPath, saveForEvent, VISIT, type EventInfo, type WorkOrder } from './api';
 
 type Mat = { desc: string; qty: string };
@@ -66,6 +67,7 @@ export function WbEvent({ eventId }: { eventId: string }) {
         {ev.projectTitle ? <Row k="Project">{ev.projectTitle}</Row> : null}
         {ev.technicians ? <Row k="Ingepland">{ev.technicians}</Row> : null}
         {ev.description ? <div className="muted small" style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{ev.description}</div> : null}
+        <PlaceInfo eventId={eventId} />
       </section>
 
       {ev.visitType && ev.visitType !== 'werk' ? (

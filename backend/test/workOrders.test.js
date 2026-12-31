@@ -110,6 +110,21 @@ assert.equal(v.signaturePng, undefined, 'handtekening-data niet in de lijst');
   const all = await svc.appointments({ user: { email: 'arne@ecofinity.eu' }, mine: false });
   assert.equal(all.find((a) => a.eventId === `L${loc}`).workOrderId, s1.id);
 
+  // app: volgende afspraak, adres en werfinfo
+  const nx = await svc.next({ user: { email: 'jeffrey@ecofinity.eu' }, now: new Date('2026-12-13T06:00:00Z') });
+  assert.equal(nx.current.eventId, `L${loc}`);
+  assert.equal((await svc.next({ user: { email: 'niemand@ecofinity.eu' } })).current, null);
+  svc.client = { call: async (m, b) => ({ data: { id: b.id, addresses: [{ type: 'primary', address: { line_1: 'Dorp 1', postal_code: '9660', city: 'Brakel', country: 'BE' } }], telephones: [{ type: 'mobile', number: '0470 11 22 33' }] } }) };
+  const pl = await svc.place(`L${loc}`);
+  assert.equal(pl.address, 'Dorp 1, 9660 Brakel');
+  assert.equal(pl.phones[0].number, '0470 11 22 33');
+  assert.equal(pl.projectId, 'wp1');
+  await pool.query("INSERT INTO project_delivery_addresses (project_id, line_1, postal_code, city) VALUES ('wp1','Werf 9','9620','Zottegem') ON CONFLICT (project_id) DO NOTHING");
+  assert.equal((await svc.place(`L${loc}`)).address, 'Werf 9, 9620 Zottegem');
+  await pool.query("DELETE FROM project_delivery_addresses WHERE project_id = 'wp1'");
+  svc.client = { call: async () => { throw new Error('plat'); } }; svc._cust.clear();
+  assert.match((await svc.place(`L${loc}`)).error, /klantfiche/);
+
   // pdf en handtekening
   const p = await svc.pdf(s1.id);
   assert.equal(p.buffer.slice(0, 4).toString(), '%PDF');

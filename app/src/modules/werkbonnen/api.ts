@@ -31,6 +31,19 @@ export const saveForEvent = (eventId: string, body: Record<string, unknown>) => 
 export const recentWorkOrders = () => api<WorkOrder[]>('/api/werk/werkbonnen?limit=30');
 export const pdfPath = (id: number) => `/api/werk/werkbonnen/${id}/pdf`;
 
+// ---------- startscherm: volgende afspraak ----------
+export interface NextItem {
+  eventId: string; title: string; description: string; date: string; start: string | null; end: string | null; customer: string | null;
+  technicians: string | null; interventionId: number | null; visitType: VisitType | null; running: boolean; proposal: boolean; lmraId: number | null; reportMissing: boolean;
+}
+export interface NextInfo { today: string; current: NextItem | null; later: NextItem[]; missing: NextItem[] }
+export interface Place { address: string | null; other: string | null; phones: { label: string; number: string }[]; projectId: string | null; projectTitle: string | null; error: string | null }
+export const getNext = () => api<NextInfo>('/api/werk/werkbonnen/volgende');
+export const getPlace = (eventId: string) => api<Place>(`/api/werk/werkbonnen/afspraak/${encodeURIComponent(eventId)}/plaats`);
+/** Pagina van een afspraak: interventie, bezoeksverslag/taak of werkbon. */
+export const eventPath = (a: { eventId: string; interventionId: number | null; visitType: VisitType | null }) => (a.interventionId ? `/interventies/${a.interventionId}`
+  : a.visitType && a.visitType !== 'werk' ? `/verslagen/afspraak/${encodeURIComponent(a.eventId)}` : `/werkbonnen/afspraak/${encodeURIComponent(a.eventId)}`);
+
 // ---------- soort afspraak + bezoeksverslagen ----------
 export type FieldType = 'text' | 'textarea' | 'choice' | 'date' | 'yesno';
 export interface TemplateField { id: string; label: string; type: FieldType; required: boolean; options: string[] }
