@@ -1,5 +1,7 @@
 /** Zelfde sleutels als de cockpit: wie in de cockpit is aangemeld op dit toestel, is dat ook in de app. */
 export const API_BASE_KEY = 'ecofinity_cockpit_api_base';
+/** Laatst geladen volgende afspraak: staat er meteen bij het openen, terwijl de nieuwe gegevens laden. */
+export const NEXT_KEY = 'ecofinity_app_next';
 export const TOKEN_KEY = 'ecofinity_cockpit_token';
 export const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || 'https://cockpit-api.ecofinity.eu';
 
