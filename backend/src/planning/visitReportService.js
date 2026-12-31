@@ -389,7 +389,7 @@ class VisitReportService {
     if (!a) throw fail(503, 'De Planning is nog niet beschikbaar.');
     const to = FMT_DAY.format(now);
     const from = addDays(to, -Math.min(Math.max(parseInt(days, 10) || MISSING_LOOKBACK_DAYS, 1), 40));
-    const week = await a.week(from, to, { viewer: user });
+    const week = await a.week(from, to, { viewer: user, maxAge: 5 * 60 * 1000, quick: true }); // niet wachten op Teamleader; verslagen komen altijd vers uit de databank
     const people = await this.workOrders._people();
     const { isMine } = require('../workorders/workOrderService');
     return week.events.filter((e) => reportMissing(e, now) && !e.private)
