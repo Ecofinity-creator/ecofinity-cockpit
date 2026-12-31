@@ -37,6 +37,12 @@ export interface NextItem {
   technicians: string | null; interventionId: number | null; visitType: VisitType | null; running: boolean; proposal: boolean; lmraId: number | null; reportMissing: boolean;
 }
 export interface NextInfo { today: string; current: NextItem | null; later: NextItem[]; missing: NextItem[] }
+export interface AgendaItem {
+  eventId: string; title: string; description: string; date: string; endDate: string; start: string | null; end: string | null; customer: string | null;
+  technicians: string | null; interventionId: number | null; visitType: VisitType | null; proposal: boolean; projectId: string | null;
+}
+export interface AgendaInfo { today: string; days: { day: string; items: AgendaItem[] }[] }
+export const getAgenda = (all = false) => api<AgendaInfo>(`/api/werk/werkbonnen/agenda${all ? '?all=1' : ''}`);
 export interface Place { address: string | null; other: string | null; phones: { label: string; number: string }[]; projectId: string | null; projectTitle: string | null; error: string | null }
 export const getNext = () => api<NextInfo>('/api/werk/werkbonnen/volgende');
 export const getPlace = (eventId: string) => api<Place>(`/api/werk/werkbonnen/afspraak/${encodeURIComponent(eventId)}/plaats`);

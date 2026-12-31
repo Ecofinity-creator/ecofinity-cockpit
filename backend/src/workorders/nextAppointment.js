@@ -41,6 +41,18 @@ function pickNext(events, now = new Date()) {
   return { current, later, missing };
 }
 
+/** Afspraken per dag vanaf vandaag (meerdaags werk staat op elke dag). Pure functie. */
+function byDay(events, from, days) {
+  const out = [];
+  for (let i = 0; i < days; i += 1) {
+    const day = addDays(from, i);
+    const items = (events || []).filter((e) => e.date <= day && (e.endDate || e.date) >= day)
+      .sort((a, b) => (a.start || '').localeCompare(b.start || '') || String(a.id).localeCompare(String(b.id)));
+    if (items.length) out.push({ day, items });
+  }
+  return out;
+}
+
 const usable = (a) => !!(a && a.line_1 && a.city);
 const text = (a) => [a.line_1, [a.postal_code, a.city].filter(Boolean).join(' '), a.country && a.country !== 'BE' ? a.country : null].filter(Boolean).join(', ');
 /**
@@ -58,4 +70,4 @@ function siteAddress({ project = null, intervention = null, customer = null } = 
   return { address: address || null, source: address ? 'klantfiche' : null, other: delivery && delivery !== address ? delivery : null };
 }
 
-module.exports = { pickNext, nextWindow, siteAddress };
+module.exports = { pickNext, byDay, nextWindow, siteAddress };

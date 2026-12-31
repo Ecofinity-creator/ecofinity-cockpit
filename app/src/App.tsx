@@ -45,7 +45,7 @@ function Shell() {
       {content}
       <nav className="tabbar">
         <Link to="/" className={path === '/' ? 'on' : ''}><span>🏠</span><b className="tab-label">Start</b></Link>
-        {modules.slice(0, 3).map((m) => <Link key={m.id} to={m.home} className={path.startsWith(m.home) ? 'on' : ''}><span>{m.icon}</span><b className="tab-label">{m.short || m.label}</b></Link>)}
+        {modules.slice(0, 4).map((m) => <Link key={m.id} to={m.home} className={path.startsWith(m.home) ? 'on' : ''}><span>{m.icon}</span><b className="tab-label">{m.short || m.label}</b></Link>)}
         <Link to="/scan" className={path === '/scan' ? 'on' : ''}><span>⌗</span><b className="tab-label">Scan</b></Link>
       </nav>
     </>

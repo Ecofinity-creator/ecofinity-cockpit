@@ -7,6 +7,7 @@ import { myInterventions } from './api';
 const interventies: AppModule = {
   id: 'interventies',
   label: 'Interventies',
+  short: 'Interv.',
   icon: '🚨',
   description: 'Dringende tussenkomsten bij klanten: werkbon met foto\'s en handtekening',
   home: '/interventies',

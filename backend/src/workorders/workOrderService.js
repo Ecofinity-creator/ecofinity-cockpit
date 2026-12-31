@@ -15,7 +15,7 @@ const { decoratePages } = require('../safety/lmraService');
 const { cleanWorkOrder } = require('../interventions/interventionService');
 const { toItem, localToItem } = require('../planning/agendaService');
 const { annotateEvents } = require('../planning/visitTypes');
-const { pickNext, siteAddress } = require('./nextAppointment');
+const { pickNext, byDay, siteAddress } = require('./nextAppointment');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 
 const TZ = 'Europe/Brussels';
@@ -235,11 +235,8 @@ class WorkOrderService {
   async next({ user = null, now = new Date() } = {}) {
     const t = FMT_DAY.format(now);
     // elke open app vraagt dit elke minuut: Teamleader hoogstens om de 5 min (wijzigingen in de cockpit zijn meteen zichtbaar),
-    // en vragen meerdere mensen het tegelijk, dan maar één keer laden
-    const agenda = this._agenda(); const range = [addDays(t, -14), addDays(t, 21)];
-    if (!this._warm) this._warm = agenda.week(...range, { maxAge: NEXT_MAX_AGE_MS }).finally(() => { this._warm = null; });
-    await this._warm;
-    const week = await agenda.week(...range, { viewer: user, maxAge: NEXT_MAX_AGE_MS + 30 * 1000 });
+    // en nooit wachten op Teamleader: eerst wat we al hebben, het vernieuwen gebeurt op de achtergrond
+    const week = await this._agenda().week(addDays(t, -14), addDays(t, 21), { viewer: user, maxAge: NEXT_MAX_AGE_MS, quick: true });
     const people = await this._people();
     const mine = week.events.filter((x) => x.kind !== 'verlof' && !x.private && isMine(x, user, people));
     const { current, later, missing } = pickNext(mine, now);
@@ -255,6 +252,32 @@ class WorkOrderService {
       proposal: !!(x.invite && !x.invite.confirmed), lmraId: lmra.get(String(x.id)) || null, reportMissing: !!x.reportMissing,
     });
     return { today: t, current: current ? view(current) : null, later: later.map(view), missing: missing.filter((x) => !exempt.has(String(x.id))).map(view) };
+  }
+
+  /** Agenda in de app: vandaag en de komende drie weken, per dag, met het project voor de materiaalpagina. */
+  async agendaDays({ user = null, mine = true, now = new Date() } = {}) {
+    const t = FMT_DAY.format(now); const DAYS = 21;
+    // zelfde periode als het startscherm: staat dus al klaar
+    const week = await this._agenda().week(addDays(t, -14), addDays(t, 21), { viewer: user, maxAge: NEXT_MAX_AGE_MS, quick: true });
+    const people = await this._people();
+    const list = week.events.filter((x) => x.kind !== 'verlof' && !x.private && (!mine || isMine(x, user, people)));
+    const days = byDay(list, t, DAYS);
+    const seen = [...new Map(days.flatMap((d) => d.items).map((x) => [String(x.id), x])).values()];
+    const ids = seen.map((x) => String(x.id)); const deals = [...new Set(seen.map((x) => x.dealId).filter(Boolean))];
+    const rows = async (sql, p) => (await this._q(sql, p).catch(() => ({ rows: [] }))).rows;
+    const [ivs, direct, viaDeal] = ids.length ? await Promise.all([
+      rows('SELECT id, event_id FROM interventions WHERE event_id = ANY($1)', [ids]),
+      rows(`SELECT x.event_id, p.project_id FROM (SELECT project_id, event_id FROM project_appointments UNION SELECT project_id, event_id FROM project_installations) x
+        JOIN projects p ON p.project_id = x.project_id WHERE x.event_id = ANY($1) ORDER BY COALESCE(p.closed, FALSE), p.project_id`, [ids]),
+      deals.length ? rows('SELECT deal_id, project_id FROM projects WHERE deal_id = ANY($1) ORDER BY COALESCE(closed, FALSE), project_id', [deals]) : [],
+    ]) : [[], [], []];
+    const first = (list2, k) => { const m = new Map(); for (const r of list2) if (!m.has(r[k])) m.set(r[k], r.project_id); return m; };
+    const ivBy = new Map(ivs.map((r) => [r.event_id, Number(r.id)])); const byEv = first(direct, 'event_id'); const byDeal = first(viaDeal, 'deal_id');
+    return { today: t, days: days.map((d) => ({ day: d.day, items: d.items.map((x) => ({
+      eventId: x.id, title: x.title, description: x.description || '', start: x.start, end: x.end, date: x.date, endDate: x.endDate || x.date,
+      customer: x.customer ? x.customer.name : null, technicians: technicianNames(x.userIds, people), interventionId: ivBy.get(String(x.id)) || null,
+      visitType: x.visitType || null, proposal: !!(x.invite && !x.invite.confirmed), projectId: byEv.get(String(x.id)) || byDeal.get(x.dealId) || null,
+    })) })) };
   }
 
   async _customerCard(c) {
