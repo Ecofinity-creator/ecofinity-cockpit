@@ -70,6 +70,9 @@ assert.strictEqual(af.length, 4, 'lege archiefmap telt niet mee'); assert.ok(af.
 let ma = N.matchAll(af, projects.map((p) => ({ ...p, orderedAt: '2026-01-01' })));
 assert.deepStrictEqual(ma.map((x) => [x.projectId, x.customer, x.isNew]), [[null, 'Bjorn Van Riet', false], [null, 'Oude Klant', true], [null, 'Oude Klant', true], [null, null, false]], 'werk van 2015 hoort niet bij een bestelling van 2026');
 ma = N.matchAll([{ ...af[0], lastAt: '2026-03-01' }], projects.map((p) => ({ ...p, orderedAt: '2026-01-01' }))); assert.strictEqual(ma[0].projectId, 'p1');
+const epc = N.customerFolders(['Filip Gevaert', 'Boekelbaan 135, Zwalm', 'Weistraat Zingem'].map((n) => ({ FullName: `W:\\Afgewerkte projecten\\EPC Type A\\${n}\\a.pdf`, Length: '1', LastWriteTime: '' })), 'projecten');
+ma = N.matchAll(epc, projects);
+assert.deepStrictEqual(ma.map((x, i) => `${x.customer}/${N.customerSubfolder(epc[i], x.customer)}`), ['Filip Gevaert/EPC Type A (afgewerkt)', '_EPC op adres/EPC Type A - Boekelbaan 135, Zwalm (afgewerkt)', '_EPC op adres/EPC Type A - Weistraat Zingem (afgewerkt)']);
 assert.strictEqual(N.targetOf({ decision: 'customer', target_customer: 'X', auto_project_id: 'p' }).customer, 'X');
 assert.strictEqual(N.targetOf({ decision: 'skip', auto_customer: 'X' }), null);
 console.log('nasMigration OK');
