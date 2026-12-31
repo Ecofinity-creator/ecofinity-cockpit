@@ -7,7 +7,7 @@ const rows = N.parseCsv(csv);
 assert.strictEqual(rows.length, 7);
 assert.strictEqual(rows[5].FullName, 'W:\\Michelbeke\\plan, versie 2.pdf', 'komma binnen aanhalingstekens');
 const f = N.customerFolders(rows, 'projecten');
-assert.deepStrictEqual(f.map((x) => [x.path, x.category, x.files]).sort(), [['Michelbeke', null, 1], ['PV\\Bjorn Van Riet', 'PV', 1], ['Warmtepompen\\Peter Billiet', 'Warmtepompen', 1]]);
+assert.deepStrictEqual(f.map((x) => [x.path, x.category, x.files]).sort(), [['Afgewerkte projecten\\X', null, 1], ['Michelbeke', null, 1], ['PV\\Bjorn Van Riet', 'PV', 1], ['Warmtepompen\\Peter Billiet', 'Warmtepompen', 1]]);
 
 const projects = [
   { projectId: 'p1', customer: 'Bjorn Van Riet', title: 'Zonnepanelen 6 kWp' },
@@ -40,10 +40,31 @@ assert.strictEqual(T('Opstelling.jpg', 'PV', 'x'), '02 Technisch & plannen');
 assert.strictEqual(T('keuringsverslag.pdf', 'PV', 'x'), '04 Keuring & AREI');
 assert.strictEqual(T('Brief.docx', 'PV', 'x'), null);
 assert.strictEqual(T('Andere Klant.pdf', 'PV', 'Bjorn Van Riet'), null, 'PDF van een andere naam blijft in 00 Van NAS');
-m = N.matchFolder({ name: 'BJORN VAN RIET', category: 'Totaalprojecten technieken' }, projects);
-assert.ok(!m.auto); assert.strictEqual(m.customer, 'Bjorn Van Riet', 'klant zeker, project niet');
-assert.strictEqual(N.matchFolder({ name: 'De Smet', category: 'Laadpunten' }, projects).customer, null, 'enkel een deel van de naam = twijfel');
-assert.strictEqual(N.customerSubfolder({ name: 'Bjorn Van Riet - Garage', category: 'PV' }, 'Bjorn Van Riet'), 'NAS - PV - Bjorn Van Riet - Garage');
+// namen: afkortingen van de NAS weg, leesbare mapnaam (Steven 31/12/2026)
+assert.deepStrictEqual(N.splitName('Herst - WP - Johan Van den Dooren'), { kinds: ['Herstelling', 'Warmtepomp'], name: 'Johan Van den Dooren', tail: null });
+const sf = (name, category, customer, finished = false) => N.customerSubfolder({ name, category, finished }, customer);
+assert.strictEqual(sf('PV - Alain Blommaert', 'PV', 'ALAIN BLOMMAERT', true), 'Zonnepanelen (afgewerkt)');
+assert.strictEqual(sf('WP - Els Jacobs', 'Warmtepompen', 'Els Jacobs', true), 'Warmtepomp (afgewerkt)');
+assert.strictEqual(sf('Sofie Vanooteghem - Garage', 'PV', 'Sofie Vanooteghem'), 'Zonnepanelen - Garage');
+assert.strictEqual(sf('Tracker Marc Seys', null, 'Marc SEYS', true), 'Zonnepanelen tracker (afgewerkt)');
+assert.strictEqual(sf('Dirk Podevijn', 'Laadpunten', 'Dirk en Geertrui Podevijn - Dernau'), 'Laadpunt');
+const idx = N.customerIndex(['Bruno Devleeschouwer', 'Frank Maes', 'Dirk en Geertrui Podevijn - Dernau', 'DAVID TAS', 'David Tas', 'Jan Peeters', 'Jan en An Peeters - Smets', 'Stijn De Meyer', 'Karel en Ria Claus - Dewit', 'Karel en Els Claus - Baert']);
+assert.strictEqual(N.resolveCustomer('Bruno De Vleeschauwer', idx), 'Bruno Devleeschouwer');
+assert.strictEqual(N.resolveCustomer('Frank Raes', idx), null, 'andere klant, geen tikfout');
+assert.strictEqual(N.resolveCustomer('Dirk Podevijn', idx), 'Dirk en Geertrui Podevijn - Dernau');
+assert.strictEqual(N.resolveCustomer('David Tas', idx), 'DAVID TAS', 'dubbel in Teamleader = één klantmap');
+assert.strictEqual(N.resolveCustomer('Jan Peeters', idx), 'Jan Peeters');
+assert.strictEqual(N.resolveCustomer('Karel Claus', idx), false, 'twee mogelijk = zelf kiezen');
+assert.strictEqual(N.isoDay('15/12/2026 20:37:09'), '2026-12-15'); assert.strictEqual(N.isoDay('12/15/2026 8:37:09 PM'), '2026-12-15');
+// archief
+const af = N.customerFolders([
+  { FullName: 'W:\\Afgewerkte projecten\\PV\\PV - Bjorn Van Riet', Length: '1' }, { FullName: 'W:\\Afgewerkte projecten\\PV\\PV - Bjorn Van Riet\\a.pdf', Length: '10', LastWriteTime: '01/02/2015 10:00:00' },
+  { FullName: 'W:\\Afgewerkte projecten\\PV\\PV - Oude Klant\\a.pdf', Length: '10', LastWriteTime: '01/02/2015 10:00:00' }, { FullName: 'W:\\Afgewerkte projecten\\Zonneboilers\\ZB - Klant Oude\\b.pdf', Length: '10', LastWriteTime: '' },
+  { FullName: 'W:\\Afgewerkte projecten\\PV\\PV - Leeg', Length: '1' }, { FullName: 'W:\\Afgewerkte projecten\\CASA\\x.pdf', Length: '5', LastWriteTime: '' }], 'projecten');
+assert.strictEqual(af.length, 4, 'lege archiefmap telt niet mee'); assert.ok(af.every((f) => f.finished)); assert.strictEqual(af[0].path, 'Afgewerkte projecten\\PV\\PV - Bjorn Van Riet');
+let ma = N.matchAll(af, projects.map((p) => ({ ...p, orderedAt: '2026-01-01' })));
+assert.deepStrictEqual(ma.map((x) => [x.projectId, x.customer, x.isNew]), [[null, 'Bjorn Van Riet', false], [null, 'Oude Klant', true], [null, 'Oude Klant', true], [null, null, false]], 'werk van 2015 hoort niet bij een bestelling van 2026');
+ma = N.matchAll([{ ...af[0], lastAt: '2026-03-01' }], projects.map((p) => ({ ...p, orderedAt: '2026-01-01' }))); assert.strictEqual(ma[0].projectId, 'p1');
 assert.strictEqual(N.targetOf({ decision: 'customer', target_customer: 'X', auto_project_id: 'p' }).customer, 'X');
 assert.strictEqual(N.targetOf({ decision: 'skip', auto_customer: 'X' }), null);
 console.log('nasMigration OK');
@@ -73,41 +94,43 @@ console.log('nasMigration OK');
     _rootFolder: async () => mkOnce('Klanten', root.id),
     _ensureChild: async (d, pid, name) => child(pid, name) || mk(name, pid),
   };
-  const rows = [{ id: 1, source: 'projecten', path: 'PV\\Bjorn Van Riet', category: 'PV', name: 'Bjorn Van Riet', files: 3, bytes: 10, auto_project_id: 'p1', chosen_project_id: null, decision: null, copied_at: null, sorted_at: null }];
+  const base = { source: 'projecten', files: 1, bytes: 1, auto_project_id: null, chosen_project_id: null, auto_customer: null, target_customer: null, target_name: null, decision: null, copied_at: null, sorted_at: null, finished: false };
+  const rows = [{ ...base, id: 1, path: 'PV\\Bjorn Van Riet', category: 'PV', name: 'Bjorn Van Riet', auto_project_id: 'p1' },
+    { ...base, id: 2, path: 'Afgewerkte projecten\\Batterijen\\Batterij - Els De Smet', category: 'Batterijen', name: 'Batterij - Els De Smet', auto_customer: 'Els De Smet', finished: true },
+    { ...base, id: 3, path: 'Afgewerkte projecten\\Batterijen\\Els De Smet', category: 'Batterijen', name: 'Els De Smet', auto_customer: 'Els De Smet', finished: true },
+    { ...base, id: 4, path: 'Klus', category: null, name: 'Klus' }];
   const pool = { query: async (sql, p) => {
-    if (/FROM nas_folders WHERE decision IS DISTINCT FROM 'skip' AND sorted_at IS NULL ORDER BY source/s.test(sql)) return { rows: rows.filter((r) => !r.sorted_at) };
-    if (/copied_at IS NOT NULL AND sorted_at IS NULL ORDER BY id/.test(sql)) return { rows: rows.filter((r) => r.copied_at && !r.sorted_at) };
-    if (/count\(\*\)/.test(sql)) return { rows: [{ n: rows.filter((r) => r.copied_at && !r.sorted_at).length }] };
-    if (/UPDATE nas_folders SET copied_at/.test(sql)) { rows.forEach((r) => { if (p[0].includes(r.id)) r.copied_at = new Date(); }); return { rows: [] }; }
-    if (/UPDATE nas_folders SET sorted_at/.test(sql)) { rows.find((r) => r.id === p[0]).sorted_at = new Date(); return { rows: [] }; }
-    return { rows: [] };
+    if (/^SELECT \* FROM nas_folders ORDER BY/.test(sql)) return { rows: rows.map((r) => ({ ...r })) };
+    if (/FROM document_folders/.test(sql)) return { rows: [{ project_id: 'p1', folder_id: projFolder.id }] };
+    if (/FROM projects p JOIN deals/.test(sql)) return { rows: [{ project_id: 'p1', project_title: 'Zonnepanelen', customer: 'Bjorn Van Riet', closed: false }] };
+    if (/SET target_name/.test(sql)) { p[0].forEach((id, i) => { rows.find((r) => r.id === id).target_name = p[1][i]; }); return { rows: [] }; }
+    if (/SET copied_at/.test(sql)) { rows.forEach((r) => { if (p[0].includes(r.id)) r.copied_at = new Date(); }); return { rows: [] }; }
+    if (/SET sorted_at/.test(sql)) { rows.find((r) => r.id === p[0]).sorted_at = new Date(); return { rows: [] }; }
+    throw new Error(`onverwachte query ${sql}`);
   } };
   const svc = new N.NasMigrationService({ pool, documents });
   const plan = await svc.plan();
-  assert.strictEqual(plan.jobs.length, 2);
-  assert.strictEqual(plan.jobs[0].drive, 'W'); assert.strictEqual(plan.jobs[0].source, 'PV\\Bjorn Van Riet');
-  assert.ok(plan.jobs[0].target.endsWith('00 Van NAS/Project'));
-  assert.ok(plan.jobs[1].archive && plan.jobs[1].target === 'Archief NAS/Afgewerkte projecten');
-  // script "kopieert" drie bestanden in 00 Van NAS/Project
-  const inboxSub = items.get(plan.jobs[0].targetId);
+  assert.deepStrictEqual(plan.jobs.map((j) => [j.id, j.sub.join('/'), j.archive]), [[1, '00 Van NAS/Project', false],
+    [2, 'Els De Smet/Thuisbatterij (afgewerkt)/00 Van NAS/Project', true], [3, 'Els De Smet/Thuisbatterij 2 (afgewerkt)/00 Van NAS/Project', true]], 'zonder keuze niet in het plan');
+  assert.strictEqual(plan.jobs[0].targetId, projFolder.id); assert.strictEqual(items.get(plan.jobs[1].targetId).name, 'Klanten');
+  // het script maakt de submappen aan en zet er bestanden in
+  const put = (job) => { let id = job.targetId; for (const n of job.sub) id = mkOnce(n, id).id; return id; };
+  const a1 = put(plan.jobs[0]); const a2 = put(plan.jobs[1]);
   mk('luchtfoto.JPG', mkOnce("03 Foto's", projFolder.id).id, false); // staat er al: mag niet overschreven worden
-  mk('Bjorn Van Riet.pdf', inboxSub.id, false); mk('luchtfoto.JPG', inboxSub.id, false);
-  const nested = mk('oud', inboxSub.id); mk('notities.docx', nested.id, false);
+  mk('Bjorn Van Riet.pdf', a1, false); mk('luchtfoto.JPG', a1, false); mk('notities.docx', mk('oud', a1).id, false); mk('Factuur 1.pdf', a2, false);
   let r = await svc.sort();
   assert.strictEqual(r.folders, 0, 'niet sorteren voor de kopie klaar is');
-  await svc.markCopied([1]);
+  await svc.markCopied([1, 2]);
+  r = await svc.sort({ budgetMs: -1 }); assert.strictEqual(r.left, 2, 'tijd op: volgende ronde verder');
   r = await svc.sort();
-  assert.strictEqual(r.folders, 1); assert.strictEqual(r.moved, 2); assert.strictEqual(r.kept, 1); assert.strictEqual(r.left, 0);
-  const where = (n) => items.get([...items.values()].find((i) => i.name === n).parent).name;
-  assert.strictEqual(where('Bjorn Van Riet.pdf'), '02 Technisch & plannen');
-  assert.strictEqual(where('luchtfoto.JPG'), "03 Foto's");
-  assert.strictEqual(where('luchtfoto (NAS).JPG'), "03 Foto's", 'naamconflict: NAS-versie ernaast');
-  assert.strictEqual(where('notities.docx'), 'oud');
-  // klaar = niet opnieuw in het plan; klant zeker maar project niet = map onder de klant
-  rows.length = 0; rows.push({ id: 2, source: 'projecten', path: 'Batterijen\\Els De Smet', category: 'Batterijen', name: 'Els De Smet', files: 1, bytes: 1, auto_customer: 'Els De Smet', auto_project_id: null, chosen_project_id: null, decision: null });
-  const p2 = await svc.plan({ includeArchive: false });
-  assert.deepStrictEqual(p2.jobs.map((j) => j.target), ['Els De Smet/NAS - Batterijen']);
-  assert.strictEqual(items.get(items.get(p2.jobs[0].targetId).parent).name, 'Els De Smet');
+  assert.deepStrictEqual([r.folders, r.moved, r.kept, r.left, r.errors.length], [2, 3, 1, 0, 0]);
+  const where = (n) => { const it = [...items.values()].find((i) => i.name === n); const d = items.get(it.parent); return [items.get(d.parent).name, d.name].join('/'); };
+  assert.strictEqual(where('Bjorn Van Riet.pdf'), '2026-01-01 Zonnepanelen/02 Technisch & plannen');
+  assert.strictEqual(where('luchtfoto.JPG'), "2026-01-01 Zonnepanelen/03 Foto's");
+  assert.strictEqual(where('luchtfoto (NAS).JPG'), "2026-01-01 Zonnepanelen/03 Foto's", 'naamconflict: NAS-versie ernaast');
+  assert.strictEqual(where('Factuur 1.pdf'), 'Thuisbatterij (afgewerkt)/05 Facturen');
+  assert.strictEqual(where('notities.docx'), 'Project/oud');
+  assert.deepStrictEqual((await svc.plan()).jobs.map((j) => [j.id, j.sub[1]]), [[3, 'Thuisbatterij 2 (afgewerkt)']], 'gekopieerd = niet opnieuw; naam blijft vast');
   console.log('nas plan+sorteren OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 {

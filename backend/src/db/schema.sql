@@ -1287,6 +1287,10 @@ CREATE TABLE IF NOT EXISTS nas_folders (
 -- NAS-map rechtstreeks onder een klant (geen of geen duidelijk project)
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS auto_customer TEXT;
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS target_customer TEXT;
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS target_name TEXT;      -- mapnaam onder de klant, vast vanaf het kopieerplan
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS auto_new BOOLEAN NOT NULL DEFAULT FALSE;  -- klant staat niet in de cockpit: nieuwe klantmap
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS finished BOOLEAN NOT NULL DEFAULT FALSE;  -- uit "Afgewerkte projecten"
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS last_at DATE;          -- jongste bestand in de map
 
 -- Voorraad: grote stukken die op voorraad gekocht worden (goede prijs) en later aan bestellingen toegewezen.
 -- Een aankoop = één partij (aantal x aankoopprijs). Toewijzingen nemen stukken uit een partij (oudste eerst).

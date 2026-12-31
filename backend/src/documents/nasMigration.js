@@ -12,22 +12,62 @@
  *     uploadt rechtstreeks naar SharePoint (Microsoft Graph, met de eigen aanmelding). De NAS blijft ongewijzigd.
  *  4. Daarna sorteert de cockpit "00 Van NAS" in de vaste submappen van het dossier.
  */
-const { nameKeys } = require('../materials/deliveryMailParse');
+const { nameKeys: rawKeys } = require('../materials/deliveryMailParse');
+const { safeName } = require('./documentService');
+
+const keyMemo = new Map(); // zelfde namen komen duizenden keren terug
+const nameKeys = (s) => { const k = String(s || ''); let v = keyMemo.get(k); if (!v) { v = rawKeys(k); if (keyMemo.size > 20000) keyMemo.clear(); keyMemo.set(k, v); } return [...v]; };
 
 const INBOX = '00 Van NAS';
-const ARCHIVE_ROOT = 'Archief NAS';
+const FINISHED = 'afgewerkte projecten';
+/** Verzamelmap voor wat bij geen enkele klant hoort (enkel als je daar in de cockpit voor kiest). */
+const NO_CUSTOMER = '_Zonder klant (NAS)';
 /** Mappen bovenaan de NAS die een categorie zijn (daaronder: klantmappen). */
 const CATEGORIES = ['pv', 'batterijen', 'laadpunten', 'warmtepompen', 'wp boilers', 'zonneboilers', 'totaalprojecten technieken', 'elektriciteit',
-  'onderhoud', 'onderhoudscontracten', 'herstellingen', 'keuringen digitaal', 'ventilatie', 'sanitair', 'domotica', "camera's", 'stekkerpanelen'];
+  'onderhoud', 'onderhoudscontracten', 'herstellingen', 'keuringen digitaal', 'ventilatie', 'sanitair', 'domotica', "camera's", 'stekkerpanelen',
+  'camera bewaking', 'cv', 'warmtepompboilers', 'waterontharders'];
 /** Bovenaan overslaan (geen klantmappen). */
-const SKIP_TOP = ['afgewerkte projecten', 'zonder gevolg', 'network trash folder', 'trashbox', '#recycle', '@eadir', 'synologydrive', 'prijslijsten',
+const SKIP_TOP = ['zonder gevolg', 'network trash folder', 'trashbox', '#recycle', '@eadir', 'synologydrive', 'prijslijsten',
   'berekening prijzen', 'ai', 'bartec'];
 /** Welk projecttype hoort bij een categorie (op de projecttitel). */
 const CAT_TYPE = {
   pv: /zon|pv\b|panel|stekkerpaneel/i, batterijen: /batterij|thuisbatterij|alpha|\bess\b|opslag/i, laadpunten: /laad/i,
   warmtepompen: /warmtepomp|\bwp\b|ecodan|lucht|geothermie|monoblock/i, 'wp boilers': /boiler/i, zonneboilers: /zonneboiler/i,
   ventilatie: /ventilatie|\bd-?systeem/i, elektriciteit: /elektr|keuring|bord/i, stekkerpanelen: /stekker/i,
+  warmtepompboilers: /boiler/i, cv: /\bcv\b|ketel|verwarming/i, sanitair: /sanitair|badkamer|douche|toilet|kraan/i, domotica: /domotica|knx|loxone/i,
+  'camera bewaking': /camera|videofoon/i, "camera's": /camera|videofoon/i, waterontharders: /onthard|verzacht/i,
+  herstellingen: /herstel|vervang/i, onderhoud: /onderhoud|nazicht/i,
 };
+/** Leesbare naam van een categorie of voorvoegsel (Steven, 31/12/2026: PV = zonnepanelen, WP = warmtepomp, …). */
+const KIND = {
+  pv: 'Zonnepanelen', zonnepanelen: 'Zonnepanelen', wp: 'Warmtepomp', warmtepomp: 'Warmtepomp', warmtepompen: 'Warmtepomp',
+  ll: 'Lucht-luchtwarmtepomp', lw: 'Lucht-waterwarmtepomp', airco: 'Airco', wpb: 'Warmtepompboiler', 'wp boiler': 'Warmtepompboiler', wpboiler: 'Warmtepompboiler', 'wp boilers': 'Warmtepompboiler', warmtepompboilers: 'Warmtepompboiler',
+  zb: 'Zonneboiler', zonneboiler: 'Zonneboiler', zonneboilers: 'Zonneboiler', zo: 'Zonnepanelen', bat: 'Thuisbatterij', batt: 'Thuisbatterij', batterij: 'Thuisbatterij', batterijen: 'Thuisbatterij', thuisbatterij: 'Thuisbatterij',
+  laadpunt: 'Laadpunt', laadpaal: 'Laadpunt', laadpunten: 'Laadpunt', cv: 'Centrale verwarming', verwarming: 'Verwarming', radiatoren: 'Radiatoren',
+  elek: 'Elektriciteit', elektriciteit: 'Elektriciteit', herst: 'Herstelling', herstel: 'Herstelling', herstelling: 'Herstelling', herstellingen: 'Herstelling',
+  camera: 'Camerabewaking', cameras: 'Camerabewaking', "camera's": 'Camerabewaking', 'camera bewaking': 'Camerabewaking', mx: 'Camerabewaking', videofoon: 'Videofoon',
+  domotica: 'Domotica', ventilatie: 'Ventilatie', sanitair: 'Sanitair', badk: 'Badkamer', badkamer: 'Badkamer', 'rw pomp': 'Regenwaterpomp', technieken: 'Totaalproject technieken', 'totaalprojecten technieken': 'Totaalproject technieken',
+  tracker: 'Zonnepanelen tracker', isolatie: 'Isolatie', blowerdoor: 'Blowerdoor', onderhoud: 'Onderhoud', onderhoudscontracten: 'Onderhoudscontract', ontvochtiger: 'Ontvochtiger', bevochtiger: 'Bevochtiger', alarm: 'Alarm',
+  ir: 'Infraroodpanelen', afvoer: 'Afvoer', afvoeren: 'Afvoer', bd: 'Blowerdoor', waterontharder: 'Waterontharder', waterontharders: 'Waterontharder', verplaatsen: 'Verplaatsing', stekkerpanelen: 'Stekkerpanelen',
+};
+const kindOf = (w) => KIND[norm(w).replace(/\s+/g, ' ')] || null;
+const PRE_WORDS = Object.keys(KIND).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+const PRE_DASH = new RegExp(`^(${PRE_WORDS})\\s*[-–_:]+\\s*`, 'i');
+const PRE_SPACE = /^(pv|wp|zb|cv|herst|camera'?s|alarm|isolatie|tracker|blowerdoor)\s+(?=[A-ZÀ-Ý0-9])/i;
+/** "Herst - WP - Johan Van den Dooren" -> { kinds: ['Herstelling','Warmtepomp'], name: 'Johan Van den Dooren' } */
+function splitName(raw) {
+  let n = String(raw || '').replace(/\s+/g, ' ').trim(); const kinds = [];
+  for (let i = 0; i < 3; i += 1) {
+    const m = PRE_DASH.exec(n) || PRE_SPACE.exec(n); if (!m) break;
+    const rest = n.slice(m[0].length).trim(); if (!rest) break;
+    const k = kindOf(m[1]); if (k && !kinds.includes(k)) kinds.push(k);
+    n = rest;
+  }
+  const t = /^(.*\S)\s*[-–]\s*(uitbreiding|verwarming|afgewerkt|\d{4}|\d{6,8})$/i.exec(n);
+  if (t) return { kinds, name: t[1], tail: t[2] };
+  return { kinds, name: n, tail: null };
+}
+const cleanName = (name) => splitName(name).name;
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -56,23 +96,33 @@ function customerFolders(rows, source) {
     const full = String(r.FullName || r.fullName || '');
     const m = /^[A-Za-z]:\\(.*)$/.exec(full) || /^\\\\[^\\]+\\[^\\]+\\(.*)$/.exec(full);
     if (!m || !m[1]) continue;
-    const parts = m[1].split('\\').filter(Boolean);
+    let parts = m[1].split('\\').filter(Boolean);
     if (!parts.length) continue;
+    const finished = norm(parts[0]) === FINISHED; const prefix = finished ? `${parts[0]}\\` : '';
+    if (finished) { parts = parts.slice(1); if (!parts.length) continue; }
     const top = norm(parts[0]);
     if (SKIP_TOP.includes(top) || top.startsWith('.') || /_conflict_/.test(top)) continue;
     let key; let category; let name; let rest;
     if (CATEGORIES.includes(top)) {
       if (parts.length < 2) continue;
-      [category, name] = [parts[0], parts[1]]; key = `${parts[0]}\\${parts[1]}`; rest = parts.slice(2);
+      [category, name] = [parts[0], parts[1]]; key = `${prefix}${parts[0]}\\${parts[1]}`; rest = parts.slice(2);
     } else {
-      [category, name] = [null, parts[0]]; key = parts[0]; rest = parts.slice(1);
+      [category, name] = [null, parts[0]]; key = prefix + parts[0]; rest = parts.slice(1);
     }
     const isFile = r.Length !== '' && r.Length != null && /\.[A-Za-z0-9]{1,6}$/.test(parts[parts.length - 1]);
     if (isFile && !rest.length) continue; // los bestand in een categoriemap (bv. een Excel-lijst)
-    if (!map.has(key)) map.set(key, { source, path: key, category, name, files: 0, bytes: 0 });
-    if (isFile) { const f = map.get(key); f.files += 1; f.bytes += Number(r.Length) || 0; }
+    if (!map.has(key)) map.set(key, { source, path: key, category, name, files: 0, bytes: 0, finished, entries: 0, lastAt: null });
+    if (rest.length) map.get(key).entries += 1;
+    if (isFile) { const day = isoDay(r.LastWriteTime); const g = map.get(key); if (day && (!g.lastAt || day > g.lastAt)) g.lastAt = day; const f = map.get(key); f.files += 1; f.bytes += Number(r.Length) || 0; }
   }
-  return [...map.values()];
+  // lege mappen in het archief: geen klantmap voor aanmaken
+  return [...map.values()].filter((f) => !f.finished || f.entries > 0);
+}
+/** "15/12/2026 20:37:09" (Belgische pc) of "12/15/2026 8:37:09 PM" -> 'YYYY-MM-DD'; null als het niet duidelijk is. */
+function isoDay(v) {
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b(.*)$/.exec(String(v || '')); if (!m) return (/^\d{4}-\d\d-\d\d/.exec(String(v || '')) || [null])[0];
+  const us = /[AP]M/i.test(m[4]); const [d, mo] = us ? [m[2], m[1]] : [m[1], m[2]];
+  return Number(mo) > 12 ? null : `${m[3]}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
 }
 
 /**
@@ -100,17 +150,58 @@ function matchFolder(folder, projects) {
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0];
   const auto = !!(top && top.score >= 80 && !(scored[1] && scored[1].score >= 60));
-  // zelfde klant (zelfde woorden in de naam), maar niet duidelijk welk project
-  const same = (a, b) => a.length > 0 && [...a].sort().join(' ') === [...b].sort().join(' ');
-  const own = [...new Set(projects.map((p) => p.customer).filter((c) => c && same(nameKeys(c), [...fkeys])))];
-  return { auto, best: top || null, candidates: scored.slice(0, 6), customer: !auto && own.length === 1 ? own[0] : null };
+  return { auto, best: top || null, candidates: scored.slice(0, 6) };
 }
 
-/** Mapnaam onder de klant als er geen project bij hoort: "NAS - Batterijen", of met de eigen naam als die iets toevoegt. */
+const flat = (x) => norm(x).replace(/[^a-z0-9]+/g, '');
+const sorted = (x) => nameKeys(x).sort().join(' ');
+function editOne(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+/** Hoogstens één tikfout. In korte namen niet: "Frank Raes" en "Frank Maes" zijn twee klanten. */
+function oneOff(a, b) {
+  if (flat(a) === flat(b)) return true;
+  if (Math.min(flat(a).length, flat(b).length) >= 14 && editOne(flat(a), flat(b))) return true;
+  const [p, q] = [a, b].map((x) => norm(x).split(/[^a-z0-9]+/).filter(Boolean));
+  if (p.length !== q.length) return false;
+  const diff = p.map((w, i) => [w, q[i]]).filter(([v, w]) => v !== w);
+  return diff.length === 1 && Math.min(...diff[0].map((w) => w.length)) >= 5 && diff[0][0][0] === diff[0][1][0] && editOne(...diff[0]);
+}
+/** Zoeklijst van de gekende klanten. */
+function customerIndex(names) {
+  const uniq = new Map(); for (const c of names) if (c && !uniq.has(flat(c))) uniq.set(flat(c), c); // "DAVID TAS" en "David Tas" zijn één klantmap
+  return [...uniq.values()].map((c) => ({ c, flat: flat(c), keys: new Set(nameKeys(c)), sorted: sorted(c) }));
+}
+/** Welke gekende klant is dit? Enkel als er precies één past; null = onbekend, false = er passen er meer. */
+function resolveCustomer(name, index) {
+  const f = flat(name); const keys = nameKeys(name); const s = sorted(name);
+  if (!f) return null;
+  const tests = [
+    (x) => x.flat === f || (s && x.sorted === s),
+    (x) => oneOff(x.c, name),
+    (x) => keys.length >= 2 && keys.every((k) => x.keys.has(k)), // "Dirk Podevijn" -> "Dirk en Geertrui Podevijn - Dernau"
+    (x) => x.keys.size >= 2 && [...x.keys].every((k) => keys.includes(k)), // "Sofie Vanooteghem - Garage"
+  ];
+  for (const t of tests) { const hit = index.filter(t); if (hit.length === 1) return hit[0].c; if (hit.length > 1) return false; }
+  return null;
+}
+/**
+ * Mapnaam onder de klant als er geen project bij hoort, zonder de afkortingen van de NAS:
+ * "PV - Alain Blommaert" -> "Zonnepanelen", "PV - Hilde Eeckhout - Kinderopvang" -> "Zonnepanelen - Kinderopvang".
+ */
 function customerSubfolder(folder, customer) {
-  const extra = norm(folder.name) !== norm(customer) && nameKeys(folder.name).sort().join(' ') !== nameKeys(customer).sort().join(' ');
-  const parts = ['NAS', folder.category, !folder.category || extra ? folder.name : null].filter(Boolean);
-  return parts.join(' - ');
+  if (customer === NO_CUSTOMER) return folder.name;
+  const { kinds, name, tail } = splitName(folder.name); const known = new Set(nameKeys(customer));
+  const all = [...new Set([folder.category ? kindOf(folder.category) || folder.category : null, ...kinds].filter(Boolean))];
+  // "Herstelling" + "Warmtepomp" zegt iets; "Totaalproject technieken" + "Technieken" niet
+  const extra = oneOff(name, customer) ? [] : name.split(/\s+[-–]\s+/).filter((seg) => nameKeys(seg).length && !nameKeys(seg).every((k) => known.has(k)) && !oneOff(seg, customer));
+  if (tail) extra.push(tail);
+  const useful = [...known].some((k) => nameKeys(name).includes(k)) && !(extra.length === 1 && extra[0] === name) ? extra : (tail ? [tail] : []);
+  return `${[...all, ...useful].join(' - ') || 'Algemeen'}${folder.finished ? ' (afgewerkt)' : ''}`;
 }
 /** Waar gaat deze rij naartoe? { projectId } | { customer } | null */
 function targetOf(f) {
@@ -120,7 +211,6 @@ function targetOf(f) {
   if (pid) return { projectId: pid };
   return f.auto_customer ? { customer: f.auto_customer } : null;
 }
-const IN_PROJECT = "decision IS DISTINCT FROM 'skip' AND decision IS DISTINCT FROM 'customer' AND COALESCE(chosen_project_id, auto_project_id) IS NOT NULL";
 
 /** In welke submap van het dossier hoort een bestand? (pure functie, getest) */
 function sortTarget(fileName, { category = null, folderName = '' } = {}, subfolders = []) {
@@ -147,65 +237,95 @@ function sortTarget(fileName, { category = null, folderName = '' } = {}, subfold
   return null; // blijft in 00 Van NAS
 }
 
+/**
+ * Alle mappen in één keer koppelen (pure functie, getest). ctx.projects zoals bij matchFolder, met closedAt = besteldatum.
+ *  1. zeker project -> in dat project (een archiefmap die ouder is dan de bestelling hoort bij een vroeger werk: dan niet);
+ *  2. gekende klant -> eigen map onder de klant;
+ *  3. archiefmap in een categorie van een onbekende klant -> nieuwe klantmap, overal onder dezelfde naam;
+ *  4. de rest: zelf kiezen.
+ */
+const addYear = (d, n) => `${Number(d.slice(0, 4)) + n}${d.slice(4)}`;
+function matchAll(folders, projects) {
+  const index = customerIndex(projects.map((p) => p.customer)); const fresh = new Map();
+  return folders.map((f) => {
+    const name = cleanName(f.name); const m = matchFolder({ name, category: f.category }, projects);
+    if (m.auto && f.finished) {
+      const p = projects.find((x) => x.projectId === m.best.projectId);
+      if (p && p.orderedAt && f.lastAt && f.lastAt < addYear(p.orderedAt, -1)) m.auto = false;
+      if (f.category && !CAT_TYPE[norm(f.category)]) m.auto = false; // totaalproject: niet in één van de projecten steken
+    }
+    if (m.auto) return { projectId: m.best.projectId, customer: null, isNew: false, candidates: m.candidates };
+    const known = resolveCustomer(name, index);
+    if (known) return { projectId: null, customer: known, isNew: false, candidates: m.candidates };
+    if (known === null && f.finished && f.category) {
+      const k = sorted(name) || flat(name);
+      if (!fresh.has(k)) fresh.set(k, name);
+      return { projectId: null, customer: fresh.get(k), isNew: true, candidates: m.candidates };
+    }
+    return { projectId: null, customer: null, isNew: false, candidates: m.candidates };
+  });
+}
+
 class NasMigrationService {
   constructor({ pool, documents }) { this.pool = pool; this.documents = documents; }
 
   async _projects() {
     // ook afgewerkte projecten: een klantmap kan nog bij een (al afgesloten) project horen
-    const r = await this.pool.query(`SELECT p.project_id, p.project_title, d.title AS deal_title, d.customer, COALESCE(p.closed, FALSE) AS closed
+    const r = await this.pool.query(`SELECT p.project_id, p.project_title, d.title AS deal_title, d.customer, d.deal_closed_at::text AS ordered_at, COALESCE(p.closed, FALSE) AS closed
       FROM projects p JOIN deals d ON d.deal_id = p.deal_id`);
-    return r.rows.map((x) => ({ projectId: x.project_id, customer: x.customer, title: x.project_title || x.deal_title, closed: x.closed }));
+    return r.rows.map((x) => ({ projectId: x.project_id, customer: x.customer, title: x.project_title || x.deal_title, orderedAt: x.ordered_at || null, closed: x.closed }));
   }
 
   /** Samenvatting van de NAS-lijst inlezen en koppelen (bestaande keuzes blijven). */
   async importFolders(folders, { user = null } = {}) {
     if (!Array.isArray(folders) || folders.length > 5000) throw fail(400, 'Ongeldige mappenlijst.');
-    const projects = await this._projects();
-    let auto = 0; let doubt = 0; let none = 0; let cust = 0;
-    for (const f of folders) {
-      const src = f.source === 'offertes' ? 'offertes' : 'projecten';
-      const path = String(f.path || '').slice(0, 400);
-      if (!path) continue;
-      const folder = { name: String(f.name || path.split('\\').pop()).slice(0, 200), category: f.category ? String(f.category).slice(0, 100) : null };
-      const m = matchFolder(folder, projects);
-      if (m.auto) auto += 1; else if (m.customer) cust += 1; else if (m.candidates.length) doubt += 1; else none += 1;
+    const clean = folders.filter((f) => f && f.path).map((f) => ({
+      source: f.source === 'offertes' ? 'offertes' : 'projecten', path: String(f.path).slice(0, 400), name: String(f.name || String(f.path).split('\\').pop()).slice(0, 200),
+      category: f.category ? String(f.category).slice(0, 100) : null, files: Number(f.files) || 0, bytes: Number(f.bytes) || 0, finished: !!f.finished, lastAt: f.lastAt || null }));
+    const res = matchAll(clean, await this._projects()); const n = { auto: 0, customer: 0, fresh: 0, doubt: 0, none: 0 };
+    for (let i = 0; i < clean.length; i += 1) {
+      const f = clean[i]; const m = res[i];
+      n[m.projectId ? 'auto' : m.isNew ? 'fresh' : m.customer ? 'customer' : m.candidates.length ? 'doubt' : 'none'] += 1;
       // eslint-disable-next-line no-await-in-loop
-      await this.pool.query(`INSERT INTO nas_folders (source, path, category, name, files, bytes, candidates, auto_project_id, imported_by, auto_customer)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        ON CONFLICT (source, path) DO UPDATE SET category = EXCLUDED.category, name = EXCLUDED.name, files = EXCLUDED.files, bytes = EXCLUDED.bytes,
-          candidates = EXCLUDED.candidates, auto_project_id = EXCLUDED.auto_project_id, auto_customer = EXCLUDED.auto_customer, imported_at = now()`,
-      [src, path, folder.category, folder.name, Number(f.files) || 0, Number(f.bytes) || 0, JSON.stringify(m.candidates), m.auto ? m.best.projectId : null, user, m.customer]);
+      await this.pool.query(`INSERT INTO nas_folders (source, path, category, name, files, bytes, candidates, auto_project_id, imported_by, auto_customer, auto_new, finished, last_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        ON CONFLICT (source, path) DO UPDATE SET category = EXCLUDED.category, name = EXCLUDED.name, files = EXCLUDED.files, bytes = EXCLUDED.bytes, finished = EXCLUDED.finished, last_at = EXCLUDED.last_at,
+          candidates = EXCLUDED.candidates, imported_at = now(),
+          auto_project_id = CASE WHEN nas_folders.copied_at IS NULL THEN EXCLUDED.auto_project_id ELSE nas_folders.auto_project_id END,
+          auto_customer = CASE WHEN nas_folders.copied_at IS NULL THEN EXCLUDED.auto_customer ELSE nas_folders.auto_customer END,
+          auto_new = EXCLUDED.auto_new, target_name = CASE WHEN nas_folders.copied_at IS NULL THEN NULL ELSE nas_folders.target_name END`,
+      [f.source, f.path, f.category, f.name, f.files, f.bytes, JSON.stringify(m.candidates), m.projectId, user, m.customer, m.isNew, f.finished, f.lastAt]);
     }
-    return { ok: true, auto, customer: cust, doubt, none };
+    return { ok: true, ...n };
   }
 
-  /** Al ingelezen mappen opnieuw koppelen met de huidige regels en projecten; eigen keuzes en gekopieerde mappen blijven. */
-  async rematch() {
-    const projects = await this._projects(); let changed = 0;
-    for (const f of (await this.pool.query('SELECT * FROM nas_folders WHERE decision IS NULL AND copied_at IS NULL')).rows) {
-      const m = matchFolder({ name: f.name, category: f.category }, projects); const pid = m.auto ? m.best.projectId : null;
-      if (pid === f.auto_project_id && m.customer === f.auto_customer) continue;
-      // eslint-disable-next-line no-await-in-loop
-      await this.pool.query('UPDATE nas_folders SET candidates = $2, auto_project_id = $3, auto_customer = $4 WHERE id = $1', [f.id, JSON.stringify(m.candidates), pid, m.customer]);
-      changed += 1;
+  /** Alle rijen met hun mapnaam onder de klant. Twee NAS-mappen met dezelfde naam krijgen een volgnummer; eens in een kopieerplan ligt de naam vast. */
+  async _named() {
+    const rows = (await this.pool.query('SELECT * FROM nas_folders ORDER BY finished, source, path')).rows; const used = new Set();
+    const key = (c, name) => `${norm(c)}/${norm(name)}`;
+    for (const f of rows) if (f.target_name && (targetOf(f) || {}).customer) used.add(key(targetOf(f).customer, f.target_name));
+    for (const f of rows) {
+      const c = (targetOf(f) || {}).customer; if (!c || f.target_name) continue;
+      const base = safeName(customerSubfolder(f, c)); let name = base;
+      for (let k = 2; used.has(key(c, name)); k += 1) name = / \(afgewerkt\)$/.test(base) ? base.replace(/ \(afgewerkt\)$/, ` ${k} (afgewerkt)`) : `${base} ${k}`;
+      used.add(key(c, name)); f.new_name = name;
     }
-    return { ok: true, changed };
+    return rows;
   }
 
   async list() {
-    const r = await this.pool.query(`SELECT f.*, d.customer AS chosen_customer, COALESCE(p.project_title, d.title) AS chosen_title
-      FROM nas_folders f LEFT JOIN projects p ON p.project_id = COALESCE(f.chosen_project_id, f.auto_project_id) LEFT JOIN deals d ON d.deal_id = p.deal_id
-      ORDER BY f.source, f.path`);
+    const rows = await this._named(); const projects = await this._projects(); const byId = new Map(projects.map((p) => [p.projectId, p]));
+    for (const x of rows) { const p = byId.get((targetOf(x) || {}).projectId); if (p) { x.chosen_customer = p.customer; x.chosen_title = p.title; } }
     return {
-      items: r.rows.map((x) => ({
+      items: rows.map((x) => ({
         id: x.id, source: x.source, path: x.path, category: x.category, name: x.name, files: x.files, bytes: Number(x.bytes) || 0,
         candidates: x.candidates, autoProjectId: x.auto_project_id, decision: x.decision, chosenProjectId: x.chosen_project_id,
         projectId: (targetOf(x) || {}).projectId || null, customer: (targetOf(x) || {}).customer || null,
-        customerFolder: (targetOf(x) || {}).customer ? customerSubfolder(x, targetOf(x).customer) : null,
+        customerFolder: x.target_name || x.new_name || null, finished: !!x.finished, isNew: x.decision == null && !x.auto_project_id && !!x.auto_new,
         project: (targetOf(x) || {}).projectId && x.chosen_customer ? { customer: x.chosen_customer, title: x.chosen_title } : null,
         copiedAt: x.copied_at, sortedAt: x.sorted_at, sortResult: x.sort_result,
       })),
-      projects: await this._projects(),
+      projects,
     };
   }
 
@@ -214,10 +334,9 @@ class NasMigrationService {
     if (!row) throw fail(404, 'Map niet gevonden.');
     if (skip) await this.pool.query(`UPDATE nas_folders SET decision = 'skip', chosen_project_id = NULL, decided_by = $2, decided_at = now() WHERE id = $1`, [row.id, user]);
     else if (customer != null) {
-      const { safeName } = require('./documentService');
       const name = safeName(String(customer).trim(), '');
       if (!name) throw fail(400, 'Geef de naam van de klant.');
-      await this.pool.query(`UPDATE nas_folders SET decision = 'customer', target_customer = $2, chosen_project_id = NULL, decided_by = $3, decided_at = now() WHERE id = $1`, [row.id, name, user]);
+      await this.pool.query(`UPDATE nas_folders SET decision = 'customer', target_name = NULL, target_customer = $2, chosen_project_id = NULL, decided_by = $3, decided_at = now() WHERE id = $1`, [row.id, name, user]);
     } else {
       const p = (await this.pool.query('SELECT project_id FROM projects WHERE project_id = $1', [String(projectId || '')])).rows[0];
       if (!p) throw fail(404, 'Project niet gevonden.');
@@ -226,52 +345,55 @@ class NasMigrationService {
     return { ok: true };
   }
 
-  /** Kopieerplan voor het PowerShell-script: per gekoppelde map de doelmap (item-id) in SharePoint. */
-  async plan({ includeArchive = true } = {}) {
-    if (!this.documents || !this.documents.configured) throw fail(503, 'De documentenkoppeling met SharePoint is niet ingesteld.');
-    const { driveId } = await this.documents.drive();
-    // al gesorteerd = klaar: niet opnieuw kopiëren, anders komt alles dubbel in 00 Van NAS
-    const rows = (await this.pool.query(`SELECT * FROM nas_folders WHERE decision IS DISTINCT FROM 'skip' AND sorted_at IS NULL ORDER BY source, path`)).rows.filter(targetOf);
-    const jobs = []; const { safeName } = require('./documentService'); const custFolders = new Map(); let rootFolder = null;
-    const inboxes = new Map();
-    for (const f of rows) {
-      const to = targetOf(f); const pid = to.projectId;
-      if (to.customer) {
-        /* eslint-disable no-await-in-loop */
-        const cust = safeName(to.customer, 'Onbekende klant'); const k = cust.toLowerCase();
-        if (!rootFolder) rootFolder = await this.documents._rootFolder();
-        if (!custFolders.has(k)) custFolders.set(k, await this.documents._ensureChild(driveId, rootFolder.id, cust));
-        const name = safeName(`${customerSubfolder(f, to.customer)}${f.source === 'offertes' ? ' (offerte)' : ''}`);
-        const dir = await this.documents._ensureChild(driveId, custFolders.get(k).id, name);
-        /* eslint-enable no-await-in-loop */
-        jobs.push({ id: f.id, drive: f.source === 'offertes' ? 'Y' : 'W', source: f.path, targetId: dir.id, target: `${cust}/${name}`, files: f.files, bytes: Number(f.bytes) || 0 });
-        continue;
-      }
-      if (!inboxes.has(pid)) {
-        // eslint-disable-next-line no-await-in-loop
-        const folder = await this.documents.ensureProjectFolder(pid);
-        // eslint-disable-next-line no-await-in-loop
-        const inbox = await this.documents._ensureChild(driveId, folder.id, INBOX);
-        inboxes.set(pid, { folder, inbox });
-      }
-      const { inbox, folder } = inboxes.get(pid);
+  /** Meerdere mappen tegelijk: elk een eigen klantmap (none = false) of samen in de verzamelmap zonder klant. */
+  async decideMany(ids, { none = false } = {}, user = null) {
+    const nums = (ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0); let count = 0;
+    for (const f of (await this.pool.query('SELECT * FROM nas_folders WHERE id = ANY($1) AND copied_at IS NULL', [nums])).rows) {
+      if (targetOf(f) || f.decision === 'skip') continue;
       // eslint-disable-next-line no-await-in-loop
-      const sub = await this.documents._ensureChild(driveId, inbox.id, f.source === 'offertes' ? 'Offerte' : 'Project');
-      jobs.push({ id: f.id, drive: f.source === 'offertes' ? 'Y' : 'W', source: f.path, targetId: sub.id, target: `${folder.parentReference && folder.parentReference.path ? `${decodeURIComponent(folder.parentReference.path.split('/').pop())}/` : ''}${folder.name}/${INBOX}/${sub.name}`, files: f.files, bytes: Number(f.bytes) || 0 });
+      await this.decide(f.id, { customer: none ? NO_CUSTOMER : cleanName(f.name) }, user); count += 1;
     }
-    if (includeArchive) {
-      const libRoot = await this.documents.graph.request('GET', `/drives/${driveId}/root?$select=id`);
-      const arch = await this.documents._ensureChild(driveId, libRoot.id, ARCHIVE_ROOT);
-      const done = await this.documents._ensureChild(driveId, arch.id, 'Afgewerkte projecten');
-      jobs.push({ id: 'archief', drive: 'W', source: 'Afgewerkte projecten', targetId: done.id, target: `${ARCHIVE_ROOT}/Afgewerkte projecten`, archive: true });
+    return { ok: true, count };
+  }
+
+  /** Projectmappen klaarzetten vóór het kopieerplan, in porties (elke aanvraag blijft kort). */
+  async prepare({ budgetMs = 45000 } = {}) {
+    if (!this.documents || !this.documents.configured) throw fail(503, 'De documentenkoppeling met SharePoint is niet ingesteld.');
+    const t0 = Date.now(); const need = [...new Set((await this._named()).filter((f) => !f.copied_at && (targetOf(f) || {}).projectId).map((f) => targetOf(f).projectId))];
+    const have = new Set((await this.pool.query('SELECT project_id FROM document_folders WHERE project_id = ANY($1)', [need])).rows.map((x) => x.project_id));
+    const todo = need.filter((p) => !have.has(p)); let done = 0;
+    for (const p of todo) {
+      if (Date.now() - t0 > budgetMs) break;
+      await this.documents.ensureProjectFolder(p); done += 1; // eslint-disable-line no-await-in-loop
     }
-    return { version: 1, createdAt: new Date().toISOString(), driveId, jobs };
+    return { total: need.length, left: todo.length - done };
+  }
+
+  /** Kopieerplan voor het PowerShell-script: per gekoppelde map de doelmap (item-id) in SharePoint. */
+  async plan() {
+    if (!this.documents || !this.documents.configured) throw fail(503, 'De documentenkoppeling met SharePoint is niet ingesteld.');
+    const { left } = await this.prepare();
+    if (left) throw fail(409, `Nog ${left} projectmappen klaar te zetten. Klik opnieuw op "Kopieerplan downloaden".`);
+    const { driveId } = await this.documents.drive(); const root = await this.documents._rootFolder();
+    const rows = (await this._named()).filter((f) => !f.copied_at && targetOf(f));
+    const pf = new Map((await this.pool.query('SELECT project_id, folder_id FROM document_folders WHERE project_id = ANY($1)', [rows.map((f) => targetOf(f).projectId).filter(Boolean)])).rows.map((x) => [x.project_id, x.folder_id]));
+    const named = rows.filter((f) => f.new_name);
+    if (named.length) await this.pool.query('UPDATE nas_folders f SET target_name = x.name FROM unnest($1::int[], $2::text[]) AS x(id, name) WHERE f.id = x.id', [named.map((f) => f.id), named.map((f) => f.new_name)]);
+    const projects = new Map((await this._projects()).map((p) => [p.projectId, p]));
+    // het script maakt de submappen zelf aan ("sub"), zo blijft deze aanvraag kort
+    const jobs = rows.map((f) => {
+      const to = targetOf(f); const box = [INBOX, f.source === 'offertes' ? 'Offerte' : 'Project']; const p = projects.get(to.projectId);
+      const sub = to.customer ? [safeName(to.customer, 'Onbekende klant'), f.target_name || f.new_name, ...box] : box;
+      return { id: f.id, drive: f.source === 'offertes' ? 'Y' : 'W', source: f.path, targetId: to.customer ? root.id : pf.get(to.projectId), sub,
+        target: to.customer ? sub.slice(0, 2).join('/') : `${p ? `${p.customer} / ${p.title || 'project'}` : to.projectId}`, files: f.files, bytes: Number(f.bytes) || 0, archive: !!f.finished };
+    });
+    return { version: 2, createdAt: new Date().toISOString(), driveId, jobs };
   }
 
   /** Het script meldt een map als gekopieerd. */
   async markCopied(ids) {
     const nums = (ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
-    if (nums.length) await this.pool.query('UPDATE nas_folders SET copied_at = now() WHERE id = ANY($1)', [nums]);
+    if (nums.length) await this.pool.query('UPDATE nas_folders SET copied_at = now() WHERE id = ANY($1) AND copied_at IS NULL', [nums]);
     return { ok: true, count: nums.length };
   }
 
@@ -286,13 +408,13 @@ class NasMigrationService {
   }
 
   /** "00 Van NAS" van de gekoppelde projecten sorteren in de vaste submappen (verplaatsen binnen SharePoint). */
-  async sort({ max = 40 } = {}) {
+  async sort({ max = 40, budgetMs = 45000 } = {}) {
+    const t0 = Date.now(); const late = () => Date.now() - t0 > budgetMs;
     if (!this.documents || !this.documents.configured) throw fail(503, 'De documentenkoppeling met SharePoint is niet ingesteld.');
     const { driveId } = await this.documents.drive();
     const { subfolders } = await this.documents.getSettings();
     const g = this.documents.graph;
-    const rows = (await this.pool.query(`SELECT * FROM nas_folders WHERE ${IN_PROJECT}
-      AND copied_at IS NOT NULL AND sorted_at IS NULL ORDER BY id LIMIT $1`, [max])).rows;
+    const rows = (await this._named()).filter((f) => f.copied_at && !f.sorted_at && targetOf(f)).slice(0, max); let root = null;
     const out = { folders: 0, moved: 0, kept: 0, errors: [] };
     const listAll = async (id) => {
       const items = []; let url = `/drives/${driveId}/items/${id}/children?$select=id,name,folder,file&$top=200`;
@@ -303,10 +425,18 @@ class NasMigrationService {
       return items;
     };
     for (const f of rows) {
-      const pid = f.chosen_project_id || f.auto_project_id;
+      const to = targetOf(f); if (late()) break;
       const res = { moved: 0, kept: 0, perFolder: {} };
       try {
-        const folder = await this.documents.ensureProjectFolder(pid);
+        let folder;
+        if (to.customer) {
+          /* eslint-disable no-await-in-loop */
+          if (!root) root = await this.documents._rootFolder();
+          const cust = await this.documents._ensureChild(driveId, root.id, safeName(to.customer, 'Onbekende klant'));
+          folder = await this.documents._ensureChild(driveId, cust.id, f.target_name || f.new_name);
+          /* eslint-enable no-await-in-loop */
+        } else folder = await this.documents.ensureProjectFolder(to.projectId);
+        // eslint-disable-next-line no-await-in-loop
         const inbox = await this.documents._ensureChild(driveId, folder.id, INBOX);
         const sub = await this.documents._ensureChild(driveId, inbox.id, f.source === 'offertes' ? 'Offerte' : 'Project');
         const targets = {};
@@ -320,13 +450,14 @@ class NasMigrationService {
           taken[targets[s]] = new Set((await listAll(tid)).map((x) => x.name.toLowerCase()));
         }
         // alle bestanden (ook in submappen) doorlopen
-        const stack = [sub.id];
-        while (stack.length) {
+        const stack = [sub.id]; let paused = false;
+        while (stack.length && !paused) {
           const cur = stack.pop();
           // eslint-disable-next-line no-await-in-loop
           for (const it of await listAll(cur)) {
             if (it.folder) { stack.push(it.id); continue; }
-            const t = sortTarget(it.name, { category: f.category, folderName: f.name }, subfolders);
+            if (late()) { paused = true; break; } // volgende ronde verder: wat verplaatst is, staat niet meer in 00 Van NAS
+            const t = sortTarget(it.name, { category: f.category, folderName: cleanName(f.name) }, subfolders);
             if (!t || !targets[t]) { res.kept += 1; continue; }
             try {
               // eslint-disable-next-line no-await-in-loop
@@ -335,15 +466,18 @@ class NasMigrationService {
             } catch (e) { out.errors.push(`${f.name}/${it.name}: ${e.message}`); }
           }
         }
+        out.moved += res.moved;
+        if (paused) break;
+        out.kept += res.kept;
         // eslint-disable-next-line no-await-in-loop
         await this.pool.query('UPDATE nas_folders SET sorted_at = now(), sort_result = $2 WHERE id = $1', [f.id, JSON.stringify(res)]);
-        out.folders += 1; out.moved += res.moved; out.kept += res.kept;
+        out.folders += 1;
       } catch (e) { out.errors.push(`${f.name}: ${e.message}`); }
     }
-    const left = (await this.pool.query(`SELECT count(*)::int AS n FROM nas_folders WHERE ${IN_PROJECT} AND copied_at IS NOT NULL AND sorted_at IS NULL`)).rows[0].n;
+    const left = (await this._named()).filter((f) => f.copied_at && !f.sorted_at && targetOf(f)).length;
     console.log(`[nas] ${out.folders} map(pen) gesorteerd: ${out.moved} verplaatst, ${out.kept} in ${INBOX}`);
     return { ...out, left };
   }
 }
 
-module.exports = { customerSubfolder, targetOf, NasMigrationService, parseCsv, customerFolders, matchFolder, sortTarget, INBOX };
+module.exports = { matchAll, cleanName, splitName, oneOff, resolveCustomer, customerIndex, isoDay, NO_CUSTOMER, customerSubfolder, targetOf, NasMigrationService, parseCsv, customerFolders, matchFolder, sortTarget, INBOX };

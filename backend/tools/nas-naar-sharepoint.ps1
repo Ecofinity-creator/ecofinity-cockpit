@@ -161,7 +161,7 @@ $jobs = @($jobs | Where-Object { -not $_.archive }) + @($jobs | Where-Object { $
 if ($Aantal -gt 0) { $jobs = @($jobs | Where-Object { -not $_.archive } | Select-Object -First $Aantal) }
 
 Log ("Start: {0} map(pen) uit het kopieerplan van {1}. Logboek: {2}" -f $jobs.Count, $planData.createdAt, $log) 'Cyan'
-$totFiles = 0; $totSkipped = 0; $totErrors = 0; $totBytes = 0L
+$totBeside = 0; $totFiles = 0; $totSkipped = 0; $totErrors = 0; $totBytes = 0L
 $n = 0
 foreach ($job in $jobs) {
   $n++
@@ -173,10 +173,15 @@ foreach ($job in $jobs) {
       $_.FullName -notmatch $SKIP_DIRS -and ($SKIP_NAMES -notcontains $_.Name.ToLower()) -and -not $_.Name.StartsWith('~$')
     })
   $copied = 0; $skipped = 0; $errors = 0; $beside = 0
+  if (-not $files.Count) { Log '   leeg, niets te doen'; Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8; continue }
+  # doelmap in SharePoint: bestaande mappen worden gebruikt, ontbrekende aangemaakt
+  $base = $job.targetId
+  try { foreach ($part in @($job.sub)) { if ($part) { $base = EnsureFolder $base (SafeName $part) } } }
+  catch { $totErrors++; Log ("   FOUT doelmap {0}: {1}" -f $job.target, $_.Exception.Message) 'Red'; continue }
   foreach ($f in $files) {
     try {
       $rel = $f.DirectoryName.Substring($src.TrimEnd('\').Length).Trim('\')
-      $parent = $job.targetId
+      $parent = $base
       if ($rel) { foreach ($part in $rel.Split('\')) { if ($part) { $parent = EnsureFolder $parent (SafeName $part) } } }
       $name = SafeName $f.Name
       $free = FreeName $parent $name $f.Length
@@ -189,10 +194,11 @@ foreach ($job in $jobs) {
       Log ("   FOUT {0}: {1}" -f $f.FullName, $_.Exception.Message) 'Red'
     }
   }
-  $totFiles += $copied; $totSkipped += $skipped; $totErrors += $errors
+  $totFiles += $copied; $totSkipped += $skipped; $totErrors += $errors; $totBeside += $beside
   Log ("   {0} gekopieerd, {1} stonden er al, {2} fout(en)" -f $copied, $skipped, $errors) $(if ($errors) { 'Yellow' } else { 'Green' })
-  if (-not $errors -and -not $job.archive) { Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8 }
+  if (-not $errors) { Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8 }
 }
 Log ("KLAAR: {0} bestanden gekopieerd ({1:N1} GB), {2} overgeslagen, {3} fout(en)." -f $totFiles, ($totBytes / 1GB), $totSkipped, $totErrors) 'Cyan'
+if ($totBeside) { Log ("{0} bestand(en) bestonden al met andere inhoud: de NAS-versie staat ernaast als 'naam (NAS)'." -f $totBeside) 'Yellow' }
 if ($totErrors) { Log 'Start het script gerust opnieuw: wat al gekopieerd is, wordt overgeslagen.' 'Yellow' }
-Log 'Ga daarna in de cockpit naar Documenten -> NAS-verhuis en klik "Kopie klaar: sorteren".' 'Cyan'
+Log 'Ga daarna in de cockpit naar Documenten -> NAS-verhuis en kies bij stap 4 het bestand nas-gekopieerd.txt (in Downloads).' 'Cyan'
