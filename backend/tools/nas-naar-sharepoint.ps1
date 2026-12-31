@@ -207,6 +207,25 @@ function UploadFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name)
   } finally { $stream.Dispose() }
 }
 
+# Honderden logbestandjes van een toestel (een per minuut): samen in een zip in plaats van een voor een
+$LOGMAX = 500
+$ZIPNAME = 'Logbestanden.zip'
+function ZipLogs($logs, [string]$src) {
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $zipPath = Join-Path ([System.IO.Path]::GetTempPath()) ("nas-log-{0}.zip" -f [guid]::NewGuid())
+  $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+  try {
+    $z = 0
+    foreach ($lf in $logs) {
+      $z++
+      if ($z % 5000 -eq 0) { Log ("   zip: {0} van {1}" -f $z, $logs.Count) }
+      $entry = $lf.FullName.Substring($src.TrimEnd('\').Length).Trim('\').Replace('\', '/')
+      [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $lf.FullName, $entry)
+    }
+  } finally { $zip.Dispose() }
+  return $zipPath
+}
+
 # ---------- kopieren ----------
 $jobs = @($planData.jobs)
 if ($EnkelArchief) { $jobs = @($jobs | Where-Object { $_.archive }) }
@@ -242,6 +261,19 @@ foreach ($job in $jobs) {
   $base = $job.targetId
   try { foreach ($part in @($job.sub)) { if ($part) { $base = EnsureFolder $base (SafeName $part) } } }
   catch { $totErrors++; Log ("   FOUT doelmap {0}: {1}" -f $job.target, (ErrText $_)) 'Red'; continue }
+  $logs = @($files | Where-Object { $_.Extension -eq '.log' })
+  if ($logs.Count -gt $LOGMAX) {
+    $zipPath = $null
+    try {
+      Log ("   {0} logbestanden gaan samen in {1}" -f $logs.Count, $ZIPNAME)
+      $zipPath = ZipLogs $logs $src
+      $zf = Get-Item -LiteralPath $zipPath
+      $free = FreeName $base $ZIPNAME $zf.Length
+      if ($free) { UploadFile $zf $base $free; (Listing $base)[$free] = @{ id = ''; size = [int64]$zf.Length; folder = $false }; $copied++; $totBytes += $zf.Length } else { $skipped++ }
+    } catch { $errors++; Log ("   FOUT {0}: {1}" -f $ZIPNAME, (ErrText $_)) 'Red' }
+    finally { if ($zipPath -and (Test-Path -LiteralPath $zipPath)) { Remove-Item -LiteralPath $zipPath -Force } }
+    $files = @($files | Where-Object { $_.Extension -ne '.log' })
+  }
   if ($files.Count -gt 100) { Log ("   {0} bestanden, dit duurt even..." -f $files.Count) }
   $seen = 0
   foreach ($f in $files) {
