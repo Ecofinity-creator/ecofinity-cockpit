@@ -32,6 +32,14 @@ assert.equal(d({ title: 'Bekijken WP', customer: cust, dealId: 'd1' }, { activit
 assert.equal(d({ title: 'Plaatsing airco', customer: cust }, { activityName: 'Meeting' }), 'werk', 'titel zegt werk');
 assert.equal(d({ title: 'Familie Peeters', customer: cust }, { activityName: 'Telefoongesprek' }), 'taak', 'telefoon blijft taak');
 assert.equal(d({ title: 'Intern overleg dossier', customer: cust }, {}), 'taak', 'intern blijft taak');
+// aangifte van werken = papierwerk, geen werkbon
+for (const title of ['Controle aangiftes van werken', 'Aangifte van werken', 'Aangifte werken', 'Werfmelding']) {
+  assert.equal(d({ title }, {}), 'taak', title);
+  assert.equal(d({ title, customer: cust }, { activityName: 'Werken' }), 'taak', `${title} met klant`);
+}
+assert.equal(d({ title: 'Plaatsing zonnepanelen + aangifte van werken', customer: cust }, {}), 'werk', 'echt werk blijft werk');
+assert.equal(d({ title: 'Aangifte van werken' }, { override: 'werk' }), 'werk', 'handmatig wint');
+assert.equal(d({ title: 'Werken bij Peeters' }, {}), 'werk', 'werken blijft werk');
 
 // ---------- verplichtingen en ontbrekend ----------
 assert.deepEqual(requirements('werk'), { report: 'werkbon', lmra: true });

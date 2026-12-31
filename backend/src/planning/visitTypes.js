@@ -45,6 +45,17 @@ const RE = {
 /** Met een klant gekoppeld is enkel dit nog een taak; "meeting", "overleg", "taak"… is dan gewoon een bezoek. */
 const RE_TAAK_KLANT = /\b(intern|kantoor|administratie|opleiding|magazijn|telefo\w*|bellen|teams)\b/;
 
+/**
+ * "Controle aangiftes van werken", "Werfmelding": papierwerk, dus een taak (31/12/2026: "werken" gaf ten onrechte werk).
+ * Staat er daarnaast echt werk of een bezoek in de titel ("Plaatsing + aangifte van werken"), dan geldt dat.
+ */
+const RE_ADMIN = /\b(aangift(e|es|en)(\s+(van\s+)?(de\s+)?werken)?|werfmelding(en)?)\b/g;
+function isAdminTitle(title) {
+  const t = norm(title);
+  const rest = t.replace(RE_ADMIN, ' ');
+  return rest !== t && !RE.bezoek.test(rest) && !RE.werk.test(rest);
+}
+
 /** Soort uit een vrije tekst (activiteitstype of titel); null als niets herkend wordt. linked = klant of deal gekoppeld. */
 function typeFromText(text, { linked = false } = {}) {
   const t = norm(text);
@@ -65,6 +76,7 @@ function deriveVisitType(ev, ctx = {}) {
   if (ctx.intervention) return { type: 'werk', source: 'auto', reason: 'interventie' };
   if (ctx.projectAppointment) return { type: 'werk', source: 'auto', reason: 'uitvoering van een project' };
   if (isRegieDeal(ev.dealId)) return { type: 'werk', source: 'auto', reason: 'regiewerk' };
+  if (isAdminTitle(ev.title)) return { type: 'taak', source: 'auto', reason: 'administratie' };
   const linked = !!(ev.customer || ev.dealId);
   const byActivity = typeFromText(ctx.activityName, { linked });
   if (byActivity) return { type: byActivity, source: 'auto', reason: `soort afspraak "${ctx.activityName}"` };
