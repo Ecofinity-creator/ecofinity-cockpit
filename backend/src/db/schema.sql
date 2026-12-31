@@ -343,6 +343,15 @@ CREATE TABLE IF NOT EXISTS document_folders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Klantdossiers die al in de nieuwe indeling staan (documents/dossierLayout.js).
+CREATE TABLE IF NOT EXISTS document_dossiers (
+  folder_id TEXT PRIMARY KEY,
+  name      TEXT,
+  version   INTEGER NOT NULL,
+  done_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  result    JSONB
+);
+
 -- Uitvoeringsafspraken uit de Teamleader-agenda (sync/installationSync.js).
 ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS event_id TEXT;
 ALTER TABLE project_installations ADD COLUMN IF NOT EXISTS event_title TEXT;
