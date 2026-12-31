@@ -25,7 +25,11 @@ const NO_CUSTOMER = '_Zonder klant (NAS)';
 /** Mappen bovenaan de NAS die een categorie zijn (daaronder: klantmappen). */
 const CATEGORIES = ['pv', 'batterijen', 'laadpunten', 'warmtepompen', 'wp boilers', 'zonneboilers', 'totaalprojecten technieken', 'elektriciteit',
   'onderhoud', 'onderhoudscontracten', 'herstellingen', 'keuringen digitaal', 'ventilatie', 'sanitair', 'domotica', "camera's", 'stekkerpanelen',
-  'camera bewaking', 'cv', 'warmtepompboilers', 'waterontharders'];
+  'camera bewaking', 'cv', 'warmtepompboilers', 'waterontharders',
+  'epc type a', 'epc type c', 'studie projecten']; // verzamelmappen met klantmappen erin (Steven, 31/12/2026)
+/** EPC-dossiers staan vaak op adres in plaats van op klantnaam: samen in één map, anders worden straten klanten. */
+const EPC_ADDRESS = '_EPC op adres';
+const IS_ADDRESS = /\d+\s*,|(straat|steenweg|heerweg|baan|laan|plein|dreef)\b/i;
 /** Bovenaan overslaan (geen klantmappen). */
 const SKIP_TOP = ['zonder gevolg', 'network trash folder', 'trashbox', '#recycle', '@eadir', 'synologydrive', 'prijslijsten',
   'berekening prijzen', 'ai', 'bartec'];
@@ -49,6 +53,7 @@ const KIND = {
   domotica: 'Domotica', ventilatie: 'Ventilatie', sanitair: 'Sanitair', badk: 'Badkamer', badkamer: 'Badkamer', 'rw pomp': 'Regenwaterpomp', technieken: 'Totaalproject technieken', 'totaalprojecten technieken': 'Totaalproject technieken',
   tracker: 'Zonnepanelen tracker', isolatie: 'Isolatie', blowerdoor: 'Blowerdoor', onderhoud: 'Onderhoud', onderhoudscontracten: 'Onderhoudscontract', ontvochtiger: 'Ontvochtiger', bevochtiger: 'Bevochtiger', alarm: 'Alarm',
   ir: 'Infraroodpanelen', afvoer: 'Afvoer', afvoeren: 'Afvoer', bd: 'Blowerdoor', waterontharder: 'Waterontharder', waterontharders: 'Waterontharder', verplaatsen: 'Verplaatsing', stekkerpanelen: 'Stekkerpanelen',
+  'epc type a': 'EPC Type A', 'epc type c': 'EPC Type C', 'studie projecten': 'Studie',
 };
 const kindOf = (w) => KIND[norm(w).replace(/\s+/g, ' ')] || null;
 const PRE_WORDS = Object.keys(KIND).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
@@ -259,6 +264,7 @@ function matchAll(folders, projects) {
     if (m.auto) return { projectId: m.best.projectId, customer: null, isNew: false, candidates: m.candidates };
     const known = resolveCustomer(name, index);
     if (known) return { projectId: null, customer: known, isNew: false, candidates: m.candidates };
+    if (known === null && /^epc/i.test(f.category || '') && IS_ADDRESS.test(name)) return { projectId: null, customer: EPC_ADDRESS, isNew: true, candidates: m.candidates };
     if (known === null && f.finished && f.category) {
       const k = sorted(name) || flat(name);
       if (!fresh.has(k)) fresh.set(k, name);
@@ -298,6 +304,12 @@ class NasMigrationService {
           auto_new = EXCLUDED.auto_new, target_name = CASE WHEN nas_folders.copied_at IS NULL THEN NULL ELSE nas_folders.target_name END`,
       [f.source, f.path, f.category, f.name, f.files, f.bytes, JSON.stringify(m.candidates), m.projectId, user, m.customer, m.isNew, f.finished, f.lastAt]);
     }
+    // een verzamelmap die nu per klant ingelezen is (bv. EPC Type A), staat er zelf niet meer als één map in
+    const paths = clean.map((f) => f.path); const gone = [];
+    for (const x of (await this.pool.query('SELECT id, source, path FROM nas_folders WHERE copied_at IS NULL')).rows) {
+      if (clean.some((f, i) => f.source === x.source && paths[i].startsWith(`${x.path}\\`))) gone.push(x.id);
+    }
+    if (gone.length) await this.pool.query('DELETE FROM nas_folders WHERE id = ANY($1) AND copied_at IS NULL', [gone]);
     return { ok: true, ...n };
   }
 
