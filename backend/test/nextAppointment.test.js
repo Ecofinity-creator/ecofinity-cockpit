@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { pickNext, siteAddress } = require('../src/workorders/nextAppointment');
+const { pickNext, byDay, siteAddress } = require('../src/workorders/nextAppointment');
 
 const at = (s) => new Date(`${s}:00+01:00`); // Brussel, wintertijd
 const ev = (id, date, start, end, x = {}) => ({ id, date, endDate: date, start, end, visitType: 'werk', report: false, ...x });
@@ -35,6 +35,10 @@ assert.equal(pickNext(multi, at('2027-01-06T07:00')).current.day, '2027-01-06');
 assert.equal(cur(multi, '2027-01-06T16:30'), null);
 assert.equal(cur([ev('n', '2027-01-04', '22:00', '02:00', { endDate: '2027-01-05' })], '2027-01-05T01:00'), 'n', 'over de nacht');
 assert.deepEqual(pickNext([], new Date()), { current: null, later: [], missing: [] });
+
+// agenda per dag: meerdaags op elke dag, lege dagen niet
+assert.deepEqual(byDay([ev('m', '2027-01-03', '08:00', '16:00', { endDate: '2027-01-05' }), ev('a', '2027-01-04', '07:00', '08:00'), ev('z', '2027-01-08', '07:00', '08:00')], '2027-01-04', 3)
+  .map((d) => [d.day, d.items.map((e) => e.id).join()]), [['2027-01-04', 'a,m'], ['2027-01-05', 'm']]);
 
 // adres
 const A = (type, line_1, city = 'Brakel') => ({ type, address: { line_1, postal_code: '9660', city, country: 'BE' } });

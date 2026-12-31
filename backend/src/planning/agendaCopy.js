@@ -107,6 +107,9 @@ class AgendaCopy {
     return (await this.pool.query(`SELECT ${COLS} FROM agenda_copy WHERE gone_at IS NULL AND search LIKE ALL($1::text[]) ORDER BY date DESC LIMIT $2`, [words, max])).rows.map(toCopyItem);
   }
 
+  /** Bestaande afspraken die (deels) in de periode vallen. */
+  async between(from, to) { return (await this.pool.query(`SELECT ${COLS} FROM agenda_copy WHERE gone_at IS NULL AND end_date >= $1::date AND date <= $2::date`, [from, to])).rows.map(toCopyItem); }
+
   async byId(id) { const r = (await this.pool.query(`SELECT ${COLS} FROM agenda_copy WHERE event_id = $1`, [String(id)])).rows[0]; return r ? toCopyItem(r) : null; }
 
   /** Afspraken die eindigen in de periode, ook verwijderde (goneAt). */

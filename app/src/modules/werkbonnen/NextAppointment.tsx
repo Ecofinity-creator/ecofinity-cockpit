@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, ErrorBox, Spinner } from '../../core/ui';
 import { Link, navigate } from '../../core/router';
-import { fmtDate, todayIso } from '../../core/format';
+import { dayLabel, fmtDate, todayIso } from '../../core/format';
 import { useAuth } from '../../core/auth';
 import { NEXT_KEY } from '../../core/config';
 import { PlaceInfo } from './PlaceInfo';
@@ -10,13 +10,6 @@ import { eventPath, getNext, VISIT, type NextInfo, type NextItem } from './api';
 const REFRESH_MS = 60 * 1000;
 const ACTION: Record<string, string> = { werk: '📝 Werkbon openen', bezoek: '🗣 Bezoeksverslag openen', taak: '📋 Taak openen' };
 
-function dayLabel(date: string, today: string): string {
-  const days = Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 864e5);
-  if (days <= 0) return 'vandaag';
-  if (days === 1) return 'morgen';
-  const wd = new Date(`${date}T12:00:00`).toLocaleDateString('nl-BE', { weekday: 'long' });
-  return `${wd} ${fmtDate(date)}`;
-}
 const hours = (a: NextItem) => (a.start ? `${a.start}${a.end ? `–${a.end}` : ''}` : '');
 
 /** Bewaarde stand van vandaag, van deze gebruiker en enkel als de afspraak nog niet voorbij is. */
@@ -56,7 +49,7 @@ export function NextAppointment() {
       {a ? (
         <section className="next">
           <div className="next-when">
-            <span>{a.running ? `Nu bezig${a.end ? ` · tot ${a.end}` : ''}` : `Volgende afspraak · ${dayLabel(a.date, d.today)} ${hours(a)}`}</span>
+            <span>{a.running ? `Nu bezig${a.end ? ` · tot ${a.end}` : ''}` : `Volgende afspraak · ${dayLabel(a.date < d.today ? d.today : a.date, d.today)} ${hours(a)}`}</span>
             {a.visitType ? <Badge tone="blue">{VISIT[a.visitType].icon} {VISIT[a.visitType].label}</Badge> : null}
           </div>
           <div className="next-who">{a.customer || a.title}</div>
@@ -73,7 +66,7 @@ export function NextAppointment() {
       ) : <Card><b>Geen afspraken gepland</b><div className="muted small">Je staat de komende drie weken niet op de planning.</div></Card>}
       {a && d.later.length ? (
         <section className="section next-later">
-          <h3 className="section-title">Daarna {dayLabel(a.date, d.today)}</h3>
+          <h3 className="section-title">Daarna {dayLabel(a.date < d.today ? d.today : a.date, d.today)}</h3>
           {d.later.map((x) => (
             <Card key={x.eventId} onClick={() => navigate(eventPath(x))}>
               <div className="card-top"><b>{x.customer || x.title}</b><span className="muted small">{hours(x)}</span></div>
@@ -82,6 +75,7 @@ export function NextAppointment() {
           ))}
         </section>
       ) : null}
+      <Button variant="light" className="btn-block" style={{ marginBottom: 14 }} onClick={() => navigate('/agenda')}>📅 Mijn agenda, volgende dagen</Button>
       {d.missing.slice(0, 3).map((x) => (
         <Card key={x.eventId} tone="late" onClick={() => navigate(eventPath(x))}>
           <div className="card-top"><b>⚠ {x.visitType === 'bezoek' ? 'Verslag' : 'Werkbon'} nog invullen</b><span className="muted small">{x.date === d.today ? 'vandaag' : fmtDate(x.date)}</span></div>

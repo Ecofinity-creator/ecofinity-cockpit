@@ -387,6 +387,7 @@ async function main() {
     woHolder.agenda = agenda;
     agendaCopy = new (require('./planning/agendaCopy').AgendaCopy)({ pool, agenda });
     agenda.copy = agendaCopy;
+    setTimeout(() => { agenda.lookups().catch(() => {}); }, 3000); // namen van de medewerkers klaar voor wie de app na een herstart opent
     // "Alles gefactureerd?": elke afspraak vanaf 1 januari met één status
     const billingCheck = new (require('./billing/billingCheck').BillingCheckService)({ pool, agenda, ledger: ledgerService, openWork, time: timeService });
     app.use('/api/finance/controle', require('./api/billingCheckRoutes')({ check: billingCheck, excludedUsers: () => timeService.excludedUsers(), allowedOrigins: config.allowedOrigins }));

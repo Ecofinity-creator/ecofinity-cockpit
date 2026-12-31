@@ -28,6 +28,8 @@ const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const EXTRA_RE = /^x\d{1,9}$/; // extra teamlid (enkel in de cockpit)
 const LOCAL_RE = /^L\d{1,9}$/; // afspraak enkel in de cockpit
 const CACHE_MS = 60 * 1000;
+const QUICK_MAX_MS = 30 * 60 * 1000;
+const LOOKUP_STALE_MS = 24 * 60 * 60 * 1000;
 const WO_RECHECK_MS = 10 * 60 * 1000; // afspraak zonder werkbon: na 10 min opnieuw kijken
 const LOOKUP_TTL_MS = 60 * 60 * 1000;
 const MAX_DAYS = 42;
@@ -379,7 +381,7 @@ class AgendaService {
   constructor({ pool, source }) {
     this.pool = pool;
     this.source = source;
-    this._cache = new Map(); // "from|to" -> { at, items, leaves, leaveError }
+    this._refreshing = new Set(); this._cache = new Map(); // "from|to" -> { at, items, leaves, leaveError }
     this._names = new Map(); // klant-id -> naam (blijft tot herstart)
     this._lookups = null;
     this._wo = new Map(); // event-id -> { has, at } (werkbon gemaakt?)
@@ -434,7 +436,14 @@ class AgendaService {
   async _q(sql, params) { return this.pool ? this.pool.query(sql, params) : { rows: [] }; }
 
   async lookups(force = false) {
-    if (!force && this._lookups && Date.now() - this._lookups.at < LOOKUP_TTL_MS) return this._lookups;
+    if (!force && this._lookups) {
+      const age = Date.now() - this._lookups.at;
+      if (age < LOOKUP_TTL_MS) return this._lookups;
+      if (age < LOOKUP_STALE_MS) { // gekende lijst meteen teruggeven en intussen vernieuwen
+        if (!this._lookupsBusy) this._lookupsBusy = this.lookups(true).catch(() => {}).finally(() => { this._lookupsBusy = null; });
+        return this._lookups;
+      }
+    }
     const prev = this._lookups || {};
     const [users, activityTypes, dayOffTypes] = await Promise.all([
       this.source.users().catch((e) => { console.warn('[agenda] gebruikers:', e.message); return prev.users || []; }),
@@ -604,12 +613,38 @@ class AgendaService {
     for (const it of items) if (it.customer) it.customer.name = this._names.get(it.customer.id) || null;
   }
 
-  async week(from, to, { fresh = false, viewer = null, maxAge = CACHE_MS } = {}) {
+  /**
+   * Afspraken zonder te wachten op Teamleader (startscherm van de app): de laatst geladen periode, anders de eigen
+   * kopie van de agenda. Is dat ouder dan refreshMs, dan wordt intussen op de achtergrond vernieuwd. null = nog geen kopie.
+   */
+  async _quickHit(from, to, refreshMs) {
+    const key = `${from}|${to}`; const hit = this._cache.get(key); const age = hit ? Date.now() - hit.at : Infinity;
+    let out = age < QUICK_MAX_MS ? hit : null;
+    if (!out && this.copy && await this.copy.fullAt().catch(() => null)) {
+      try {
+        const items = await this.copy.between(from, to);
+        for (const it of items) if (it.customer && it.customer.name && !this._names.has(it.customer.id)) this._names.set(it.customer.id, it.customer.name);
+        await this._fillNames(items);
+        const known = await this._knownStatus(items.map((it) => it.id));
+        for (const it of items) it.done = !!(known.get(it.id) || {}).done;
+        out = { at: Date.now(), items, leaves: [], leaveError: null };
+      } catch (e) { console.warn('[agendakopie] snel laden:', e.message); }
+    }
+    if (out && age >= refreshMs && !this._refreshing.has(key)) {
+      this._refreshing.add(key);
+      this.week(from, to, { fresh: true }).catch((e) => console.warn('[agenda] vernieuwen:', e.message)).finally(() => this._refreshing.delete(key));
+    }
+    return out;
+  }
+
+  async week(from, to, { fresh = false, viewer = null, maxAge = CACHE_MS, quick = false } = {}) {
     ({ from, to } = validateRange(from, to));
     const key = `${from}|${to}`;
     const { users, activityTypes } = await this.lookups();
     let hit = this._cache.get(key);
-    if (fresh || !hit || Date.now() - hit.at >= maxAge) {
+    const fast = quick ? await this._quickHit(from, to, maxAge) : null;
+    if (fast) hit = fast;
+    else if (fresh || !hit || Date.now() - hit.at >= maxAge) {
       const events = await this.source.list(from, to);
       const items = events.filter((e) => e.starts_at).map(toItem).filter((it) => overlaps(it, from, to));
       await this._fillNames(items);

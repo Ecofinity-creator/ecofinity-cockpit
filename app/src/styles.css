@@ -173,3 +173,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .place-address { height: auto; min-height: 52px; padding: 9px 14px; justify-content: flex-start; text-align: left; }
 .place-address small { display: block; font-weight: 400; color: var(--ink-soft); }
 .next-later { margin-bottom: 14px; }
+.agenda-day { font-size: 15px; margin: 0 0 8px; color: var(--green-dark); }
+.agenda-day::first-letter { text-transform: uppercase; }
+.agenda-head { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.agenda-head .card-top { width: 100%; }
