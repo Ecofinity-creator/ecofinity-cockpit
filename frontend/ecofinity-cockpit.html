@@ -5969,6 +5969,17 @@ function searchBox(extra=''){
     </div>`;
 }
 
+/** Kan dit project nu ingepland worden (van "Uitvoering in te plannen" naar "Uitvoering ingepland")? */
+const canPlan = p => !!(p && p.projectId && !p.closed && p.currentPhaseCode==='04' && moveMode(p, '04', '05')==='advance');
+const planBtn = p => canPlan(p) ? `<button class="q-btn" data-planproj="${esc(p.projectId)}">📅 Inplannen</button>` : '';
+/** Zelfde venster als bij het verslepen op de Kanban, maar meteen voor dit project. */
+function startPlanning(projectId){
+  const p = PROJECTS.find(x=>x.projectId===projectId); if(!canPlan(p)) return;
+  if(p.hold && !confirm(`Dit project staat on hold${p.hold.note ? ': '+p.hold.note : ''}.\n\nToch inplannen?`)) return;
+  state.kAdvance = {projectId, from:'04', to:'05', mode:'advance', busy:false, error:null};
+  render(); loadInvoicePreview(state.kAdvance); loadMailPreview(state.kAdvance);
+}
+const planToast = () => state.kToast ? `<div class="warnbox" role="status" style="margin-bottom:14px;">${esc(state.kToast)}</div>` : '';
 function viewPlanning(){
   const all = activeProjects().filter(p=>p.currentPhaseCode==='04');
   const ready = all.filter(p=>!p.hold).sort((a,b)=>pd(a.dealClosedAt)-pd(b.dealClosedAt));
@@ -5980,8 +5991,9 @@ function viewPlanning(){
   return `
     <div class="pagehead">
       <h1>Planningswachtrij</h1>
-      <div class="desc">Welke klant moet volgens de oorspronkelijke bestelvolgorde nu eerst ingepland worden? Gesorteerd op besteldatum van de gewonnen deal.</div>
+      <div class="desc">Welke klant moet volgens de oorspronkelijke bestelvolgorde nu eerst ingepland worden? Gesorteerd op besteldatum van de gewonnen deal. Klik op <b>Inplannen</b> om meteen een datum en ploeg te kiezen.</div>
     </div>
+    ${planToast()}
     ${searchBox(state.search || state.typeFilter ? `<span class="sub">${readyShown.length} van ${ready.length} klaar voor planning</span>` : '')}
     <div class="plan-list">
       ${readyShown.map(({p, pos})=>`
@@ -5992,6 +6004,7 @@ function viewPlanning(){
             <div class="meta">${p.type} · besteld ${fmt(p.dealClosedAt)} · oorspronkelijke prioriteit #${prioNr(p.priority)}</div>
           </div>
           <div class="days">${dd(daysInPhase(p),' dagen')}<br>klaar voor planning</div>
+          ${planBtn(p)}
         </div>`).join('') || `<div style="padding:18px; color:var(--ink-soft);">${state.search || state.typeFilter ? 'Geen projecten klaar voor planning die overeenkomen met de filters.' : 'Geen projecten klaar voor planning.'}</div>`}
       ${skipped.length ? `
         <div class="plan-skip">
@@ -5999,6 +6012,7 @@ function viewPlanning(){
           ${skipped.map(p=>`<div class="row" data-open="${p.id}" style="cursor:pointer;"><span>${p.customer} — ${p.hold.note}</span><span>oorspronkelijke prioriteit #${prioNr(p.priority)}</span></div>`).join('')}
         </div>` : ''}
     </div>
+    ${kanbanModal()}
   `;
 }
 
@@ -6008,7 +6022,7 @@ function viewPlanning(){
 /* ---------- Kanban -> Teamleader: fase op klaar zetten (enkel na bevestiging) ---------- */
 function kanbanToast(msg){
   state.kToast = msg; render();
-  clearTimeout(kanbanToast._t); kanbanToast._t = setTimeout(()=>{ state.kToast = null; if(state.view==='kanban') render(); }, 5000);
+  clearTimeout(kanbanToast._t); kanbanToast._t = setTimeout(()=>{ state.kToast = null; if(['kanban','planning','detail'].includes(state.view) && !formOpen()) render(); }, 5000);
 }
 
 
@@ -9218,6 +9232,9 @@ function bindKanban(main){
       render(); loadInvoicePreview(state.kAdvance); loadMailPreview(state.kAdvance);
     });
   });
+}
+/** Knoppen van het verplaatsvenster (kanbanModal): Kanban, planningswachtrij en projectpagina. */
+function bindKanbanModal(main){
   main.querySelectorAll('[data-kcancel]').forEach(el=>el.addEventListener('click', e=>{
     if(e.target!==el) return; if(state.kAdvance && state.kAdvance.busy) return; state.kAdvance=null; render();
   }));
@@ -14027,6 +14044,8 @@ function viewDetail(){
         <div><div class="k">HUIDIGE FASE</div><div class="v">${phaseLabelOf(p)}${p.currentPhaseCode ? `<div class="sub" style="font-weight:400;">${dd(daysInPhase(p),' dagen')} in fase</div>` : ''}</div></div>
       </div>
     </div>
+    ${planToast()}
+    ${canPlan(p) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--green); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Klaar om in te plannen.</b> Kies de datum en de ploeg; het project gaat daarna naar "Uitvoering ingepland".</div>${planBtn(p)}</div>` : ''}
     ${warnings.map(w=>`<div class="warnbox ${w.crit?'crit':''}">⚠ ${w.text}</div>`).join('')}
     ${p.closed && p.projectId ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Dit project is afgesloten.</b> Daarom staat het niet op de Kanban.</div><button class="q-btn" data-preopen="${esc(p.projectId)}">↺ Project heropenen</button></div>` : ''}
     ${!p.closed && p.projectId && (p.currentPhaseCode==='07' || !p.currentPhaseCode) ? `<div class="panel" style="margin-bottom:18px; border-left:4px solid var(--steel); display:flex; gap:12px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:220px; font-size:13px;"><b>Alles afgewerkt?</b> Sluit het project af, ook in Teamleader.${state.ih && state.ih.projectId===p.projectId && state.ih.pending && (state.ih.pending.items||[]).length ? `<div style="color:#b5502b; margin-top:4px;">⚠ Nog te factureren: ${state.ih.pending.items.map(i=>esc(i.label)).join(', ')}. Maak eerst de factuur hieronder.</div>` : ''}</div><button class="q-btn" data-pclose="${esc(p.projectId)}">✓ Project afsluiten</button></div>` : ''}
@@ -14054,7 +14073,7 @@ function viewDetail(){
     ${opBlock(p)}
     ${lmraBlock(p)}
     ${financialBlock(p)}
-    ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}${closeModal()}${reopenModal()}
+    ${followupModal()}${fuMailModal()}${apModal()}${inspModal()}${closeModal()}${reopenModal()}${kanbanModal()}
     <div class="section-title">${p.localOnly ? 'PROJECTVERLOOP (COCKPIT-PROJECT)' : 'WERKOVERZICHT (RECHTSTREEKS UIT TEAMLEADER)'}</div>
     ${renderWorkOverview(p)}
 
@@ -16231,6 +16250,7 @@ function render(){
     });
   });
   if(state.view==='kanban') bindKanban(main);
+  if(['kanban','planning','detail'].includes(state.view)) bindKanbanModal(main);
   bindAgenda(main);
   bindFollowup(main);
   bindAppointment(main);
@@ -16288,6 +16308,7 @@ function render(){
   bindCallSettings(main);
   main.querySelectorAll('[data-qtl]').forEach(a=>a.addEventListener('click',e=>e.stopPropagation()));
   main.querySelectorAll('[data-koff]').forEach(b=>b.addEventListener('click', ()=>{ state.kOffOpen = !state.kOffOpen; render(); }));
+  main.querySelectorAll('[data-planproj]').forEach(b=>b.addEventListener('click', e=>{ e.stopPropagation(); startPlanning(b.dataset.planproj); }));
   main.querySelectorAll('[data-open]').forEach(el=>{
     el.addEventListener('click', ()=> openProject(el.dataset.open));
   });
