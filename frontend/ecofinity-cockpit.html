@@ -15503,6 +15503,8 @@ function agAutoVt(d){
   const fromText = x => { const t = fold(x); if(!t) return null; if(reTaak.test(t)) return 'taak'; for(const k of ['bezoek','werk']) if(RE[k].test(t)) return k; return null; };
   if(d.interventionId) return {type:'werk', reason:'interventie'};
   if(d.customer && agIsRegie(d)) return {type:'werk', reason:'regiewerk'};
+  const ti = fold(d.title), rest = ti.replace(/\b(aangift(e|es|en)(\s+(van\s+)?(de\s+)?werken)?|werfmelding(en)?)\b/g,' ');
+  if(rest!==ti && !RE.bezoek.test(rest) && !RE.werk.test(rest)) return {type:'taak', reason:'administratie'};
   const act = (((ag.data && ag.data.activityTypes) || []).find(t=>t.id===d.activityTypeId)||{}).name;
   const a = fromText(act); if(a) return {type:a, reason:`soort afspraak "${act}"`};
   const b = fromText(d.title); if(b) return {type:b, reason:'titel'};
