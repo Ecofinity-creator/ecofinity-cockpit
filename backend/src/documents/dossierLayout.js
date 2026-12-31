@@ -33,11 +33,21 @@ function names({ shared = [], subfolders = [] } = {}) {
   };
 }
 
+/** Nawerk (aanpassing, regie, herstelling, onderhoud): hoort bij het vorige werk, geen apart werk. */
+const FOLLOW = /\b(regie|aanpassing|herstel|onderhoud|nazicht|nakijken|interventie|depannage)/i;
+const yearOf = (p) => String(p.orderedAt || '').slice(0, 4) || 'zonder datum';
+const mains = (projects) => { const m = projects.filter((p) => !FOLLOW.test(p.title || '')); return m.length ? m : projects; };
+/** Bij welk werk (besteljaar) hoort dit project? Nawerk telt bij het laatste werk ervoor. */
+function workKey(project, projects) {
+  const m = mains(projects); const y = yearOf(project); if (m.some((p) => yearOf(p) === y)) return y;
+  const years = m.map(yearOf).sort(); return years.filter((x) => x < y).pop() || years[0] || y;
+}
+
 /** Welke werken heeft deze klant? projects = [{ title, orderedAt }], rows = gekoppelde NAS-mappen zonder project (pure functie). */
 function works(projects, rows) {
   const out = new Map();
-  for (const p of projects) {
-    const y = String(p.orderedAt || '').slice(0, 4) || 'zonder datum';
+  for (const p of mains(projects)) {
+    const y = yearOf(p);
     if (!out.has(y)) out.set(y, []); out.get(y).push(p.title);
   }
   for (const r of rows) if (r.finished) out.set(`nas:${low(r.target_name)}`, [r.target_name]);
@@ -59,7 +69,7 @@ async function bucketForProject(pool, projectId) {
     WHERE d.customer = (SELECT d2.customer FROM projects p2 JOIN deals d2 ON d2.deal_id = p2.deal_id WHERE p2.project_id = $1)`, [projectId])).rows;
   const me = ps.find((p) => p.project_id === projectId); if (!me) return null;
   const rows = (await pool.query('SELECT finished, target_name, decision, target_customer, auto_customer, chosen_project_id, auto_project_id FROM nas_folders WHERE finished AND lower(COALESCE(target_customer, auto_customer)) = lower($1)', [me.customer])).rows.filter((r) => (N.targetOf(r) || {}).customer);
-  return bucket(works(ps, rows), String(me.orderedAt || '').slice(0, 4) || 'zonder datum');
+  return bucket(works(ps, rows), workKey(me, ps));
 }
 
 /** NAS-map met alles van één klant of werf door elkaar (geen map van één techniek)? */
@@ -161,7 +171,7 @@ class DossierService {
           out.moved += w.moved;
         }
       };
-      await Promise.all([worker(), worker(), worker()]);
+      await Promise.all([1, 2, 3, 4, 5].map(worker));
       const after = await this._context(); todo = all.filter((c) => this._pending(c, after)); out.left = todo.length;
       console.log(`[dossiers] ${out.folders} klant(en) herschikt, ${out.moved} verplaatst, nog ${out.left}`);
       return out;
@@ -187,7 +197,7 @@ class DossierService {
       return 0;
     }
     const all = works(projects, rows.filter((r) => r.to.customer)); const shared = new Set([nm.offerte, nm.plannen, nm.foto, nm.asbuilt, TODO].map(low));
-    const latest = projects.map((p) => String(p.orderedAt || '').slice(0, 4)).sort().pop();
+    const latest = mains(projects).map(yearOf).sort().pop();
     const folderOf = new Map(kids.map((k) => [ctx.projectOfFolder.get(k.id), k])); // project -> map
     const techPlace = async (name, k) => {
       const pid = projectForTech(name, projects.filter((p) => folderOf.has(p.projectId)));
@@ -201,7 +211,7 @@ class DossierService {
       if (!pid && !mine.length && !old.length && !inbox) continue; // zelf gemaakte map: niet aankomen
       const waiting = mine.some((r) => !r.copied_at); const row = mine[0] || {};
       const general = isGeneral(pid ? null : p.name, row.category);
-      const work = pid ? String((ctx.byProject.get(pid) || {}).orderedAt || '').slice(0, 4) || 'zonder datum' : row.finished ? `nas:${low(row.target_name)}` : latest || 'lopend';
+      const work = pid ? workKey(ctx.byProject.get(pid) || {}, projects) : row.finished ? `nas:${low(row.target_name)}` : latest || 'lopend';
       const sub = bucket(all, work);
       const place = async (d) => { // map (id) waar iets naartoe moet
         if (d.at === 'shared') return w.dir(c.id, [nm[d.key], sub]);
@@ -232,7 +242,11 @@ class DossierService {
       if (pid) await w.dir(p.id, [nm.technisch]).then(() => w.dir(p.id, [nm.keuring]));
       else if (!waiting) await w.removeIfEmpty(p);
     }
-    for (const k of ['offerte', 'plannen', 'foto', 'asbuilt']) await w.dir(c.id, [nm[k]]);
+    for (const k of ['offerte', 'plannen', 'foto', 'asbuilt']) {
+      const top = await w.dir(c.id, [nm[k]]);
+      // toch maar één werk: een eerder gemaakte submap "2025 Bestelling" is dan overbodig
+      if (all.size < 2) for (const x of [...(await w.kids(top.id)).values()]) if (x.folder && /^\d{4} Bestelling$/.test(x.name)) await w.mergeInto(x, top.id);
+    }
     const todo = (await w.kids(c.id)).get(low(TODO)); let kept = 0;
     if (todo) for (const x of (await w.kids(todo.id)).values()) kept += x.folder ? (await w.kids(x.id)).size : 1;
     return kept;
@@ -260,7 +274,10 @@ class Mover {
   /** Inhoud van een map: Map(naam in kleine letters -> item). */
   async kids(id) {
     if (!this.cache.has(id)) {
-      const m = new Map(); for (const x of await this.list(id)) { m.set(low(x.name), x); this.parent.set(x.id, id); }
+      const m = new Map(); for (const x of await this.list(id)) {
+        m.set(low(x.name), x); this.parent.set(x.id, id);
+        if (x.folder && x.folder.childCount === 0 && !this.cache.has(x.id)) this.cache.set(x.id, new Map()); // leeg: niet apart ophalen (removeIfEmpty kijkt altijd vers na)
+      }
       this.cache.set(id, m);
     }
     return this.cache.get(id);
@@ -324,4 +341,4 @@ class Mover {
   }
 }
 
-module.exports = { DossierService, Mover, bucketForProject, destination, works, bucket, projectForTech, isGeneral, names, TODO, LEGACY_NAMES };
+module.exports = { DossierService, Mover, bucketForProject, destination, works, workKey, bucket, projectForTech, isGeneral, names, TODO, LEGACY_NAMES };
