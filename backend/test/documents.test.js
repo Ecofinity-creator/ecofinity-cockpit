@@ -72,9 +72,10 @@ function fakeGraph() {
   assert.equal(folder.name, '2026-11-28 Lucht-water warmtepomp');
   const admin = { role: 'admin' }; const user = { role: 'user' };
   let l = await docs.list(folder.id, admin);
-  assert.equal(l.items.length, 6); assert.deepEqual(l.path, ['Familie De Smet', '2026-11-28 Lucht-water warmtepomp']);
+  assert.deepEqual(l.items.map((i) => i.name), ['Keuring & AREI', 'Technisch & plannen']); assert.equal(l.shared.length, 4); assert.equal(l.shared[2].name, "03 Foto's"); assert.deepEqual(l.path, ['Familie De Smet', '2026-11-28 Lucht-water warmtepomp']);
+  await docs._ensureChild('drv1', folder.id, '05 Facturen'); // afgeschermde map
   l = await docs.list(folder.id, user);
-  assert.equal(l.items.length, 5, 'facturenmap verborgen'); assert.ok(!l.items.some((i) => i.name === '05 Facturen'));
+  assert.equal(l.items.length, 2, 'afgeschermde map verborgen'); assert.ok(!l.items.some((i) => i.name === '05 Facturen'));
   const fact = [...graph.items.values()].find((i) => i.name === '05 Facturen');
   await assert.rejects(docs.list(fact.id, user), /Geen toegang/);
   assert.equal((await docs.list(fact.id, admin)).items.length, 0);
@@ -99,12 +100,12 @@ function fakeGraph() {
   assert.equal(String(await docs.readFile(up.id, user)), 'inhoud');
   await docs.remove(up.id, user);
   // zoeken: klant op naam, overige woorden filteren de bestanden; financiële map verborgen
-  const keur = [...graph.items.values()].find((i) => i.name === '04 Keuring & AREI');
+  const keur = [...graph.items.values()].find((i) => i.name === 'Keuring & AREI');
   const kv = await docs.upload(keur.id, 'Keuringsverslag 2026-12-01.pdf', Buffer.from('x'), admin); const fa = await docs.upload(fact.id, 'Factuur 12.pdf', Buffer.from('x'), admin);
   const names = (x) => x.items.map((i) => i.name);
   assert.deepEqual(names(await docs.search('desmet', admin)), []); assert.deepEqual(names(await docs.search('smet', admin)).sort(), ['Factuur 12.pdf', 'Familie De Smet', 'Keuringsverslag 2026-12-01.pdf']);
   assert.ok(!names(await docs.search('smet', user)).includes('Factuur 12.pdf')); assert.deepEqual(names(await docs.search('keuringsverslag Sm\u00e9t', user)), ['Familie De Smet', 'Keuringsverslag 2026-12-01.pdf']);
-  const only = await docs.search('de smet', user, { only: /keuring/i }); assert.deepEqual(names(only), ['Keuringsverslag 2026-12-01.pdf']); assert.equal(only.items[0].path, 'Familie De Smet / 2026-11-28 Lucht-water warmtepomp / 04 Keuring & AREI');
+  const only = await docs.search('de smet', user, { only: /keuring/i }); assert.deepEqual(names(only), ['Keuringsverslag 2026-12-01.pdf']); assert.equal(only.items[0].path, 'Familie De Smet / 2026-11-28 Lucht-water warmtepomp / Keuring & AREI');
   const man = new DocumentService({ graph, pool, siteUrl: 'https://ecofinity.sharepoint.com/sites/Dossiers', settingsKey: 'manuals' }); assert.deepEqual(names(await man.search('smet keuringsverslag', user)), ['Keuringsverslag 2026-12-01.pdf']);
   await docs.remove(kv.id, admin); await docs.remove(fa.id, admin);
   // groot bestand -> uploadsessie
@@ -119,7 +120,7 @@ function fakeGraph() {
   assert.ok(outside);
   // breadcrumb
   const crumbs = await docs.breadcrumb(foto.id, admin);
-  assert.deepEqual(crumbs.map((c) => c.name), ['Klanten', 'Familie De Smet', '2026-11-28 Lucht-water warmtepomp', "03 Foto's"]);
+  assert.deepEqual(crumbs.map((c) => c.name), ['Klanten', 'Familie De Smet', "03 Foto's"]);
   // instellingen
   const st = await docs.saveSettings({ subfolders: 'Offerte\nFoto\'s\n', restricted: ['Facturen'] });
   assert.deepEqual(st.subfolders, ['Offerte', "Foto's"]);

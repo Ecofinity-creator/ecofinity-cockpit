@@ -7001,17 +7001,17 @@ function viewNas(){
         <button class="pill-btn" data-nasscript>Script downloaden</button></div>${msg}
     </div>
     <div class="panel" style="font-size:13px;">
-      <h3>4. Sorteren in de vaste submappen</h3>
-      <div class="sub" style="margin-bottom:8px;">Alles komt eerst in "00 Van NAS" en gaat daarna naar 01 Offerte, 02 Technisch, 03 Foto's, 04 Keuring, 05 Facturen of 06 Documentatie. Een submap gaat als geheel mee (bv. Foto's of Plannen); een eigen indeling per gebouw of techniek blijft samen in 00 Van NAS, net als wat niet herkend wordt. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${planned.length}.</div>
+      <h3>4. Verdelen over het klantdossier</h3>
+      <div class="sub" style="margin-bottom:8px;">Overkoepelend per klant: 01 Offerte &amp; bestelling, 02 Algemene plannen, 03 Foto's, 04 As-built. Per project of techniek: Technisch &amp; plannen en Keuring &amp; AREI. Mappen per gebouw blijven samen; wat niet herkend wordt, komt in "Nog te sorteren". Er wordt nooit iets overschreven, en enkel lege oude mappen verdwijnen. Gekopieerd: ${copied}/${planned.length} · verdeeld: ${sorted}/${planned.length}.</div>
       <label>Kies nas-gekopieerd.txt (Downloads) <input type="file" accept=".txt" data-nasdone ${dis}></label>
-      ${copied>sorted ? `<button class="pill-btn" data-nassort ${dis}>Verder sorteren (${copied-sorted})</button>` : ''}${msg}
+      <button class="pill-btn" data-nassort ${dis}>Alle dossiers herschikken${copied>sorted?` (${copied-sorted} van de NAS)`:''}</button>${msg}
     </div>`;
 }
 async function nasSortAll(){
   const tot = {moved:0, kept:0, folders:0, errors:[]}; let r, idle = 0;
   do { r = await nasCall('/sort', 'POST'); tot.moved += r.moved; tot.kept += r.kept; tot.folders += r.folders; tot.errors.push(...r.errors); idle = r.moved || r.folders ? 0 : idle+1;
-    nasv.msg = `Sorteren… ${tot.folders} map(pen) klaar, nog ${r.left}. Laat dit scherm open.`; render(); } while(r.left > 0 && idle < 2);
-  nasv.msg = `Gesorteerd: ${tot.folders} map(pen), ${tot.moved} bestanden of mappen verplaatst, ${tot.kept} bleven in 00 Van NAS.${tot.errors.length ? ` ${tot.errors.length} fout(en): ${tot.errors.slice(0,3).join(' | ')}` : ''}`;
+    nasv.msg = `Herschikken… ${tot.folders} klant(en) klaar, nog ${r.left}. Laat dit scherm open.`; render(); } while(r.left > 0 && idle < 2);
+  nasv.msg = `Klaar: ${tot.folders} klantdossier(s), ${tot.moved} bestanden of mappen verplaatst.${r.left ? ` Nog ${r.left} te doen: klik opnieuw.` : ''}${tot.errors.length ? ` ${tot.errors.length} fout(en): ${tot.errors.slice(0,3).join(' | ')}` : ''}`;
   await loadNas();
 }
 function bindNas(){
@@ -10839,19 +10839,21 @@ const DOCS_DEMO = (()=>{
   const root = add('Klanten', null);
   return {t, root, add};
 })();
+const DOCS_SHARED = ["01 Offerte & bestelling","02 Algemene plannen","03 Foto's","04 As-built documentatie & handleidingen"];
 function demoProjectFolder(p){
   const D = DOCS_DEMO; const kids = id => Object.values(D.t).filter(x=>x.parent===id);
   let c = kids(D.root).find(x=>x.name===p.customer); const cid = c ? c.id : D.add(p.customer, D.root);
   const pname = `${p.dealClosedAt||''} ${p.projectTitle||p.type||'Project'}`.trim();
   let f = kids(cid).find(x=>x.name===pname);
-  if(!f){ const fid = D.add(pname, cid); ["01 Offerte & bestelling","02 Technisch & plannen","03 Foto's","04 Keuring & AREI","05 Facturen","06 Documentatie & handleidingen"].forEach(x=>D.add(x, fid)); D.add('offerte.pdf', D.t[fid] ? kids(fid)[0].id : fid, false, 182344); return fid; }
+  if(!f){ const fid = D.add(pname, cid); ["Technisch & plannen","Keuring & AREI"].forEach(x=>D.add(x, fid)); if(!kids(cid).some(x=>DOCS_SHARED.includes(x.name))) DOCS_SHARED.forEach((x,i)=>{ const sid = D.add(x, cid); if(!i) D.add('offerte.pdf', sid, false, 182344); }); return fid; }
   return f.id;
 }
 function demoListing(id){
   const D = DOCS_DEMO; const it = D.t[id];
   const crumbs = []; let cur = it; while(cur){ crumbs.unshift({id:cur.id, name:cur.name}); cur = cur.parent ? D.t[cur.parent] : null; }
   const items = Object.values(D.t).filter(x=>x.parent===id).sort((a,b)=>(b.isFolder-a.isFolder)||a.name.localeCompare(b.name,'nl',{numeric:true}));
-  return {folder:it, items, crumbs, demo:true};
+  const shared = crumbs.length===3 && !DOCS_SHARED.includes(it.name) ? Object.values(D.t).filter(x=>x.parent===it.parent && DOCS_SHARED.includes(x.name)).map(x=>({...x, childCount:Object.values(D.t).filter(y=>y.parent===x.id).length})) : [];
+  return {folder:it, items, shared, crumbs, demo:true};
 }
 async function docsApi(path, opts){
   const r = await fetch(state.apiBase + '/api/documents' + path, opts);
@@ -10906,7 +10908,7 @@ function viewDocs(){
   if(!docs.cfg && !docs.cfgError) setTimeout(async ()=>{ await loadDocsCfg(); render(); }, 0);
   const cfg = docs.cfg;
   const head = `<div class="pagehead"><h1>Documenten</h1>
-    <div class="desc">Klant- en projectdossiers in SharePoint (Microsoft 365). Per gewonnen project wordt automatisch een map met vaste submappen aangemaakt.</div></div>`;
+    <div class="desc">Klant- en projectdossiers in SharePoint (Microsoft 365). Offertes, algemene plannen, foto's en het as-builtdossier staan één keer per klant; elk project heeft zijn eigen map met technische documenten en keuring.</div></div>`;
   if(docs.cfgError) return head + `<div class="warnbox crit">Kon de documentinstellingen niet laden: ${esc(docs.cfgError)}</div>`;
   if(!cfg) return head + '<div class="sub">Laden…</div>';
   if(state.connected && !cfg.configured) return head + `<div class="panel"><div class="warnbox">De koppeling met SharePoint is nog niet ingesteld.</div>
@@ -10946,6 +10948,7 @@ function viewDocs(){
         ${docs.busy ? `<span class="sub" style="align-self:center;">${esc(docs.busy)}</span>` : ''}
       </div>
       ${docs.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${docs.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
+      ${(L.shared||[]).length ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:13px;"><span class="sub">Overkoepelend voor deze klant:</span>${L.shared.map(x=>`<a href="#" class="pill-btn" style="text-decoration:none;" data-docopen="${esc(x.id)}" data-isfolder="1">📁 ${esc(x.name)}${x.childCount?` (${x.childCount})`:''}</a>`).join('')}</div>` : ''}
       <div class="docs-drop" id="docsDrop">
         <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th class="r" style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
           ${L.items.length ? L.items.map(it=>`<tr>
@@ -11238,16 +11241,17 @@ function docsSettingsSection(){
   if(!docs.cfg && !docs.cfgError){ setTimeout(async ()=>{ await loadDocsCfg(); if(state.view==='settings') render(); }, 0); return ''; }
   if(!docs.cfg) return '';
   const st = docs.cfg.settings || {subfolders:[], restricted:[]};
-  const d = docs.draft || {subfolders: st.subfolders.join('\n'), restricted: st.restricted.join('\n')};
+  const d = docs.draft || {shared: (st.shared||[]).join('\n'), subfolders: st.subfolders.join('\n'), restricted: st.restricted.join('\n')};
   const c = docs.check;
   return `<div class="section-title">DOCUMENTEN (SHAREPOINT)</div>
     <div class="panel mailbox" style="margin-bottom:24px;">
       ${docs.cfg.configured ? `<div style="font-size:13px;">Site: <span class="mono">${esc(docs.cfg.siteUrl||'')}</span> <button class="pill-btn" data-docscheck>Verbinding testen</button></div>
         ${c ? (c.ok ? `<div class="sub" style="margin-top:6px;">✓ Verbonden met "${esc(c.siteName||'')}". Hoofdmap: <a href="${esc(c.rootUrl||'#')}" target="_blank" rel="noopener">openen ↗</a></div>` : `<div class="warnbox crit" style="margin-top:6px;">${esc(c.error||'Mislukt')}</div>`) : ''}`
         : `<div class="warnbox">Nog niet gekoppeld. Stappen (eenmalig, als Microsoft 365-beheerder) staan in de README onder "Documenten in SharePoint"; daarna vul je in Render <span class="mono">SHAREPOINT_SITE_URL</span> in.</div>`}
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-top:12px;">
+        <div><div class="lbl">OVERKOEPELENDE MAPPEN PER KLANT <span class="sub">(één per lijn)</span></div><textarea data-docsset="shared" style="min-height:140px;">${esc(d.shared||'')}</textarea></div>
         <div><div class="lbl">VASTE SUBMAPPEN PER PROJECT <span class="sub">(één per lijn)</span></div><textarea data-docsset="subfolders" style="min-height:140px;">${esc(d.subfolders)}</textarea></div>
-        <div><div class="lbl">MAPPEN VERBORGEN VOOR "GEBRUIKER" <span class="sub">(financieel)</span></div><textarea data-docsset="restricted" style="min-height:140px;">${esc(d.restricted)}</textarea></div>
+        <div><div class="lbl">MAPPEN VERBORGEN VOOR "GEBRUIKER"</div><textarea data-docsset="restricted" style="min-height:140px;">${esc(d.restricted)}</textarea></div>
       </div>
       <div style="display:flex; gap:10px; align-items:center; margin-top:8px;"><button class="pill-btn" data-docssave>Opslaan</button><span class="sub">${esc(docs.msg||'Nieuwe submappen gelden voor mappen die vanaf nu aangemaakt worden.')}</span></div>
     </div>
@@ -11469,14 +11473,14 @@ function nasSection(){
   document.addEventListener('input', e=>{
     const k = e.target && e.target.getAttribute && e.target.getAttribute('data-docsset'); if(!k) return;
     const st = (docs.cfg && docs.cfg.settings) || {subfolders:[], restricted:[]};
-    docs.draft = docs.draft || {subfolders: st.subfolders.join('\n'), restricted: st.restricted.join('\n')};
+    docs.draft = docs.draft || {shared: (st.shared||[]).join('\n'), subfolders: st.subfolders.join('\n'), restricted: st.restricted.join('\n')};
     docs.draft[k] = e.target.value;
   });
   document.addEventListener('click', async e=>{
     const t = e.target;
     if(t && t.matches && t.matches('[data-docscheck]')){ docs.check = await docsApi('/check').catch(err=>({ok:false, error:err.message})); render(); }
     if(t && t.matches && t.matches('[data-docssave]')){
-      try{ const st = (docs.cfg && docs.cfg.settings) || {}; const d = docs.draft || {subfolders:(st.subfolders||[]).join('\n'), restricted:(st.restricted||[]).join('\n')};
+      try{ const st = (docs.cfg && docs.cfg.settings) || {}; const d = docs.draft || {shared:(st.shared||[]).join('\n'), subfolders:(st.subfolders||[]).join('\n'), restricted:(st.restricted||[]).join('\n')};
         const r = await docsApi('/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(d)}); docs.cfg.settings = r.settings; docs.draft = null; docs.msg = '✓ Opgeslagen'; }
       catch(err){ docs.msg = '⚠ ' + err.message; }
       render();

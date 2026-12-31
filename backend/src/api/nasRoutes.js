@@ -41,7 +41,7 @@ function buildNasRouter({ nas, allowedOrigins }) {
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.send(`\uFEFF${txt.replace(/\r?\n/g, '\r\n')}`);
   });
-  router.post('/sort', wrap((req) => nas.sort({ max: 40 })));
+  router.post('/sort', wrap((req) => nas.sort({ customer: String((req.body || {}).customer || '').trim().slice(0, 200) || null })));
   return router;
 }
 

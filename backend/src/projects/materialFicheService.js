@@ -155,17 +155,26 @@ class MaterialFicheService {
     } catch (e) { return []; }
   }
 
-  /** Werfmappen van het dossier: "02 Technisch & plannen" en "03 Foto's" (geen offertes of facturen). */
+  /** Werfmappen van het dossier: technisch van het project, algemene plannen en foto's van de klant, met één niveau submappen (geen offertes). */
   async _werfFolders(projectId) {
     if (!this.documents || !this.documents.configured) return null;
     const known = (await this.pool.query('SELECT folder_id FROM document_folders WHERE project_id = $1', [projectId])).rows[0];
     if (!known) return null; // nog geen dossier: niets aanmaken bij een scan
     const { driveId } = await this.documents.drive();
-    const { subfolders } = await this.documents.getSettings();
-    const want = subfolders.filter((n) => /^0?2\b|technisch|plannen/i.test(n) || /^0?3\b|foto/i.test(n));
-    const g = this.documents.graph;
-    const kids = (await g.request('GET', `/drives/${driveId}/items/${known.folder_id}/children?$select=id,name,folder&$top=100`)).value || [];
-    return { driveId, folders: kids.filter((k) => k.folder && want.includes(k.name)) };
+    const g = this.documents.graph; const OK = /technisch|plannen|foto/i;
+    const dirs = async (id) => ((await g.request('GET', `/drives/${driveId}/items/${id}/children?$select=id,name,folder&$top=100`)).value || []).filter((k) => k.folder);
+    const project = await g.request('GET', `/drives/${driveId}/items/${known.folder_id}?$select=id,parentReference`);
+    const own = (await dirs(known.folder_id)).filter((k) => OK.test(k.name));
+    const parent = project && project.parentReference && project.parentReference.id;
+    const { shared = [] } = await this.documents.getSettings();
+    const common = parent ? (await dirs(parent)).filter((k) => OK.test(k.name) && shared.includes(k.name)) : [];
+    const folders = [];
+    for (const f of [...own, ...common]) {
+      folders.push(f);
+      // eslint-disable-next-line no-await-in-loop
+      if (!f.folder.childCount) continue; for (const s of (await dirs(f.id)).slice(0, 10)) folders.push({ ...s, name: `${f.name} / ${s.name}` }); // eslint-disable-line no-await-in-loop
+    }
+    return { driveId, folders };
   }
 
   async werfDocs(projectId) {

@@ -297,9 +297,7 @@ class PremiumService {
     const warnings = [];
     if (this.documents && this.documents.configured) {
       try {
-        const base = await this.documents.ensureProjectFolder(projectId); const { driveId } = await this.documents.drive();
-        const sub = (await this.documents.getSettings()).subfolders.find((x) => /documentatie/i.test(x)) || '06 Documentatie & handleidingen';
-        const folder = await this.documents._ensureChild(driveId, base.id, sub);
+        const folder = await this.documents.sharedFolder(projectId, 'asbuilt'); // as-builtdossier van de klant
         await this.documents.upload(folder.id, `Premieattest ${R.KIND_LABEL[d.kind].toLowerCase()} ${today()}.pdf`, pdf, user);
       } catch (e) { warnings.push(`Niet in het klantdossier bewaard: ${e.message}`); }
     }

@@ -4,16 +4,19 @@ const { graphError } = require('../m365/graphClient');
  * Documentenbeheer in SharePoint (Microsoft 365) via Microsoft Graph.
  *
  * Structuur in de documentbibliotheek van de site (SHAREPOINT_SITE_URL):
- *   <hoofdmap, standaard "Klanten"> / <klant> / <besteldatum + projecttitel> / <vaste submappen>
+ *   <hoofdmap, standaard "Klanten"> / <klant> / <overkoepelende mappen: offerte, algemene plannen, foto's, as-built>
+ *                                             / <besteldatum + projecttitel> / <technisch, keuring>
+ *   (indeling: dossierLayout.js)
  *
  * Veiligheid:
  *  - De app heeft (via Sites.Selected) enkel toegang tot die ene site.
  *  - Elke bewerking op een bestand/map wordt gecontroleerd: het moet BINNEN de hoofdmap liggen.
- *  - Gewone gebruikers (rol 'user') zien de financiële mappen niet (standaard "05 Facturen").
+ *  - Gewone gebruikers (rol 'user') zien de afgeschermde mappen niet (instelbaar).
  */
 const DEFAULTS = {
   root: 'Klanten',
-  subfolders: ['01 Offerte & bestelling', '02 Technisch & plannen', "03 Foto's", '04 Keuring & AREI', '05 Facturen', '06 Documentatie & handleidingen'],
+  shared: ['01 Offerte & bestelling', '02 Algemene plannen', "03 Foto's", '04 As-built documentatie & handleidingen'],
+  subfolders: ['Technisch & plannen', 'Keuring & AREI'],
   restricted: ['05 Facturen'],
 };
 const SETTINGS_KEY = 'documents';
@@ -63,16 +66,18 @@ class DocumentService {
     const D = this.defaults;
     return {
       root: v.root || D.root,
-      subfolders: Array.isArray(v.subfolders) ? v.subfolders : D.subfolders,
+      shared: Array.isArray(v.shared) ? v.shared : D.shared || [],
+      // zonder "shared" zijn het nog instellingen van de oude indeling (01-06 per project)
+      subfolders: Array.isArray(v.subfolders) && (Array.isArray(v.shared) || !D.shared) ? v.subfolders : D.subfolders,
       restricted: Array.isArray(v.restricted) ? v.restricted : D.restricted,
     };
   }
 
-  async saveSettings({ subfolders, restricted }) {
+  async saveSettings({ shared, subfolders, restricted }) {
     const clean = (arr) => (Array.isArray(arr) ? arr : String(arr || '').split('\n'))
       .map((x) => safeName(x, '')).filter(Boolean).slice(0, 30);
     const cur = await this.getSettings();
-    const next = { root: cur.root, subfolders: clean(subfolders), restricted: clean(restricted) };
+    const next = { root: cur.root, shared: shared === undefined ? cur.shared : clean(shared), subfolders: clean(subfolders), restricted: clean(restricted) };
     await this.pool.query(
       'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
       [this.settingsKey, JSON.stringify(next)]);
@@ -167,15 +172,23 @@ class DocumentService {
     const rootFolder = await this._rootFolder();
     const customer = await this._ensureChild(driveId, rootFolder.id, safeName(row.customer, 'Onbekende klant'));
     const folder = await this._ensureChild(driveId, customer.id, DocumentService.projectFolderName(row));
-    for (const sub of settings.subfolders) {
+    for (const [parent, sub] of [...settings.shared.map((n) => [customer.id, n]), ...settings.subfolders.map((n) => [folder.id, n])]) {
       // eslint-disable-next-line no-await-in-loop
-      await this._ensureChild(driveId, folder.id, sub);
+      await this._ensureChild(driveId, parent, sub);
     }
     await this.pool.query(
       `INSERT INTO document_folders (project_id, folder_id, web_url) VALUES ($1,$2,$3)
        ON CONFLICT (project_id) DO UPDATE SET folder_id = EXCLUDED.folder_id, web_url = EXCLUDED.web_url, created_at = now()`,
       [projectId, folder.id, folder.webUrl || null]);
     return this.graph.request('GET', `/drives/${driveId}/items/${folder.id}?$select=${SELECT}`);
+  }
+
+  /** Overkoepelende map van de klant voor dit project (kind: offerte, plannen, foto, asbuilt); bij verschillende werken de submap van dit werk. */
+  async sharedFolder(projectId, kind) {
+    const L = require('./dossierLayout'); const { driveId } = await this.drive(); const name = L.names(await this.getSettings())[kind];
+    const project = await this.ensureProjectFolder(projectId); const top = await this._ensureChild(driveId, project.parentReference.id, name);
+    const sub = await L.bucketForProject(this.pool, projectId).catch(() => null);
+    return sub ? this._ensureChild(driveId, top.id, safeName(sub)) : top;
   }
 
   /** Klantmap: alle projectmappen van deze klant aanmaken/terugvinden en de klantmap teruggeven. */
@@ -240,7 +253,17 @@ class DocumentService {
     const blocked = restricted.map((r) => r.toLowerCase());
     const visible = canSeeRestricted(user) ? children : children.filter((c) => !blocked.includes(c.name.toLowerCase()));
     visible.sort((a, b) => (!!b.folder - !!a.folder) || a.name.localeCompare(b.name, 'nl', { numeric: true }));
-    return { folder: DocumentService.view(item), path: rel, items: visible.map(DocumentService.view) };
+    // in een projectmap: de overkoepelende mappen van de klant erbij (offerte, plannen, foto's, as-built)
+    let shared = [];
+    if (rel.length === 2 && item.parentReference && item.parentReference.id) {
+      const { shared: want } = await this.getSettings();
+      if (want.length && !want.includes(item.name)) {
+        const sib = await this.graph.request('GET', `/drives/${driveId}/items/${item.parentReference.id}/children?$select=${SELECT}&$top=200`).catch(() => ({ value: [] }));
+        shared = (sib.value || []).filter((x) => x.folder && want.includes(x.name) && (canSeeRestricted(user) || !blocked.includes(x.name.toLowerCase())))
+          .sort((a, b) => a.name.localeCompare(b.name, 'nl', { numeric: true })).map(DocumentService.view);
+      }
+    }
+    return { folder: DocumentService.view(item), path: rel, items: visible.map(DocumentService.view), shared };
   }
 
   async rootListing(user) {

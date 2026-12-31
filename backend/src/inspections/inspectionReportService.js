@@ -172,11 +172,11 @@ class InspectionReportService {
     return { parsed, ...m, duplicateOf: dup ? dup.project_id : null, readable: text.replace(/-- \d+ of \d+ --/g, '').trim().length > 50 };
   }
 
-  /** Map "04 Keuring & AREI" van het project; een losse keuring krijgt een eigen map onder de klant. */
+  /** Map "Keuring & AREI" van het project; een losse keuring krijgt een eigen map onder de klant. */
   async _folder(projectId) {
     const { driveId } = await this.documents.drive();
     const settings = await this.documents.getSettings();
-    const sub = settings.subfolders.find((s) => /keuring/i.test(s)) || '04 Keuring & AREI';
+    const sub = settings.subfolders.find((s) => /keuring/i.test(s)) || 'Keuring & AREI';
     let base;
     if (/^los-/.test(projectId)) {
       const q = (await this.pool.query('SELECT customer_name, description, chosen_day, proposed_day FROM inspection_requests WHERE project_id = $1 AND standalone', [projectId])).rows[0];
