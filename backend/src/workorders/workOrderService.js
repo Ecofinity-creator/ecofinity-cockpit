@@ -209,7 +209,7 @@ class WorkOrderService {
     const f = DATE_RE.test(String(from || '')) ? String(from) : addDays(t, -2);
     const e = DATE_RE.test(String(to || '')) ? String(to) : addDays(t, 1);
     const agenda = this._agenda();
-    const week = await agenda.week(f, e, { viewer: user });
+    const week = await agenda.week(f, e, { viewer: user, maxAge: NEXT_MAX_AGE_MS, quick: true }); // niet wachten op Teamleader
     const people = await this._people();
     const ids = week.events.map((x) => x.id);
     const wo = ids.length ? (await this._q("SELECT id, event_id FROM work_orders WHERE source = 'planning' AND event_id = ANY($1)", [ids])).rows : [];
