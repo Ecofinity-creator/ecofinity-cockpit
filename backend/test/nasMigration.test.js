@@ -77,6 +77,9 @@ assert.strictEqual(N.targetOf({ decision: 'customer', target_customer: 'X', auto
 assert.strictEqual(N.targetOf({ decision: 'skip', auto_customer: 'X' }), null);
 console.log('nasMigration OK');
 
+const FT = (n) => (N.sortFolderTarget(n, subs) || '').slice(0, 2);
+assert.deepStrictEqual(["Foto's", 'Foto\u2019s werf', 'fotos', 'Plannen', '02 Plannen', 'Keuringsverslagen', 'Facturen', 'Offertes', 'Handleidingen'].map(FT), ['03', '03', '03', '02', '02', '04', '05', '01', '06']);
+assert.deepStrictEqual(['Gemeentehuis', 'Elektriciteit', 'Planet Fitness', 'Tides - Lemey', 'LOG', 'Fotografie Jan'].map(FT), ['', '', '', '', '', ''], 'eigen indeling blijft samen');
 // plan + sorteren met een nep-SharePoint
 (async () => {
   const items = new Map(); let seq = 0;
@@ -126,18 +129,21 @@ console.log('nasMigration OK');
   const a1 = put(plan.jobs[0]); const a2 = put(plan.jobs[1]);
   mk('luchtfoto.JPG', mkOnce("03 Foto's", projFolder.id).id, false); // staat er al: mag niet overschreven worden
   mk('Bjorn Van Riet.pdf', a1, false); mk('luchtfoto.JPG', a1, false); mk('notities.docx', mk('oud', a1).id, false); mk('Factuur 1.pdf', a2, false);
+  const ph = mk("Foto's werf 12.03.2024", a2); mk('IMG_1.jpg', mk('dag 1', ph.id).id, false); mk('Luchtfoto dak.jpg', mk('Gemeentehuis', a2).id, false);
   let r = await svc.sort();
   assert.strictEqual(r.folders, 0, 'niet sorteren voor de kopie klaar is');
   await svc.markCopied([1, 2]);
   r = await svc.sort({ budgetMs: -1 }); assert.strictEqual(r.left, 2, 'tijd op: volgende ronde verder');
   r = await svc.sort();
-  assert.deepStrictEqual([r.folders, r.moved, r.kept, r.left, r.errors.length], [2, 3, 1, 0, 0]);
+  assert.deepStrictEqual([r.folders, r.moved, r.kept, r.left, r.errors.length], [2, 4, 2, 0, 0]);
+  assert.strictEqual(items.get(ph.parent).name, "03 Foto's", 'fotomap als geheel mee');
   const where = (n) => { const it = [...items.values()].find((i) => i.name === n); const d = items.get(it.parent); return [items.get(d.parent).name, d.name].join('/'); };
   assert.strictEqual(where('Bjorn Van Riet.pdf'), '2026-01-01 Zonnepanelen/02 Technisch & plannen');
   assert.strictEqual(where('luchtfoto.JPG'), "2026-01-01 Zonnepanelen/03 Foto's");
   assert.strictEqual(where('luchtfoto (NAS).JPG'), "2026-01-01 Zonnepanelen/03 Foto's", 'naamconflict: NAS-versie ernaast');
   assert.strictEqual(where('Factuur 1.pdf'), 'Thuisbatterij (afgewerkt)/05 Facturen');
   assert.strictEqual(where('notities.docx'), 'Project/oud');
+  assert.strictEqual(where('IMG_1.jpg'), "Foto's werf 12.03.2024/dag 1"); assert.strictEqual(where('Luchtfoto dak.jpg'), 'Project/Gemeentehuis', 'indeling per gebouw blijft');
   assert.deepStrictEqual((await svc.plan()).jobs.map((j) => [j.id, j.sub[1]]), [[3, 'Thuisbatterij 2 (afgewerkt)']], 'gekopieerd = niet opnieuw; naam blijft vast');
   console.log('nas plan+sorteren OK');
 })().catch((e) => { console.error(e); process.exit(1); });

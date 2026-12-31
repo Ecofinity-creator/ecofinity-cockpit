@@ -7002,7 +7002,7 @@ function viewNas(){
     </div>
     <div class="panel" style="font-size:13px;">
       <h3>4. Sorteren in de vaste submappen</h3>
-      <div class="sub" style="margin-bottom:8px;">Alles komt eerst in "00 Van NAS" en gaat daarna naar 01 Offerte, 02 Technisch, 03 Foto's, 04 Keuring, 05 Facturen of 06 Documentatie. Wat niet herkend wordt, blijft in 00 Van NAS. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${planned.length}.</div>
+      <div class="sub" style="margin-bottom:8px;">Alles komt eerst in "00 Van NAS" en gaat daarna naar 01 Offerte, 02 Technisch, 03 Foto's, 04 Keuring, 05 Facturen of 06 Documentatie. Een submap gaat als geheel mee (bv. Foto's of Plannen); een eigen indeling per gebouw of techniek blijft samen in 00 Van NAS, net als wat niet herkend wordt. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${planned.length}.</div>
       <label>Kies nas-gekopieerd.txt (Downloads) <input type="file" accept=".txt" data-nasdone ${dis}></label>
       ${copied>sorted ? `<button class="pill-btn" data-nassort ${dis}>Verder sorteren (${copied-sorted})</button>` : ''}${msg}
     </div>`;
@@ -7011,7 +7011,7 @@ async function nasSortAll(){
   const tot = {moved:0, kept:0, folders:0, errors:[]}; let r, idle = 0;
   do { r = await nasCall('/sort', 'POST'); tot.moved += r.moved; tot.kept += r.kept; tot.folders += r.folders; tot.errors.push(...r.errors); idle = r.moved || r.folders ? 0 : idle+1;
     nasv.msg = `Sorteren… ${tot.folders} map(pen) klaar, nog ${r.left}. Laat dit scherm open.`; render(); } while(r.left > 0 && idle < 2);
-  nasv.msg = `Gesorteerd: ${tot.folders} map(pen), ${tot.moved} bestanden verplaatst, ${tot.kept} bleven in 00 Van NAS.${tot.errors.length ? ` ${tot.errors.length} fout(en): ${tot.errors.slice(0,3).join(' | ')}` : ''}`;
+  nasv.msg = `Gesorteerd: ${tot.folders} map(pen), ${tot.moved} bestanden of mappen verplaatst, ${tot.kept} bleven in 00 Van NAS.${tot.errors.length ? ` ${tot.errors.length} fout(en): ${tot.errors.slice(0,3).join(' | ')}` : ''}`;
   await loadNas();
 }
 function bindNas(){

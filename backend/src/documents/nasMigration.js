@@ -245,6 +245,24 @@ function sortTarget(fileName, { category = null, folderName = '' } = {}, subfold
 }
 
 /**
+ * In welke submap hoort een hele map van de NAS (bv. "Foto's", "Plannen", "Keuringsverslagen")? Pure functie, getest.
+ * null = een eigen indeling (gebouw, techniek, deelproject): die map blijft als geheel in 00 Van NAS.
+ */
+const FOLDER_KINDS = [
+  [/^03|foto/, /^(\d+\s*)?(foto'?s?|fotos|beelden|video'?s?|werffoto'?s?|luchtfoto'?s?)( .*)?$/],
+  [/^02|technisch|plan/, /^(\d+\s*)?(plan(nen|s)?|grondplan(nen)?|(elektrische? )?schema'?s?|tekeningen|technisch(e tekeningen|e plannen)?|ontwerp(en)?|autocad|dwg)( .*)?$/],
+  [/^04|keuring|arei/, /^(\d+\s*)?(keuring(en|sverslag(en)?)?|arei)( .*)?$/],
+  [/^05|factu/, /^(\d+\s*)?(factu(u)?r(en|atie)?|creditnota'?s?)( .*)?$/],
+  [/^01|offerte|bestelling/, /^(\d+\s*)?(offertes?|bestelling(en)?|orderbevestiging(en)?|prijs(aan)?vra(a)?g(en)?)( .*)?$/],
+  [/^06|documentatie|handleiding/, /^(\d+\s*)?(documentatie|handleiding(en)?|manuals?|datasheets?|technische fiches?|garantie)( .*)?$/],
+];
+function sortFolderTarget(name, subfolders = []) {
+  const n = norm(name).replace(/[\u2018\u2019`´]/g, "'").trim();
+  const hit = FOLDER_KINDS.find(([, re]) => re.test(n));
+  return (hit && subfolders.find((s) => hit[0].test(norm(s)))) || null;
+}
+
+/**
  * Alle mappen in één keer koppelen (pure functie, getest). ctx.projects zoals bij matchFolder, met closedAt = besteldatum.
  *  1. zeker project -> in dat project (een archiefmap die ouder is dan de bestelling hoort bij een vroeger werk: dan niet);
  *  2. gekende klant -> eigen map onder de klant;
@@ -413,7 +431,7 @@ class NasMigrationService {
 
   /** Verplaatsen zonder ooit te overschrijven: bestaat de naam al in de doelmap, dan "naam (NAS).pdf". */
   async _moveSafe(g, driveId, it, targetId, taken) {
-    const dot = it.name.lastIndexOf('.'); const base = dot > 0 ? it.name.slice(0, dot) : it.name; const ext = dot > 0 ? it.name.slice(dot) : '';
+    const dot = it.folder ? -1 : it.name.lastIndexOf('.'); const base = dot > 0 ? it.name.slice(0, dot) : it.name; const ext = dot > 0 ? it.name.slice(dot) : '';
     const set = taken[targetId] || (taken[targetId] = new Set());
     let name = it.name;
     for (let k = 1; set.has(name.toLowerCase()); k += 1) name = `${base} (NAS${k > 1 ? ` ${k}` : ''})${ext}`;
@@ -463,15 +481,14 @@ class NasMigrationService {
           // eslint-disable-next-line no-await-in-loop
           taken[targets[s]] = new Set((await listAll(tid)).map((x) => x.name.toLowerCase()));
         }
-        // alle bestanden (ook in submappen) doorlopen
-        const stack = [sub.id]; let paused = false;
-        while (stack.length && !paused) {
-          const cur = stack.pop();
+        // losse bestanden één voor één; een submap verhuist als geheel of blijft staan: de eigen indeling
+        // (gebouw, techniek, deelproject) blijft altijd bewaard (Steven, 31/12/2026)
+        let paused = false;
+        {
           // eslint-disable-next-line no-await-in-loop
-          for (const it of await listAll(cur)) {
-            if (it.folder) { stack.push(it.id); continue; }
+          for (const it of await listAll(sub.id)) {
             if (late()) { paused = true; break; } // volgende ronde verder: wat verplaatst is, staat niet meer in 00 Van NAS
-            const t = sortTarget(it.name, { category: f.category, folderName: cleanName(f.name) }, subfolders);
+            const t = it.folder ? sortFolderTarget(it.name, subfolders) : sortTarget(it.name, { category: f.category, folderName: cleanName(f.name) }, subfolders);
             if (!t || !targets[t]) { res.kept += 1; continue; }
             try {
               // eslint-disable-next-line no-await-in-loop
@@ -494,4 +511,4 @@ class NasMigrationService {
   }
 }
 
-module.exports = { matchAll, cleanName, splitName, oneOff, resolveCustomer, customerIndex, isoDay, NO_CUSTOMER, customerSubfolder, targetOf, NasMigrationService, parseCsv, customerFolders, matchFolder, sortTarget, INBOX };
+module.exports = { matchAll, cleanName, splitName, oneOff, resolveCustomer, customerIndex, isoDay, NO_CUSTOMER, customerSubfolder, targetOf, NasMigrationService, parseCsv, customerFolders, matchFolder, sortTarget, sortFolderTarget, INBOX };
