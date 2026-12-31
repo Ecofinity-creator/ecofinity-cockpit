@@ -313,6 +313,27 @@ class WorkOrderService {
     const proj = await one(`SELECT p.project_id, p.project_title FROM projects p WHERE p.project_id IN (
         SELECT project_id FROM project_appointments WHERE event_id = $1 UNION SELECT project_id FROM project_installations WHERE event_id = $1)
         ORDER BY COALESCE(p.closed, FALSE), p.project_id LIMIT 1`, [item.id]) || await this._projectFor(item.dealId);
+    return this._placeOf({ customer: item.customer, dealId: item.dealId, iv, proj });
+  }
+
+  /**
+   * Adres bij een klant die in de Planning gekozen is (nog geen afspraak). vanaf = id van een andere afspraak:
+   * dan ook de rit van daar naar hier (afspraak erna in de buurt).
+   */
+  async placeForCustomer({ type, id, dealId = null, from = null }, user = null) {
+    if (!['contact', 'company'].includes(type) || !/^[A-Za-z0-9-]{1,64}$/.test(String(id || ''))) throw fail(400, 'Ongeldige klant.');
+    const deal = dealId && /^[A-Za-z0-9-]{1,80}$/.test(String(dealId)) ? String(dealId) : null;
+    const out = await this._placeOf({ customer: { type, id: String(id) }, dealId: deal, iv: null, proj: await this._projectFor(deal) });
+    if (from && out.address) {
+      const start = await this.place(from, user);
+      if (start.address && this.routes) out.drive = await this.routes.between(start.address, out.address).then((x) => ({ km: x.km, min: x.min }), () => null);
+    }
+    return out;
+  }
+
+  async _placeOf({ customer: known, dealId, iv, proj }) {
+    const item = { customer: known, dealId };
+    const one = async (sql, p) => (await this._q(sql, p).catch(() => ({ rows: [] }))).rows[0] || null;
     const site = proj ? await one('SELECT line_1, postal_code, city, country FROM project_delivery_addresses WHERE project_id = $1 AND NOT same_as_customer', [proj.project_id]) : null;
     let customer = null; let error = null;
     try {
@@ -327,7 +348,9 @@ class WorkOrderService {
     const info = extractContactInfo(customer);
     const phones = info ? info.phones : [];
     if (iv && iv.customer_phone && !phones.some((p) => p.number.replace(/\D/g, '') === iv.customer_phone.replace(/\D/g, ''))) phones.unshift({ label: 'Tel', number: iv.customer_phone });
-    return { ...a, phones, projectId: proj ? proj.project_id : null, projectTitle: proj ? proj.project_title : null, error };
+    return { ...a, phones, projectId: proj ? proj.project_id : null, projectTitle: proj ? proj.project_title : null,
+      customer: customer ? customer.name || [customer.first_name, customer.last_name].filter(Boolean).join(' ') || null : null,
+      webUrl: customer && /^https:\/\/[^\s"'<>]+$/.test(String(customer.web_url || '')) ? customer.web_url : null, error };
   }
 
   /** Afspraak + bestaande werkbon (om in te vullen of aan te vullen). */

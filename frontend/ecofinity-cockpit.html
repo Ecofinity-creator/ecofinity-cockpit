@@ -15598,6 +15598,7 @@ function agOpenEvent(id){
   ag.cust = {q:'', results:null, loading:false, error:null};
   ag.dlg = { mode:'edit', kind:e.kind||'afspraak', source:e.source, id:e.id, title:e.title, date:e.date, endDate:e.endDate!==e.date?e.endDate:'', start:e.start, end:e.end, userIds:[...e.userIds], activityTypeId:e.activityTypeId||'', customer:e.customer?{...e.customer}:null, dealId:e.dealId, description:e.description||'', proposal:e.proposal, invite:e.invite||null, done:!!e.done, doneBy:e.doneBy||null, workOrder:!!e.workOrder, visitType:e.visitType||null, visitTypeSource:e.visitTypeSource||null, visitTypeReason:e.visitTypeReason||null, vtChoice: e.visitTypeSource==='manual' ? e.visitType : '', vtOrig: e.visitTypeSource==='manual' ? e.visitType : '', report:!!e.report, visitReportId:e.visitReportId||null, reportMissing:!!e.reportMissing, busy:false, error:null };
   ag.dlg.orig = {date:e.date, start:e.start, end:e.end, endDate:e.endDate||e.date};
+  ag.dlg.origCust = e.customer ? e.customer.id : null; ag.dlg.origDeal = e.dealId||null;
   render();
   if(e.kind!=='verlof') agLoadNotice(e.id);
 }
@@ -15737,6 +15738,45 @@ function agCapture(){
   const boxes = document.querySelectorAll('[data-aguser]'); if(boxes.length) d.userIds = [...boxes].filter(b=>b.checked).map(b=>b.dataset.aguser);
 }
 
+/* Waar woont de klant van deze afspraak? Adres, telefoon, klantfiche; bij een afspraak erna ook de rijtijd. */
+const agPlaces = {};
+function agPlaceKey(d){
+  if(d.mode==='edit' && d.id && (d.customer ? d.origCust===d.customer.id : d.dealId) && d.origDeal===(d.dealId||null)) return '/afspraak/' + encodeURIComponent(d.id) + '/plaats';
+  if(!d.customer || !d.customer.id) return null;
+  const q = new URLSearchParams(); if(d.dealId) q.set('deal', d.dealId); if(d.after) q.set('vanaf', d.after.id);
+  return '/klant/' + (d.customer.type==='company'?'company':'contact') + '/' + encodeURIComponent(d.customer.id) + '/plaats' + (q.toString() ? '?'+q : '');
+}
+async function agLoadPlace(key){
+  if(agPlaces[key]) return; agPlaces[key] = {loading:true};
+  try{ agPlaces[key] = state.connected ? {...await wbApi(key), at:Date.now()} : {address:'Voorbeeldstraat 1, 9660 Brakel', phones:[{label:'Gsm', number:'0470 00 00 00'}], webUrl:'https://focus.teamleader.eu/', drive: key.includes('vanaf=') ? {km:6.4, min:9} : null}; }
+  catch(err){ agPlaces[key] = {error: err.message}; }
+  const el = document.getElementById('agPlace'); if(el && el.dataset.key===key) el.innerHTML = agPlaceInner(key); // enkel dit blok: wat je typt, blijft staan
+}
+function agPlaceInner(key){
+  const p = agPlaces[key];
+  if(!p || p.loading) return '<span class="sub">Adres laden…</span>';
+  if(p.error && !p.address) return `<span class="sub">⚠ ${esc(p.error)}</span>`;
+  const m = a => encodeURIComponent(a), link = 'target="_blank" rel="noopener"';
+  return `${p.address ? `<div>📍 <a href="https://www.google.com/maps/search/?api=1&query=${m(p.address)}" ${link} title="Openen op de kaart"><b>${esc(p.address)}</b></a>${p.source==='leveradres project'?' <span class="sub">leveradres van het project</span>':''}</div>` : '<div class="sub">Geen adres op de klantfiche.</div>'}
+    ${p.drive ? `<div>🚗 <b>${p.drive.min} min</b> <span class="sub">(${String(p.drive.km).replace('.',',')} km) rijden vanaf de vorige afspraak</span></div>` : ''}
+    ${p.other ? `<div class="sub">Leveradres op de klantfiche: ${esc(p.other)}</div>` : ''}
+    <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:2px;">${(p.phones||[]).slice(0,3).map(t=>`<a href="tel:${esc(String(t.number).replace(/[^\d+]/g,''))}">📞 ${esc(t.number)}</a>`).join('')}
+      ${p.webUrl ? `<a href="${esc(p.webUrl)}" ${link}>👤 Klantfiche in Teamleader ↗</a>` : ''}</div>`;
+}
+function agPlaceBlock(d){
+  if(d.kind==='verlof') return ''; const key = agPlaceKey(d); if(!key) return '';
+  if(agPlaces[key] && (agPlaces[key].error || agPlaces[key].at < Date.now()-600e3)) delete agPlaces[key]; // na 10 min opnieuw
+  if(!agPlaces[key]) setTimeout(()=>agLoadPlace(key), 0);
+  return `<div id="agPlace" data-key="${esc(key)}" style="font-size:13px; line-height:1.6; margin-top:6px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fafbf8;">${agPlaceInner(key)}</div>`;
+}
+/** Nieuwe afspraak meteen na deze, zelfde medewerkers; bij het kiezen van een klant zie je de rijtijd. */
+function agOpenAfter(){
+  const d = ag.dlg; if(!d || d.mode!=='edit') return;
+  const day = d.endDate && d.endDate > d.date ? d.endDate : d.date;
+  const [h,m] = String(d.end||'12:00').split(':').map(Number), s = Math.min(h + (m||0)/60, 22);
+  const after = {id:d.id, name:(d.customer && d.customer.name) || d.title, end:d.end}, users = [...d.userIds];
+  agOpenNew(day, null, s, Math.min(s+1, 23)); ag.dlg.userIds = users; ag.dlg.after = after; render();
+}
 function agDialog(){
   const d = ag.dlg; if(!d) return '';
   const users = agMembers().all, types = (ag.data && ag.data.activityTypes) || [];
@@ -15757,7 +15797,8 @@ function agDialog(){
     ${d.reportMissing ? `<div class="warnbox" style="margin:0 0 6px;"><span class="ag-miss">⚠</span> De afspraak is voorbij, maar het verplichte ${d.visitType==='werk'?'werkbon':'bezoeksverslag'} ontbreekt nog.</div>` : ''}
     ${pr ? `<div style="font-size:13px; margin-bottom:4px;">Project: <b>${esc(pr.customer)}</b> — ${esc(pr.type||'')} · ${esc((phaseByCode(pr.currentPhaseCode)||{}).label||'')} <button class="backlink" data-agproject="${pr.id}" style="margin:0 0 0 6px; font-size:12px;">open project →</button></div>` : ''}
     ${lbl('TITEL')}<input type="text" id="ag_title" value="${esc(d.title)}" maxlength="180" style="width:100%;" placeholder="${isLeave?'Verlof, school, ziek…':''}">
-    ${isLeave ? '' : lbl('KLANT')+cust}
+    ${d.after ? `<div class="sub" style="margin-bottom:2px;">Na de afspraak bij <b>${esc(d.after.name||'')}</b> (tot ${esc(d.after.end||'')}). Kies een klant en je ziet hoever het rijden is.</div>` : ''}
+    ${isLeave ? '' : lbl('KLANT')+cust+agPlaceBlock(d)}
     ${isLeave ? '' : agProjectPicker(d)}
     <div class="four">
       <div>${lbl('DATUM')}<input type="date" id="ag_date" value="${esc(d.date)}" style="width:100%;"></div>
@@ -15780,6 +15821,7 @@ function agDialog(){
     ${d.error ? `<div class="warnbox crit" style="margin-top:10px;">${esc(d.error)}</div>` : ''}
     <div class="row" style="justify-content:space-between;">
       <div style="display:flex; gap:8px;">${d.mode==='edit' ? `<button class="q-btn ghost" data-agcancelev ${d.busy?'disabled':''} style="color:var(--brick); border-color:var(--brick);">${isLeave?'Verlof verwijderen':'Afspraak annuleren'}</button>` : ''}
+        ${d.mode==='edit' && !isLeave ? `<button class="q-btn ghost" data-agafter ${d.busy?'disabled':''} title="Nieuwe afspraak meteen hierna, met dezelfde medewerkers">+ Afspraak erna</button>` : ''}
         ${d.mode==='edit' && !isLeave && (d.vtChoice||d.visitType)!=='bezoek' && (d.vtChoice||d.visitType)!=='taak' ? `<button class="q-btn ghost" data-agwb="${esc(d.id)}" ${d.busy?'disabled':''}>📝 ${d.workOrder?'Werkbon bekijken / aanpassen':'Werkbon maken'}</button>` : ''}
         ${d.mode==='edit' && !isLeave && (d.vtChoice||d.visitType)==='bezoek' ? `<button class="q-btn ghost" data-agvr="${esc(d.id)}" ${d.busy?'disabled':''}>🗣 ${d.visitReportId?'Bezoeksverslag bekijken / aanpassen':'Bezoeksverslag maken'}</button>` : ''}
         ${d.mode==='edit' && !isLeave && (d.vtChoice||agAutoVt(d).type)==='taak' ? `<button class="q-btn ${d.done?'ghost':''}" data-agdlgdone ${d.busy?'disabled':''}>${d.done?'Taak terug openzetten':'✓ Taak klaar'}</button>` : ''}</div>
@@ -16143,7 +16185,7 @@ function bindAgenda(main){
   q('[data-agabs]').forEach(b=>b.addEventListener('click', ()=>{ ag.teamOpen = false; agOpenNew(null, b.dataset.agabs, null); ag.dlg.kind = 'verlof'; ag.dlg.title = 'Verlof'; ag.dlg.start = '00:00'; ag.dlg.end = '23:59'; render(); }));
   q('[data-agxdel]').forEach(b=>b.addEventListener('click', ()=>agRemoveMember(b.dataset.agxdel)));
   // automatische soort (bezoek/werk/taak) meteen herberekenen
-  ['ag_title','ag_activityTypeId','ag_dealId'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); ag.dlg.vtDirty = true; render(); }); });
+  ['ag_title','ag_activityTypeId','ag_dealId'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); const d0 = ag.dlg; d0.vtDirty = true; setTimeout(()=>{ if(ag.dlg===d0 && !d0.busy){ agCapture(); render(); } }, 250); }); }); // even wachten: anders verdwijnt de knop waarop je net klikt
   q('#ag_vt').forEach(el=>el.addEventListener('change', ()=>{ if(!ag.dlg) return; agCapture(); render(); }));
   ['ag_kind','ag_date','ag_endDate'].forEach(id=>{ const el = main.querySelector('#'+id); if(el) el.addEventListener('change', ()=>{
     const d = ag.dlg, oldDate = d && d.date, oldEnd = d && (d.endDate || d.date);
@@ -16181,6 +16223,7 @@ function bindAgenda(main){
   q('[data-agrate]').forEach(el=>el.addEventListener('change', ()=>{ const d = ag.dlg; if(!d) return; const again = d.pv && !d.pv.loading; agCapture(); if(again) agMailPreview(); else render(); }));
   q('[name="ag_ivb"]').forEach(el=>el.addEventListener('change', ()=>{ const d = ag.dlg; agCapture(); d.error = null; d.ivBilling = el.value; d.regieOn = el.value==='regie'; const o = agOpenRegie(d); d.dealId = d.regieOn && o.length===1 ? o[0].dealId : null; render(); if(d.regieOn) agRegieVat(d); }));
   q('#ag_regieProj').forEach(el=>el.addEventListener('change', ()=>{ agCapture(); ag.dlg.dealId = el.value || null; render(); }));
+  q('[data-agafter]').forEach(b=>b.addEventListener('click', ()=>{ agCapture(); agOpenAfter(); }));
   q('[data-agproject]').forEach(b=>b.addEventListener('click', ()=>{ const id = b.dataset.agproject; ag.dlg = null; openProject(id); }));
   const cq = main.querySelector('#agCustQ'); if(cq) cq.addEventListener('input', ()=>agSearchCust(cq.value));
   agBindCust();

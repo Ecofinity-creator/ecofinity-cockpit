@@ -349,6 +349,7 @@ async function main() {
     const routeGeo = new (require('./geo/housePhotoService').HousePhotoService)();
     const regie = new (require('./regie/regieService').RegieService)({ pool, client, timeService, workOrders, looseOrders, billing, routes: new (require('./geo/routeService').RouteService)({ geo: routeGeo }),
       depot: async () => { const r = await pool.query("SELECT value->>'startAddress' AS a FROM settings WHERE key = 'inspection_round'").catch(() => null); return (r && r.rows[0] && r.rows[0].a) || 'Riedeplein 15, 9660 Brakel'; } });
+    workOrders.routes = regie.routes; // rijtijd tussen twee afspraken in de Planning
     billing.regie = regie; // project in regie: conceptfactuur uit de gepresteerde uren
     app.use('/api/werk/regie', require('./api/regieRoutes')({ regie, allowedOrigins: config.allowedOrigins }));
     app.use('/api/bestellingen', require('./api/looseOrderRoutes')({ orders: looseOrders, allowedOrigins: config.allowedOrigins }));
