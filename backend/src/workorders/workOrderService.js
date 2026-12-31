@@ -19,6 +19,7 @@ const { pickNext, siteAddress } = require('./nextAppointment');
 const { extractContactInfo } = require('../quotes/quoteHelpers');
 
 const TZ = 'Europe/Brussels';
+const NEXT_MAX_AGE_MS = 5 * 60 * 1000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EVENT_RE = /^(L\d{1,9}|[A-Za-z0-9-]{8,64})$/;
 const FMT_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -233,7 +234,12 @@ class WorkOrderService {
   /** Startscherm van de app: de eigen eerstvolgende afspraak, wat er die dag nog volgt en welke verslagen ontbreken. */
   async next({ user = null, now = new Date() } = {}) {
     const t = FMT_DAY.format(now);
-    const week = await this._agenda().week(addDays(t, -14), addDays(t, 21), { viewer: user });
+    // elke open app vraagt dit elke minuut: Teamleader hoogstens om de 5 min (wijzigingen in de cockpit zijn meteen zichtbaar),
+    // en vragen meerdere mensen het tegelijk, dan maar één keer laden
+    const agenda = this._agenda(); const range = [addDays(t, -14), addDays(t, 21)];
+    if (!this._warm) this._warm = agenda.week(...range, { maxAge: NEXT_MAX_AGE_MS }).finally(() => { this._warm = null; });
+    await this._warm;
+    const week = await agenda.week(...range, { viewer: user, maxAge: NEXT_MAX_AGE_MS + 30 * 1000 });
     const people = await this._people();
     const mine = week.events.filter((x) => x.kind !== 'verlof' && !x.private && isMine(x, user, people));
     const { current, later, missing } = pickNext(mine, now);

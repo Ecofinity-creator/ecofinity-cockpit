@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, ErrorBox, Spinner } from '../../core/ui';
 import { Link, navigate } from '../../core/router';
-import { fmtDate } from '../../core/format';
+import { fmtDate, todayIso } from '../../core/format';
+import { useAuth } from '../../core/auth';
+import { NEXT_KEY } from '../../core/config';
 import { PlaceInfo } from './PlaceInfo';
 import { eventPath, getNext, VISIT, type NextInfo, type NextItem } from './api';
 
@@ -17,15 +19,26 @@ function dayLabel(date: string, today: string): string {
 }
 const hours = (a: NextItem) => (a.start ? `${a.start}${a.end ? `–${a.end}` : ''}` : '');
 
+/** Bewaarde stand van vandaag, van deze gebruiker en enkel als de afspraak nog niet voorbij is. */
+function readSaved(userId: number | undefined): NextInfo | null {
+  try {
+    const x = JSON.parse(localStorage.getItem(NEXT_KEY) || 'null') as { userId: number; d: NextInfo } | null;
+    if (!x || !userId || x.userId !== userId || x.d.today !== todayIso()) return null;
+    const a = x.d.current; const hm = new Date().toLocaleTimeString('nl-BE', { timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit' });
+    return a && a.date === x.d.today && a.end && a.end <= hm ? null : x.d;
+  } catch { return null; }
+}
+
 /** Bovenaan het startscherm: de afspraak die nu loopt of de eerstvolgende; schuift vanzelf door in de loop van de dag. */
 export function NextAppointment() {
-  const [d, setD] = useState<NextInfo | null>(null);
+  const { user } = useAuth();
+  const [d, setD] = useState<NextInfo | null>(() => readSaved(user?.id));
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
   const load = () => {
     if (busy.current) return;
     busy.current = true;
-    getNext().then((r) => { setD(r); setError(null); }).catch((e) => setError((e as Error).message)).finally(() => { busy.current = false; });
+    getNext().then((r) => { setD(r); setError(null); try { localStorage.setItem(NEXT_KEY, JSON.stringify({ userId: user?.id, d: r })); } catch { /* */ } }).catch((e) => setError((e as Error).message)).finally(() => { busy.current = false; });
   };
   useEffect(() => {
     load();
@@ -51,7 +64,7 @@ export function NextAppointment() {
           {a.proposal ? <div style={{ marginTop: 6 }}><Badge tone="orange">nog niet bevestigd door de klant</Badge></div> : null}
           {a.technicians ? <div className="muted small" style={{ marginTop: 4 }}>👷 {a.technicians}</div> : null}
           {a.description ? <div className="muted small clamp2" style={{ marginTop: 6 }}>{a.description}</div> : null}
-          <PlaceInfo eventId={a.eventId} />
+          {a.customer || a.visitType !== 'taak' ? <PlaceInfo eventId={a.eventId} /> : null}
           <div className="next-buttons">
             {a.visitType === 'werk' && !a.interventionId && !a.lmraId && a.date === d.today ? <Button variant="ghost" className="btn-block" onClick={() => navigate(`/werf/nieuw?afspraak=${encodeURIComponent(a.eventId)}`)}>🦺 Risicoanalyse invullen</Button> : null}
             <Button className="btn-block" onClick={() => navigate(eventPath(a))}>{a.interventionId ? '🛠 Interventie openen' : ACTION[a.visitType || 'werk']}</Button>

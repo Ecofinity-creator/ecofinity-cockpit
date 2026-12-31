@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, onUnauthorized } from './api';
-import { getToken, setToken } from './config';
+import { getToken, NEXT_KEY, setToken } from './config';
 
 export type Role = 'admin' | 'supervisor' | 'user';
 export interface User { id: number; name: string; email: string; role: Role; mfa?: boolean; microsoft?: boolean }
@@ -72,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginMfa = (ticket: string, code: string) => api<LoginResult>('/api/auth/login/mfa', { body: { ticket, code } });
   const logout = async () => {
     try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* offline: lokaal toch afmelden */ }
+    try { localStorage.removeItem(NEXT_KEY); } catch { /* */ }
     setToken(null); setUser(null);
   };
   return <Ctx.Provider value={{ user, loading, error, login, loginMfa, complete, microsoftError, logout }}>{children}</Ctx.Provider>;

@@ -604,12 +604,12 @@ class AgendaService {
     for (const it of items) if (it.customer) it.customer.name = this._names.get(it.customer.id) || null;
   }
 
-  async week(from, to, { fresh = false, viewer = null } = {}) {
+  async week(from, to, { fresh = false, viewer = null, maxAge = CACHE_MS } = {}) {
     ({ from, to } = validateRange(from, to));
     const key = `${from}|${to}`;
     const { users, activityTypes } = await this.lookups();
     let hit = this._cache.get(key);
-    if (fresh || !hit || Date.now() - hit.at >= CACHE_MS) {
+    if (fresh || !hit || Date.now() - hit.at >= maxAge) {
       const events = await this.source.list(from, to);
       const items = events.filter((e) => e.starts_at).map(toItem).filter((it) => overlaps(it, from, to));
       await this._fillNames(items);
