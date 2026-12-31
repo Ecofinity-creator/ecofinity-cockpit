@@ -332,7 +332,7 @@ async function main() {
     // interventies: installatie, facturatie, planning, werkbon, klantmails, alarm, mail uit info@
     // werkbonnen: overzicht + pdf, uit interventies en uit afspraken in de Planning (vóór /api/werk)
     const woHolder = { agenda: null };
-    const workOrders = new (require('./workorders/workOrderService').WorkOrderService)({ pool, client, getAgenda: () => woHolder.agenda });
+    const workOrders = new (require('./workorders/workOrderService').WorkOrderService)({ pool, client, getAgenda: () => woHolder.agenda, openPoints });
     app.use('/api/werk/werkbonnen', require('./api/workOrderRoutes')({ workOrders, allowedOrigins: config.allowedOrigins }));
     // soort afspraak (bezoek/werk/taak) + bezoeksverslagen + ontbrekende verslagen (vóór /api/werk)
     lmraService.events = workOrders; // LMRA vanuit een afspraak (ook zonder project)
@@ -355,6 +355,7 @@ async function main() {
     app.use('/api/werk', require('./api/workItemsRoutes')({ client, pool, allowedOrigins: config.allowedOrigins, loanReminders, interventions }));
     // tickets (service@/support@ -> gedeelde mailbox, standaard tickets@ecofinity.eu; in te stellen bij Instellingen -> Tickets)
     tickets = new (require('./tickets/ticketService').TicketService)({ pool, client, mailService, mailConfig: config.mail, defaultMailbox: process.env.TICKET_MAILBOX || 'tickets@ecofinity.eu' });
+    interventions.openPoints = openPoints;
     tickets.interventions = interventions;
     tickets.ticketBilling = new (require('./tickets/ticketBilling').TicketBilling)({ pool, client, billing, interventions });
     app.use('/api/tickets', require('./api/ticketRoutes')({ tickets, allowedOrigins: config.allowedOrigins }));

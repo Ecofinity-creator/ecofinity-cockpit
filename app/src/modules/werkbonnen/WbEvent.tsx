@@ -5,6 +5,7 @@ import { fmtDate, fmtDateTime } from '../../core/format';
 import { EventPhotos, PhotoSection } from '../../core/PhotoSection';
 import { SignaturePad } from '../../core/SignaturePad';
 import { openPdf } from '../../core/pdf';
+import { emptyNext, NextTimeFields, type NextTimeValue } from './NextTime';
 import { PlaceInfo } from './PlaceInfo';
 import { getForEvent, pdfPath, saveForEvent, VISIT, type EventInfo, type WorkOrder } from './api';
 
@@ -21,6 +22,8 @@ export function WbEvent({ eventId }: { eventId: string }) {
   const [travel, setTravel] = useState(true);
   const [mats, setMats] = useState<Mat[]>([]);
   const [followUp, setFollowUp] = useState(false);
+  const [next, setNext] = useState<NextTimeValue>(emptyNext);
+  const [nextErr, setNextErr] = useState<string | null>(null);
   const [sigName, setSigName] = useState('');
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,6 +33,7 @@ export function WbEvent({ eventId }: { eventId: string }) {
   const fill = (w: WorkOrder | null) => {
     setText(w ? w.text : ''); setHours(w ? String(w.hours).replace('.', ',') : ''); setTravel(w ? w.travel : true);
     setMats(w ? w.materials.map((m) => ({ desc: m.desc, qty: String(m.qty).replace('.', ',') })) : []);
+    setNext(w && w.nextTime && w.nextTime.status === 'open' ? { text: w.nextTime.text, material: w.nextTime.material } : emptyNext);
     setFollowUp(w ? w.followUp : false); setSigName(w && w.signatureName ? w.signatureName : ''); setSig(null);
   };
   const load = () => {
@@ -45,10 +49,11 @@ export function WbEvent({ eventId }: { eventId: string }) {
     if (!sig && !(wo && wo.hasSignature) && !followUp && !confirm('Zonder handtekening van de klant bewaren?')) return;
     setBusy(true); setSaveErr(null);
     try {
-      await saveForEvent(eventId, {
-        text, hours: hours.replace(',', '.') || 0, travel, followUp, signatureName: sigName || null, signaturePng: sig,
+      const res = await saveForEvent(eventId, {
+        text, hours: hours.replace(',', '.') || 0, travel, followUp, signatureName: sigName || null, signaturePng: sig, nextTime: next,
         materials: mats.filter((m) => m.desc.trim()).map((m) => ({ desc: m.desc.trim(), qty: Number(m.qty.replace(',', '.')) || 1 })),
       });
+      setNextErr(res.nextError || null);
       const r = await getForEvent(eventId);
       setWo(r.workOrder); fill(r.workOrder); setEditing(false); setSaved(true);
     } catch (e) { setSaveErr((e as Error).message); }
@@ -80,6 +85,7 @@ export function WbEvent({ eventId }: { eventId: string }) {
       ) : ev.lmraId ? <div className="muted small" style={{ margin: '4px 0 8px' }}>🦺 Risicoanalyse ingevuld ✓</div> : null}
 
       {saved ? <Notice>✓ Werkbon bewaard.</Notice> : null}
+      {nextErr ? <Notice tone="warn">“Volgende keer niet vergeten” is niet bewaard: {nextErr}</Notice> : null}
 
       {wo && !editing ? (
         <section className="section">
@@ -87,6 +93,14 @@ export function WbEvent({ eventId }: { eventId: string }) {
           <div style={{ whiteSpace: 'pre-wrap' }}>{wo.text}</div>
           <div className="muted small" style={{ marginTop: 6 }}>{String(wo.hours).replace('.', ',')} uur{wo.travel ? ' · verplaatsing' : ''}{wo.followUp ? ' · vervolgbezoek nodig' : ''}</div>
           {wo.materials.length ? <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>{wo.materials.map((m, i) => <li key={i}>{String(m.qty).replace('.', ',')} × {m.desc}</li>)}</ul> : null}
+          {wo.nextTime && wo.nextTime.status !== 'geschrapt' ? (
+            <div style={{ marginTop: 8 }}>
+              <b>📌 Volgende keer niet vergeten</b>{wo.nextTime.status === 'opgelost' ? <> <Badge tone="green">✓ opgelost</Badge></> : null}
+              <div style={{ whiteSpace: 'pre-wrap' }}>{wo.nextTime.text}</div>
+              {wo.nextTime.material ? <div>🧰 {wo.nextTime.material}</div> : null}
+              <button className="linkbtn" onClick={() => navigate(`/punten/klant/${encodeURIComponent(wo.nextTime!.customerKey)}`)}>Open punten van deze klant</button>
+            </div>
+          ) : null}
           <div style={{ marginTop: 6 }}>{wo.hasSignature ? <Badge tone="green">✍ getekend{wo.signatureName ? ` door ${wo.signatureName}` : ''}</Badge> : <Badge tone="orange">niet getekend</Badge>}</div>
           <div className="muted small" style={{ marginTop: 6 }}>{wo.createdBy} · {fmtDateTime(wo.createdAt)}{wo.updatedBy && wo.updatedAt !== wo.createdAt ? ` · aangepast door ${wo.updatedBy}` : ''}</div>
           <ErrorBox error={saveErr} />
@@ -121,6 +135,7 @@ export function WbEvent({ eventId }: { eventId: string }) {
             </div>
           </Field>
           <label className="check"><input type="checkbox" checked={followUp} onChange={(e) => setFollowUp(e.target.checked)} /> Nog niet afgewerkt: vervolgbezoek nodig</label>
+          <NextTimeFields value={next} onChange={setNext} />
           <Field label="Naam klant (handtekening)"><Input value={sigName} onChange={(e) => setSigName(e.target.value)} placeholder={ev.customer || ''} /></Field>
           {wo && wo.hasSignature ? <div className="muted small" style={{ marginBottom: 6 }}>De klant tekende al. Teken opnieuw om de handtekening te vervangen.</div> : null}
           <SignaturePad value={sig} onChange={setSig} />

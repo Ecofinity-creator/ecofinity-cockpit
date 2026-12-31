@@ -289,21 +289,27 @@ class InterventionService {
        WHERE id = $1`,
       [iv.id, JSON.stringify(wo), status, wo.by, followUp && finish]);
     // ook in het werkbonnen-overzicht (elke werkbon apart, ook bij een vervolgbezoek)
+    let nextError = null;
     try {
       // betalende interventie: de werkbon hoort op het regieproject van de afspraak, niet op het project van de installatie
       const rp = iv.event_id ? (await this.pool.query(`SELECT p.project_id FROM agenda_event_project a JOIN projects p ON p.deal_id = a.deal_id WHERE a.event_id = $1 AND a.deal_id LIKE 'regie-%'`, [String(iv.event_id)])).rows[0] : null;
       const planned = iv.planned_date instanceof Date ? FMT_DAY.format(iv.planned_date) : iv.planned_date ? String(iv.planned_date).slice(0, 10) : null;
-      await this.pool.query(
+      const ins = await this.pool.query(
         `INSERT INTO work_orders (source, intervention_id, event_id, work_date, start_time, end_time, customer_name, customer_type, customer_id, customer_email,
            customer_address, project_id, title, text, hours, travel, materials, follow_up, technicians, signature_name, signature_png, legacy_key, created_by, updated_by)
          VALUES ('interventie', $1, $2, LEAST(COALESCE($22::date, (now() AT TIME ZONE 'Europe/Brussels')::date), (now() AT TIME ZONE 'Europe/Brussels')::date), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21)
-         ON CONFLICT (legacy_key) DO NOTHING`,
+         ON CONFLICT (legacy_key) DO NOTHING RETURNING id`,
         [iv.id, iv.event_id || null, iv.planned_start || null, iv.planned_end || null, iv.customer_name, iv.customer_type || null, iv.customer_id || null,
           iv.customer_email || null, iv.customer_address || null, (rp && rp.project_id) || iv.project_id || null, String(iv.description || '').slice(0, 200),
           wo.text, wo.hours, wo.travel, JSON.stringify(wo.materials), wo.followUp, iv.assigned_names || null, wo.signatureName, wo.signaturePng,
           `iv-${iv.id}-${wo.at}`, wo.by, planned]);
+      if (ins.rows && ins.rows[0]) {
+        nextError = await require('../workorders/workOrderService').saveNextTime(this.openPoints, body.nextTime, {
+          workOrderId: Number(ins.rows[0].id), projectId: iv.project_id || null, customer: { type: iv.customer_type, id: iv.customer_id, name: iv.customer_name },
+        }, wo.by);
+      }
     } catch (e) { console.warn('[interventies] werkbon in overzicht:', e.message); }
-    const out = { ok: true, status, followUp };
+    const out = { ok: true, status, followUp, ...(nextError ? { nextError } : {}) };
     if (finish && sendReport) out.report = await this.sendReport(iv.id, wo.by);
     if (finish && invoice && iv.billing === 'betalend' && !followUp) {
       try { out.invoice = await this.createInvoice(iv.id, wo.by); } catch (e) { out.invoice = { created: false, error: e.message }; }

@@ -4,6 +4,7 @@ import { navigate } from '../../core/router';
 import { fmtDate, fmtDateTime, isoDay } from '../../core/format';
 import { PhotoSection } from '../../core/PhotoSection';
 import { SignaturePad } from '../../core/SignaturePad';
+import { emptyNext, NextTimeFields, type NextTimeValue } from '../werkbonnen/NextTime';
 import { BILLING_LABEL, getIntervention, saveWorkOrder, type Intervention, type SaveResult } from './api';
 
 type Mat = { desc: string; qty: string };
@@ -16,6 +17,7 @@ export function IvDetail({ id }: { id: number }) {
   const [travel, setTravel] = useState(true);
   const [mats, setMats] = useState<Mat[]>([]);
   const [followUp, setFollowUp] = useState(false);
+  const [next, setNext] = useState<NextTimeValue>(emptyNext);
   const [sigName, setSigName] = useState('');
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,7 +32,7 @@ export function IvDetail({ id }: { id: number }) {
     setBusy(true); setSaveErr(null);
     try {
       const r = await saveWorkOrder(id, {
-        text, hours: hours || 0, travel, followUp, signatureName: sigName || null, signaturePng: sig,
+        text, hours: hours || 0, travel, followUp, signatureName: sigName || null, signaturePng: sig, nextTime: next,
         materials: mats.filter((m) => m.desc.trim()).map((m) => ({ desc: m.desc.trim(), qty: Number(m.qty.replace(',', '.')) || 1 })),
       });
       setDone(r);
@@ -47,6 +49,7 @@ export function IvDetail({ id }: { id: number }) {
     return (
       <Page title="Werkbon bewaard" backTo="/interventies">
         <Notice>{done.followUp ? '✓ Werkbon bewaard. De interventie blijft open voor een vervolgbezoek.' : '✓ Werkbon bewaard en interventie afgewerkt.'}</Notice>
+        {done.nextError ? <Notice tone="warn">“Volgende keer niet vergeten” is niet bewaard: {done.nextError}</Notice> : null}
         {done.report ? <p className="muted">{done.report.sent ? `✉ Verslag gemaild naar ${(done.report.to || []).join(', ')}` : `Verslag niet gemaild: ${done.report.error || done.report.skipped || ''}`}</p> : null}
         {done.invoice ? <p className="muted">{done.invoice.created ? '🧾 Conceptfactuur klaargezet voor de boekhouding.' : `Factuur: ${done.invoice.error || done.invoice.reason}`}</p> : null}
         <Button onClick={() => navigate('/interventies', true)}>Terug naar de lijst</Button>
@@ -99,6 +102,7 @@ export function IvDetail({ id }: { id: number }) {
             </div>
           </Field>
           <label className="check"><input type="checkbox" checked={followUp} onChange={(e) => setFollowUp(e.target.checked)} /> Nog niet opgelost: vervolgbezoek nodig</label>
+          <NextTimeFields value={next} onChange={setNext} />
           <Field label="Naam klant (handtekening)"><Input value={sigName} onChange={(e) => setSigName(e.target.value)} placeholder={iv.customer_name} /></Field>
           <SignaturePad value={sig} onChange={setSig} />
           <ErrorBox error={saveErr} />

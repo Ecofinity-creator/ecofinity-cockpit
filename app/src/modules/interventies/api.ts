@@ -13,7 +13,7 @@ export interface Intervention {
   warranty?: { until: string; inWarranty: boolean } | null;
 }
 export interface SaveResult {
-  ok: boolean; status: string; followUp: boolean;
+  ok: boolean; status: string; followUp: boolean; nextError?: string;
   report?: { sent: boolean; to?: string[]; error?: string; skipped?: string };
   invoice?: { created: boolean; error?: string; reason?: string };
 }

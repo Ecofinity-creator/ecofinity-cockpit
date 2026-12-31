@@ -123,6 +123,27 @@ const { descriptionBlock, stripBlock, withBlock, matchVisits, MARK_START, OpenPo
   assert.deepStrictEqual(ov.customers.map((c) => c.customerKey), ['naam:familie peeters']);
   const counts = await svc.countsByProject();
   assert.strictEqual(counts.byProject.get('tp3'), 1);
+
+  /* ---------- "volgende keer niet vergeten" op een werkbon ---------- */
+  const cust = { type: 'contact', id: 'c1', name: 'Jan Janssens' };
+  const w1 = await svc.saveFromWorkOrder({ workOrderId: 901, customer: cust }, { text: 'Filter nakijken', material: 'ladder' }, { name: 'Tom' });
+  assert.strictEqual(w1.customerKey, 'contact:c1');
+  await svc.saveFromWorkOrder({ workOrderId: 901, customer: cust }, { text: 'Filter vervangen', material: 'ladder' }, { name: 'Tom' });
+  let wp = (await svc.openForKey('contact:c1')).filter((x) => x.source === 'werkbon');
+  assert.deepStrictEqual(wp.map((x) => [x.text, x.material, !!x.projectId]), [['Filter vervangen', 'ladder', true]], 'aanpassen = zelfde punt');
+  await svc.resolve(w1.id, { outcome: 'opgelost' }, { name: 'Tom' });
+  assert.ok((await svc.saveFromWorkOrder({ workOrderId: 901, customer: cust }, { text: 'Filter vervangen', material: 'ladder' }, null)).closed, 'afgevinkt komt niet terug');
+  await svc.saveFromWorkOrder({ workOrderId: 902, customer: cust }, { text: '', material: 'dakpannen' }, null);
+  assert.strictEqual((await svc.openForKey('contact:c1'))[0].text, 'Materiaal meenemen');
+  await svc.saveFromWorkOrder({ workOrderId: 902, customer: cust }, { text: ' ', material: '' }, null);
+  assert.strictEqual((await svc.openForKey('contact:c1')).length, 0, 'leeggemaakt = geschrapt');
+  // klant zonder project: punt op de klant zelf, en het volgende bezoek wordt herkend
+  await svc.saveFromWorkOrder({ workOrderId: 903, customer: { type: 'company', id: 'zz9', name: 'Bakkerij Nieuw' } }, { text: 'Kraan spoelen' }, null);
+  await svc.syncRound([{ id: 'e9', title: 'Onderhoud', starts_at: `${tomorrow}T08:00:00+00:00`, links: [{ type: 'company', id: 'zz9' }] }], new Map());
+  assert.strictEqual((await svc.forCustomer('company:zz9')).visits.length, 1);
+  assert.strictEqual((await svc.forCustomer('company:zz9')).points[0].projectId, null);
+  await assert.rejects(svc.saveFromWorkOrder({ workOrderId: 904, customer: null }, { text: 'x' }, null), /geen klant/);
+  await pool.query('DELETE FROM open_points; DELETE FROM open_point_visits');
   await pool.end();
   console.log('OPEN POINTS TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -58,6 +58,7 @@ function toView(r) {
     signatureName: r.signature_name || null, hasSignature: !!(r.has_signature || r.signature_png),
     createdBy: r.created_by || null, createdAt: r.created_at, updatedBy: r.updated_by || null, updatedAt: r.updated_at,
     photos: r.photo_count != null ? Number(r.photo_count) : undefined,
+    nextTime: r.next_text ? { text: r.next_text, material: r.next_material || '', status: r.next_status, customerKey: r.next_key } : null,
   };
 }
 
@@ -82,11 +83,23 @@ function isMine(item, user, users) {
 }
 
 const SELECT = `SELECT w.*, (w.signature_png IS NOT NULL) AS has_signature, p.project_title,
-  (SELECT count(*) FROM photos f WHERE f.kind = 'werkbon' AND f.entity_id = w.id) AS photo_count
-  FROM work_orders w LEFT JOIN LATERAL (SELECT project_title FROM projects WHERE project_id = w.project_id LIMIT 1) p ON TRUE`;
+  (SELECT count(*) FROM photos f WHERE f.kind = 'werkbon' AND f.entity_id = w.id) AS photo_count,
+  np.text AS next_text, np.material AS next_material, np.status AS next_status, np.customer_key AS next_key
+  FROM work_orders w LEFT JOIN LATERAL (SELECT project_title FROM projects WHERE project_id = w.project_id LIMIT 1) p ON TRUE
+  LEFT JOIN LATERAL (SELECT text, material, status, customer_key FROM open_points WHERE work_order_id = w.id ORDER BY (status = 'open') DESC, id DESC LIMIT 1) np ON TRUE`;
+
+/** "Volgende keer niet vergeten" bewaren; mislukt dat, dan blijft de werkbon wel bewaard. -> foutmelding of null */
+async function saveNextTime(openPoints, next, ctx, who) {
+  if (!openPoints || !next || typeof next !== 'object') return null;
+  try { await openPoints.saveFromWorkOrder(ctx, next, who ? { name: who } : null); return null; } catch (e) {
+    console.warn('[werkbonnen] volgende keer niet vergeten:', e.message);
+    return e.message;
+  }
+}
 
 class WorkOrderService {
-  constructor({ pool, getAgenda = () => null, client = null }) {
+  constructor({ pool, getAgenda = () => null, client = null, openPoints = null }) {
+    this.openPoints = openPoints; // "volgende keer niet vergeten" komt bij de open punten van de klant
     this.pool = pool;
     this.getAgenda = getAgenda;
     this.client = client;
@@ -389,7 +402,11 @@ class WorkOrderService {
         ON CONFLICT (event_id) DO UPDATE SET visit_type = 'werk', set_by = EXCLUDED.set_by, set_at = now()`, [String(item.id), who]).catch(() => {});
     }
     if (this.getAgenda() && this.getAgenda().invalidate) this.getAgenda().invalidate();
-    return { ok: true, id: Number(r.rows[0].id), ref: ref(r.rows[0].id), created: !!r.rows[0].inserted };
+    // een oudere versie van de app stuurt nextTime niet mee: dan blijft het punt zoals het is
+    const nextError = await saveNextTime(this.openPoints, body.nextTime, {
+      workOrderId: Number(r.rows[0].id), projectId: proj ? proj.project_id : null, customer: item.customer,
+    }, who);
+    return { ok: true, id: Number(r.rows[0].id), ref: ref(r.rows[0].id), created: !!r.rows[0].inserted, ...(nextError ? { nextError } : {}) };
   }
 
   /** Werkbon verwijderen (enkel beheerders/supervisors; enkel werkbonnen uit de Planning). */
@@ -485,4 +502,4 @@ function buildPdf(w, { company = null, signaturePng = null, intervention = {} } 
   });
 }
 
-module.exports = { WorkOrderService, buildPdf, listFilters, toView, technicianNames, isMine, ref };
+module.exports = { WorkOrderService, buildPdf, listFilters, toView, technicianNames, isMine, ref, saveNextTime };
