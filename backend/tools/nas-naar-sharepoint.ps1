@@ -5,7 +5,9 @@
   volgens het kopieerplan uit de cockpit (Documenten -> NAS-verhuis -> "Kopieerplan downloaden").
 
   - De NAS blijft ONGEWIJZIGD: er wordt enkel gelezen.
-  - Opnieuw starten mag: bestanden die al in SharePoint staan (zelfde naam en grootte) worden overgeslagen.
+  - In SharePoint wordt NOOIT iets overschreven of verwijderd. Staat er al een bestand met dezelfde naam en grootte,
+    dan wordt het overgeslagen. Is de inhoud anders, dan komt de versie van de NAS ernaast als "naam (NAS).pdf".
+  - Opnieuw starten mag.
   - Grote bestanden gaan in stukken van 10 MB.
   - Aanmelden gebeurt met je eigen Microsoft 365-account (beheerder).
 
@@ -91,22 +93,47 @@ function EnsureFolder([string]$parentId, [string]$name) {
   return $f.id
 }
 
+# -1 = bestaat niet. Bij een andere fout (netwerk, te druk) stoppen we voor dit bestand: nooit gokken dat het vrij is.
 function ExistingSize([string]$parentId, [string]$name) {
-  try { return [int64](Graph GET "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name)?`$select=size" $null 3).size } catch { return -1 }
+  try { return [int64](Graph GET "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name)?`$select=size").size }
+  catch {
+    $code = 0
+    try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+    if ($code -eq 404 -or $_.Exception.Message -match 'itemNotFound|NotFound') { return -1 }
+    throw
+  }
+}
+
+# Naam die nog vrij is. Leeg = hetzelfde bestand (naam en grootte) staat er al.
+function FreeName([string]$parentId, [string]$name, [int64]$size) {
+  $base = [System.IO.Path]::GetFileNameWithoutExtension($name)
+  $ext = [System.IO.Path]::GetExtension($name)
+  for ($k = 0; $k -le 20; $k++) {
+    $try = if ($k -eq 0) { $name } elseif ($k -eq 1) { "$base (NAS)$ext" } else { "$base (NAS $k)$ext" }
+    $there = ExistingSize $parentId $try
+    if ($there -eq $size) { return '' }
+    if ($there -lt 0) { return $try }
+  }
+  throw "Geen vrije naam gevonden voor $name"
 }
 
 function UploadFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
   $modified = $file.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
   if ($file.Length -le $SMALL) {
-    $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/content?@microsoft.graph.conflictBehavior=replace"
+    $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/content?@microsoft.graph.conflictBehavior=fail"
     for ($i = 1; $i -le 5; $i++) {
       try { $item = Invoke-MgGraphRequest -Method PUT -Uri $uri -InputFilePath $file.FullName -ContentType 'application/octet-stream'; break }
-      catch { if ($i -eq 5) { throw }; Start-Sleep -Seconds ([math]::Pow(2, $i)) }
+      catch {
+        # vorige poging toch gelukt (antwoord verloren gegaan)? dan staat het bestand er al volledig
+        if ($i -gt 1 -and (ExistingSize $parentId $name) -eq $file.Length) { return }
+        if ($i -eq 5) { throw }
+        Start-Sleep -Seconds ([math]::Pow(2, $i))
+      }
     }
     try { Graph PATCH "https://graph.microsoft.com/v1.0/drives/$driveId/items/$($item.id)" @{ fileSystemInfo = @{ lastModifiedDateTime = $modified } } | Out-Null } catch {}
     return
   }
-  $session = Graph POST "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/createUploadSession" @{ item = @{ '@microsoft.graph.conflictBehavior' = 'replace'; fileSystemInfo = @{ lastModifiedDateTime = $modified } } }
+  $session = Graph POST "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/createUploadSession" @{ item = @{ '@microsoft.graph.conflictBehavior' = 'fail'; fileSystemInfo = @{ lastModifiedDateTime = $modified } } }
   $url = $session.uploadUrl
   $stream = [System.IO.File]::OpenRead($file.FullName)
   try {
@@ -145,15 +172,17 @@ foreach ($job in $jobs) {
   $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
       $_.FullName -notmatch $SKIP_DIRS -and ($SKIP_NAMES -notcontains $_.Name.ToLower()) -and -not $_.Name.StartsWith('~$')
     })
-  $copied = 0; $skipped = 0; $errors = 0
+  $copied = 0; $skipped = 0; $errors = 0; $beside = 0
   foreach ($f in $files) {
     try {
       $rel = $f.DirectoryName.Substring($src.TrimEnd('\').Length).Trim('\')
       $parent = $job.targetId
       if ($rel) { foreach ($part in $rel.Split('\')) { if ($part) { $parent = EnsureFolder $parent (SafeName $part) } } }
       $name = SafeName $f.Name
-      if ((ExistingSize $parent $name) -eq $f.Length) { $skipped++; continue }
-      UploadFile $f $parent $name
+      $free = FreeName $parent $name $f.Length
+      if (-not $free) { $skipped++; continue }
+      if ($free -ne $name) { $beside++; Log ("   Bestaat al met andere inhoud, NAS-versie komt ernaast: {0}" -f $free) 'Yellow' }
+      UploadFile $f $parent $free
       $copied++; $totBytes += $f.Length
     } catch {
       $errors++

@@ -30,6 +30,7 @@ function buildNasRouter({ nas, allowedOrigins }) {
     if (!folders.length) throw Object.assign(new Error('Geen klantmappen gevonden in dit bestand. Is het de lijst van W: of Y:?'), { status: 400 });
     return nas.importFolders(folders, { user: who(req) });
   }));
+  router.post('/rematch', wrap(() => nas.rematch()));
   router.post('/:id/decision', wrap((req) => nas.decide(req.params.id, req.body || {}, who(req))));
   router.get('/plan', wrap((req) => nas.plan({ includeArchive: req.query.archive !== '0' })));
   router.post('/copied', wrap((req) => nas.markCopied((req.body || {}).ids)));

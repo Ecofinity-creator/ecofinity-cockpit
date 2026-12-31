@@ -1284,6 +1284,10 @@ CREATE TABLE IF NOT EXISTS nas_folders (
   UNIQUE (source, path)
 );
 
+-- NAS-map rechtstreeks onder een klant (geen of geen duidelijk project)
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS auto_customer TEXT;
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS target_customer TEXT;
+
 -- Voorraad: grote stukken die op voorraad gekocht worden (goede prijs) en later aan bestellingen toegewezen.
 -- Een aankoop = één partij (aantal x aankoopprijs). Toewijzingen nemen stukken uit een partij (oudste eerst).
 -- Gereserveerd wordt "verbruikt" zodra het project in Uitvoering afgewerkt (of later / afgesloten) staat.

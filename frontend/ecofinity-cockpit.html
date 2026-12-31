@@ -6917,22 +6917,25 @@ function viewNas(){
   if(!canFin()) return head + '<div class="panel"><div class="sub">Enkel voor supervisors en beheerders.</div></div>';
   if(!nasv.data){ if(!nasv.loading && !nasv.error) setTimeout(loadNas,0); return head + `<div class="panel"><div class="sub">${nasv.error ? '⚠ '+esc(nasv.error) : 'Laden…'}</div></div>`; }
   const d = nasv.data, items = d.items;
-  const st = x => x.decision==='skip' ? 'skip' : x.projectId ? (x.decision==='chosen' ? 'chosen' : 'auto') : (x.candidates && x.candidates.length ? 'doubt' : 'none');
-  const counts = {auto:0, chosen:0, doubt:0, none:0, skip:0}; items.forEach(x=>counts[st(x)]++);
-  const planned = items.filter(x=>st(x)==='auto'||st(x)==='chosen');
-  const copied = planned.filter(x=>x.copiedAt).length, sorted = planned.filter(x=>x.sortedAt).length;
+  const st = x => x.decision==='skip' ? 'skip' : x.projectId ? (x.decision==='chosen' ? 'chosen' : 'auto') : x.customer ? 'cust' : (x.candidates && x.candidates.length ? 'doubt' : 'none');
+  const counts = {auto:0, chosen:0, cust:0, doubt:0, none:0, skip:0}; items.forEach(x=>counts[st(x)]++);
+  const planned = items.filter(x=>x.projectId||x.customer), inProj = planned.filter(x=>x.projectId);
+  const copied = planned.filter(x=>x.copiedAt).length, sorted = inProj.filter(x=>x.sortedAt).length;
   // zoeklijst met alle projecten (ook afgewerkte)
   nasv.labels = {};
   const projList = (d.projects||[]).slice().sort((a,b)=>(a.closed-b.closed) || String(a.customer).localeCompare(String(b.customer))).map(p=>{
     const l = `${p.customer}${p.title?' — '+p.title:''}${p.closed?' (afgewerkt)':''}`; nasv.labels[l] = p.projectId; return `<option value="${esc(l)}"></option>`; }).join('');
-  const LBL = {auto:'✓ automatisch', chosen:'✓ gekozen', doubt:'? twijfel', none:'— geen project', skip:'overslaan'};
+  const LBL = {auto:'✓ automatisch', chosen:'✓ gekozen', cust:'✓ onder de klant', doubt:'? twijfel', none:'— geen klant gevonden', skip:'overslaan'};
   const shown = items.filter(x=> nasv.filter==='all' || st(x)===nasv.filter || (nasv.filter==='ok' && (st(x)==='auto'||st(x)==='chosen')));
   const rows = shown.slice(0, 400).map(x=>{
     const s = st(x);
     const cands = (x.candidates||[]).filter(c=>c.projectId!==x.projectId).slice(0,4).map(c=>`<button class="pill-btn" data-nasset="${x.id}" data-pid="${esc(c.projectId)}" ${nasv.busy?'disabled':''} title="${esc((c.why||[]).join(', '))}">${esc(c.customer)}${c.title?' — '+esc(c.title):''}${c.closed?' (afgewerkt)':''}</button>`).join(' ');
+    const custs = [...new Set((x.candidates||[]).map(c=>c.customer).filter(Boolean))].filter(c=>c!==x.customer).slice(0,3);
+    const under = custs.map(c=>`<button class="pill-btn" data-nascust="${x.id}" data-cust="${esc(c)}" ${nasv.busy?'disabled':''}>📁 onder klant ${esc(c)}</button>`).join(' ')
+      + (s==='doubt'||s==='none' ? ` <button class="pill-btn" data-nasnewcust="${x.id}" data-cust="${esc(x.name)}" ${nasv.busy?'disabled':''}>+ nieuwe klantmap…</button>` : '');
     return `<tr><td><span class="mono" style="font-size:11.5px;">${x.source==='offertes'?'Y:':'W:'}\\${esc(x.path)}</span><div class="sub">${x.files} bestand(en)+ · ${nasGB(x.bytes)}</div></td>
-      <td>${LBL[s]}${x.project ? `<div><b>${esc(x.project.customer)}</b>${x.project.title?' — '+esc(x.project.title):''}</div>` : ''}${x.sortedAt ? '<div class="sub">gesorteerd</div>' : x.copiedAt ? '<div class="sub">gekopieerd</div>' : ''}</td>
-      <td>${cands ? `<div style="margin-bottom:4px;">${cands}</div>` : ''}<div style="display:flex; gap:6px; flex-wrap:wrap;"><input type="text" list="nasProjList" data-naspick="${x.id}" value="${esc(nasv.pick[x.id]||'')}" placeholder="zoek klant of project…" style="max-width:300px;">
+      <td>${LBL[s]}${x.project ? `<div><b>${esc(x.project.customer)}</b>${x.project.title?' — '+esc(x.project.title):''}</div>` : x.customer ? `<div><b>${esc(x.customer)}</b> / ${esc(x.customerFolder||'')}</div>` : ''}${x.sortedAt ? '<div class="sub">gesorteerd</div>' : x.copiedAt ? '<div class="sub">gekopieerd</div>' : ''}</td>
+      <td>${cands ? `<div style="margin-bottom:4px;">${cands}</div>` : ''}${under.trim() ? `<div style="margin-bottom:4px;">${under}</div>` : ''}<div style="display:flex; gap:6px; flex-wrap:wrap;"><input type="text" list="nasProjList" data-naspick="${x.id}" value="${esc(nasv.pick[x.id]||'')}" placeholder="zoek klant of project…" style="max-width:300px;">
         <button class="pill-btn" data-nasok="${x.id}" ${nasv.busy?'disabled':''}>Koppelen</button><button class="pill-btn" data-nasskip="${x.id}" ${nasv.busy?'disabled':''}>Overslaan</button></div></td></tr>`;
   }).join('');
   const tab = (k, l) => `<button class="pill-btn" data-nasfilter="${k}" style="${nasv.filter===k?'font-weight:700; border-width:2px;':''}">${nasv.filter===k?'● ':''}${l}</button>`;
@@ -6950,8 +6953,8 @@ Get-ChildItem Y:\\ -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Objec
     </div>
     <div class="panel" style="font-size:13px; margin-bottom:14px;">
       <h3>2. Koppeling nakijken</h3>
-      <div class="sub" style="margin-bottom:8px;">Automatisch gekoppeld: ${counts.auto} · gekozen: ${counts.chosen} · twijfel: <b>${counts.doubt}</b> · geen project: ${counts.none} · overslaan: ${counts.skip}. Mappen zonder project blijven op de NAS (enkel lopende projecten verhuizen).</div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">${tab('doubt','Twijfel ('+counts.doubt+')')}${tab('ok','Gekoppeld ('+(counts.auto+counts.chosen)+')')}${tab('none','Geen project ('+counts.none+')')}${tab('skip','Overslaan ('+counts.skip+')')}${tab('all','Alles')}</div>
+      <div class="sub" style="margin-bottom:8px;">Automatisch gekoppeld: ${counts.auto} · gekozen: ${counts.chosen} · onder de klant: ${counts.cust} · twijfel: <b>${counts.doubt}</b> · geen klant gevonden: ${counts.none} · overslaan: ${counts.skip}.<br>In SharePoint staat er één map per klant, met daaronder zijn projecten. Is de klant zeker maar het project niet, dan komt de NAS-map als eigen map onder de klant (bv. "NAS - Batterijen"). Twijfel en "geen klant gevonden" blijven op de NAS tot je kiest. <button class="pill-btn" data-nasrematch ${nasv.busy?'disabled':''}>Opnieuw koppelen</button></div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">${tab('doubt','Twijfel ('+counts.doubt+')')}${tab('ok','Gekoppeld ('+(counts.auto+counts.chosen)+')')}${tab('cust','Onder de klant ('+counts.cust+')')}${tab('none','Geen klant gevonden ('+counts.none+')')}${tab('skip','Overslaan ('+counts.skip+')')}${tab('all','Alles')}</div>
       <datalist id="nasProjList">${projList}</datalist>
       ${rows ? `<table class="ledger"><thead><tr><th>NAS-map</th><th>Koppeling</th><th>Kiezen</th></tr></thead><tbody>${rows}</tbody></table>${shown.length>400?'<div class="sub">Eerste 400 getoond.</div>':''}` : `<div class="sub">${items.length ? 'Niets in deze lijst.' : 'Lees eerst de mappenlijsten in.'}</div>`}
     </div>
@@ -6960,14 +6963,15 @@ Get-ChildItem Y:\\ -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Objec
       <ol style="margin:0 0 8px 18px; padding:0; line-height:1.6;">
         <li>Download het <b>kopieerplan</b> (${planned.length} map(pen) + archief) en het <b>script</b>, allebei in Downloads.</li>
         <li>Proef in PowerShell op de pc met W: en Y: <span class="mono" style="font-size:11.5px;">powershell -ExecutionPolicy Bypass -File "$HOME\\Downloads\\nas-naar-sharepoint.ps1" -Aantal 3</span></li>
-        <li>Alles goed? Dan zonder <span class="mono">-Aantal 3</span>. Het archief (Afgewerkte projecten, groot) komt als laatste; met <span class="mono">-ZonderArchief</span> sla je het nu over. Opnieuw starten mag: wat er al staat, wordt overgeslagen.</li>
+        <li>Alles goed? Dan zonder <span class="mono">-Aantal 3</span>. Het archief (Afgewerkte projecten, groot) komt als laatste; met <span class="mono">-ZonderArchief</span> sla je het nu over. Opnieuw starten mag.</li>
+        <li><b>Er wordt nooit iets overschreven.</b> Staat hetzelfde bestand er al, dan wordt het overgeslagen. Is de inhoud anders, dan komt de NAS-versie ernaast als "naam (NAS).pdf".</li>
       </ol>
       <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="pill-btn" data-nasplan ${nasv.busy||!planned.length?'disabled':''}>Kopieerplan downloaden</button>
         <button class="pill-btn" data-nasscript>Script downloaden</button></div>
     </div>
     <div class="panel" style="font-size:13px;">
       <h3>4. Sorteren in het dossier</h3>
-      <div class="sub" style="margin-bottom:8px;">Na het kopiëren: bestanden uit "00 Van NAS" naar de vaste submappen — PV-ontwerp (PDF met klantnaam), Mitsubishi-PDF bij warmtepompen, opstellingen, plannen en tekeningen → 02 Technisch &amp; plannen; foto's → 03; keuring → 04; facturen → 05; offertes → 01; handleidingen → 06. De rest blijft in 00 Van NAS. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${planned.length}.</div>
+      <div class="sub" style="margin-bottom:8px;">Na het kopiëren: bestanden uit "00 Van NAS" naar de vaste submappen — PV-ontwerp (PDF met klantnaam), Mitsubishi-PDF bij warmtepompen, opstellingen, plannen en tekeningen → 02 Technisch &amp; plannen; foto's → 03; keuring → 04; facturen → 05; offertes → 01; handleidingen → 06. De rest blijft in 00 Van NAS. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${inProj.length} (mappen onder de klant worden niet gesorteerd).</div>
       <button class="pill-btn" data-nassort ${nasv.busy||!planned.length?'disabled':''}>Kopie klaar: sorteren</button>
       ${nasv.msg ? `<div style="margin-top:8px; font-weight:600;">${esc(nasv.msg)}</div>` : ''}
     </div>`;
@@ -6984,10 +6988,13 @@ function bindNas(){
   act('[data-nasfile]', async el=>{
     const f = el.files && el.files[0]; if(!f) return;
     const r = await nasCall('/import', 'POST', {source: el.dataset.nasfile, csv: await f.text()});
-    nasv.msg = `Ingelezen: ${r.auto} automatisch gekoppeld, ${r.doubt} twijfel, ${r.none} zonder project.`; await loadNas();
+    nasv.msg = `Ingelezen: ${r.auto} automatisch gekoppeld, ${r.customer||0} onder de klant, ${r.doubt} twijfel, ${r.none} geen klant gevonden.`; await loadNas();
   }, 'change');
   act('[data-nasset]', async el=>{ await nasCall('/'+el.dataset.nasset+'/decision', 'POST', {projectId: el.dataset.pid}); await loadNas(); });
   act('[data-nasok]', async el=>{ const pid = nasv.labels[nasv.pick[el.dataset.nasok]||'']; if(!pid) throw new Error('Kies een project uit de lijst (begin te typen).'); await nasCall('/'+el.dataset.nasok+'/decision', 'POST', {projectId: pid}); await loadNas(); });
+  act('[data-nascust]', async el=>{ await nasCall('/'+el.dataset.nascust+'/decision', 'POST', {customer: el.dataset.cust}); await loadNas(); });
+  act('[data-nasnewcust]', async el=>{ const n = prompt('Naam van de klantmap in SharePoint (bestaat ze al, dan wordt ze gebruikt):', el.dataset.cust); if(!n || !n.trim()) return; await nasCall('/'+el.dataset.nasnewcust+'/decision', 'POST', {customer: n.trim()}); await loadNas(); });
+  act('[data-nasrematch]', async ()=>{ const r = await nasCall('/rematch', 'POST'); nasv.msg = `${r.changed} map(pen) opnieuw gekoppeld. Je eigen keuzes zijn gebleven.`; await loadNas(); });
   act('[data-nasskip]', async el=>{ await nasCall('/'+el.dataset.nasskip+'/decision', 'POST', {skip:true}); await loadNas(); });
   act('[data-nasplan]', async ()=>{
     nasv.msg = 'Projectmappen in SharePoint klaarzetten… (kan een minuut duren)'; render();
@@ -7000,7 +7007,7 @@ function bindNas(){
     const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'nas-naar-sharepoint.ps1'; a.click();
   });
   act('[data-nassort]', async ()=>{
-    const ids = nasv.data.items.filter(x=>x.projectId && !x.copiedAt).map(x=>x.id);
+    const ids = nasv.data.items.filter(x=>(x.projectId||x.customer) && !x.copiedAt).map(x=>x.id);
     if(ids.length && !confirm(`Is het script klaar voor alle ${ids.length} map(pen)? Mappen die nog niet gekopieerd zijn, worden anders leeg gesorteerd.`)) return;
     if(ids.length) await nasCall('/copied', 'POST', {ids});
     let tot = {moved:0, kept:0, folders:0, errors:[]}, r;

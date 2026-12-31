@@ -40,6 +40,12 @@ assert.strictEqual(T('Opstelling.jpg', 'PV', 'x'), '02 Technisch & plannen');
 assert.strictEqual(T('keuringsverslag.pdf', 'PV', 'x'), '04 Keuring & AREI');
 assert.strictEqual(T('Brief.docx', 'PV', 'x'), null);
 assert.strictEqual(T('Andere Klant.pdf', 'PV', 'Bjorn Van Riet'), null, 'PDF van een andere naam blijft in 00 Van NAS');
+m = N.matchFolder({ name: 'BJORN VAN RIET', category: 'Totaalprojecten technieken' }, projects);
+assert.ok(!m.auto); assert.strictEqual(m.customer, 'Bjorn Van Riet', 'klant zeker, project niet');
+assert.strictEqual(N.matchFolder({ name: 'De Smet', category: 'Laadpunten' }, projects).customer, null, 'enkel een deel van de naam = twijfel');
+assert.strictEqual(N.customerSubfolder({ name: 'Bjorn Van Riet - Garage', category: 'PV' }, 'Bjorn Van Riet'), 'NAS - PV - Bjorn Van Riet - Garage');
+assert.strictEqual(N.targetOf({ decision: 'customer', target_customer: 'X', auto_project_id: 'p' }).customer, 'X');
+assert.strictEqual(N.targetOf({ decision: 'skip', auto_customer: 'X' }), null);
 console.log('nasMigration OK');
 
 // plan + sorteren met een nep-SharePoint
@@ -48,14 +54,15 @@ console.log('nasMigration OK');
   const mk = (name, parent, isFolder = true) => { const id = `id${seq += 1}xx`; items.set(id, { id, name, parent, folder: isFolder ? {} : undefined, file: isFolder ? undefined : {} }); return items.get(id); };
   const root = mk('root', null);
   const child = (pid, name) => [...items.values()].find((i) => i.parent === pid && i.name === name);
+  const mkOnce = (n, p) => child(p, n) || mk(n, p);
   const projFolder = mk('2026-01-01 Zonnepanelen', root.id);
   const subs = ['01 Offerte & bestelling', '02 Technisch & plannen', "03 Foto's", '04 Keuring & AREI', '05 Facturen', '06 Documentatie & handleidingen'];
   const graph = { request: async (method, url, body) => {
     let m = /items\/([^/?]+)\/children/.exec(url);
     if (method === 'GET' && m) return { value: [...items.values()].filter((i) => i.parent === m[1]) };
     if (method === 'GET' && /\/root\?/.test(url)) return { id: root.id };
-    m = /items\/([^/?]+)\?@microsoft/.exec(url);
-    if (method === 'PATCH' && m) { items.get(m[1]).parent = body.parentReference.id; return {}; }
+    m = /items\/([^/?]+)$/.exec(url);
+    if (method === 'PATCH' && m) { const it = items.get(m[1]); const n = body.name || it.name; if (child(body.parentReference.id, n)) throw new Error('nameAlreadyExists'); it.parent = body.parentReference.id; it.name = n; return {}; }
     throw new Error(`onverwacht ${method} ${url}`);
   } };
   const documents = {
@@ -63,11 +70,12 @@ console.log('nasMigration OK');
     drive: async () => ({ driveId: 'd1' }),
     getSettings: async () => ({ subfolders: subs }),
     ensureProjectFolder: async () => projFolder,
+    _rootFolder: async () => mkOnce('Klanten', root.id),
     _ensureChild: async (d, pid, name) => child(pid, name) || mk(name, pid),
   };
   const rows = [{ id: 1, source: 'projecten', path: 'PV\\Bjorn Van Riet', category: 'PV', name: 'Bjorn Van Riet', files: 3, bytes: 10, auto_project_id: 'p1', chosen_project_id: null, decision: null, copied_at: null, sorted_at: null }];
   const pool = { query: async (sql, p) => {
-    if (/FROM nas_folders WHERE decision IS DISTINCT FROM 'skip'.*ORDER BY source/s.test(sql)) return { rows };
+    if (/FROM nas_folders WHERE decision IS DISTINCT FROM 'skip' AND sorted_at IS NULL ORDER BY source/s.test(sql)) return { rows: rows.filter((r) => !r.sorted_at) };
     if (/copied_at IS NOT NULL AND sorted_at IS NULL ORDER BY id/.test(sql)) return { rows: rows.filter((r) => r.copied_at && !r.sorted_at) };
     if (/count\(\*\)/.test(sql)) return { rows: [{ n: rows.filter((r) => r.copied_at && !r.sorted_at).length }] };
     if (/UPDATE nas_folders SET copied_at/.test(sql)) { rows.forEach((r) => { if (p[0].includes(r.id)) r.copied_at = new Date(); }); return { rows: [] }; }
@@ -82,6 +90,7 @@ console.log('nasMigration OK');
   assert.ok(plan.jobs[1].archive && plan.jobs[1].target === 'Archief NAS/Afgewerkte projecten');
   // script "kopieert" drie bestanden in 00 Van NAS/Project
   const inboxSub = items.get(plan.jobs[0].targetId);
+  mk('luchtfoto.JPG', mkOnce("03 Foto's", projFolder.id).id, false); // staat er al: mag niet overschreven worden
   mk('Bjorn Van Riet.pdf', inboxSub.id, false); mk('luchtfoto.JPG', inboxSub.id, false);
   const nested = mk('oud', inboxSub.id); mk('notities.docx', nested.id, false);
   let r = await svc.sort();
@@ -92,7 +101,13 @@ console.log('nasMigration OK');
   const where = (n) => items.get([...items.values()].find((i) => i.name === n).parent).name;
   assert.strictEqual(where('Bjorn Van Riet.pdf'), '02 Technisch & plannen');
   assert.strictEqual(where('luchtfoto.JPG'), "03 Foto's");
+  assert.strictEqual(where('luchtfoto (NAS).JPG'), "03 Foto's", 'naamconflict: NAS-versie ernaast');
   assert.strictEqual(where('notities.docx'), 'oud');
+  // klaar = niet opnieuw in het plan; klant zeker maar project niet = map onder de klant
+  rows.length = 0; rows.push({ id: 2, source: 'projecten', path: 'Batterijen\\Els De Smet', category: 'Batterijen', name: 'Els De Smet', files: 1, bytes: 1, auto_customer: 'Els De Smet', auto_project_id: null, chosen_project_id: null, decision: null });
+  const p2 = await svc.plan({ includeArchive: false });
+  assert.deepStrictEqual(p2.jobs.map((j) => j.target), ['Els De Smet/NAS - Batterijen']);
+  assert.strictEqual(items.get(items.get(p2.jobs[0].targetId).parent).name, 'Els De Smet');
   console.log('nas plan+sorteren OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 {
