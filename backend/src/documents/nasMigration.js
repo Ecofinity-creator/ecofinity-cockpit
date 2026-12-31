@@ -200,7 +200,9 @@ function customerSubfolder(folder, customer) {
   // "Herstelling" + "Warmtepomp" zegt iets; "Totaalproject technieken" + "Technieken" niet
   const extra = oneOff(name, customer) ? [] : name.split(/\s+[-–]\s+/).filter((seg) => nameKeys(seg).length && !nameKeys(seg).every((k) => known.has(k)) && !oneOff(seg, customer));
   if (tail) extra.push(tail);
-  const useful = [...known].some((k) => nameKeys(name).includes(k)) && !(extra.length === 1 && extra[0] === name) ? extra : (tail ? [tail] : []);
+  const shared = [...known].some((k) => nameKeys(name).includes(k)); const whole = extra.length > 0 && extra[0] === name;
+  // andere naam dan de klant ("Beekstraat - Lierde" onder Arne): de naam van de NAS bewaren, anders is ze niet meer te herkennen
+  const useful = !extra.length ? [] : !shared || (whole && !all.length) ? [name, ...(tail ? [tail] : [])] : whole ? (tail ? [tail] : []) : extra;
   return `${[...all, ...useful].join(' - ') || 'Algemeen'}${folder.finished ? ' (afgewerkt)' : ''}`;
 }
 /** Waar gaat deze rij naartoe? { projectId } | { customer } | null */
