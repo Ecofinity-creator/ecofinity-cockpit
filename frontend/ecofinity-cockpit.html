@@ -2067,6 +2067,7 @@ function ivDetailDrawer(){
           <label><input type="checkbox" id="ivWMail" ${wf.sendReport!==false?'checked':''}> verslag mailen</label>
           ${i.billing==='betalend' ? `<label><input type="checkbox" id="ivWInv" ${wf.invoice!==false?'checked':''}> conceptfactuur maken</label>` : ''}
         </div>
+        ${nextTimeFields('ivW', wf.next, st)}
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;"><button class="q-btn ghost" data-ivwcancel>Annuleren</button><button class="q-btn" data-ivwsave ${dis}>Werkbon bewaren en afwerken</button></div>
       </div>` : (['open','ingepland'].includes(i.status) ? `<div style="margin-top:6px;"><button class="q-btn ghost" data-ivwopen>📝 Werkbon invullen</button> <button class="q-btn ghost" data-ivstatus="afgewerkt" ${dis} title="De werkbon staat in Teamleader, of er is er geen nodig">✓ Afwerken zonder werkbon</button><div class="sub" style="margin-top:4px;">Werkbon al in Teamleader gemaakt? Kies "Afwerken zonder werkbon". De klant krijgt dan geen mail en er wordt niets gefactureerd.</div></div>` : '')}
 
@@ -2093,7 +2094,7 @@ function ivCaptureDetail(){
   if(g('ivDProj')) e.project_id = g('ivDProj').value;
   ['Brand','Model','Serial'].forEach(k=>{ if(g('ivD'+k)) e['device_'+k.toLowerCase()] = g('ivD'+k).value; });
   if(g('ivDInst')) e.install_date = g('ivDInst').value;
-  if(iv.woForm){ const w = iv.woForm; if(g('ivWText')) w.text = g('ivWText').value; if(g('ivWHours')) w.hours = g('ivWHours').value; if(g('ivWTravel')) w.travel = g('ivWTravel').checked; if(g('ivWFollow')) w.followUp = g('ivWFollow').checked; if(g('ivWMail')) w.sendReport = g('ivWMail').checked; if(g('ivWInv')) w.invoice = g('ivWInv').checked; }
+  if(iv.woForm){ const w = iv.woForm; nextTimeRead('ivW', w); if(g('ivWText')) w.text = g('ivWText').value; if(g('ivWHours')) w.hours = g('ivWHours').value; if(g('ivWTravel')) w.travel = g('ivWTravel').checked; if(g('ivWFollow')) w.followUp = g('ivWFollow').checked; if(g('ivWMail')) w.sendReport = g('ivWMail').checked; if(g('ivWInv')) w.invoice = g('ivWInv').checked; }
 }
 async function ivDetailAction(fn, okText){
   ivCaptureDetail();
@@ -2135,9 +2136,9 @@ function bindInterventions(main){
   main.querySelectorAll('[data-ivwsave]').forEach(b=>b.addEventListener('click', ()=>ivDetailAction(async ()=>{
     const w = iv.woForm; if(!w.text.trim()) throw new Error('Beschrijf wat er gedaan is.');
     if(!state.connected) throw new Error('Demo-modus: niet bewaard.');
-    const r = await ivApi('/' + iv.detail.id + '/werkbon', {text:w.text, hours:w.hours, travel:w.travel, followUp:w.followUp, sendReport:w.sendReport, invoice:w.invoice, author:quoteAuthor()||null});
-    iv.woForm = null; return r;
-  }, r=>`Werkbon bewaard${r.status==='afgewerkt'?', interventie afgewerkt':''}.${r.report ? (r.report.sent?' Verslag gemaild naar '+r.report.to.join(', ')+'.':r.report.error?' Verslag niet gemaild: '+r.report.error:''):''}${r.invoice ? (r.invoice.created?' Conceptfactuur gemaakt'+(r.invoice.looseOrders&&r.invoice.looseOrders.length?' met losse bestelling '+r.invoice.looseOrders.join(', '):'')+(r.invoice.zeroPrices?' (prijzen nakijken)':'')+'.':' Factuur: '+(r.invoice.error||r.invoice.reason)):''}`)));
+    const r = await ivApi('/' + iv.detail.id + '/werkbon', {text:w.text, hours:w.hours, travel:w.travel, followUp:w.followUp, nextTime:w.next||null, sendReport:w.sendReport, invoice:w.invoice, author:quoteAuthor()||null});
+    iv.woForm = null; opOv.data = null; opOv.detail = {}; opState.byProject = {}; return r;
+  }, r=>`Werkbon bewaard${r.status==='afgewerkt'?', interventie afgewerkt':''}.${r.nextError?' LET OP: "volgende keer niet vergeten" is niet bewaard: '+r.nextError+'.':''}${r.report ? (r.report.sent?' Verslag gemaild naar '+r.report.to.join(', ')+'.':r.report.error?' Verslag niet gemaild: '+r.report.error:''):''}${r.invoice ? (r.invoice.created?' Conceptfactuur gemaakt'+(r.invoice.looseOrders&&r.invoice.looseOrders.length?' met losse bestelling '+r.invoice.looseOrders.join(', '):'')+(r.invoice.zeroPrices?' (prijzen nakijken)':'')+'.':' Factuur: '+(r.invoice.error||r.invoice.reason)):''}`)));
   main.querySelectorAll('[data-ivmail]').forEach(b=>b.addEventListener('click', ()=>{
     const which = b.dataset.ivmail; if(!confirm(which==='received'?'Ontvangstbevestiging (opnieuw) mailen?':'Verslag (opnieuw) mailen?')) return;
     ivDetailAction(async ()=>{ if(!state.connected) throw new Error('Demo-modus.'); const r = await ivApi('/' + iv.detail.id + (which==='received'?'/mail-received':'/mail-report'), {author:quoteAuthor()||null}); if(!r.sent) throw new Error(r.error || r.skipped || 'niet verstuurd'); return r; }, r=>'Gemaild naar '+r.to.join(', ')+'.');
@@ -3892,6 +3893,19 @@ function viewWorkOrders(){
     ${mkDialog()}${vrDialog()}${wbDialog()}${photoDialog()}`;
 }
 /** Werkbon bekijken (dlg.mode 'view') of invullen bij een afspraak (dlg.mode 'edit'). */
+/** "Volgende keer niet vergeten" op een werkbon: komt bij de open punten van de klant. */
+function nextTimeFields(pre, v, st){
+  const n = v || {text:'', material:''};
+  return `<div style="margin-top:12px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:#fafbf8;">
+      <div class="k" style="margin:0 0 3px;">📌 VOLGENDE KEER NIET VERGETEN</div>
+      <textarea id="${pre}NextText" rows="2" placeholder="Wat moet er nog gebeuren?" style="${st} resize:vertical;">${esc(n.text)}</textarea>
+      <input type="text" id="${pre}NextMat" value="${esc(n.material)}" placeholder="Mee te nemen materiaal" style="${st} margin-top:6px;">
+      <div class="sub" style="margin-top:4px;">Niet verplicht. Komt bij de open punten van deze klant en bij het volgende bezoek. Staat niet op de pdf.</div></div>`;
+}
+function nextTimeRead(pre, form){
+  const t = document.getElementById(pre+'NextText'), m = document.getElementById(pre+'NextMat');
+  if(t && m) form.next = {text:t.value, material:m.value};
+}
 function wbDialog(){
   const d = wbo.dlg; if(!d) return '';
   const st = "width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
@@ -3909,6 +3923,8 @@ function wbDialog(){
         <div>${String(w.hours).replace('.',',')} uur arbeid${w.travel?' · verplaatsing':''}</div>
         ${w.materials.length?`<ul style="margin:6px 0 0 18px; padding:0;">${w.materials.map(m=>`<li>${String(m.qty).replace('.',',')} × ${esc(m.desc)}</li>`).join('')}</ul>`:''}
         ${w.followUp?'<div style="color:#c0562e; font-weight:600; margin-top:8px;">Nog niet opgelost: vervolgbezoek nodig.</div>':''}
+        ${w.nextTime && w.nextTime.status!=='geschrapt' ? `<div class="k" style="margin:12px 0 3px;">📌 VOLGENDE KEER NIET VERGETEN${w.nextTime.status==='opgelost'?' (✓ OPGELOST)':''}</div><div style="white-space:pre-wrap;">${esc(w.nextTime.text)}</div>${w.nextTime.material?`<div>🧰 Mee te nemen: ${esc(w.nextTime.material)}</div>`:''}` : ''}
+        ${d.nextError?`<div class="warnbox crit" style="margin-top:8px;">"Volgende keer niet vergeten" is niet bewaard: ${esc(d.nextError)}</div>`:''}
         ${w.hasSignature?`<div style="margin-top:10px;"><span class="sub">Getekend door ${esc(w.signatureName||'de klant')}:</span><br><img data-wbsig="${w.id}" alt="handtekening" style="max-width:260px; border:1px solid var(--line); background:#fff;"></div>`:'<div class="sub" style="margin-top:10px;">Niet ondertekend door de klant.</div>'}
         <div class="sub" style="margin-top:10px;">Opgemaakt door ${esc(w.createdBy||'—')} op ${fmtDateTime(w.createdAt)}${w.updatedBy && w.updatedAt!==w.createdAt?' · aangepast door '+esc(w.updatedBy)+' op '+fmtDateTime(w.updatedAt):''}</div>
       </div>
@@ -3940,6 +3956,7 @@ function wbDialog(){
       ${f.materials.map((m,i)=>`<div style="display:flex; gap:6px; margin-bottom:6px;"><input type="text" inputmode="decimal" data-wbmq="${i}" value="${esc(m.qty)}" style="${st} width:70px;"><input type="text" data-wbmd="${i}" value="${esc(m.desc)}" placeholder="omschrijving" style="${st}"><button class="backlink" data-wbmdel="${i}" style="margin:0; font-family:inherit;">✕</button></div>`).join('')}
       <button class="q-btn ghost" data-wbmadd>+ materiaal</button>
       <label style="font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer; margin-top:10px;"><input type="checkbox" id="wbFollow" ${f.followUp?'checked':''}> Nog niet afgewerkt: vervolgbezoek nodig</label>
+      ${nextTimeFields('wb', f.next, st)}
       <details ${f.sig||f.sigName||d.sigOpen?'open':''} data-wbsigbox style="margin-top:12px;"><summary style="cursor:pointer; font-size:13px;">✍ Handtekening klant ${d.hasSignature?'(al getekend; blijft bewaard, tenzij je hier opnieuw laat tekenen)':'(niet verplicht)'}</summary>
         <div class="k" style="margin:10px 0 3px;">NAAM KLANT</div><input type="text" id="wbSigName" value="${esc(f.sigName||'')}" placeholder="${esc(e.customer||'')}" style="${st}">
         <canvas id="wbSigPad" width="600" height="180" style="display:block; width:100%; max-width:600px; margin-top:8px; border:1px solid var(--line-strong); background:#fff; touch-action:none; cursor:crosshair;"></canvas>
@@ -4046,7 +4063,7 @@ async function wbOpenForEvent(eventId){
     const r = await wbApi('/afspraak/' + encodeURIComponent(eventId));
     const w = r.workOrder;
     wbo.dlg = {mode:'edit', eventId, event:r.event, existingId:w?w.id:null, hasSignature:!!(w&&w.hasSignature),
-      form: w ? {text:w.text, hours:String(w.hours).replace('.',','), travel:w.travel, materials:w.materials.map(m=>({desc:m.desc, qty:String(m.qty).replace('.',',')})), followUp:w.followUp, sigName:w.signatureName||''} : blank};
+      form: w ? {text:w.text, hours:String(w.hours).replace('.',','), travel:w.travel, materials:w.materials.map(m=>({desc:m.desc, qty:String(m.qty).replace('.',',')})), followUp:w.followUp, next:w.nextTime && w.nextTime.status==='open' ? {text:w.nextTime.text, material:w.nextTime.material} : null, sigName:w.signatureName||''} : blank};
     evPhotosLoad(wbo.dlg, w ? 'werkbon' : r.photoSetId ? 'afspraak' : null, w ? w.id : r.photoSetId);
   }catch(err){ wbo.dlg = {mode:'edit', eventId, event:{}, form:blank, error:err.message}; }
   render();
@@ -4058,6 +4075,7 @@ function wbCapture(){
   if(v('wbHours')) d.form.hours = v('wbHours').value;
   if(v('wbTravel')) d.form.travel = v('wbTravel').checked;
   if(v('wbFollow')) d.form.followUp = v('wbFollow').checked;
+  nextTimeRead('wb', d.form);
   if(v('wbSigName')) d.form.sigName = v('wbSigName').value;
   document.querySelectorAll('[data-wbmq]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmq]; if(m) m.qty = el.value; });
   document.querySelectorAll('[data-wbmd]').forEach(el=>{ const m = d.form.materials[+el.dataset.wbmd]; if(m) m.desc = el.value; });
@@ -4078,13 +4096,14 @@ async function wbSave(){
   d.busy = true; d.error = null; render();
   try{
     const r = await wbApi('/afspraak/' + encodeURIComponent(d.eventId), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
-      text:f.text, hours:String(f.hours||'0').replace(',','.'), travel:f.travel, followUp:f.followUp, author:quoteAuthor()||null, signatureName:(f.sigName||'').trim()||null, signaturePng:f.sig||null,
+      text:f.text, hours:String(f.hours||'0').replace(',','.'), travel:f.travel, followUp:f.followUp, author:quoteAuthor()||null, signatureName:(f.sigName||'').trim()||null, signaturePng:f.sig||null, nextTime:f.next||{text:'', material:''},
       materials:f.materials.filter(m=>m.desc.trim()).map(m=>({desc:m.desc.trim(), qty:Number(String(m.qty).replace(',','.'))||1})),
     })});
+    opOv.data = null; opOv.detail = {}; opState.byProject = {}; // open punten opnieuw laden
     wbo.items = null; vro.missing = null; delete wbo.sigs[r.id]; // overzicht opnieuw laden
     if(state.view==='agenda' && typeof agLoad==='function'){ ag.dlg = null; agLoad(true); }
     wbo.dlg = {mode:'view', loading:true}; render();
-    wbo.dlg = {mode:'view', wo: await wbApi('/' + r.id)};
+    wbo.dlg = {mode:'view', wo: await wbApi('/' + r.id), nextError: r.nextError||null};
   }catch(err){ d.busy = false; d.error = err.message; wbo.dlg = d; }
   render();
 }

@@ -29,6 +29,15 @@ const { linkRawEvents } = require('../src/planning/eventProject');
   const cust = { type: 'contact', id: 'OW1', name: 'Klant OW1' }; const ev = (o = {}) => ({ title: 'Afwerking', date: day(2), start: '08:00', end: '09:00', userIds: ['x9902'], customer: cust, ...o });
   const e1 = (await agenda.create(ev(), 'test')).id; await workOrders.saveForEvent(e1, { text: 'Kraan vervangen', hours: 1, materials: [{ desc: 'Kraan', qty: 1 }] }, { name: 'Koen' });
 
+  { // volgende keer niet vergeten: via de werkbon bij de open punten van de klant
+    const { OpenPointsService } = require('../src/planning/openPointsService'); await pool.query('DELETE FROM open_points');
+    const w2 = new WorkOrderService({ pool, getAgenda: () => agenda, client, openPoints: new OpenPointsService({ pool }) });
+    const s = await w2.saveForEvent(e1, { text: 'Kraan vervangen', hours: 1, materials: [{ desc: 'Kraan', qty: 1 }], nextTime: { text: 'Afvoer dichten', material: 'silicone' } }, { name: 'Koen' });
+    assert.ok(!s.nextError, s.nextError); assert.deepStrictEqual((({ text, material, status, customerKey }) => [text, material, status, customerKey])((await w2.forEvent(e1)).workOrder.nextTime), ['Afvoer dichten', 'silicone', 'open', 'contact:OW1']);
+    await w2.saveForEvent(e1, { text: 'Kraan vervangen', hours: 1, materials: [{ desc: 'Kraan', qty: 1 }] }, { name: 'Koen' }); // oude app zonder het veld
+    assert.equal((await w2.list({ q: 'Kraan' }))[0].nextTime.text, 'Afvoer dichten'); await pool.query('DELETE FROM open_points');
+  }
+
   let l = await ow.list({ days: 60, excluded: ['UX'] });
   assert.deepStrictEqual(l.customers.map((c) => [c.customer, c.rows.map((r) => r.key.slice(0, 3))]), [['Klant OW1', ['w:' + (await pool.query('SELECT id FROM work_orders')).rows[0].id, 'u:t', 'u:t'].map((x) => x.slice(0, 3))], ['Klant OW2', ['u:t']]], 'oproep, uitgesloten medewerker en oude uren niet');
   assert.equal((await ow.titles({ days: 60 })).titles['u:t1'].title, 'Lek herstellen');

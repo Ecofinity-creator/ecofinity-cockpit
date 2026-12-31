@@ -218,6 +218,48 @@ class OpenPointsService {
     return { id, customerKey: p.key, duplicate: false };
   }
 
+  /**
+   * "Volgende keer niet vergeten" van een werkbon -> open punt bij die klant (één open punt per werkbon).
+   * next = { text, material }: leeggemaakt = het punt schrappen; al afgevinkt en ongewijzigd = niets doen.
+   */
+  async saveFromWorkOrder({ workOrderId, projectId = null, customer = null }, next, user) {
+    const id = Number(workOrderId);
+    const material = text(next && next.material, 300);
+    const t = text(next && next.text, 1000) || (material ? 'Materiaal meenemen' : null);
+    const by = (user && user.name) || null;
+    const rows = (await this.pool.query('SELECT * FROM open_points WHERE work_order_id = $1 ORDER BY id DESC', [id])).rows;
+    const cur = rows.find((r) => r.status === 'open');
+    if (!t) {
+      if (cur) await this.resolve(cur.id, { outcome: 'geschrapt', note: 'Leeggemaakt op de werkbon' }, user);
+      return { id: null };
+    }
+    if (cur) {
+      if (cur.text !== t || (cur.material || null) !== material) await this.update(cur.id, { text: t, material }, user);
+      return { id: Number(cur.id), customerKey: cur.customer_key };
+    }
+    if (rows.some((r) => r.text === t && (r.material || null) === material)) return { id: null, closed: true };
+    const c = customer || {};
+    // gewoon project van de klant; een regieproject telt enkel als er niets anders is
+    const pr = (await this.pool.query(
+      `SELECT p.project_id FROM projects p JOIN deals d ON d.deal_id = p.deal_id
+        WHERE p.project_id = $1 OR ($2::text IS NOT NULL AND d.customer_tl_id = $2)
+        ORDER BY (d.deal_id LIKE 'regie-%'), (p.project_id = $1) DESC NULLS LAST, COALESCE(p.closed, FALSE), p.project_id DESC LIMIT 1`, [projectId, c.id || null])).rows[0];
+    const p = pr ? await this._project(pr.project_id) : null;
+    const own = c.id ? customerKey({ customerTlId: c.id, customerTlType: c.type }) : null;
+    // zonder project, of project zonder klant-ID: de klant van de afspraak zelf
+    const useProject = p && (p.customer_tl_id || !own);
+    const key = useProject ? p.key : own || (c.name ? customerKey({ customer: c.name }) : null);
+    if (!key) throw fail(400, 'Er is geen klant gekoppeld aan deze afspraak.');
+    const r = await this.pool.query(
+      `INSERT INTO open_points (work_order_id, project_id, deal_id, customer_key, customer, text, material, source, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'werkbon',$8) ON CONFLICT (work_order_id) WHERE status = 'open' AND work_order_id IS NOT NULL
+       DO UPDATE SET text = EXCLUDED.text, material = EXCLUDED.material, updated_at = now() RETURNING id`,
+      [id, useProject ? p.project_id : null, useProject ? p.deal_id : null, key, (useProject && p.customer) || c.name || null, t, material, by]);
+    console.log(`[punten] #${r.rows[0].id} ${c.name || key}: volgende keer niet vergeten, werkbon ${id} (${by || 'onbekend'})`);
+    this._afterChange(key);
+    return { id: Number(r.rows[0].id), customerKey: key };
+  }
+
   async _get(id) {
     const n = parseInt(id, 10);
     if (!(n > 0)) throw fail(400, 'Ongeldig ID.');
@@ -329,7 +371,7 @@ class OpenPointsService {
       `SELECT ${KEY_SQL} AS key, d.deal_id, d.customer_tl_id FROM deals d WHERE ${KEY_SQL} = ANY($1)`, [keys])).rows : [];
     const customers = custRows.map((c) => {
       const ds = dealRows.filter((d) => d.key === c.key);
-      return { key: c.key, name: c.name, dealIds: [...new Set([...(c.deal_ids || []), ...ds.map((d) => d.deal_id)].filter(Boolean))], customerTlId: (ds.find((d) => d.customer_tl_id) || {}).customer_tl_id || null };
+      return { key: c.key, name: c.name, dealIds: [...new Set([...(c.deal_ids || []), ...ds.map((d) => d.deal_id)].filter(Boolean))], customerTlId: (ds.find((d) => d.customer_tl_id) || {}).customer_tl_id || (/^(contact|company):/.test(c.key) ? c.key.split(':')[1] : null) };
     });
     const today = dayOf(new Date());
     const matches = matchVisits(customers, events || [], today);

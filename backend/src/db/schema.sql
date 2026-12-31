@@ -828,6 +828,10 @@ CREATE TABLE IF NOT EXISTS open_points (
 );
 CREATE INDEX IF NOT EXISTS idx_open_points_open ON open_points(customer_key) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_open_points_project ON open_points(project_id);
+-- "Volgende keer niet vergeten" op een werkbon = een open punt (ook bij klanten zonder project).
+ALTER TABLE open_points ADD COLUMN IF NOT EXISTS work_order_id INTEGER;
+ALTER TABLE open_points ALTER COLUMN project_id DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_open_points_work_order ON open_points(work_order_id) WHERE status = 'open' AND work_order_id IS NOT NULL;
 -- Komende afspraken (Teamleader-agenda) bij klanten met openstaande punten.
 CREATE TABLE IF NOT EXISTS open_point_visits (
   event_id     TEXT PRIMARY KEY,
