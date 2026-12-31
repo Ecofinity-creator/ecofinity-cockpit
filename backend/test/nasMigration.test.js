@@ -48,6 +48,11 @@ assert.strictEqual(sf('WP - Els Jacobs', 'Warmtepompen', 'Els Jacobs', true), 'W
 assert.strictEqual(sf('Sofie Vanooteghem - Garage', 'PV', 'Sofie Vanooteghem'), 'Zonnepanelen - Garage');
 assert.strictEqual(sf('Tracker Marc Seys', null, 'Marc SEYS', true), 'Zonnepanelen tracker (afgewerkt)');
 assert.strictEqual(sf('Dirk Podevijn', 'Laadpunten', 'Dirk en Geertrui Podevijn - Dernau'), 'Laadpunt');
+assert.strictEqual(sf('Beekstraat - Lierde', 'Totaalprojecten technieken', 'Arne De Guchteneire'), 'Totaalproject technieken - Beekstraat - Lierde', 'andere naam blijft herkenbaar');
+assert.strictEqual(sf('25 jaar Huize Roborst', null, 'Huize Roborst', true), '25 jaar Huize Roborst (afgewerkt)');
+assert.strictEqual(sf('Huize Roborst', null, 'Huize Roborst', true), 'Algemeen (afgewerkt)');
+assert.strictEqual(sf('Tides - VDB Ninove', null, 'Tides', true), 'VDB Ninove (afgewerkt)');
+assert.strictEqual(sf('BV Brelmo (Stijn Loosveld)', 'Laadpunten', 'Stijn Loosveld'), 'Laadpunt');
 const idx = N.customerIndex(['Bruno Devleeschouwer', 'Frank Maes', 'Dirk en Geertrui Podevijn - Dernau', 'DAVID TAS', 'David Tas', 'Jan Peeters', 'Jan en An Peeters - Smets', 'Stijn De Meyer', 'Karel en Ria Claus - Dewit', 'Karel en Els Claus - Baert']);
 assert.strictEqual(N.resolveCustomer('Bruno De Vleeschauwer', idx), 'Bruno Devleeschouwer');
 assert.strictEqual(N.resolveCustomer('Frank Raes', idx), null, 'andere klant, geen tikfout');
