@@ -77,9 +77,11 @@ assert.strictEqual(N.targetOf({ decision: 'customer', target_customer: 'X', auto
 assert.strictEqual(N.targetOf({ decision: 'skip', auto_customer: 'X' }), null);
 console.log('nasMigration OK');
 
+assert.deepStrictEqual(['BAT - Jan Peeters PDF.pdf', 'BATT-De Ijsboetiek PDF.pdf', '24227 - S001A - Fundering_opmerkingen.pdf', 'kelder gelijkvloers.jpg', 'bijlagen.zip'].map((n) => (T(n, null, 'X') || '').slice(0, 2)), ['02', '02', '02', '03', '']);
 const FT = (n) => (N.sortFolderTarget(n, subs) || '').slice(0, 2);
 assert.deepStrictEqual(["Foto's", 'Foto\u2019s werf', 'fotos', 'Plannen', '02 Plannen', 'Keuringsverslagen', 'Facturen', 'Offertes', 'Handleidingen'].map(FT), ['03', '03', '03', '02', '02', '04', '05', '01', '06']);
-assert.deepStrictEqual(['Gemeentehuis', 'Elektriciteit', 'Planet Fitness', 'Tides - Lemey', 'LOG', 'Fotografie Jan'].map(FT), ['', '', '', '', '', ''], 'eigen indeling blijft samen');
+assert.deepStrictEqual(['Gemeentehuis', 'PV - Eric De Koekelaere', 'Nakijken Elektriciteit 2026', 'Planet Fitness', 'Tides - Lemey', 'LOG', 'Fotografie Jan', '2026', 'en'].map(FT), ['', '', '', '', '', '', '', '', ''], 'eigen indeling blijft samen');
+assert.deepStrictEqual(['Elektriciteit', 'Sanitair', 'Verwarming - Koeling', 'PV', 'Audio-Video', '03 Vloerverwarming', 'Centrale verwarming', 'HVAC & Sanitair', 'LL WP'].map(FT), Array(9).fill('02'));
 // plan + sorteren met een nep-SharePoint
 (async () => {
   const items = new Map(); let seq = 0;
@@ -116,7 +118,7 @@ assert.deepStrictEqual(['Gemeentehuis', 'Elektriciteit', 'Planet Fitness', 'Tide
     if (/FROM projects p JOIN deals/.test(sql)) return { rows: [{ project_id: 'p1', project_title: 'Zonnepanelen', customer: 'Bjorn Van Riet', closed: false }] };
     if (/SET target_name/.test(sql)) { p[0].forEach((id, i) => { rows.find((r) => r.id === id).target_name = p[1][i]; }); return { rows: [] }; }
     if (/SET copied_at/.test(sql)) { rows.forEach((r) => { if (p[0].includes(r.id)) r.copied_at = new Date(); }); return { rows: [] }; }
-    if (/SET sorted_at/.test(sql)) { rows.find((r) => r.id === p[0]).sorted_at = new Date(); return { rows: [] }; }
+    if (/SET sorted_at/.test(sql)) { Object.assign(rows.find((r) => r.id === p[0]), { sorted_at: new Date(), sort_result: JSON.parse(p[1]) }); return { rows: [] }; }
     throw new Error(`onverwachte query ${sql}`);
   } };
   const svc = new N.NasMigrationService({ pool, documents });
@@ -144,6 +146,11 @@ assert.deepStrictEqual(['Gemeentehuis', 'Elektriciteit', 'Planet Fitness', 'Tide
   assert.strictEqual(where('Factuur 1.pdf'), 'Thuisbatterij (afgewerkt)/05 Facturen');
   assert.strictEqual(where('notities.docx'), 'Project/oud');
   assert.strictEqual(where('IMG_1.jpg'), "Foto's werf 12.03.2024/dag 1"); assert.strictEqual(where('Luchtfoto dak.jpg'), 'Project/Gemeentehuis', 'indeling per gebouw blijft');
+  // regels gewijzigd: wat in 00 Van NAS bleef, wordt nog eens bekeken; de rest niet
+  mk('schema.trik', mk('Elektriciteit', a2).id, false); rows.forEach((x) => { if (x.sorted_at) x.sort_result = { kept: x.id === 2 ? 2 : 0 }; });
+  assert.deepStrictEqual((await svc.list()).items.filter((x) => x.copiedAt && !x.sortedAt).map((x) => x.id), [2]);
+  r = await svc.sort(); assert.deepStrictEqual([r.folders, r.moved, r.left], [1, 1, 0]);
+  assert.strictEqual(where('schema.trik'), '02 Technisch & plannen/Elektriciteit'); assert.strictEqual(rows[1].sort_result.rules, 2);
   assert.deepStrictEqual((await svc.plan()).jobs.map((j) => [j.id, j.sub[1]]), [[3, 'Thuisbatterij 2 (afgewerkt)']], 'gekopieerd = niet opnieuw; naam blijft vast');
   console.log('nas plan+sorteren OK');
 })().catch((e) => { console.error(e); process.exit(1); });

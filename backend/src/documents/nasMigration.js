@@ -219,6 +219,10 @@ function targetOf(f) {
   return f.auto_customer ? { customer: f.auto_customer } : null;
 }
 
+/** Sorteerregels gewijzigd? Mappen waar nog iets in 00 Van NAS bleef, komen dan opnieuw aan de beurt. */
+const SORT_RULES = 2;
+const needsSort = (f) => !f.sorted_at || (((f.sort_result || {}).kept || 0) > 0 && ((f.sort_result || {}).rules || 1) < SORT_RULES);
+
 /** In welke submap van het dossier hoort een bestand? (pure functie, getest) */
 function sortTarget(fileName, { category = null, folderName = '' } = {}, subfolders = []) {
   const n = norm(fileName);
@@ -241,6 +245,8 @@ function sortTarget(fileName, { category = null, folderName = '' } = {}, subfold
   if (ext === 'pdf' && startsWithCustomer && (cat === 'pv' || /warmtepomp|wp/.test(cat))) return tech; // PV-ontwerp (Sunny Design) / Mitsubishi-uitvoering
   if (/opstelling|ontwerp|stringplan|legplan|plan|schema|eendraad|situatie|grondplan|snede|tekening|design/.test(base) || ['dwg', 'dxf', 'trik', 'skp'].includes(ext)) return tech;
   if (['jpg', 'jpeg', 'png', 'heic', 'gif', 'webp', 'mp4', 'mov', 'avi'].includes(ext)) return fotos;
+  if (ext === 'pdf' && (/[ _-]pdf$/.test(base) || /^batt?\s*-/.test(base))) return tech; // schema uit Trikker: "BAT - naam PDF.pdf"
+  if (/fundering|gevels?\b|verdieping|gelijkvloers|bestaande[ _]toestand|doorsnede/.test(base)) return tech;
   return null; // blijft in 00 Van NAS
 }
 
@@ -256,10 +262,15 @@ const FOLDER_KINDS = [
   [/^01|offerte|bestelling/, /^(\d+\s*)?(offertes?|bestelling(en)?|orderbevestiging(en)?|prijs(aan)?vra(a)?g(en)?)( .*)?$/],
   [/^06|documentatie|handleiding/, /^(\d+\s*)?(documentatie|handleiding(en)?|manuals?|datasheets?|technische fiches?|garantie)( .*)?$/],
 ];
+// map per techniek (Elektriciteit, Sanitair, "Verwarming - Koeling"): als geheel naar Technisch & plannen (Steven, 31/12/2026).
+// Enkel als de naam uit niets anders bestaat: "PV - Eric De Koekelaere" is een klant, geen techniek.
+const TECH = /^(elektriciteit|elektra|elektrisch|sanitair|ventilatie|verwarming|vloerverwarming|muurverwarming|centrale|cv|warmtepomp(en)?|warmtepompboiler|wp|zonnepanelen|pv|zonneboilers?|zb|airco|koeling|domotica|knx|laadpa(al|len)|laadpunt(en)?|(thuis)?batterij(en)?|videofonie|technieken|regenwater(afvoer)?|afvoer|riolering|waterverzachters?|waterbehandeling|isolatie|audio|video|data|netwerk|verlichting|gas|gashaard|houtcassette|zwembad|lastenboek(en)?|hvac|perslucht|cameras?|ip|branddetectie|alarm(installatie)?|wand?verww?arming|geothermie|regenwaterpomp|laadstation|energiebeheer|verlichtingsarmaturen|ll|lw|lucht|water|luchtlucht(wp)?|luchtwater|elek|elektricteit|elektrciteit|warmtpeomp|en)$/;
 function sortFolderTarget(name, subfolders = []) {
   const n = norm(name).replace(/[\u2018\u2019`´]/g, "'").trim();
   const hit = FOLDER_KINDS.find(([, re]) => re.test(n));
-  return (hit && subfolders.find((s) => hit[0].test(norm(s)))) || null;
+  if (hit) return subfolders.find((s) => hit[0].test(norm(s))) || null;
+  const words = n.split(/[\s,&+/_()-]+/).filter((w) => w && !/^\d+$/.test(w));
+  return (words.some((w) => w !== 'en') && words.every((w) => TECH.test(w)) && subfolders.find((s) => FOLDER_KINDS[1][0].test(norm(s)))) || null;
 }
 
 /**
@@ -355,7 +366,7 @@ class NasMigrationService {
         projectId: (targetOf(x) || {}).projectId || null, customer: (targetOf(x) || {}).customer || null,
         customerFolder: x.target_name || x.new_name || null, finished: !!x.finished, isNew: x.decision == null && !x.auto_project_id && !!x.auto_new,
         project: (targetOf(x) || {}).projectId && x.chosen_customer ? { customer: x.chosen_customer, title: x.chosen_title } : null,
-        copiedAt: x.copied_at, sortedAt: x.sorted_at, sortResult: x.sort_result,
+        copiedAt: x.copied_at, sortedAt: needsSort(x) ? null : x.sorted_at, sortResult: x.sort_result,
       })),
       projects,
     };
@@ -446,7 +457,7 @@ class NasMigrationService {
     const { driveId } = await this.documents.drive();
     const { subfolders } = await this.documents.getSettings();
     const g = this.documents.graph;
-    const rows = (await this._named()).filter((f) => f.copied_at && !f.sorted_at && targetOf(f)).slice(0, max); let root = null;
+    const rows = (await this._named()).filter((f) => f.copied_at && needsSort(f) && targetOf(f)).slice(0, max); let root = null;
     const out = { folders: 0, moved: 0, kept: 0, errors: [] };
     const listAll = async (id) => {
       const items = []; let url = `/drives/${driveId}/items/${id}/children?$select=id,name,folder,file&$top=200`;
@@ -458,7 +469,7 @@ class NasMigrationService {
     };
     for (const f of rows) {
       const to = targetOf(f); if (late()) break;
-      const res = { moved: 0, kept: 0, perFolder: {} };
+      const res = { moved: 0, kept: 0, perFolder: {}, rules: SORT_RULES };
       try {
         let folder;
         if (to.customer) {
@@ -505,7 +516,7 @@ class NasMigrationService {
         out.folders += 1;
       } catch (e) { out.errors.push(`${f.name}: ${e.message}`); }
     }
-    const left = (await this._named()).filter((f) => f.copied_at && !f.sorted_at && targetOf(f)).length;
+    const left = (await this._named()).filter((f) => f.copied_at && needsSort(f) && targetOf(f)).length;
     console.log(`[nas] ${out.folders} map(pen) gesorteerd: ${out.moved} verplaatst, ${out.kept} in ${INBOX}`);
     return { ...out, left };
   }

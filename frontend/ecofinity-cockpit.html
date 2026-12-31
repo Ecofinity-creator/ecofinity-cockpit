@@ -7002,7 +7002,7 @@ function viewNas(){
     </div>
     <div class="panel" style="font-size:13px;">
       <h3>4. Sorteren in de vaste submappen</h3>
-      <div class="sub" style="margin-bottom:8px;">Alles komt eerst in "00 Van NAS" en gaat daarna naar 01 Offerte, 02 Technisch, 03 Foto's, 04 Keuring, 05 Facturen of 06 Documentatie. Een submap gaat als geheel mee (bv. Foto's of Plannen); een eigen indeling per gebouw of techniek blijft samen in 00 Van NAS, net als wat niet herkend wordt. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${planned.length}.</div>
+      <div class="sub" style="margin-bottom:8px;">Alles komt eerst in "00 Van NAS" en gaat daarna naar 01 Offerte, 02 Technisch, 03 Foto's, 04 Keuring, 05 Facturen of 06 Documentatie. Een submap gaat als geheel mee (Foto's, Plannen, en per techniek naar 02, bv. Elektriciteit); een eigen indeling per gebouw of deelproject blijft samen in 00 Van NAS, net als wat niet herkend wordt. Gekopieerd: ${copied}/${planned.length} · gesorteerd: ${sorted}/${planned.length}.</div>
       <label>Kies nas-gekopieerd.txt (Downloads) <input type="file" accept=".txt" data-nasdone ${dis}></label>
       ${copied>sorted ? `<button class="pill-btn" data-nassort ${dis}>Verder sorteren (${copied-sorted})</button>` : ''}${msg}
     </div>`;
