@@ -1,3 +1,4 @@
+import { Season } from './core/season';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AuthProvider, useAuth, type LoginResult } from './core/auth';
 import { apiBase } from './core/config';
@@ -112,7 +113,7 @@ function Login() {
   );
   return (
     <div className="login">
-      <img className="login-logo" src="./icon-512.png" alt="Ecofinity" />
+      <div className="login-mark"><img className="login-logo" src="./icon-512.png" alt="Ecofinity" /><Season size={56} /></div>
       <h1>Aanmelden</h1>
       <p className="muted">Met je account van de Ecofinity-cockpit.</p>
       {msOn && <>
@@ -141,7 +142,7 @@ function Home({ modules }: { modules: AppModule[] }) {
   }, [modules]);
   const hour = new Date().getHours();
   return (
-    <Page title={`${hour < 12 ? 'Goeiemorgen' : hour < 18 ? 'Goeiemiddag' : 'Goeienavond'}${user ? `, ${user.name.split(' ')[0]}` : ''}`} actions={<button className="linkbtn" onClick={() => { if (confirm('Afmelden?')) void logout(); }}>Afmelden</button>}>
+    <Page title={`${hour < 12 ? 'Goeiemorgen' : hour < 18 ? 'Goeiemiddag' : 'Goeienavond'}${user ? `, ${user.name.split(' ')[0]}` : ''}`} lead={<Season />} actions={<button className="linkbtn" onClick={() => { if (confirm('Afmelden?')) void logout(); }}>Afmelden</button>}>
       <NextAppointment />
       <div className="tiles">
         {modules.map((m) => (
