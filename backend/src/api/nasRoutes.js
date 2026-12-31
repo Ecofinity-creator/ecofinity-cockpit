@@ -30,8 +30,10 @@ function buildNasRouter({ nas, allowedOrigins }) {
     if (!folders.length) throw Object.assign(new Error('Geen klantmappen gevonden in dit bestand. Is het de lijst van W: of Y:?'), { status: 400 });
     return nas.importFolders(folders, { user: who(req) });
   }));
+  router.post('/decide-many', wrap((req) => nas.decideMany((req.body || {}).ids, req.body || {}, who(req))));
+  router.post('/prepare', wrap(() => nas.prepare()));
   router.post('/:id/decision', wrap((req) => nas.decide(req.params.id, req.body || {}, who(req))));
-  router.get('/plan', wrap((req) => nas.plan({ includeArchive: req.query.archive !== '0' })));
+  router.get('/plan', wrap(() => nas.plan()));
   router.post('/copied', wrap((req) => nas.markCopied((req.body || {}).ids)));
   // PowerShell-script (UTF-8 met BOM, zodat Windows PowerShell 5.1 de accenten goed leest)
   router.get('/script', (req, res) => {
