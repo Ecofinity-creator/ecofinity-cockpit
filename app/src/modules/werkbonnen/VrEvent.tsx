@@ -4,6 +4,7 @@ import { navigate } from '../../core/router';
 import { fmtDate, fmtDateTime } from '../../core/format';
 import { EventPhotos, PhotoSection } from '../../core/PhotoSection';
 import { openPdf } from '../../core/pdf';
+import { PlaceInfo } from './PlaceInfo';
 import { getVisit, saveVisit, setTaskDone, setVisitType, visitPdfPath, VISIT, type Template, type TemplateField, type VisitEvent, type VisitReport, type VisitType } from './api';
 
 /** Bezoeksverslag bij een afspraak van soort Bezoek (en de keuze van de soort zelf). */
@@ -78,6 +79,7 @@ export function VrEvent({ eventId }: { eventId: string }) {
         {ev.technicians ? <Row k="Ingepland">{ev.technicians}</Row> : null}
         <Row k="Soort">{VISIT[type].icon} {VISIT[type].label}{ev.visitTypeSource === 'auto' && ev.visitTypeReason ? <span className="muted small"> · automatisch ({ev.visitTypeReason})</span> : null}</Row>
         {ev.description ? <div className="muted small" style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{ev.description}</div> : null}
+        <PlaceInfo eventId={eventId} />
       </section>
 
       {type === 'taak' ? (

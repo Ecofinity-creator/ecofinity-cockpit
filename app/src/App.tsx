@@ -12,6 +12,7 @@ import { fmtDate, fmtDateTime } from './core/format';
 import { visibleModules } from './modules';
 import type { AppModule } from './modules/types';
 import type { Repair } from './modules/herstellingen/api';
+import { NextAppointment } from './modules/werkbonnen/NextAppointment';
 import { scanReturn } from './modules/retours/api';
 
 export default function App() {
@@ -141,6 +142,7 @@ function Home({ modules }: { modules: AppModule[] }) {
   const hour = new Date().getHours();
   return (
     <Page title={`${hour < 12 ? 'Goeiemorgen' : hour < 18 ? 'Goeiemiddag' : 'Goeienavond'}${user ? `, ${user.name.split(' ')[0]}` : ''}`} actions={<button className="linkbtn" onClick={() => { if (confirm('Afmelden?')) void logout(); }}>Afmelden</button>}>
+      <NextAppointment />
       <div className="tiles">
         {modules.map((m) => (
           <button key={m.id} className="tile" onClick={() => navigate(m.home)}>

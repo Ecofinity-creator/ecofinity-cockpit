@@ -15,6 +15,8 @@ const { decoratePages } = require('../safety/lmraService');
 const { cleanWorkOrder } = require('../interventions/interventionService');
 const { toItem, localToItem } = require('../planning/agendaService');
 const { annotateEvents } = require('../planning/visitTypes');
+const { pickNext, siteAddress } = require('./nextAppointment');
+const { extractContactInfo } = require('../quotes/quoteHelpers');
 
 const TZ = 'Europe/Brussels';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -87,6 +89,7 @@ class WorkOrderService {
     this.pool = pool;
     this.getAgenda = getAgenda;
     this.client = client;
+    this._cust = new Map(); // klantfiche voor adres en telefoon, kort onthouden
   }
 
   async _q(sql, params) { return this.pool.query(sql, params); }
@@ -225,6 +228,64 @@ class WorkOrderService {
       }))
       .filter((x) => !mine || x.mine)
       .sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+  }
+
+  /** Startscherm van de app: de eigen eerstvolgende afspraak, wat er die dag nog volgt en welke verslagen ontbreken. */
+  async next({ user = null, now = new Date() } = {}) {
+    const t = FMT_DAY.format(now);
+    const week = await this._agenda().week(addDays(t, -14), addDays(t, 21), { viewer: user });
+    const people = await this._people();
+    const mine = week.events.filter((x) => x.kind !== 'verlof' && !x.private && isMine(x, user, people));
+    const { current, later, missing } = pickNext(mine, now);
+    const exempt = missing.length ? new Set((await this._q("SELECT substr(key, 3) AS id FROM billing_check_exempt WHERE key LIKE 'e:%'").catch(() => ({ rows: [] }))).rows.map((r) => r.id)) : new Set();
+    const ids = [current, ...later, ...missing].filter(Boolean).map((x) => String(x.id));
+    const ivs = ids.length ? (await this._q('SELECT id, event_id FROM interventions WHERE event_id = ANY($1)', [ids]).catch(() => ({ rows: [] }))).rows : [];
+    const ivBy = new Map(ivs.map((r) => [r.event_id, Number(r.id)]));
+    const lmra = await this.lmraFor([current, ...later].filter((x) => x && x.visitType === 'werk'));
+    const view = (x) => ({
+      eventId: x.id, title: x.title, description: x.description || '', date: x.day || x.date, start: x.start, end: x.end, endDate: x.endDate,
+      customer: x.customer ? x.customer.name : null, dealId: x.dealId || null, technicians: technicianNames(x.userIds, people), mine: true,
+      interventionId: ivBy.get(String(x.id)) || null, visitType: x.visitType || null, running: !!x.running,
+      proposal: !!(x.invite && !x.invite.confirmed), lmraId: lmra.get(String(x.id)) || null, reportMissing: !!x.reportMissing,
+    });
+    return { today: t, current: current ? view(current) : null, later: later.map(view), missing: missing.filter((x) => !exempt.has(String(x.id))).map(view) };
+  }
+
+  async _customerCard(c) {
+    if (!c || !c.id || !this.client) return null;
+    const hit = this._cust.get(c.id);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+    const data = (await this.client.call(c.type === 'company' ? 'companies.info' : 'contacts.info', { id: c.id })).data || null;
+    if (this._cust.size > 200) this._cust.clear();
+    this._cust.set(c.id, { at: Date.now(), data });
+    return data;
+  }
+
+  /** Waar moeten we zijn? Adres, telefoon en het project met de werfinfo (zelfde pagina als de QR-code op het materiaal). */
+  async place(eventId, user = null) {
+    if (this.getAgenda() && this.getAgenda().assertVisible) await this.getAgenda().assertVisible(String(eventId || ''), user);
+    const item = await this._event(eventId);
+    const one = async (sql, p) => (await this._q(sql, p).catch(() => ({ rows: [] }))).rows[0] || null;
+    const iv = await one('SELECT id, customer_type, customer_id, customer_phone, customer_address FROM interventions WHERE event_id = $1 LIMIT 1', [item.id]);
+    // rechtstreeks aan de afspraak gekoppeld project gaat voor; anders dat van de deal
+    const proj = await one(`SELECT p.project_id, p.project_title FROM projects p WHERE p.project_id IN (
+        SELECT project_id FROM project_appointments WHERE event_id = $1 UNION SELECT project_id FROM project_installations WHERE event_id = $1)
+        ORDER BY COALESCE(p.closed, FALSE), p.project_id LIMIT 1`, [item.id]) || await this._projectFor(item.dealId);
+    const site = proj ? await one('SELECT line_1, postal_code, city, country FROM project_delivery_addresses WHERE project_id = $1 AND NOT same_as_customer', [proj.project_id]) : null;
+    let customer = null; let error = null;
+    try {
+      let c = item.customer || (iv && iv.customer_id ? { type: iv.customer_type, id: iv.customer_id } : null);
+      if (!c && item.dealId && this.client && !/^regie-/.test(item.dealId)) {
+        const d = (await this.client.call('deals.info', { id: item.dealId })).data || {};
+        c = (d.lead && d.lead.customer) || null;
+      }
+      customer = await this._customerCard(c);
+    } catch (e) { error = 'De klantfiche kon niet geladen worden.'; console.warn('[werkbonnen] adres:', e.message); }
+    const a = siteAddress({ project: site, intervention: iv && iv.customer_address, customer });
+    const info = extractContactInfo(customer);
+    const phones = info ? info.phones : [];
+    if (iv && iv.customer_phone && !phones.some((p) => p.number.replace(/\D/g, '') === iv.customer_phone.replace(/\D/g, ''))) phones.unshift({ label: 'Tel', number: iv.customer_phone });
+    return { ...a, phones, projectId: proj ? proj.project_id : null, projectTitle: proj ? proj.project_title : null, error };
   }
 
   /** Afspraak + bestaande werkbon (om in te vullen of aan te vullen). */
