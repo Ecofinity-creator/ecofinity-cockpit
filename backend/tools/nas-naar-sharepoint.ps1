@@ -96,10 +96,10 @@ $listings = @{}
 function Listing([string]$parentId) {
   if ($listings.ContainsKey($parentId)) { return $listings[$parentId] }
   $l = @{}
-  $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/$parentId/children?`$select=id,name,size,folder&`$top=500"
+  $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/$parentId/children?`$select=id,name,size,folder,fileSystemInfo&`$top=500"
   while ($uri) {
     $page = Graph GET $uri
-    foreach ($it in @($page.value)) { if ($it) { $l[[string]$it.name] = @{ id = $it.id; size = [int64]$it.size; folder = [bool]$it.folder } } }
+    foreach ($it in @($page.value)) { if ($it) { $l[[string]$it.name] = @{ id = $it.id; size = [int64]$it.size; folder = [bool]$it.folder; at = $(if ($it.fileSystemInfo) { $it.fileSystemInfo.lastModifiedDateTime }) } } }
     $uri = $page.'@odata.nextLink'
   }
   $listings[$parentId] = $l
@@ -135,15 +135,27 @@ function ExistingSize([string]$parentId, [string]$name) {
   }
 }
 
+# SharePoint past Office-bestanden na het kopieren zelf lichtjes aan (andere grootte). Zelfde naam en zelfde
+# wijzigingsdatum als op de NAS = onze eigen kopie van een vorige keer.
+$OFFICE = @('.xlsx', '.xlsm', '.xls', '.docx', '.docm', '.doc', '.pptx', '.pptm', '.ppt', '.dotx', '.xltx')
+function SameOffice($there, [string]$ext, $modifiedUtc) {
+  if (-not $there.at -or $null -eq $modifiedUtc -or $OFFICE -notcontains $ext.ToLower()) { return $false }
+  try {
+    $at = $there.at
+    if ($at -isnot [datetime]) { $at = [datetime]::Parse([string]$at, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal') }
+    return [math]::Abs(($at.ToUniversalTime() - $modifiedUtc).TotalSeconds) -le 2
+  } catch { return $false }
+}
+
 # Naam die nog vrij is. Leeg = hetzelfde bestand (naam en grootte) staat er al.
-function FreeName([string]$parentId, [string]$name, [int64]$size) {
+function FreeName([string]$parentId, [string]$name, [int64]$size, $modifiedUtc = $null) {
   $base = [System.IO.Path]::GetFileNameWithoutExtension($name)
   $ext = [System.IO.Path]::GetExtension($name)
   $l = Listing $parentId
   for ($k = 0; $k -le 20; $k++) {
     $try = if ($k -eq 0) { $name } elseif ($k -eq 1) { "$base (NAS)$ext" } else { "$base (NAS $k)$ext" }
     if (-not $l.ContainsKey($try)) { return $try }
-    if (-not $l[$try].folder -and $l[$try].size -eq $size) { return '' }
+    if (-not $l[$try].folder -and ($l[$try].size -eq $size -or (SameOffice $l[$try] $ext $modifiedUtc))) { return '' }
   }
   throw "Geen vrije naam gevonden voor $name"
 }
@@ -284,7 +296,7 @@ foreach ($job in $jobs) {
       $parent = $base
       if ($rel) { foreach ($part in $rel.Split('\')) { if ($part) { $parent = EnsureFolder $parent (SafeName $part) } } }
       $name = SafeName $f.Name
-      $free = FreeName $parent $name $f.Length
+      $free = FreeName $parent $name $f.Length $f.LastWriteTimeUtc
       if (-not $free) { $skipped++; continue }
       if ($free -ne $name) { $beside++; Log ("   Bestaat al met andere inhoud, NAS-versie komt ernaast: {0}" -f $free) 'Yellow' }
       UploadFile $f $parent $free
