@@ -181,9 +181,16 @@ function QueueDate($id, [System.IO.FileInfo]$file) {
 }
 
 function PutFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
+  # -InputFilePath leest [ ] in een bestandsnaam als jokertekens ("overdruk [2015-11-25].pdf"): dan via een tijdelijke kopie
+  $path = $file.FullName; $tmp = $null
+  if ($path -match '[\[\]]') { $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("nas-{0}.tmp" -f [guid]::NewGuid()); [System.IO.File]::Copy($path, $tmp); $path = $tmp }
+  try { PutPath $path $file $parentId $name } finally { if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+}
+
+function PutPath([string]$path, [System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
   $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/content?@microsoft.graph.conflictBehavior=fail"
   for ($i = 1; $i -le 5; $i++) {
-    try { $item = Invoke-MgGraphRequest -Method PUT -Uri $uri -InputFilePath $file.FullName -ContentType 'application/octet-stream'; QueueDate $item.id $file; return }
+    try { $item = Invoke-MgGraphRequest -Method PUT -Uri $uri -InputFilePath $path -ContentType 'application/octet-stream'; QueueDate $item.id $file; return }
     catch {
       $err = $_; $code = ErrCode $err
       # vorige poging toch gelukt (antwoord verloren gegaan)? dan staat het bestand er al volledig
