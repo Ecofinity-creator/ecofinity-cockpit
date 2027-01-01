@@ -1,5 +1,6 @@
 const assert = require('assert');
 const Svc = require('../src/quotes/quoteFollowupService');
+const { buildMonths } = require('../src/quotes/quoteMonths');
 const { extractContactInfo, addDaysIso, isRealFollowUp } = require('../src/quotes/quoteHelpers');
 
 // adres via primary_address (vorm van de sideload / contacts.list)
@@ -91,6 +92,20 @@ const wait = () => new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(f.calls.lastWeek, { calls: 1, reached: 1, customers: 1, days: ['wo'] });
   assert.deepEqual(f.open.age, { lt30: 0, d30to90: 1, gt90: 1 }); assert.equal(f.open.totalValue, 9000);
   assert.equal(f.conversionPct, null, 'nog niets beslist');
+  // per maand: som = scorebord, op besteldatum/verliesdatum
+  assert.equal(st.months.length, 1);
+  assert.deepEqual(st.months[0], { month: '2026-11', followed: 3, calls: 2, reached: 1, wonCount: 1, wonValue: 12000, lostCount: 1, due: 4, followedTotal: 3, followedPct: 75 });
+  const ms = buildMonths({
+    now: new Date('2027-01-01T08:00:00+01:00'),
+    firstReal: new Map([['a', '2026-10-31T23:30:00Z'], ['b', '2026-10-05']]),
+    won: [{ at: '2026-12-31T23:30:00Z', value: '100.50' }, { at: '2026-12-10', value: 200 }, { at: null, value: 50 }],
+    lost: ['2026-12-02'], calls: [{ at: '2026-10-05', reached: true }, { at: '2026-10-06', reached: false }],
+    snapshots: [{ day: '2026-12-31', due: 10, followed: 6 }, { day: '2026-12-01', due: 10, followed: 1 }],
+  });
+  assert.deepEqual(ms.map((m) => m.month), [null, '2026-10', '2026-11', '2026-12', '2027-01'], 'geen gaten, over de jaargrens');
+  assert.deepEqual(ms.map((m) => m.wonValue), [50, 0, 0, 200, 100.5], 'Belgische datum: 31/12 23:30Z = januari');
+  assert.deepEqual(ms.map((m) => m.followed), [0, 1, 1, 0, 0]);
+  assert.deepEqual([ms[1].calls, ms[1].reached, ms[3].lostCount, ms[3].followedPct, ms[4].followedPct], [2, 1, 1, 60, null]);
   const hist = await s2.getStatsHistory();
   assert.equal(hist.length, 1, 'één punt per dag (laatste stand)');
   assert.deepEqual([hist[0].due, hist[0].followed, hist[0].followedPct, hist[0].wonValue], [4, 3, 75, 12000]);

@@ -14672,7 +14672,7 @@ function viewQuotes(){
     </div>
     ${quoteCfgPanel()}
     ${quoteScoreboard()}
-    ${quoteHistoryCharts()}
+    ${quoteTrend()}
     <div class="q-toolbar">
       ${QUOTE_FILTERS.map(f=>`<button class="q-chip ${quotes.filter===f.key?'active':''}" data-qfilter="${f.key}">${f.label}<span class="c">${quotes.items.filter(f.test).length}</span></button>`).join('')}
     </div>
@@ -14816,6 +14816,73 @@ function miniLineChart(points, {title, yMax, fmtY, fmtTip}){
       ${dots}${xl}</svg></div>`;
 }
 
+/** Staafjes per maand, met de waarde boven elke staaf. Waarde null = geen gegevens (geen staaf). */
+function miniBarChart(points, {title, yMax, fmtY, fmtTip}){
+  const W=520, H=170, L=44, R=12, T=20, B=26;
+  const iw=W-L-R, ih=H-T-B, n=points.length, slot=iw/Math.max(n,1), bw=Math.min(46, slot*0.6);
+  const top = Math.max(yMax||0, ...points.map(p=>p.v||0)) || 1;
+  const y = v => T + ih - (v/top)*ih;
+  const grid = [0, top/2, top].map(t=>`<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/>
+    <text x="${L-6}" y="${y(t)+4}" text-anchor="end" font-size="10" fill="var(--ink-soft)">${esc(fmtY(t))}</text>`).join('');
+  const bars = points.map((p,i)=>{
+    const cx = L + slot*(i+0.5), h = p.v ? Math.max(2, ih-(y(p.v)-T)) : 0;
+    return `<g>${h?`<rect x="${(cx-bw/2).toFixed(1)}" y="${(T+ih-h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="var(--steel)" ${p.current?'opacity="0.55"':''}/>`:''}
+      <text x="${cx}" y="${T+ih-h-5}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)">${p.v==null?'—':esc(fmtY(p.v))}</text>
+      <text x="${cx}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--ink-soft)">${esc(p.label)}</text>
+      <rect x="${cx-slot/2}" y="${T}" width="${slot}" height="${ih}" fill="transparent"><title>${esc(fmtTip(p))}</title></rect></g>`;
+  }).join('');
+  return `<div style="background:var(--paper-raised); border:1px solid var(--line); padding:10px 12px;">
+    <div style="font-size:12px; font-weight:600; margin-bottom:4px;">${esc(title)}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(title)}">${grid}${bars}</svg></div>`;
+}
+
+const QUOTE_PERIOD_KEY = 'ecofinity_cockpit_quote_period';
+function quotePeriod(){
+  if(!quotes.period){ try{ quotes.period = localStorage.getItem(QUOTE_PERIOD_KEY); }catch(e){} }
+  return quotes.period==='month' ? 'month' : 'day';
+}
+function setQuotePeriod(p){ quotes.period = p; try{ localStorage.setItem(QUOTE_PERIOD_KEY, p); }catch(e){} render(); }
+
+/** Verloop van de opvolging: per dag (stand) of per maand (wat er die maand gebeurde). */
+function quoteTrend(){
+  if(!quotes.stats) return '';
+  const p = quotePeriod();
+  return `<div class="q-toolbar" style="margin-bottom:10px;">
+      <b style="font-size:13px;">Verloop</b>
+      ${[['day','Per dag'],['month','Per maand']].map(([k,l])=>`<button class="q-chip ${p===k?'active':''}" data-qperiod="${k}" aria-pressed="${p===k}">${l}</button>`).join('')}
+    </div>${p==='month' ? quoteMonthly() : quoteHistoryCharts()}`;
+}
+
+function quoteMonthly(){
+  const all = quotes.stats.months;
+  if(!all) return `<div class="sub" style="margin-bottom:16px;">De cijfers per maand zijn nog niet beschikbaar. Vernieuw de pagina over enkele minuten.</div>`;
+  const fin = canFin(), rows = all.filter(m=>m.month), now = rows.length ? rows[rows.length-1].month : '';
+  const eur = v => new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(v||0);
+  const k = v => v>=1000 ? new Intl.NumberFormat('nl-BE',{maximumFractionDigits:v<10000?1:0}).format(v/1000)+'k' : String(Math.round(v));
+  const int = v => Number.isInteger(v) ? String(v) : v.toFixed(1).replace('.',',');
+  const name = m => new Date(m+'-01T12:00:00Z').toLocaleDateString('nl-BE',{month:'long', year:'numeric', timeZone:'UTC'});
+  const pts = f => rows.slice(-12).map(m=>({label:m.month.slice(5,7)+'/'+m.month.slice(2,4), v:f(m), m, current:m.month===now}));
+  const orders = m => `${m.wonCount} bestelling${m.wonCount===1?'':'en'}`;
+  const sum = key => all.reduce((t,m)=>t+(m[key]||0),0);
+  const tr = m => `<tr><td><b>${m.month ? name(m.month) : 'Zonder datum'}</b>${m.month===now?'<div class="sub">lopende maand</div>':''}</td>
+      <td class="r">${m.followed}</td><td class="r">${m.calls}</td><td class="r">${m.reached}</td>
+      <td class="r">${m.wonCount}</td>${fin?`<td class="r">${eur(m.wonValue)}</td>`:''}<td class="r">${m.lostCount}</td>
+      <td class="r">${m.followedPct==null?'—':`${m.followedPct}%<div class="sub">${m.followedTotal} van ${m.due}</div>`}</td></tr>`;
+  return `<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:10px; margin-bottom:10px;">
+    ${fin ? miniBarChart(pts(m=>m.wonValue), {title:'€ besteld na opvolging per maand', yMax:0, fmtY:k, fmtTip:p=>`${name(p.m.month)}: ${eur(p.v)} · ${orders(p.m)}`})
+      : miniBarChart(pts(m=>m.wonCount), {title:'Bestellingen na opvolging per maand', yMax:2, fmtY:int, fmtTip:p=>`${name(p.m.month)}: ${orders(p.m)}`})}
+    ${miniBarChart(pts(m=>m.followed), {title:'Offertes voor het eerst opgevolgd per maand', yMax:2, fmtY:int, fmtTip:p=>`${name(p.m.month)}: ${p.v} opgevolgd · ${p.m.calls} telefoontjes`})}
+    ${miniBarChart(pts(m=>m.followedPct), {title:'% offertes opgevolgd (stand einde maand)', yMax:100, fmtY:v=>Math.round(v)+'%', fmtTip:p=>`${name(p.m.month)}: ${p.v==null?'geen gegevens':`${p.v}% (${p.m.followedTotal} van ${p.m.due})`}`})}
+  </div>
+  <div style="overflow-x:auto; margin-bottom:6px;"><table class="ledger">
+    <thead><tr><th>Maand</th><th class="r" title="Offertes die die maand voor het eerst echt opgevolgd werden">Opgevolgd</th><th class="r">Telefoontjes</th><th class="r">Bereikt</th>
+      <th class="r" title="Besteld na opvolging, op besteldatum">Besteld</th>${fin?'<th class="r">Bedrag besteld</th>':''}<th class="r" title="Opgevolgde offertes die verloren gingen">Verloren</th><th class="r" title="Stand op het einde van de maand">% opgevolgd</th></tr></thead>
+    <tbody>${all.slice().reverse().map(tr).join('')}
+      <tr class="tot"><td>Totaal</td><td class="r">${sum('followed')}</td><td class="r">${sum('calls')}</td><td class="r">${sum('reached')}</td><td class="r">${sum('wonCount')}</td>${fin?`<td class="r">${eur(sum('wonValue'))}</td>`:''}<td class="r">${sum('lostCount')}</td><td class="r">—</td></tr></tbody>
+  </table></div>
+  <div class="sub" style="margin-bottom:16px;">Bestellingen tellen in de maand waarin de klant bestelde, niet in de maand van het telefoontje. % opgevolgd is de stand op het einde van de maand (lopende maand: nu).</div>`;
+}
+
 function quoteHistoryCharts(){
   const h = quotes.history;
   if(!h || !h.length) return '';
@@ -14850,6 +14917,7 @@ async function loadQuoteStats(){
       const due = items.filter(q=>(q.daysOpen||0)>=c.callAfterDays);
       const followed = due.filter(q=>q.lastFeedback && q.lastFeedback.action==='note' && !/niet bereikt/.test(q.lastFeedback.content||''));
       quotes.stats = {due:due.length, followed:followed.length, followedPct: due.length?Math.round(followed.length/due.length*100):null, wonCount:0, wonValue:0, currency:'EUR', pendingOutcomes:0,
+        months:[[38,52,30,6,41200,9,48],[61,84,51,12,78400,15,57],[54,70,44,15,96300,11,65],[6,9,5,1,8500,2,66]].map((r,i)=>{ const d=new Date(); return {month:new Date(Date.UTC(d.getFullYear(), d.getMonth()-3+i, 1)).toISOString().slice(0,7), followed:r[0], calls:r[1], reached:r[2], wonCount:r[3], wonValue:r[4], lostCount:r[5], due:100, followedTotal:r[6], followedPct:r[6]}; }),
         funnel:{open:{count:items.length, totalValue:items.reduce((t,q)=>t+((q.estimatedValue||{}).amount||0),0), age:{lt30:items.filter(q=>(q.daysOpen||0)<30).length, d30to90:items.filter(q=>(q.daysOpen||0)>=30 && (q.daysOpen||0)<=90).length, gt90:items.filter(q=>(q.daysOpen||0)>90).length}, notFollowed:items.length-followed.length},
           followed:followed.length+7, decided:7, won:3, lost:4, stillOpen:followed.length, pending:0, wonValue:26500, decidedPct:Math.round(7/(followed.length+7)*100), conversionPct:43,
           calls:{thisWeek:{calls:14, reached:9, customers:13, days:['di','do']}, lastWeek:{calls:6, reached:4, customers:6, days:['ma']}}}};
@@ -15052,6 +15120,7 @@ function bindQuotes(main){
     catch(err){ quotes.msg = {ok:false, text:'Stoppen mislukt: '+err.message}; }
     render();
   }));
+  main.querySelectorAll('[data-qperiod]').forEach(b=>b.addEventListener('click',()=>setQuotePeriod(b.dataset.qperiod)));
   main.querySelectorAll('[data-qfilter]').forEach(b=>b.addEventListener('click',()=>{ quotes.filter=b.dataset.qfilter; render(); }));
   main.querySelectorAll('[data-qopen]').forEach(r=>r.addEventListener('click',()=>openQuote(r.dataset.qopen)));
   const on = (sel, ev, fn)=>{ const el=main.querySelector(sel); if(el) el.addEventListener(ev, ()=>fn(el)); };

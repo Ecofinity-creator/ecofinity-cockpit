@@ -21,6 +21,14 @@ const SEED = [
   ['Familie Van Damme', 'Zonnepanelen + batterij', -9, 2, 13300, 'Offerte verstuurd', 'Steven'],
 ];
 
+/** Demo: de laatste vier maanden. */
+function demoMonths(now = new Date()) {
+  return [[38, 52, 30, 6, 41200, 9, 48], [61, 84, 51, 12, 78400, 15, 57], [54, 70, 44, 15, 96300, 11, 65], [6, 9, 5, 1, 8500, 2, 66]].map((r, i) => ({
+    month: new Date(Date.UTC(now.getFullYear(), now.getMonth() - 3 + i, 1)).toISOString().slice(0, 7),
+    followed: r[0], calls: r[1], reached: r[2], wonCount: r[3], wonValue: r[4], lostCount: r[5], due: 100, followedTotal: r[6], followedPct: r[6],
+  }));
+}
+
 class MockQuoteFollowupService {
   constructor() {
     this.deals = SEED.map(([customer, title, created, follow, value, phase, user], i) => ({
@@ -79,7 +87,7 @@ class MockQuoteFollowupService {
   async getStats() {
     const real = new Set(this.log.filter((l) => l.action === 'lost' || (l.action === 'note' && !/niet bereikt/.test(l.content))).map((l) => l.dealId));
     const due = this.deals.length + this.log.filter((l) => l.action === 'lost').length;
-    return { due, followed: real.size, followedPct: due ? Math.round((real.size / due) * 100) : null, wonCount: 0, wonValue: 0, currency: 'EUR', pendingOutcomes: 0, since: null, demo: true };
+    return { due, followed: real.size, followedPct: due ? Math.round((real.size / due) * 100) : null, wonCount: 0, wonValue: 0, currency: 'EUR', pendingOutcomes: 0, since: null, months: demoMonths(), demo: true };
   }
 
   async getStatsHistory() {
