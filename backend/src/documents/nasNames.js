@@ -39,14 +39,37 @@ function near(a, b) {
   const r = 1 - lev(a, b) / l.length; return r >= 0.7 ? r * 0.95 : 0;
 }
 
+// ---------- nette schrijfwijze ----------
+const TITLES = /^(dhr\.?\s*(&|en)\s*mevr\.?|de heer|mevrouw|dhr\.?|mevr\.?|mr\.?|m)\s+(?=\S)/i;
+const TUSSEN = new Set(['de', 'den', 'der', 'het', "'t"]);
+const caps = (w) => w.replace(/[^\p{L}]/gu, '').length > 1 && w === w.toUpperCase();
+const title = (w) => w.toLowerCase().replace(/(^|[-'’/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+/** Welke woorden zijn voornamen? Afgeleid uit de lijst zelf: staat het woord vaker vooraan dan achteraan. */
+function givenNames(list) {
+  const n = new Map(); const add = (w, i) => { const c = n.get(w) || [0, 0]; c[i] += 1; n.set(w, c); };
+  for (const x of list) { if (x.type !== 'contact') continue; const w = words(String(x.name).replace(TITLES, '')); if (w.length > 1) { add(w[0], 0); add(w[w.length - 1], 1); } }
+  return (w) => { const c = n.get(plain(w)); return !!c && !SMALL.has(plain(w)) && c[0] >= 2 && c[0] > c[1]; };
+}
+/** "DE MEULENEIRE PATRICK" -> "Patrick De Meuleneire" (enkel personen; een bedrijf blijft zoals het is, zonder rechtsvorm vooraan). */
+function niceName(x, isGiven) {
+  const raw = String(x.name || '').replace(/\s+/g, ' ').replace(/^[\s-]+|[\s-]+$/g, ''); if (!raw) return x.name;
+  if (x.type !== 'contact') { const w = raw.split(' '); const s = w.length > 1 && LEGAL.has(plain(w[0]).replace(/\./g, '')) ? w.slice(1).join(' ') : raw; return s; }
+  let w = raw.replace(TITLES, '').replace(',', '').split(' ');
+  if (w.length > 1 && w.every((y) => /^[\p{L}'’.-]+$/u.test(y) && y !== '-' && y.toLowerCase() !== 'en') && !isGiven(w[0]) && isGiven(w[w.length - 1])) w = [w[w.length - 1], ...w.slice(0, -1)];
+  return w.map((y, i) => (caps(y) ? (i && /^van$/i.test(w[i - 1]) && TUSSEN.has(y.toLowerCase()) ? y.toLowerCase() : title(y)) : y.toLowerCase() === 'en' ? 'en' : /^\p{Ll}/u.test(y) && !SMALL.has(y) ? title(y) : y)).join(' ');
+}
+
 /** Zoekmachine over de Teamleader-klanten [{ type, name, city }] (pure functie, getest). */
-function matcher(list) {
+function matcher(list, known = new Set()) {
+  const isGiven = givenNames(list);
   const exact = new Map(); const joined = new Map(); const byWord = new Map(); const uniq = new Map();
   const put = (m, k, x) => { if (!m.has(k)) m.set(k, []); m.get(k).push(x); };
   for (const x of list) {
     const k = keyOf(x.name); if (!x.name || uniq.has(k)) continue; // twee fiches met dezelfde naam = één map
     const w = core(x.name); if (!w.length) continue;
-    const e = { ...x, w }; uniq.set(k, e);
+    const nice = niceName(x, isGiven);
+    // heeft de klant al een map van een project, dan telt die naam
+    const e = { ...x, w, nice: known.has(k) && keyOf(nice) !== k ? x.name : nice }; uniq.set(k, e);
     put(exact, [...w].sort().join(' '), e); put(joined, w.join(''), e);
     for (const y of new Set(w)) put(byWord, y, e);
   }
@@ -54,23 +77,32 @@ function matcher(list) {
   const vocab = [...byWord.keys()]; const memo = new Map();
   const similar = (w) => { if (!memo.has(w)) memo.set(w, vocab.map((v) => [v, near(w, v)]).filter((z) => z[1])); return memo.get(w); };
   /** -> { sure: naam | null, candidates: [{ name, type, city }] } */
-  return (name) => {
+  const find = (name) => {
     const w = core(name);
     // "Omer" of "Wouter" alleen zegt niets, ook al bestaat er een fiche met enkel dat woord; een bedrijf ("Woodpack") wel
     const ok = (e) => w.length > 1 || e.type === 'company';
     const hits = [...new Set([...(exact.get([...w].sort().join(' ')) || []), ...(joined.get(w.join('')) || [])])].filter(ok);
     const same = hits.find((e) => keyOf(e.name) === keyOf(name)); // de naam staat al zo in Teamleader
     const sure = same || (hits.length === 1 ? hits[0] : hits.length && new Set(hits.map((e) => e.w.join(''))).size === 1 ? hits[0] : null);
-    if (sure) return { sure: sure.name, candidates: [] };
+    // een bedrijf houdt de (leesbare) naam van de NAS: "De Stoasie", niet "BV De Stoasie"
+    // zelfde woorden maar in Teamleader vermoedelijk familienaam eerst ("ROELS ARTHUR"): volgorde van de NAS houden
+    const own = name.replace(/^([^,]+),\s*([^,]+)$/, '$2 $1'); // "Bogaert, Pascal"
+    const order = sure && sure.type === 'contact' && sure.name === sure.name.toUpperCase() && !known.has(keyOf(sure.name)) && words(own)[0] === words(sure.nice).pop() && words(own)[0] !== words(sure.nice)[0] && !isGiven(words(sure.nice)[0]) && !SMALL.has(words(own)[0]);
+    if (order) return { sure: niceName({ type: 'contact', name: own }, isGiven), tl: sure.name, candidates: [] };
+    if (sure) return { sure: sure.type === 'company' && !known.has(keyOf(sure.name)) ? name : sure.nice, tl: sure.name, candidates: [] };
     const score = new Map(); const q = w.filter((x) => !SMALL.has(x)); const use = q.length ? q : w; const total = use.reduce((s, x) => s + weight(x), 0) || 1;
     for (const x of use) {
       const best = new Map(); for (const [v, r] of similar(x)) for (const e of byWord.get(v)) best.set(e, Math.max(best.get(e) || 0, r));
       for (const [e, r] of best) score.set(e, (score.get(e) || 0) + r * weight(x));
     }
     const candidates = [...score].map(([e, s]) => [e, s / total - 0.02 * Math.max(0, e.w.length - w.length)]).filter(([, s]) => s >= 0.45)
-      .sort((a, b) => b[1] - a[1] || a[0].name.localeCompare(b[0].name)).slice(0, 5).map(([e]) => ({ name: e.name, type: e.type, city: e.city || null }));
-    return { sure: null, candidates };
+      .sort((a, b) => b[1] - a[1] || a[0].name.localeCompare(b[0].name)).slice(0, 5).map(([e]) => ({ name: e.nice, type: e.type, city: e.city || null }));
+    return { sure: null, candidates: candidates.filter((c, i) => candidates.findIndex((d) => keyOf(d.name) === keyOf(c.name)) === i) };
   };
+  const all = [...uniq.values()]; find.names = [...new Map(all.map((e) => [keyOf(e.nice), e.nice])).values()];
+  /** Schrijfwijze in Teamleader van een nette naam. */
+  find.tl = (nice) => (all.find((e) => keyOf(e.nice) === keyOf(nice)) || {}).name || null;
+  return find;
 }
 
 class NasNameService {
@@ -104,10 +136,11 @@ class NasNameService {
   }
 
   async _matcher() {
-    const st = await this._state(); const tag = `${st.count}/${st.at && new Date(st.at).getTime()}`;
+    const st = await this._state(); const known = new Set((await this.pool.query('SELECT DISTINCT d.customer FROM projects p JOIN deals d ON d.deal_id = p.deal_id')).rows.map((r) => keyOf(r.customer)));
+    const tag = `${st.count}/${st.at && new Date(st.at).getTime()}/${known.size}`;
     if (!this._memo || this._memo.tag !== tag) {
       const list = (await this.pool.query('SELECT customer_type AS type, name, city FROM tl_customer_names ORDER BY customer_type DESC, name')).rows;
-      this._memo = { tag, match: matcher(list), list, found: new Map() };
+      this._memo = { tag, match: matcher(list, known), found: new Map() };
     }
     return this._memo;
   }
@@ -148,11 +181,11 @@ class NasNameService {
       const hit = m.found.get(g.name); const checked = g.rows.every((r) => r.name_checked_at); const copied = g.rows.every((r) => r.copied_at);
       out.items.push({
         name: g.name, ids: g.rows.map((r) => r.id), sources: g.rows.map((r) => r.path), before: [...new Set(g.rows.map((r) => r.name_before).filter((x) => x && x !== g.name))],
-        status: checked ? 'done' : !copied ? 'copying' : hit.sure ? 'sure' : 'doubt', to: checked ? null : hit.sure, candidates: hit.candidates.map((c) => ({ ...c, exists: known.has(keyOf(c.name)) })),
+        tl: hit.tl || null, status: checked ? 'done' : !copied ? 'copying' : hit.sure ? 'sure' : 'doubt', to: checked ? null : hit.sure, candidates: hit.candidates.map((c) => ({ ...c, exists: known.has(keyOf(c.name)) })),
         url: urls.get(keyOf(g.name)) || null,
       });
     }
-    if (names) out.names = [...new Set(m.list.map((x) => x.name))].sort((a, b) => a.localeCompare(b));
+    if (names) out.names = [...m.match.names].sort((a, b) => a.localeCompare(b));
     return out;
   }
 
@@ -177,7 +210,7 @@ class NasNameService {
     return this._exclusive(async () => {
       const until = Date.now() + budgetMs; const ctx = await this._mover(until + 20000); let i = 0;
       for (; i < all.length && Date.now() < until; i += 1) {
-        try { await this._assign(all[i].ids, all[i].to, null, ctx); out.done += 1; } catch (e) { out.errors.push(`${all[i].name}: ${e.message}`); } // eslint-disable-line no-await-in-loop
+        try { await this._assign(all[i].ids, all[i].to, null, ctx, all[i].tl); out.done += 1; } catch (e) { out.errors.push(`${all[i].name}: ${e.message}`); } // eslint-disable-line no-await-in-loop
       }
       out.left = all.length - i; return out;
     });
@@ -188,11 +221,12 @@ class NasNameService {
     const nums = (ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0); if (!nums.length) throw fail(400, 'Geen map gekozen.');
     if (keep) { await this.pool.query('UPDATE nas_folders SET name_checked_at = now(), decided_by = COALESCE($2, decided_by) WHERE id = ANY($1)', [nums, user]); return { ok: true }; }
     const to = none ? N.NO_CUSTOMER : safeName(String(customer || '').trim(), ''); if (!to) throw fail(400, 'Kies een klant.');
-    return this._exclusive(async () => { await this._assign(nums, to, user, await this._mover(Date.now() + 55000)); return { ok: true }; });
+    const tl = none ? null : (await this._matcher()).match.tl(to);
+    return this._exclusive(async () => { await this._assign(nums, to, user, await this._mover(Date.now() + 55000), tl); return { ok: true }; });
   }
 
   /* eslint-disable no-await-in-loop */
-  async _assign(ids, to, user, { w, rootId }) {
+  async _assign(ids, to, user, { w, rootId }, tl = null) {
     const all = (await this.pool.query('SELECT * FROM nas_folders ORDER BY id')).rows; const rows = all.filter((f) => ids.includes(f.id));
     const from = [...new Set(rows.map((f) => (N.targetOf(f) || {}).customer && keyOf(N.targetOf(f).customer)))];
     if (rows.length !== ids.length || from.length !== 1 || !from[0]) throw fail(409, 'Deze map is intussen gewijzigd. Vernieuw het scherm.');
@@ -220,10 +254,10 @@ class NasNameService {
         await this.pool.query('DELETE FROM document_dossiers WHERE folder_id = ANY($1)', [[src.id, box.id]]); // opnieuw verdelen
       }
     } else if (src) await w.moveAs(src, rootId, to); // enkel hoofdletters
-    await this.pool.query(`UPDATE nas_folders f SET name_before = COALESCE(f.name_before, f.target_customer, f.auto_customer), decision = 'customer', target_customer = $3, target_name = x.name, name_checked_at = now(),
-      decided_by = COALESCE($4, f.decided_by) FROM unnest($1::int[], $2::text[]) AS x(id, name) WHERE f.id = x.id`, [rows.map((f) => f.id), rows.map((f) => target.get(f.id)), to, user]);
+    await this.pool.query(`UPDATE nas_folders f SET name_before = COALESCE(f.name_before, f.target_customer, f.auto_customer), decision = 'customer', target_customer = $3, target_name = x.name, name_checked_at = now(), name_tl = $5,
+      decided_by = COALESCE($4, f.decided_by) FROM unnest($1::int[], $2::text[]) AS x(id, name) WHERE f.id = x.id`, [rows.map((f) => f.id), rows.map((f) => target.get(f.id)), to, user, tl && keyOf(tl) !== toKey ? tl : null]);
   }
   /* eslint-enable no-await-in-loop */
 }
 
-module.exports = { NasNameService, matcher, keyOf };
+module.exports = { NasNameService, matcher, keyOf, niceName, givenNames };

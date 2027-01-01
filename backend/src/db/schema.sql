@@ -1306,6 +1306,7 @@ ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS finished BOOLEAN NOT NULL DEFAU
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS last_at DATE;          -- jongste bestand in de map
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS name_checked_at TIMESTAMPTZ;  -- klantnaam vergeleken met Teamleader (documents/nasNames.js)
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS name_before TEXT;             -- klantmap vóór die aanpassing
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS name_tl TEXT;                 -- schrijfwijze in Teamleader als de map netter heet ("DE SMET JAN" -> "Jan De Smet")
 -- Namen van alle Teamleader-klanten (ook zonder telefoonnummer), om klantmappen mee te vergelijken.
 CREATE TABLE IF NOT EXISTS tl_customer_names (
   customer_type TEXT NOT NULL,
