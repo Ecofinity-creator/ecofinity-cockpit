@@ -29,6 +29,10 @@ const proj = (...d) => M.itemsOf({ groups: [{ items: d.map((description) => ({ d
 assert.deepEqual(names(proj('Mitsubishi electric SUZ-SHWM40VAH Hyper Heating Inverter', 'ERST-20D-VM6E Opslagmodule 200L omkeerbaar')), ['Mitsubishi Electric Ecodan SUZ-SHWM40VAH met ERST20D-VM6E (FR).pdf']);
 assert.deepEqual(names(proj('Mitsubishi electric SUZ-SHWM40VAH', 'PS200 buffertank')), [], 'andere boiler: geen gokwerk');
 assert.equal(M.matchItems(M.compile('suz-shwm40vah & erst20d-vm6e'), proj('SUZ-SHWM40VAH', 'Kabel', 'ERST20D-VM6E')).length, 2, 'beide lijnen zijn gedekt');
+const withInfo = (description, details) => M.itemsOf({ groups: [{ items: [{ description, details }] }] });
+assert.deepEqual(names(withInfo('ALPHAG3BAT903: Alpha Ess G3 Bat 9.3kWh', 'Compatibel met SMILE G3 S5, G3 T10 en G3 T20')), ['Alpha ESS SMILE-G3-BAT-9.3S datasheet.pdf'], 'compatibiliteit is geen toestel');
+assert.deepEqual(names(withInfo('EASCHARGEUP: Easee Charge Up 22kW', 'Load balancing met de Easee Equalizer (optie)')), ['Easee Charge Up productfiche.pdf']);
+assert.deepEqual(names(withInfo('MELWP: Mitsubishi Electric warmtepomp', '1x MXZ-3F68VF\n2x MFZ-KT25VG')), ['Mitsubishi Electric MXZ-3F68VF4 productfiche.pdf', 'Mitsubishi Electric MFZ-KT25VG productfiche.pdf']);
 const slug = (x) => (S.readPage(`<a href="/assets/${x}-58362.pdf">x</a>`, 'https://www.x.be/', { host: 'www.x.be', prefix: '/nl-be/' }).files[0] || {});
 assert.equal(slug('ps-35-msz-lnvg2w-muz-lnvg2').name, 'Mitsubishi Electric MSZ-LN35VG2 productfiche.pdf'); assert.ok(M.hits(M.compile(slug('ps-35-msz-lnvg2w-muz-lnvg2').terms), 'msz-ln35vg2w'));
 assert.equal(slug('ps-25-mlz-kpvg-suz-mva').terms, 'mlz-kp25vg'); assert.equal(slug('ps-50-msz-ayvgkp-muz-ayvg').terms, 'msz-ay50vgkp'); assert.equal(slug('ps-mlz-ky20vg').terms, 'mlz-ky20vg'); assert.equal(slug('ps-mfz-kw60vg-mufz-kw60vghz').terms, 'mfz-kw60vg');

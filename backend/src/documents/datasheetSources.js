@@ -16,7 +16,7 @@ const CATALOG = [
   { name: 'Alpha ESS SMILE-G3-S3.6 S5 B5 datasheet.pdf', url: `${A}/20240621/Datasheet_EN_SMILE-G3-S3.6&S5&B5_V11.22052024.pdf`, terms: 'alphag3s5, alphag3s3.6, alphag3b5, g3s3.6, g3b5, g3s5, g3 s5, g3 s3.6, g3 b5' },
   { name: 'Alpha ESS SMILE-G3-T4 T5 T6 T8 T10 datasheet.pdf', url: `${A}/20250313/Datasheet_EU_SMILE-G3-T4&T5&T6&T8&T10_V10.24012025-876.pdf`, terms: ['4', '5', '6', '8', '10'].map((n) => `alphag3t${n}, g3 t${n}`).join(', ') },
   { name: 'Alpha ESS SMILE-G3-T12 T15 T20 datasheet.pdf', url: `${A}/20250313/Datasheet_EU_SMILE-G3-T12&15&20_V10.24012025.pdf`, terms: ['12', '15', '20'].map((n) => `alphag3t${n}, g3 t${n}`).join(', ') },
-  { name: 'Osda ODA-24V-MHDBRz 450-470Wp full black datasheet.pdf', url: 'https://pt.osdasol.com/public/upload/20250626/762a076c992c8421695020d0d89c3cce.pdf', terms: 'osda460, osda 460wp, oda460-24v-mhdbrz' },
+  { name: 'Osda ODA-24V-MHDBRz 450-470Wp full black datasheet.pdf', url: 'https://portal.project-zero.be/web/image/3921175?unique=91bc35bc1cddf60b73a39a955b16ee0705bec250', terms: 'osda460, osda 460wp, oda460-24v-mhdbrz' },
   { name: 'Trina Vertex S+ NEG18R.28 485-510Wp datasheet.pdf', url: 'https://vertexsplus.trinasolar.com/wp-content/uploads/2025/01/Datasheet_Vertex-S_NEG18R.28_EN_2024_C_web.pdf', terms: 'trina500, trina 500wp' },
   { name: 'ClickFit Evo pannendak handleiding.pdf', url: 'https://enstall.syncforce.com/da/e269fb6d-e21d-4ce8-b0f8-e72c3fa32912', terms: 'cif1008045, clickfit evo dakhaak' },
   { name: 'Easee Charge Up productfiche.pdf', url: 'https://download.easee.com/m/2dcca57491b3a0a2/original/-EN-Charge-Up-Productsheet.pdf', terms: 'easchargeup, easee charge up' },
