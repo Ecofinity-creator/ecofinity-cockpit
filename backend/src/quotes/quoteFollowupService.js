@@ -9,6 +9,7 @@
  * lijst "laatste feedback" kan tonen zonder per deal de notities op te halen.
  */
 const { mergeContact, buildListItem, resolveCustomerName, sanitizeText, isIsoDate, findIncludedCustomer, extractContactInfo, addDaysIso, isRealFollowUp, daysBetween } = require('./quoteHelpers');
+const { buildMonths } = require('./quoteMonths');
 
 const AUTO_FOLLOW_DAYS = 3; // opvolgdatum = offertedatum + 3 dagen
 const AUTO_MAX_PER_RUN = 10; // Teamleader-client is gethrottled; nieuwe deals zijn er per ronde maar enkele
@@ -32,6 +33,12 @@ const MOODS = {
   afhoudend: { icon: '😕', label: 'Afhoudend' },
   geirriteerd: { icon: '😠', label: 'Geïrriteerd' },
 };
+
+/** Telefoontje in het cockpit-log; hetzelfde telefoontje op een andere offerte (sameCall) telt niet mee. */
+function isCall(r) {
+  if (r.action !== 'note' || !/^📞 Gebeld/.test(String(r.content || ''))) return false;
+  return !(r.extra && (typeof r.extra === 'string' ? /"sameCall":\s*true/.test(r.extra) : r.extra.sameCall));
+}
 
 class QuoteFollowupService {
   constructor({ quotesApi, pool }) {
@@ -364,12 +371,13 @@ class QuoteFollowupService {
       `SELECT deal_id, action, content, extra, created_at FROM quote_followup_log ORDER BY created_at ASC`)).rows;
     const firstReal = new Map();
     const touched = new Set();
+    const lostAt = new Map(); // verloren via de cockpit: wanneer
     const lostViaCockpit = new Set(); // afloop al gekend: niet opnieuw in Teamleader opzoeken
     const bulkLost = new Set(); // in bulk afgeschreven zonder contact: geen opvolging, en ook niet "te volgen"
     for (const r of logRows) {
       touched.add(r.deal_id);
       const bulk = r.action === 'lost' && isBulkLost(r);
-      if (r.action === 'lost') lostViaCockpit.add(r.deal_id);
+      if (r.action === 'lost') { lostViaCockpit.add(r.deal_id); lostAt.set(r.deal_id, r.created_at); }
       if (bulk) bulkLost.add(r.deal_id);
       if (!bulk && isRealFollowUp(r.action, r.content) && !firstReal.has(r.deal_id)) firstReal.set(r.deal_id, r.created_at);
     }
@@ -384,17 +392,19 @@ class QuoteFollowupService {
 
     let wonCount = 0;
     let wonValue = 0;
+    const wonList = []; // zelfde bestellingen als het scorebord, met datum (voor de cijfers per maand)
     for (const [id, first] of firstReal) {
       const o = outcomes.get(id);
       if (!o || o.status !== 'won') continue;
       if (o.closed_at && new Date(o.closed_at) < new Date(first)) continue; // al gewonnen vóór de opvolging
       wonCount += 1;
       wonValue += Number(o.value) || 0;
+      wonList.push({ id, at: o.closed_at, value: o.value });
     }
     // Bestelling via een ándere deal van dezelfde klant (bv. offerte geactualiseerd in een nieuwe deal)
     // binnen 120 dagen na de eerste opvolging telt ook mee.
     const extra = await this._wonViaOtherDeal({ deals, firstReal, included: openList.included || null }).catch((err) => { console.warn('[offertes] bestellingen via andere deal:', err.message); return []; });
-    for (const x of extra) { wonCount += 1; wonValue += Number(x.value) || 0; }
+    for (const x of extra) { wonCount += 1; wonValue += Number(x.value) || 0; wonList.push({ id: x.dealId, at: x.closed, value: x.value }); }
     const funnel = this._funnel({ deals, openIds, firstReal, lostViaCockpit, outcomes, logRows, now });
     const day = addDaysIso(now, 0);
     await this.pool.query(
@@ -403,6 +413,8 @@ class QuoteFollowupService {
        ON CONFLICT (day) DO UPDATE SET call_after_days = EXCLUDED.call_after_days, due = EXCLUDED.due,
          followed = EXCLUDED.followed, won_count = EXCLUDED.won_count, won_value = EXCLUDED.won_value, updated_at = now()`,
       [day, callAfterDays, due.size, followed, wonCount, Math.round(wonValue * 100) / 100]);
+    const months = await this._months({ openIds, firstReal, lostAt, outcomes, logRows, wonList, now })
+      .catch((err) => { console.warn('[offertes] cijfers per maand:', err.message); return null; });
     return {
       due: due.size,
       followed,
@@ -413,7 +425,26 @@ class QuoteFollowupService {
       pendingOutcomes: unresolved.length,
       since: logRows.length ? logRows[0].created_at : null,
       funnel,
+      months,
     };
+  }
+
+  /** Cijfers per maand (zie quoteMonths.js); na het bewaren van de dagstand, zodat de lopende maand actueel is. */
+  async _months({ openIds, firstReal, lostAt, outcomes, logRows, wonList, now }) {
+    const lost = [];
+    for (const id of firstReal.keys()) {
+      const o = outcomes.get(id);
+      if (openIds.has(id) || (o && o.status === 'won')) continue;
+      if (lostAt.has(id)) lost.push(lostAt.get(id));
+      else if (o) lost.push(o.closed_at);
+    }
+    const snapshots = (await this.pool.query(
+      `SELECT DISTINCT ON (date_trunc('month', day)) to_char(day, 'YYYY-MM-DD') AS day, due, followed
+         FROM quote_stats_daily ORDER BY date_trunc('month', day), day DESC`)).rows;
+    return buildMonths({
+      firstReal, won: wonList, lost, snapshots, now,
+      calls: logRows.filter(isCall).map((r) => ({ at: r.created_at, reached: /^📞 Gebeld — bereikt/.test(r.content) })),
+    });
   }
 
   /**
@@ -451,8 +482,7 @@ class QuoteFollowupService {
     const week = () => ({ calls: 0, reached: 0, days: new Set(), customers: new Set() });
     const w = { cur: week(), prev: week() };
     for (const r of logRows) {
-      if (r.action !== 'note' || !/^📞 Gebeld/.test(String(r.content || ''))) continue;
-      if (r.extra && (typeof r.extra === 'string' ? /"sameCall":true/.test(r.extra) : r.extra.sameCall)) continue; // zelfde telefoontje, andere offerte
+      if (!isCall(r)) continue;
       const d = addDaysIso(r.created_at, 0);
       const bucket = d >= thisMon ? w.cur : d >= lastMon ? w.prev : null;
       if (!bucket) continue;
@@ -539,7 +569,7 @@ class QuoteFollowupService {
       const first = firstByCust.get(w.customer_tl_id);
       const firstDay = new Date(first).toISOString().slice(0, 10);
       const limit = new Date(first + 120 * 864e5).toISOString().slice(0, 10);
-      if (w.closed >= firstDay && w.closed <= limit) out.push({ dealId: w.deal_id, value: w.estimated_value });
+      if (w.closed >= firstDay && w.closed <= limit) out.push({ dealId: w.deal_id, value: w.estimated_value, closed: w.closed });
     }
     return out;
   }
