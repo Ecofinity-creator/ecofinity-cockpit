@@ -124,7 +124,9 @@ class DossierService {
     ]);
     const { safeName } = require('./documentService');
     const alias = new Map(rows.filter((r) => r.name_tl && r.target_customer).map((r) => [low(r.name_tl), r.target_customer]));
-    const custKey = (c) => low(safeName(alias.get(low(c)) || c, 'Onbekende klant'));
+    // de andere schrijfwijze telt enkel voor projecten, en niet als er ook een klantmap met de naam van Teamleader zelf is
+    for (const r of rows) alias.delete(low((N.targetOf(r) || {}).customer));
+    const plainKey = (c) => low(safeName(c, 'Onbekende klant')); const custKey = (c) => plainKey(alias.get(low(c)) || c);
     const group = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
     const ps = projects.map((p) => ({ projectId: p.project_id, title: p.project_title || p.deal_title || '', orderedAt: p.ordered_at, customer: p.customer }));
     const byProject = new Map(ps.map((p) => [p.projectId, p]));
@@ -132,7 +134,7 @@ class DossierService {
     return {
       projectOfFolder: new Map(folders.map((f) => [f.folder_id, f.project_id])), byProject,
       projects: group(ps, (p) => custKey(p.customer)),
-      nas: group(nas, (r) => { const c = r.to.customer || (byProject.get(r.to.projectId) || {}).customer; return c ? custKey(c) : null; }),
+      nas: group(nas, (r) => { if (r.to.customer) return plainKey(r.to.customer); const c = (byProject.get(r.to.projectId) || {}).customer; return c ? custKey(c) : null; }),
       done: new Map(done.map((d) => [d.folder_id, d])),
     };
   }

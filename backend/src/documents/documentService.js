@@ -171,7 +171,7 @@ class DocumentService {
     const settings = await this.getSettings();
     const rootFolder = await this._rootFolder();
     // staat de klant van de NAS er al onder een nettere naam ("DE SMET JAN" -> "Jan De Smet"), dan die map gebruiken
-    const alias = (await this.pool.query('SELECT target_customer FROM nas_folders WHERE lower(name_tl) = lower($1) LIMIT 1', [row.customer])).rows[0];
+    const alias = (await this.pool.query('SELECT target_customer FROM nas_folders WHERE lower(name_tl) = lower($1) AND NOT EXISTS (SELECT 1 FROM nas_folders x WHERE lower(x.target_customer) = lower($1)) LIMIT 1', [row.customer])).rows[0];
     const customer = await this._ensureChild(driveId, rootFolder.id, safeName((alias && alias.target_customer) || row.customer, 'Onbekende klant'));
     const folder = await this._ensureChild(driveId, customer.id, DocumentService.projectFolderName(row));
     for (const [parent, sub] of [...settings.shared.map((n) => [customer.id, n]), ...settings.subfolders.map((n) => [folder.id, n])]) {

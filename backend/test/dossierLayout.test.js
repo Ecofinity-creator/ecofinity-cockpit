@@ -98,6 +98,10 @@ assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bu
   assert.ok(files('Karel').includes("03 Foto's/Batterij (afgewerkt)/half.jpg")); assert.ok(!tree().some((x) => x.includes('00 Van NAS')));
   // klantnaam nog niet vergeleken met Teamleader: wacht
   { const d0 = done.get(items.get([...items.values()].find((x) => x.name === 'Gemeente Zwalm').id).id); d0.version = 0; nas[1].name_checked_at = null; r = await svc.run(); assert.deepStrictEqual([r.folders, r.left], [0, 0]); nas[1].name_checked_at = new Date(); d0.version = 1; }
+  // twee klantmappen voor dezelfde Teamleader-klant ("Curando" en "CURANDO VZW"): elk zijn eigen mappen
+  { const old = nas.length; nas.push(row(8, 'Curando', 'PV (afgewerkt)', { target_customer: 'Curando', name_tl: 'CURANDO VZW' }), row(9, 'CURANDO VZW', 'ZB (afgewerkt)', { target_customer: 'CURANDO VZW' }), row(10, 'Elders', 'X', { target_customer: 'Karel', name_tl: 'KAREL TL' }));
+    const ctx = await svc._context(); assert.deepStrictEqual(['curando', 'curando vzw'].map((k) => ctx.nas.get(k).map((r) => r.id)), [[8], [9]]);
+    proj.push(['ktl', 'Y', 'KAREL TL', '2026-01-01']); assert.ok((await svc._context()).projects.get('karel').some((p) => p.projectId === 'ktl')); proj.pop(); nas.length = old; }
   // opnieuw: niets meer te doen, en geen enkel bestand verdwenen
   done.clear(); const snap = tree(); const del = deletes; r = await svc.run(); assert.deepStrictEqual([r.moved, r.left, deletes], [0, 0, del]); assert.deepStrictEqual(tree(), snap);
   assert.strictEqual(tree().filter((x) => !x.endsWith('/')).length, before);
