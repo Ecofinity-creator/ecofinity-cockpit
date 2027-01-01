@@ -11264,7 +11264,7 @@ function bindDatasheets(main){
   on('[data-dsorg]', 'click', ()=>dsDo('Ordenen per merk…', async ()=>{
     if(!state.connected){ ds.msg = 'Demo: er wordt niets verplaatst.'; return; }
     const r = await dsApi('/organize', {}); ds.data = await dsApi('');
-    ds.msg = `${r.moved} bestand(en) in hun merkmap gezet.${r.left.length ? ` Merk niet herkend: ${r.left.slice(0,6).join(', ')}.` : ''}${r.errors.length ? ' Niet gelukt: ' + r.errors.slice(0,4).join(' · ') : ''}`;
+    ds.msg = `${r.moved} bestand(en) en ${r.folders} merkmap(pen) geordend onder Leveranciers.${r.left.length ? ` Merk niet herkend: ${r.left.slice(0,6).join(', ')}.` : ''}${r.errors.length ? ' Niet gelukt: ' + r.errors.slice(0,4).join(' · ') : ''}`;
     if(man.listing) openManItem(man.listing.folder.id);
   }));
   on('[data-dstab]', 'click', b=>{ ds.tab = b.dataset.dstab; render(); });
@@ -11292,13 +11292,13 @@ function viewManuals(){
   if(!man.started && !man.loading){ man.started = true; const id = man.pendingId; man.pendingId = null; setTimeout(()=>openManItem(id), 0); }
   const L = man.listing;
   const head = `<div class="eyebrow">Handleidingen</div><h1>Handleidingen van toestellen</h1>
-    <div class="sub" style="margin:-6px 0 16px;">Alle datasheets en handleidingen staan hier in een map per merk. De cockpit zoekt ze bij de fabrikant, herkent het toestel in de offerte en zet het juiste document in het klantdossier. Eigen gereedschap hoort in de map Machines: dat komt nooit in een klantdossier.</div>`;
+    <div class="sub" style="margin:-6px 0 16px;">Onder <b>Leveranciers</b> staan de datasheets en handleidingen per merk, onder <b>Machines</b> die van ons eigen gereedschap. De cockpit zoekt ze bij de fabrikant, herkent het toestel in de offerte en zet het juiste document in het klantdossier. Documenten uit Machines komen nooit in een klantdossier.</div>`;
   if(man.loading && !L) return head + '<div class="sub">Laden…</div>';
   if(!L) return head + (man.error ? `<div class="warnbox crit">${esc(man.error)}${/SHAREPOINT|Microsoft 365/i.test(man.error) ? '<br>De documenten in SharePoint zijn nog niet ingesteld (zie Instellingen → Documenten).' : ''}</div>` : '<div class="sub">Laden…</div>');
   const crumbs = L.crumbs || [];
   const depth = crumbs.length - 1;
   const newLabel = '+ Nieuwe map';
-  const isDevice = depth >= 3;
+  const isDevice = depth >= 3 || (depth === 2 && /^machines?$/i.test(crumbs[1].name)); // Machines / Testo is al een machine
   return head + `
     <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center;">
       <input id="manSearch" value="${esc(man.fq)}" placeholder="Zoek toestel of handleiding… (Enter)" style="flex:1; min-width:220px; max-width:420px; font-family:'Open Sans'; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong);">
