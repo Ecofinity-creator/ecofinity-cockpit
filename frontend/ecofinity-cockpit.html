@@ -1371,6 +1371,7 @@ const NAV = [
   {group:'docs', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>', label:'Documenten', items:[
     {key:'documents', label:'Klantdossiers'},
     {key:'manuals', label:'Handleidingen'},
+    {key:'machines', label:'Machines'},
     {key:'links', label:'Nuttige links'},
     {key:'nasmove', label:'NAS-verhuis'},
   ]},
@@ -11185,13 +11186,18 @@ async function manApi(path, opts){
   return j;
 }
 async function openManItem(id){
-  man.loading = true; man.error = null; render();
+  man.loading = true; man.error = null; man.places = null; render();
   try{
     if(!state.connected) man.listing = manDemoListing(id || MAN_DEMO.root);
     else if(!id){ const r = await manApi('/root'); man.listing = await manApi('/items/' + encodeURIComponent(r.folder.id)); }
     else man.listing = await manApi('/items/' + encodeURIComponent(id));
   }catch(err){ man.error = err.message; }
   man.loading = false; render();
+  // onder Machines: waar horen deze toestellen te zitten?
+  const L = man.listing, cr = (L && L.crumbs) || [];
+  if(!man.error && cr.length > 2 && /^machines?$/i.test(cr[1].name)){
+    try{ const p = state.connected ? await machApi('/for/' + encodeURIComponent(L.folder.id)) : {units:[]}; if(man.listing===L){ man.places = p.units; render(); } }catch(err){ /* de documenten zelf blijven gewoon zichtbaar */ }
+  }
 }
 /* ---------- datasheets in de klantdossiers: proeflijst, herkenningswoorden, run ---------- */
 const ds = {open:false, data:null, busy:null, error:null, msg:null, tab:'files'};
@@ -11287,6 +11293,91 @@ function bindDatasheets(main){
     });
   });
 }
+/* ---------- Machines: waar hoort elk toestel te zitten? ---------- */
+const mach = {data:null, loading:false, error:null, loc:'', q:'', acc:false, edit:null, form:null, busy:false, focus:null};
+const MACH_DEMO = {locations:[{id:1,name:'Berlingo 1-AAA-111',note:'bestelwagen Jonas'},{id:2,name:'Magazijn',note:null}], items:[
+  {id:1,brand:'Makita',name:'Accu-Haakse Slijper',model:'DGA 506',serial:'0046389',locationId:1,location:'Berlingo 1-AAA-111',docs:[{id:'x',name:'DGA506.pdf'}],safety:[{id:'y',name:'Veiligheidskaart Haakse Slijper.pdf'}],accessory:false},
+  {id:2,brand:'Makita',name:'Accu-Haakse Slijper',model:'DGA 506',serial:'201717899',locationId:2,location:'Magazijn',docs:[{id:'x',name:'DGA506.pdf'}],safety:[],accessory:false},
+  {id:3,brand:'Makita',name:'Accu 1',model:'BL 1850 B',serial:'178603',locationId:1,location:'Berlingo 1-AAA-111',docs:[],safety:[],accessory:true}]};
+async function machApi(path, body){
+  const r = await fetch(state.apiBase + '/api/machines' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined);
+  const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j;
+}
+async function loadMachines(){
+  if(mach.loading) return; mach.loading = true;
+  try{ mach.data = state.connected ? await machApi('') : JSON.parse(JSON.stringify(MACH_DEMO)); mach.error = null; }catch(err){ mach.error = err.message; }
+  mach.loading = false; if(state.view==='machines') render();
+}
+const machName = m => [m.brand, m.model].filter(Boolean).join(' ') || m.name;
+const machPlaces = list => `<table class="ledger" style="font-size:13px;"><tbody>${list.map(m=>`<tr><td><b>${esc(m.location||'geen vaste plaats')}</b></td><td>${esc(machName(m))}<div class="sub">${esc(m.name)}</div></td><td class="sub">${esc(m.serial||'')}</td><td style="text-align:right;"><button class="pill-btn" data-machgo="${m.id}">Openen</button></td></tr>`).join('')}</tbody></table>`;
+function machShown(){
+  const q = mach.q.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
+  return ((mach.data||{}).items||[]).filter(m=>{
+    if(mach.focus) return m.id===mach.focus;
+    if(mach.loc && String(m.locationId||'0')!==mach.loc) return false;
+    if(!mach.acc && m.accessory && !q.length) return false;
+    const t = `${m.brand||''} ${m.name} ${m.model||''} ${m.serial||''} ${m.location||''}`.toLowerCase(), f = t.replace(/[^a-z0-9]+/g,'');
+    return q.every(w=>t.includes(w) || f.includes(w)); });
+}
+function viewMachines(){
+  const head = `<div class="eyebrow">Documenten</div><h1>Machines</h1><div class="sub" style="margin:-6px 0 16px;">Waar hoort elk toestel te zitten? Handleiding en veiligheidskaart worden herkend aan het artikelnummer. Met een sticker op de machine zie je dit ook in de app.</div>`;
+  if(!mach.data){ if(!mach.loading && !mach.error) setTimeout(loadMachines,0); return head + `<div class="sub">${mach.error ? '⚠ '+esc(mach.error) : 'Laden…'}</div>`; }
+  const d = mach.data, mgr = dsAllowed(), list = machShown(), dis = mach.busy ? 'disabled' : '', box = "font-family:'Open Sans'; font-size:13px; padding:6px 8px; border:1px solid var(--line-strong);";
+  const opts = cur => `<option value="">— geen vaste plaats —</option>${d.locations.map(l=>`<option value="${l.id}" ${l.id===cur?'selected':''}>${esc(l.name)}</option>`).join('')}`;
+  const f = mach.form, inp = (k,l,ph='',w=170) => `<label style="font-size:12px;">${l}<br><input data-machf="${k}" value="${esc(f[k]||'')}" placeholder="${esc(ph)}" style="${box} width:${w}px;"></label>`;
+  const form = f ? `<div class="panel" style="margin-bottom:14px;"><h3 style="margin-top:0;">${f.id ? 'Machine aanpassen' : 'Nieuwe machine'}</h3><div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+      ${inp('brand','Merk','Makita',120)}${inp('name','Omschrijving *','Accu-Haakse Slijper',220)}${inp('model','Artikelnummer','DGA 506',130)}${inp('serial','Serienummer')}
+      <label style="font-size:12px;">Hoort in<br><select data-machf="locationId" style="${box}">${opts(+f.locationId||null)}</select></label>${inp('manual','Handleiding (enkel als ze anders heet)','bv. GA9020',200)}${inp('note','Opmerking','',220)}
+      <button class="btn-primary" data-machsave ${dis}>Bewaren</button><button class="pill-btn" data-machcancel>Annuleren</button></div></div>` : '';
+  const rows = list.map(m=>`<tr><td><b>${esc(machName(m))}</b><div class="sub">${esc(m.name)}${m.note?' · '+esc(m.note):''}</div></td><td class="sub">${esc(m.serial||'')}</td>
+      <td>${mgr ? `<select data-machloc="${m.id}" ${dis} aria-label="Hoort in" style="${box}">${opts(m.locationId)}</select>` : `<b>${esc(m.location||'—')}</b>`}</td>
+      <td>${[...m.docs.map(x=>`<a href="#" data-manopen="${esc(x.id)}" data-isfolder="0">📕 ${esc(x.name)}</a>`), ...m.safety.map(x=>`<a href="#" data-manopen="${esc(x.id)}" data-isfolder="0">⚠ ${esc(x.name)}</a>`)].join('<br>') || '<span class="sub">—</span>'}</td>
+      <td style="text-align:right; white-space:nowrap;"><button class="pill-btn" data-machqr="${m.id}">QR</button>${mgr ? ` <button class="pill-btn" data-machedit="${m.id}">Aanpassen</button> <button class="pill-btn" data-machdel="${m.id}" ${dis} title="Verwijderen" aria-label="Verwijderen">✕</button>` : ''}</td></tr>`).join('');
+  const prints = list.filter(m=>!m.accessory);
+  return head + `${mach.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(mach.error)}</div>` : ''}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
+      ${mach.focus ? '<button class="pill-btn" data-machall>← Alle machines</button>' : `<select id="machLoc" aria-label="Plaats" style="${box}"><option value="">Alle plaatsen</option>${d.locations.map(l=>`<option value="${l.id}" ${String(l.id)===mach.loc?'selected':''}>${esc(l.name)} (${d.items.filter(m=>m.locationId===l.id&&!m.accessory).length})</option>`).join('')}<option value="0" ${mach.loc==='0'?'selected':''}>Zonder vaste plaats</option></select>
+      <input type="search" id="machQ" value="${esc(mach.q)}" placeholder="Zoek machine, type of serienummer…" style="${box} min-width:240px;">
+      <label style="font-size:13px; display:flex; gap:5px; align-items:center;"><input type="checkbox" id="machAcc" ${mach.acc?'checked':''}> ook accu's en laders</label>`}
+      <button class="pill-btn" data-machprint ${prints.length?'':'disabled'}>▦ ${prints.length} sticker${prints.length===1?'':'s'} afdrukken</button>
+      ${mgr && !mach.focus ? '<button class="q-btn" data-machnew>+ Machine</button>' : ''}
+    </div>${form}
+    ${rows ? `<div style="overflow-x:auto;"><table class="ledger"><thead><tr><th>Machine</th><th>Serienummer</th><th>Hoort in</th><th>Documenten</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="sub">Geen machines gevonden.</div>'}
+    <div class="sub" style="margin-top:8px;">Voertuigen en andere plaatsen beheer je bij Herstellingen → instellingen (Locaties).</div>`;
+}
+async function machPrint(list){
+  const w = window.open('', '_blank'); if(!w){ mach.error = 'Je browser blokkeerde het venster. Sta pop-ups toe voor de cockpit.'; render(); return; }
+  w.document.write('<p style="font-family:Arial">QR-codes maken…</p>');
+  try{
+    const qr = state.connected ? await machApi('/qr?base=' + encodeURIComponent(location.origin + location.pathname) + '&ids=' + list.map(m=>m.id).join(',')) : {};
+    w.document.open(); w.document.write(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><title>Stickers machines</title><style>body{font-family:Arial,Helvetica,sans-serif;margin:10mm;color:#222}.g{display:flex;flex-wrap:wrap;gap:3mm}
+      .l{width:58mm;height:27mm;box-sizing:border-box;border:1px dashed #bbb;padding:2mm;display:flex;gap:2mm;align-items:center;break-inside:avoid}.l svg{width:22mm;height:22mm;flex:none}.t{font-weight:bold;font-size:9.5pt}.p{font-size:7.5pt;color:#444}.s{font-size:6.5pt;color:#4d7f1d;margin-top:1mm}@media print{.n{display:none}}</style></head><body>
+      <div class="n" style="margin-bottom:12px;"><button onclick="window.print()">Afdrukken</button> ${list.length} sticker(s) van 58 × 27 mm</div><div class="g">${list.map(m=>`<div class="l">${qr[m.id]||''}<div><div class="t">${esc(machName(m))}</div><div class="p">${esc(m.name)}</div>${m.serial?`<div class="p">nr. ${esc(m.serial)}</div>`:''}<div class="s">Ecofinity · scan voor handleiding en plaats</div></div></div>`).join('')}</div></body></html>`); w.document.close();
+  }catch(err){ w.close(); mach.error = err.message; render(); }
+}
+function bindMachines(main){
+  const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
+  on('[data-machgo]', 'click', b=>{ mach.focus = +b.dataset.machgo; state.view = 'machines'; render(); });
+  if(state.view!=='machines' || !mach.data) return;
+  const find = id => mach.data.items.find(m=>m.id===+id);
+  const act = async fn => { if(mach.busy) return; mach.busy = true; mach.error = null; render(); try{ await fn(); await loadMachines(); }catch(err){ mach.error = err.message; } mach.busy = false; render(); };
+  const save = m => state.connected ? machApi(m.id ? '/' + m.id : '', m) : Promise.reject(new Error('Demo: er wordt niets bewaard.'));
+  on('#machLoc', 'change', b=>{ mach.loc = b.value; render(); });
+  on('#machAcc', 'change', b=>{ mach.acc = b.checked; render(); });
+  on('#machQ', 'input', b=>{ mach.q = b.value; clearTimeout(mach.t); mach.t = setTimeout(()=>{ render(); const n = document.getElementById('machQ'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 300); });
+  on('[data-machall]', 'click', ()=>{ mach.focus = null; render(); });
+  on('[data-machloc]', 'change', b=>{ const m = find(b.dataset.machloc), v = b.value ? +b.value : null; act(()=>save({...m, locationId:v})); });
+  on('[data-machnew]', 'click', ()=>{ mach.form = {locationId: mach.loc}; render(); });
+  on('[data-machedit]', 'click', b=>{ mach.form = {...find(b.dataset.machedit)}; render(); window.scrollTo(0,0); });
+  on('[data-machcancel]', 'click', ()=>{ mach.form = null; render(); });
+  on('[data-machf]', 'input', b=>{ mach.form[b.dataset.machf] = b.value; });
+  on('[data-machsave]', 'click', ()=>act(async ()=>{ await save({...mach.form, locationId: mach.form.locationId ? +mach.form.locationId : null}); mach.form = null; }));
+  on('[data-machdel]', 'click', b=>{ const m = find(b.dataset.machdel); if(confirm(`${machName(m)} (${m.name}) uit de lijst halen?`)) act(()=>machApi('/' + m.id + '/delete', {})); });
+  on('[data-machqr]', 'click', b=>machPrint([find(b.dataset.machqr)]));
+  on('[data-machprint]', 'click', ()=>machPrint(machShown().filter(m=>!m.accessory)));
+  on('[data-manopen]', 'click', async (a, e)=>{ e.preventDefault(); if(!state.connected) return; const w = window.open('', '_blank');
+    try{ const r = await manApi('/items/' + encodeURIComponent(a.dataset.manopen) + '/download'); if(w) w.location.href = r.url; else location.href = r.url; }catch(err){ if(w) w.close(); mach.error = err.message; render(); } });
+}
 const manDepth = () => man.listing ? man.listing.crumbs.length - 1 : 0;
 function viewManuals(){
   if(!man.started && !man.loading){ man.started = true; const id = man.pendingId; man.pendingId = null; setTimeout(()=>openManItem(id), 0); }
@@ -11317,10 +11408,11 @@ function viewManuals(){
     </div>
     ${depth===0 && ds.open ? dsPanel() : ''}
     ${man.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${man.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
+    ${man.places && man.places.length ? `<div class="panel" style="margin-bottom:12px;"><h3 style="margin-top:0;">📍 Waar hoort dit?</h3>${machPlaces(man.places)}</div>` : ''}
     <div class="docs-drop" id="manDrop">
       <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
         ${L.items.length ? L.items.map(it=>`<tr>
-          <td>${fileIcon(it)} <a href="#" data-manopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}">${esc(it.name)}</a></td>
+          <td>${fileIcon(it)} <a href="#" data-manopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}">${esc(it.name)}</a>${(u=>u.length ? `<div class="sub">📍 ${[...new Set(u.map(x=>x.location||'geen vaste plaats'))].map(esc).join(' · ')}</div>` : '')((man.places||[]).filter(m=>m.docs.some(d=>d.id===it.id)))}</td>
           <td class="sub">${it.modifiedAt ? new Date(it.modifiedAt).toLocaleDateString('nl-BE') : ''}${it.modifiedBy ? ' · '+esc(it.modifiedBy) : ''}</td>
           <td class="sub" style="text-align:right;">${it.isFolder ? '' : fmtSize(it.size)}</td>
           <td class="docs-row-acts" style="text-align:right; white-space:nowrap;">${it.isFolder && depth===2 ? `<button data-manqr="${esc(it.id)}">QR</button>` : ''}${it.isFolder ? '' : `<button data-mandl="${esc(it.id)}">Downloaden</button>`}${auth.user && auth.user.role!=='user' || !auth.user ? `<button data-manren="${esc(it.id)}" data-name="${esc(it.name)}">Hernoemen</button><button data-mandel="${esc(it.id)}" data-name="${esc(it.name)}" data-isfolder="${it.isFolder?1:0}">Verwijderen</button>` : ''}</td>
@@ -11372,8 +11464,9 @@ async function manPrintQr(id){
   }catch(err){ w.close(); man.error = err.message; render(); }
 }
 function bindManuals(main){
+  if(state.view==='machines') bindMachines(main);
   if(state.view!=='manuals') return;
-  bindDatasheets(main);
+  bindDatasheets(main); bindMachines(main);
   const fs = main.querySelector('#manSearch');
   if(fs) fs.addEventListener('keydown', async e=>{
     if(e.key!=='Enter') return;
@@ -16562,6 +16655,7 @@ function render(){
       case 'materials': html = viewMaterials(); break;
       case 'documents': html = viewDocs(); break;
       case 'manuals': html = viewManuals(); break;
+      case 'machines': html = viewMachines(); break;
       default: html = viewDashboard();
     }
 
@@ -16771,6 +16865,10 @@ function search2Focus(){
   if(hm && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(max-width: 820px)').matches)){
     location.replace(appUrl() + '#/handleiding/' + encodeURIComponent(hm[1])); return;
   }
+  // sticker op een machine: #machine=<id>
+  const mm = /^#machine=(\d{1,9})$/.exec(location.hash || '');
+  if(mm && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(max-width: 820px)').matches)){ location.replace(appUrl() + '#/machine/' + mm[1]); return; }
+  if(mm){ state.view = 'machines'; mach.focus = +mm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
   if(hm){ state.view = 'manuals'; man.pendingId = hm[1]; try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
   const belNr = callFromHash(); // oproep via Bubble: #bel=<nummer>
   // terug van "Aanmelden met Microsoft": ?ms_login=<eenmalige code> of ?ms_error=<melding>

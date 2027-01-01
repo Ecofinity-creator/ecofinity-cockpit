@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { Card, Empty, ErrorBox, Input, Page, Spinner, useToast } from '../../core/ui';
 import { navigate } from '../../core/router';
 import { fmtDate } from '../../core/format';
+import { FolderPlaces } from './Machines';
 import { folderListing, manualPath, openFile, rootListing, searchManuals, type DocItem, type Listing } from './api';
 
 const icon = (it: DocItem) => (it.isFolder ? '📁' : /pdf/i.test(it.mimeType || it.name) ? '📕' : /image/i.test(it.mimeType || '') ? '🖼' : '📄');
 const isSafety = (name: string) => /veiligheid|vib|sds|msds|steekkaart/i.test(name);
 
-function ItemRow({ it, onError }: { it: DocItem; onError: (m: string) => void }) {
+function ItemRow({ it, onError, machine = false }: { it: DocItem; onError: (m: string) => void; machine?: boolean }) {
   const [busy, setBusy] = useState(false);
   const click = async () => {
     if (it.isFolder) { navigate(manualPath(it.id)); return; }
+    // handleiding van een eigen machine: eerst tonen waar het toestel hoort te zitten
+    if (!isSafety(it.name) && (machine || /^Machines \//.test(it.path || ''))) { navigate(`/machinetype/${encodeURIComponent(it.id)}`); return; }
     setBusy(true);
     try { await openFile(it.id); } catch (e) { onError((e as Error).message); }
     setBusy(false);
@@ -45,6 +48,7 @@ export function ManualsHome() {
       {toast}
       <Input type="search" placeholder="Zoek toestel of product…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="muted small" style={{ margin: '6px 0 10px' }}>Of scan de QR-code op het toestel met ⌗ Scan.</div>
+      {!hits ? <Card onClick={() => navigate('/machines')}><div className="card-top"><b>📍 Machines per voertuig</b></div><div className="card-meta"><span className="muted small">Waar hoort elk toestel te zitten?</span></div></Card> : null}
       <ErrorBox error={error} />
       {hits ? (hits.length ? hits.map((it) => <ItemRow key={it.id} it={it} onError={(m) => showToast(m, 'warn')} />) : <Empty>Niets gevonden.</Empty>)
         : list ? (list.items.length ? list.items.map((it) => <ItemRow key={it.id} it={it} onError={(m) => showToast(m, 'warn')} />) : <Empty>Nog geen handleidingen.</Empty>)
@@ -60,6 +64,7 @@ export function ManualFolder({ id }: { id: string }) {
   const [toast, showToast] = useToast();
   useEffect(() => { setList(null); setError(null); folderListing(id).then(setList).catch((e) => setError((e as Error).message)); }, [id]);
   const crumbs = (list && list.crumbs) || [];
+  const inMachines = crumbs.length > 2 && /^machines?$/i.test(crumbs[1].name);
   const safety = list ? list.items.filter((it) => !it.isFolder && isSafety(it.name)) : [];
   const rest = list ? list.items.filter((it) => !safety.includes(it)) : [];
   return (
@@ -67,8 +72,9 @@ export function ManualFolder({ id }: { id: string }) {
       {toast}
       <ErrorBox error={error} />
       {!list && !error ? <Spinner /> : null}
+      {inMachines ? <FolderPlaces id={id} /> : null}
       {safety.length ? <><div className="section-title">⚠ Veiligheid</div>{safety.map((it) => <ItemRow key={it.id} it={it} onError={(m) => showToast(m, 'warn')} />)}</> : null}
-      {list ? (rest.length ? <>{safety.length ? <div className="section-title">Documenten</div> : null}{rest.map((it) => <ItemRow key={it.id} it={it} onError={(m) => showToast(m, 'warn')} />)}</> : !safety.length ? <Empty>Deze map is leeg.</Empty> : null) : null}
+      {list ? (rest.length ? <>{safety.length ? <div className="section-title">Documenten</div> : null}{rest.map((it) => <ItemRow key={it.id} it={it} machine={inMachines} onError={(m) => showToast(m, 'warn')} />)}</> : !safety.length ? <Empty>Deze map is leeg.</Empty> : null) : null}
     </Page>
   );
 }

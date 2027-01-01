@@ -173,6 +173,8 @@ async function main() {
     const { MANUAL_DEFAULTS } = require('./documents/documentService');
     const manuals = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '', settingsKey: 'manuals', defaults: MANUAL_DEFAULTS, minEditDepth: 1, label: 'map Handleidingen' });
     app.use('/api/manuals', require('./api/documentRoutes')({ documents: manuals, projects: false, allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
+    // eigen machines: vaste plaats (bestelwagen, magazijn) + bijhorende handleiding en veiligheidskaart
+    app.use('/api/machines', require('./api/machineRoutes')({ machines: new (require('./machines/machineService').MachineService)({ pool, manuals }), allowedOrigins: config.allowedOrigins, qrcode: require('qrcode') }));
 
     // Herstelfunctie voor deals die door een race-conditie tussen webhook-triggers en de
     // bulk-wachtrij als "has_linked_project=true" staan zonder bijhorende projects-rij (de
