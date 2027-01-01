@@ -101,12 +101,13 @@ const html = { 'https://www.x.be/nl-be/start-100.html': '<a href="/nl-be/ay-2241
       mach: [{ id: 'ddddd', name: 'Osda boor.pdf', file: {} }], sma: [{ id: 'eeeee', name: 'sma x.pdf', file: {} }] };
     const mm = { drive: async () => ({ driveId: 'D' }), _rootFolder: async () => ({ id: 'root' }), _children: async (d, id) => F[id] || [],
       _ensureChild: async (d, p, n) => { let x = F[p].find((y) => y.name === n); if (!x) { x = { id: n, name: n, folder: { childCount: 1 } }; F[p].push(x); F[n] = []; } return x; },
-      graph: { request: async (m, url, b) => { assert.equal(m, 'PATCH'); const id = url.split('/').pop(); const i = F.root.findIndex((x) => x.id === id); F[b.parentReference.id].push(...F.root.splice(i, 1)); } } };
+      graph: { request: async (m, url, b) => { assert.equal(m, 'PATCH'); const id = url.split('/').pop(); const from = Object.values(F).find((l) => l.some((x) => x.id === id)); F[b.parentReference.id].push(...from.splice(from.findIndex((x) => x.id === id), 1)); } } };
     const sv = new DatasheetService({ pool, client, documents, manuals: mm, wait: 0 });
     const before = (await sv.files()).map((f) => f.id).sort(); assert.ok(!before.includes('ddddd'), 'Machines nooit naar een klant');
     const o = await sv.organize(); assert.deepEqual([o.moved, o.left, o.errors.length], [1, ['laadpaal.pdf'], 1]); assert.equal(F.Osda[0].id, 'aaaaa');
     const after = await sv.files(); assert.deepEqual(after.map((f) => f.id).sort(), before); assert.equal(after.find((f) => f.id === 'aaaaa').brand, 'Osda');
-    assert.equal((await sv.organize()).moved, 0);
+    assert.equal(o.folders, 1); assert.deepEqual(F.root.map((x) => x.name).sort(), ['Leveranciers', 'Machines', 'SMA x.pdf', 'laadpaal.pdf']); assert.deepEqual(F.Leveranciers.map((x) => x.name).sort(), ['Osda', 'SMA']);
+    const again = await sv.organize(); assert.deepEqual([again.moved, again.folders], [0, 0]);
   }
   console.log('DATASHEETS TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });

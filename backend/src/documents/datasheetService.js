@@ -1,7 +1,7 @@
 /**
  * Datasheets automatisch in de klantdossiers.
  *
- * Bron: de bestanden in de map "Handleidingen", geordend in een map per merk (1/1/2027, Steven). "Machines" en "Producten" (eigen
+ * Bron: de bestanden in de map "Handleidingen", geordend als Leveranciers / merk (1/1/2027, Steven). "Machines" en "Producten" (eigen
  * gereedschap, veiligheidsfiches) tellen niet mee. De cockpit herkent het toestel
  * aan de bestandsnaam, of aan herkenningswoorden die bij het bestand ingevuld zijn, in het materiaal van de aanvaarde offerte.
  * Doel: de as-builtmap van de klant (bij meerdere werken de submap van dat werk).
@@ -21,6 +21,9 @@ const BRANDS = ['Alpha ESS', 'Atlantic', 'BYD', 'Chint', 'ClickFit', 'Daikin', '
   'SMA', 'Smappee', 'SolarEdge', 'Teltonika', 'Trina', 'Vaillant', 'Vasco', 'Victron', 'Viessmann', 'Wallbox', 'Zehnder'];
 const flat = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
 const brandOf = (name) => BRANDS.find((b) => { const words = String(name).split(/[\s_-]+/); return [1, 2].some((n) => flat(words.slice(0, n).join('')) === flat(b)); }) || (/^alphaess/.test(flat(name)) ? 'Alpha ESS' : null);
+/** Hoofdmap voor alle merken; eigen machines staan ernaast in "Machines". */
+const SUPPLIERS = 'Leveranciers';
+const isSuppliers = (n) => String(n).trim().toLowerCase() === SUPPLIERS.toLowerCase();
 /** Mappen met documenten van eigen machines en producten: horen nooit in een klantdossier. */
 const NOT_FOR_CLIENT = /^(machines?|gereedschap|producten|veiligheid)/i;
 
@@ -55,31 +58,45 @@ class DatasheetService {
     return { ok: true };
   }
 
-  /** Alle bestanden onder Handleidingen die in een klantdossier mogen: los in de hoofdmap of in een merkmap (tot 3 niveaus). */
+  /** Alle bestanden onder Handleidingen die in een klantdossier mogen: los in de hoofdmap of onder Leveranciers / merk. */
   async _items() {
     const { driveId } = await this.manuals.drive(); const root = await this.manuals._rootFolder(); const out = [];
     let level = [{ id: root.id, brand: null }];
-    for (let d = 0; d < 4 && level.length; d += 1) {
+    for (let d = 0; d < 5 && level.length; d += 1) {
       const next = [];
       // eslint-disable-next-line no-await-in-loop
       await Promise.all(level.map(async (f) => { for (const i of await this.manuals._children(driveId, f.id)) {
         if (i.file) out.push({ ...i, brand: f.brand });
-        else if (i.folder && i.folder.childCount !== 0 && !(d === 0 && NOT_FOR_CLIENT.test(i.name))) next.push({ id: i.id, brand: f.brand || i.name });
+        else if (i.folder && i.folder.childCount !== 0 && !(d === 0 && NOT_FOR_CLIENT.test(i.name))) next.push({ id: i.id, brand: f.brand || (d === 0 && isSuppliers(i.name) ? null : i.name) });
       } }));
       level = next;
     }
     return { driveId, rootId: root.id, items: out };
   }
 
-  /** Losse bestanden in de map van hun merk zetten. Enkel verplaatsen (zelfde bestand, dus QR-codes en herkenning blijven), nooit overschrijven. */
+  /** Map van een merk: Leveranciers / merk (zonder merk: Leveranciers zelf), aanmaken als ze nog niet bestaat. */
+  async _brandDir(driveId, rootId, brand) {
+    const top = await this.manuals._ensureChild(driveId, rootId, SUPPLIERS);
+    return brand ? this.manuals._ensureChild(driveId, top.id, brand) : top;
+  }
+
+  /** Merkmappen onder Leveranciers zetten en losse bestanden in de map van hun merk. Enkel verplaatsen (zelfde bestand, dus QR-codes en herkenning blijven), nooit overschrijven. */
   async organize() {
-    const { driveId, rootId, items } = await this._items(); const out = { moved: 0, left: [], errors: [] }; const dirs = new Map();
+    const { driveId, rootId, items } = await this._items(); const out = { moved: 0, folders: 0, left: [], errors: [] }; const dirs = new Map();
+    const loose = (await this.manuals._children(driveId, rootId)).filter((x) => x.folder && BRANDS.some((b) => flat(b) === flat(x.name)));
+    if (loose.length) {
+      const top = await this._brandDir(driveId, rootId, null); const have = new Set((await this.manuals._children(driveId, top.id)).map((x) => x.name.toLowerCase()));
+      for (const x of loose) {
+        if (have.has(x.name.toLowerCase())) { out.errors.push(`Map ${x.name} bestaat al onder ${SUPPLIERS}`); continue; } // eslint-disable-line no-continue
+        try { await this.manuals.graph.request('PATCH', `/drives/${driveId}/items/${x.id}`, { parentReference: { id: top.id } }); out.folders += 1; } catch (e) { out.errors.push(`${x.name}: ${e.message}`); } // eslint-disable-line no-await-in-loop
+      }
+    }
     for (const i of items.filter((x) => !x.brand)) {
       const brand = brandOf(i.name);
       if (!brand) { out.left.push(i.name); continue; } // eslint-disable-line no-continue
       try {
         /* eslint-disable no-await-in-loop */
-        if (!dirs.has(brand)) { const dir = await this.manuals._ensureChild(driveId, rootId, brand); dirs.set(brand, { id: dir.id, have: new Set((await this.manuals._children(driveId, dir.id)).map((x) => x.name.toLowerCase())) }); }
+        if (!dirs.has(brand)) { const dir = await this._brandDir(driveId, rootId, brand); dirs.set(brand, { id: dir.id, have: new Set((await this.manuals._children(driveId, dir.id)).map((x) => x.name.toLowerCase())) }); }
         const dir = dirs.get(brand);
         if (dir.have.has(i.name.toLowerCase())) { out.errors.push(`${i.name}: staat al in ${brand}`); continue; } // eslint-disable-line no-continue
         await this.manuals.graph.request('PATCH', `/drives/${driveId}/items/${i.id}`, { parentReference: { id: dir.id } });
@@ -87,7 +104,7 @@ class DatasheetService {
         dir.have.add(i.name.toLowerCase()); out.moved += 1;
       } catch (e) { out.errors.push(`${i.name}: ${e.message}`); }
     }
-    if (out.moved) { this.manuals._tree = null; this.manuals._walks = null; console.log(`[datasheets] ${out.moved} bestanden in hun merkmap gezet`); }
+    if (out.moved || out.folders) { this.manuals._tree = null; this.manuals._walks = null; console.log(`[datasheets] ${out.moved} bestanden en ${out.folders} merkmappen geordend`); }
     return out;
   }
 
@@ -254,7 +271,7 @@ class DatasheetService {
           if (!id) {
             const buf = await this._get(f.url, 'pdf', MAX_PDF); // eslint-disable-line no-await-in-loop
             if (!buf.subarray(0, 1024).includes('%PDF-')) throw new Error('de link geeft geen pdf meer');
-            const brand = brandOf(f.name); const dir = brand ? (await this.manuals._ensureChild(driveId, rootId, brand)).id : rootId; // eslint-disable-line no-await-in-loop
+            const brand = brandOf(f.name); const dir = brand ? (await this._brandDir(driveId, rootId, brand)).id : rootId; // eslint-disable-line no-await-in-loop
             id = (await this.manuals.upload(dir, f.name, buf, null)).id; // eslint-disable-line no-await-in-loop
             if (!id) throw new Error('bewaren in SharePoint mislukt');
             await this.setTerms(id, f.terms, 'cockpit'); out.added.push(f.name); // eslint-disable-line no-await-in-loop
