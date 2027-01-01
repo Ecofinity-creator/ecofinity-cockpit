@@ -26,8 +26,10 @@ $headers = @{ Authorization = "Bearer $apiKey"; Accept = 'application/json' }
 $api = 'https://api.render.com/v1'
 
 # 1. Nieuwe dienst opzoeken
+# Windows PowerShell 5.1 geeft een JSON-lijst als een object terug: met foreach (geen pipeline) overlopen.
 $found = Invoke-RestMethod -Headers $headers -Uri "$api/services?name=$NewServiceName&limit=20"
-$newService = $found | Where-Object { $_.service.name -eq $NewServiceName } | Select-Object -First 1
+$newService = $null
+foreach ($s in $found) { if ($s.service.name -eq $NewServiceName) { $newService = $s; break } }
 if (-not $newService) { throw "Dienst '$NewServiceName' niet gevonden. Is de Blueprint al gesynchroniseerd?" }
 $newId = $newService.service.id
 Write-Host "Nieuwe dienst: $newId ($($newService.service.serviceDetails.region))"
@@ -38,9 +40,10 @@ $cursor = $null
 do {
   $uri = "$api/services/$OldServiceId/env-vars?limit=100"
   if ($cursor) { $uri += "&cursor=$cursor" }
-  $page = @(Invoke-RestMethod -Headers $headers -Uri $uri)
-  foreach ($item in $page) { $vars[$item.envVar.key] = $item.envVar.value }
-  $cursor = if ($page.Count -eq 100) { $page[-1].cursor } else { $null }
+  $page = Invoke-RestMethod -Headers $headers -Uri $uri
+  $n = 0; $last = $null
+  foreach ($item in $page) { $vars[[string]$item.envVar.key] = [string]$item.envVar.value; $n++; $last = $item }
+  $cursor = if ($n -eq 100) { $last.cursor } else { $null }
 } while ($cursor)
 Write-Host "$($vars.Count) variabelen gelezen van de oude dienst."
 
@@ -52,8 +55,11 @@ $vars['PUBLIC_BASE_URL'] = $PublicBaseUrl
 if ($vars.Contains('REDIRECT_TO')) { $vars.Remove('REDIRECT_TO') }
 
 # 4. Wegschrijven naar de nieuwe dienst (vervangt de volledige lijst)
-$body = @($vars.GetEnumerator() | ForEach-Object { @{ key = $_.Key; value = [string]$_.Value } }) | ConvertTo-Json -Depth 3
-if ($vars.Count -eq 1) { $body = "[$body]" }
+$list = New-Object System.Collections.ArrayList
+foreach ($k in $vars.Keys) { [void]$list.Add(@{ key = [string]$k; value = [string]$vars[$k] }) }
+$body = ConvertTo-Json -InputObject $list -Depth 3
+if ($list.Count -eq 1) { $body = "[$body]" }
+if ($list.Count -lt 5) { throw "Slechts $($list.Count) variabelen gevonden - er klopt iets niet, er is niets weggeschreven." }
 Invoke-RestMethod -Method Put -Headers $headers -ContentType 'application/json' -Uri "$api/services/$newId/env-vars" -Body $body | Out-Null
 
 Write-Host ''
