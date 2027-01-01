@@ -11172,14 +11172,15 @@ function dsPanel(){
   const body = ds.tab==='files' ? `<div class="sub" style="margin:8px 0;">De cockpit leidt de herkenning af uit de bestandsnaam. Klopt dat niet, vul dan zelf woorden in. Woorden van één toestel staan samen op dezelfde offertelijn; scheid alternatieven met een komma. Een * mag op het einde, bv. <b>MSZ-AY*</b>.</div>
       <table class="ledger"><thead><tr><th>Document</th><th>Herkenningswoorden</th><th class="r">Lopende projecten</th></tr></thead><tbody>${d.files.map(f=>`<tr><td>${fileIcon(f)} ${esc(f.name)}</td>
         <td><input data-dsterms="${esc(f.id)}" value="${esc(f.terms)}" placeholder="bv. G3 S5, AlphaG3S5" aria-label="Herkenningswoorden voor ${esc(f.name)}" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:5px 8px; border:1px solid var(--line-strong);">${f.own ? `<div class="sub">zelf ingevuld</div>` : ''}</td>
-        <td class="r">${f.projects || '<span style="color:var(--amber-dark);">0</span>'}</td></tr>`).join('') || '<tr><td colspan="3" class="sub" style="padding:18px;">Nog geen documenten in Handleidingen. Laad eerst datasheets op.</td></tr>'}</tbody></table>`
+        <td class="r">${f.projects || '<span style="color:var(--amber-dark);">0</span>'}</td></tr>`).join('') || '<tr><td colspan="3" class="sub" style="padding:18px;">Nog geen documenten in Handleidingen. Klik op "Datasheets zoeken bij de fabrikant".</td></tr>'}</tbody></table>`
     : ds.tab==='projects' ? `<table class="ledger"><thead><tr><th>Klant / project</th><th>Document</th><th>Herkend in de offerte</th><th></th></tr></thead><tbody>${d.projects.map(p=>p.files.map((f,i)=>`<tr><td>${i?'':`<b>${esc(p.customer||'')}</b><div class="sub">${esc(p.title||'')}</div>`}</td><td>${esc(f.name)}</td><td class="sub">${esc(f.line)}</td><td>${f.done ? '<span class="sub">✓ in dossier</span>' : 'te kopiëren'}</td></tr>`).join('')).join('') || '<tr><td colspan="4" class="sub" style="padding:18px;">Nog niets herkend.</td></tr>'}</tbody></table>`
     : `<div class="sub" style="margin:8px 0;">Offertelijnen waarvoor nog geen document gevonden werd, de meest voorkomende eerst. Kabels en klein materiaal mag je negeren.</div><table class="ledger"><thead><tr><th>Offertelijn</th><th class="r">Lopende projecten</th></tr></thead><tbody>${d.missing.map(m=>`<tr><td>${esc(m.name)}</td><td class="r">${m.projects}</td></tr>`).join('')}</tbody></table>`;
   return `<div class="panel" style="margin-bottom:14px;">${top}
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
       <button class="q-btn" data-dsrun ${ds.busy || !d.toCopy ? 'disabled' : ''}>${d.toCopy ? `${d.toCopy} bestand${d.toCopy===1?'':'en'} in de dossiers zetten` : 'Alles staat in de dossiers'}</button>
+      <button class="pill-btn" data-dsfetch ${ds.busy?'disabled':''} title="Zoekt op de sites van de fabrikanten wat jullie lopende projecten nodig hebben">🔎 Datasheets zoeken bij de fabrikant</button>
       <button class="pill-btn" data-dsreload ${ds.busy?'disabled':''}>↻ Vernieuwen</button>
-      <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dsauto ${d.auto?'checked':''} ${ds.busy?'disabled':''}> Automatisch, ook bij nieuwe dossiers</label>
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dsauto ${d.auto?'checked':''} ${ds.busy?'disabled':''}> Automatisch zoeken en aanvullen, ook bij nieuwe dossiers</label>
       ${ds.busy ? `<span class="sub">${esc(ds.busy)}</span>` : ''}
     </div>
     <div class="sub" style="margin-bottom:10px;">${d.total} lopende projecten${d.unread ? ` · ${d.unread} offertes nog te lezen` : ''}${d.noMaterial ? ` · ${d.noMaterial} zonder materiaal in de offerte` : ''}. Documenten komen in de as-builtmap van de klant. Bestaande bestanden worden nooit overschreven.</div>
@@ -11190,6 +11191,17 @@ function bindDatasheets(main){
   const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, ()=>fn(b)));
   on('[data-dsopen]', 'click', ()=>{ ds.open = !ds.open; if(ds.open) dsDo('Laden…', dsLoad); else render(); });
   on('[data-dsreload]', 'click', ()=>{ ds.msg = null; dsDo('Vernieuwen…', dsLoad); });
+  on('[data-dsfetch]', 'click', ()=>dsDo('Zoeken bij de fabrikanten…', async ()=>{
+    if(!state.connected){ ds.msg = 'Demo: er wordt niets opgehaald.'; return; }
+    ds.msg = null; if(ds.data && ds.data.unread) await dsLoad();
+    const added = [], errors = [];
+    for(let i=0;i<40;i++){
+      const r = await dsApi('/fetch', {}); added.push(...r.added); errors.push(...r.errors);
+      if(!r.left) break; ds.busy = `Datasheets ophalen: nog ${r.left}…`; if(state.view==='manuals') render();
+    }
+    ds.data = await dsApi(''); ds.msg = `${added.length} datasheet${added.length===1?'':'s'} toegevoegd aan Handleidingen.${errors.length ? ' Niet gelukt: ' + errors.slice(0,6).join(' · ') : ''}`;
+    if(man.listing) openManItem(man.listing.folder.id);
+  }));
   on('[data-dstab]', 'click', b=>{ ds.tab = b.dataset.dstab; render(); });
   on('[data-dsterms]', 'change', b=>{ const f = ds.data.files.find(x=>x.id===b.dataset.dsterms), v = b.value.trim(); dsDo('Bewaren…', async ()=>{
     if(!state.connected){ f.terms = v || f.auto; f.own = !!v; return; }
@@ -11215,7 +11227,7 @@ function viewManuals(){
   if(!man.started && !man.loading){ man.started = true; const id = man.pendingId; man.pendingId = null; setTimeout(()=>openManItem(id), 0); }
   const L = man.listing;
   const head = `<div class="eyebrow">Handleidingen</div><h1>Handleidingen van toestellen</h1>
-    <div class="sub" style="margin:-6px 0 16px;">Zet alle datasheets en handleidingen samen in deze map, submappen zijn niet nodig. De cockpit herkent het toestel in de offerte en zet het juiste document in het klantdossier.</div>`;
+    <div class="sub" style="margin:-6px 0 16px;">Alle datasheets en handleidingen staan samen in deze map. De cockpit zoekt ze bij de fabrikant, herkent het toestel in de offerte en zet het juiste document in het klantdossier.</div>`;
   if(man.loading && !L) return head + '<div class="sub">Laden…</div>';
   if(!L) return head + (man.error ? `<div class="warnbox crit">${esc(man.error)}${/SHAREPOINT|Microsoft 365/i.test(man.error) ? '<br>De documenten in SharePoint zijn nog niet ingesteld (zie Instellingen → Documenten).' : ''}</div>` : '<div class="sub">Laden…</div>');
   const crumbs = L.crumbs || [];

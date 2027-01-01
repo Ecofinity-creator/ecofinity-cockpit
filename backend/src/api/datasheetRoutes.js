@@ -22,6 +22,7 @@ function buildDatasheetRouter({ datasheets, allowedOrigins }) {
   };
   router.get('/', wrap(() => datasheets.overview()));
   router.post('/fill', wrap(() => datasheets.fill(20)));
+  router.post('/fetch', wrap(() => datasheets.fetchMissing()));
   router.post('/terms', wrap((req) => datasheets.setTerms((req.body || {}).fileId, (req.body || {}).terms, req.user && req.user.name)));
   router.post('/auto', wrap((req) => datasheets.setAuto((req.body || {}).on === true)));
   router.post('/run', wrap((req) => { if ((req.body || {}).confirm !== true) throw Object.assign(new Error('Bevestiging ontbreekt.'), { status: 400 }); return datasheets.run(); }));

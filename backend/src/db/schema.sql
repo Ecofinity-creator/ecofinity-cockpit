@@ -1990,3 +1990,11 @@ CREATE TABLE IF NOT EXISTS project_datasheets (
   copied_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (project_id, file_id)
 );
+-- Waar een datasheet vandaan komt (site van de fabrikant)
+CREATE TABLE IF NOT EXISTS datasheet_sources (
+  url      TEXT PRIMARY KEY,
+  name     TEXT NOT NULL,
+  file_id  TEXT,
+  error    TEXT,
+  tried_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

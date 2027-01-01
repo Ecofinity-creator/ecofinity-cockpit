@@ -13,12 +13,17 @@ const { graphError } = require('../m365/graphClient');
 const { workLines } = require('../projects/materialFicheService');
 const { pickAcceptedQuotation } = require('../billing/billingPlan');
 const M = require('./datasheetMatch');
+const S = require('./datasheetSources');
 
 const KEY = 'datasheets';
+const INDEX_KEY = 'datasheets_index';
+const MAX_PDF = 30 * 1024 * 1024;
+const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; EcofinityCockpit/1.0; +https://ecofinity.eu)' };
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 class DatasheetService {
-  constructor({ pool, client, documents, manuals, wait = 1000 }) {
+  constructor({ pool, client, documents, manuals, wait = 1000, fetchImpl = null, catalog = S.CATALOG, sites = S.SITES }) {
+    this.fetch = fetchImpl || ((...a) => globalThis.fetch(...a)); this.catalog = catalog.filter(Boolean); this.sites = sites;
     this.pool = pool; this.client = client; this.documents = documents; this.manuals = manuals; this.wait = wait; this._busy = false; this._filling = false;
   }
 
@@ -34,7 +39,7 @@ class DatasheetService {
 
   async setTerms(fileId, terms, author) {
     if (!/^[A-Za-z0-9!_-]{5,100}$/.test(String(fileId || ''))) throw graphError(400, 'Ongeldig bestand.');
-    const t = String(terms || '').replace(/\s*\n\s*/g, ', ').trim().slice(0, 500);
+    const t = String(terms || '').replace(/\s*\n\s*/g, ', ').trim().slice(0, 800);
     if (t && !M.compile(t).length) throw graphError(400, 'Gebruik herkenningswoorden van minstens 3 tekens.');
     if (!t) await this.pool.query('DELETE FROM datasheet_terms WHERE file_id = $1', [fileId]);
     else await this.pool.query('INSERT INTO datasheet_terms (file_id, terms, updated_by) VALUES ($1,$2,$3) ON CONFLICT (file_id) DO UPDATE SET terms = EXCLUDED.terms, updated_by = EXCLUDED.updated_by, updated_at = now()', [fileId, t, author || null]);
@@ -166,9 +171,72 @@ class DatasheetService {
     await this.pool.query('INSERT INTO project_datasheets (project_id, file_id, name, folder_id) VALUES ($1,$2,$3,$4) ON CONFLICT (project_id, file_id) DO NOTHING', [projectId, f.id, f.name, folderId]);
   }
 
+  /* ---------- datasheets zelf ophalen bij de fabrikant ---------- */
+  async _get(url, type, max) {
+    const res = await this.fetch(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(25000) });
+    if (!res.ok) throw new Error(`site gaf fout ${res.status}`);
+    if (Number(res.headers.get('content-length')) > max) throw new Error('bestand te groot');
+    const buf = Buffer.from(await res.arrayBuffer()); if (buf.length > max) throw new Error('bestand te groot');
+    return type === 'text' ? buf.toString('utf8') : buf;
+  }
+
+  /** Vaste links + productfiches die op de sites van de fabrikanten staan (die lijst wordt 30 dagen onthouden). */
+  async sources() {
+    const row = (await this.pool.query('SELECT value FROM settings WHERE key = $1', [INDEX_KEY])).rows[0]; let index = row && row.value;
+    if (!index || Date.now() - new Date(index.at).getTime() > 30 * 864e5) {
+      const files = []; let pages = 0;
+      for (const site of this.sites) { const r = await S.crawl(site, (u) => this._get(u, 'text', 8 * 1024 * 1024)); files.push(...r.files); pages += r.pages - r.failed; } // eslint-disable-line no-await-in-loop
+      console.log(`[datasheets] ${files.length} productfiches gevonden op ${pages} pagina's`);
+      index = { at: new Date(files.length ? Date.now() : Date.now() - 29 * 864e5).toISOString(), files: files.length ? files : (index && index.files) || [] }; // niets gevonden: morgen opnieuw
+      await this.pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [INDEX_KEY, JSON.stringify(index)]);
+    }
+    return S.unique([...this.catalog, ...index.files]);
+  }
+
+  /** Enkel ophalen wat een lopend project nodig heeft en nog niet in Handleidingen staat. */
+  async fetchMissing({ budgetMs = 40000 } = {}) {
+    if (this._busy) throw graphError(409, 'Er loopt al een ronde. Probeer het over een minuut opnieuw.');
+    this._busy = true; const until = Date.now() + budgetMs; const out = { added: [], errors: [], left: 0 };
+    try {
+      const all = await this.sources();
+      const texts = (await this.pool.query('SELECT DISTINCT m.deal_id, m.work FROM deal_materials m JOIN projects p ON p.deal_id = m.deal_id WHERE NOT p.closed AND m.work IS NOT NULL')).rows.flatMap((r) => M.itemsOf(r.work)).flatMap((i) => i.texts);
+      // al opgehaald (ook als het nadien bewust verwijderd werd): niet opnieuw; een mislukte poging na een dag wel
+      const known = new Set((await this.pool.query("SELECT url FROM datasheet_sources WHERE file_id IS NOT NULL OR tried_at > now() - interval '1 day'")).rows.map((r) => r.url));
+      const { driveId } = await this.manuals.drive(); const root = await this.manuals._rootFolder();
+      const have = new Map((await this.manuals._children(driveId, root.id)).map((i) => [i.name.toLowerCase(), i.id]));
+      const todo = all.filter((f) => !known.has(f.url)).filter((f) => { const re = M.compile(f.terms); return texts.some((t) => M.hits(re, t)); });
+      out.left = todo.length;
+      for (const f of todo) {
+        if (Date.now() > until) break;
+        try {
+          let id = have.get(f.name.toLowerCase());
+          if (!id) {
+            const buf = await this._get(f.url, 'pdf', MAX_PDF); // eslint-disable-line no-await-in-loop
+            if (!buf.subarray(0, 1024).includes('%PDF-')) throw new Error('de link geeft geen pdf meer');
+            id = (await this.manuals.upload(root.id, f.name, buf, null)).id; // eslint-disable-line no-await-in-loop
+            if (!id) throw new Error('bewaren in SharePoint mislukt');
+            await this.setTerms(id, f.terms, 'cockpit'); out.added.push(f.name); // eslint-disable-line no-await-in-loop
+          }
+          await this._source(f, id, null); // eslint-disable-line no-await-in-loop
+        } catch (e) {
+          out.errors.push(`${f.name}: ${e.message}`); console.warn(`[datasheets] ${f.name}:`, e.message);
+          await this._source(f, null, e.message); // eslint-disable-line no-await-in-loop
+          if ([401, 403, 503].includes(e.status)) break;
+        }
+        out.left -= 1;
+      }
+    } finally { this._busy = false; }
+    return out;
+  }
+
+  async _source(f, fileId, error) {
+    await this.pool.query('INSERT INTO datasheet_sources (url, name, file_id, error) VALUES ($1,$2,$3,$4) ON CONFLICT (url) DO UPDATE SET file_id = EXCLUDED.file_id, error = EXCLUDED.error, tried_at = now()', [f.url, f.name, fileId, error ? String(error).slice(0, 300) : null]);
+  }
+
   async tick() {
     if (!this.documents.configured || !(await this.getSettings()).auto) return null;
     await this.fill(15);
+    await this.fetchMissing({ budgetMs: 25000 }).catch((e) => console.warn('[datasheets] ophalen bij de fabrikant:', e.message));
     return this.run({ budgetMs: 25000, max: 40 });
   }
 }
