@@ -1,14 +1,26 @@
 const assert = require('assert');
-const { matcher, NasNameService } = require('../src/documents/nasNames');
+const { matcher, NasNameService, niceName } = require('../src/documents/nasNames');
 
 const TL = ['Hubert De Guchteneire', 'Wouter Dernau', 'Wouter Vandenabeele', 'Pascal Bogaert', 'Jurgen Bogaert', 'Sarah Daenekynt', 'Hans Van Wynendaele', 'Ann De Mulder', 'Filip De Witte', 'Jan De Witte', 'Frank Raes', 'Frank Maes',
   'Brecht & Ulrike Claeys - Van Caeneghem', 'Eric De Sloover', 'Wouter'].map((name) => ({ type: 'contact', name })).concat([{ type: 'company', name: 'Woodpack BV' }, { type: 'company', name: 'De Schommel' }]);
 const m = matcher(TL); const sure = (n) => m(n).sure; const first = (n) => (m(n).candidates[0] || {}).name;
 assert.deepStrictEqual(['ANN DE MULDER', 'Bogaert, Pascal', 'Daenekynt Sarah', 'Hans Vanwynendaele', 'Brecht en Ulrike Claeys - Van Caeneghem', 'Woodpack', 'De Schommel'].map(sure),
-  ['Ann De Mulder', 'Pascal Bogaert', 'Sarah Daenekynt', 'Hans Van Wynendaele', 'Brecht & Ulrike Claeys - Van Caeneghem', 'Woodpack BV', 'De Schommel']);
+  ['Ann De Mulder', 'Pascal Bogaert', 'Sarah Daenekynt', 'Hans Van Wynendaele', 'Brecht & Ulrike Claeys - Van Caeneghem', 'Woodpack', 'De Schommel']);
 assert.deepStrictEqual(['Va', 'Wouter', 'Frank Raas', 'De Witte', 'Eric De SLoover Uitbreiding', 'De Schommel Leuven'].map(sure), [null, null, null, null, null, null], 'twijfel: nooit zelf kiezen');
 assert.strictEqual(first('Eric De SLoover Uitbreiding'), 'Eric De Sloover'); assert.strictEqual(first('Daenekindt Sarah'), 'Sarah Daenekynt'); assert.strictEqual(first('Claeys Ulrike'), 'Brecht & Ulrike Claeys - Van Caeneghem');
 assert.deepStrictEqual(m('Va').candidates, []); assert.ok(m('Wouter').candidates.some((x) => x.name === 'Wouter Dernau'));
+
+{ // schrijfwijze: voornaam eerst, geen hoofdletters, geen rechtsvorm
+  const given = (w) => ['patrick', 'veronique', 'arthur', 'clara', 'jan'].includes(w.toLowerCase()); const nice = (name, type = 'contact') => niceName({ type, name }, given);
+  assert.deepStrictEqual(['DE MEULENEIRE PATRICK', 'VELDEMAN VERONIQUE', 'Hubert DE GUCHTENEIRE', 'PASCAL VAN DE VELDE', "GLENN D'HAENENS", 'MEVR. VAN HERPE CLARA', 'PAVOL -', 'Philippe auquier', 'Patrick Jan', "GLENN D'HONDT- SHANA DE VYLDER", 'Jan Van de Maele', 'ARNE DU-TRANOIX'].map((n) => nice(n)),
+    ['Patrick De Meuleneire', 'Veronique Veldeman', 'Hubert De Guchteneire', 'Pascal Van de Velde', "Glenn D'Haenens", 'Clara Van Herpe', 'Pavol', 'Philippe Auquier', 'Patrick Jan', "Glenn D'Hondt- Shana De Vylder", 'Jan Van de Maele', 'Arne Du-Tranoix']);
+  assert.strictEqual(nice('BVBA DEMAC', 'company'), 'DEMAC'); assert.strictEqual(nice('NV', 'company'), 'NV');
+  const k = matcher([{ type: 'contact', name: 'PATRICK DE SMET' }, { type: 'contact', name: 'PATRICK MAES' }, { type: 'contact', name: 'DE MEULENEIRE PATRICK' }, { type: 'company', name: 'BV DE STOASIE' }]);
+  assert.deepStrictEqual([k('Patrick De Meuleneire').sure, k('Patrick De Meuleneire').tl, k('De Stoasie').sure, k.tl('Patrick De Meuleneire')], ['Patrick De Meuleneire', 'DE MEULENEIRE PATRICK', 'De Stoasie', 'DE MEULENEIRE PATRICK']);
+  const o = matcher(['ROELS ARTHUR', 'DE PAEPE YOLANDE', 'DE SMET JAN', 'DE WILDE PIET'].map((name) => ({ type: 'contact', name })));
+  assert.deepStrictEqual(['Arthur Roels', 'Yolande De Paepe', 'Roels, Arthur'].map((n) => o(n).sure), ['Arthur Roels', 'Yolande De Paepe', 'Arthur Roels'], 'onbekende voornaam: volgorde van de NAS');
+  assert.strictEqual(matcher([{ type: 'contact', name: 'PATRICK DE SMET' }, { type: 'contact', name: 'PATRICK MAES' }, { type: 'contact', name: 'DE MEULENEIRE PATRICK' }], new Set(['de meuleneire patrick']))('Patrick De Meuleneire').sure, 'DE MEULENEIRE PATRICK', 'bestaande projectmap telt');
+}
 
 (async () => {
   if (!process.env.TEST_DATABASE_URL) { console.log('NAS NAMES OK (zonder databank)'); return; }
