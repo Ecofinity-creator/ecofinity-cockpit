@@ -6947,6 +6947,39 @@ const nasGB = b => (b/1e9 >= 1 ? (b/1e9).toFixed(1).replace('.',',')+' GB' : Mat
 const nasSt = x => x.decision==='skip' ? 'skip' : x.projectId ? 'proj' : x.customer ? (x.isNew ? 'fresh' : 'cust') : (x.candidates && x.candidates.length ? 'doubt' : 'none');
 const nasShown = () => { const q = (nasv.q||'').trim().toLowerCase(); return ((nasv.data||{}).items||[]).filter(x=>(nasv.filter==='all' || nasSt(x)===nasv.filter) && (!q || `${x.path} ${x.customer||''} ${x.project?x.project.customer:''}`.toLowerCase().includes(q))); };
 const NAS_MAX = 150;
+/* klantnamen van de NAS vergelijken met Teamleader */
+const nasn = {data:null, loading:false, error:null, tab:'doubt', q:'', pick:{}, edit:null, names:null};
+async function loadNasNames(){
+  if(nasn.loading) return; nasn.loading = true;
+  try{ const d = await nasCall('/names' + (nasn.names ? '' : '?names=1')); nasn.data = d; nasn.error = null;
+    if(d.names){ nasn.names = d.names; const el = document.createElement('datalist'); el.id = 'nasTlList'; el.innerHTML = d.names.map(n=>`<option value="${esc(n)}"></option>`).join(''); document.body.appendChild(el); }
+    if(d.sync.running && state.view==='nasmove') setTimeout(loadNasNames, 5000);
+  }catch(err){ nasn.error = err.message; }
+  nasn.loading = false; if(state.view==='nasmove' && !/^(INPUT|TEXTAREA)$/.test((document.activeElement||{}).tagName||'')) render();
+}
+function nasNamesPanel(dis, msg){
+  const head = `<div class="panel" style="font-size:13px; margin-bottom:14px;"><h3>4. Klantnamen nakijken</h3>
+    <div class="sub" style="margin-bottom:8px;">Klantmappen krijgen de naam uit Teamleader: voornaam, dan familienaam. Bestaat de juiste klantmap al, dan komt alles daarin samen, zonder iets te overschrijven. Alles in SharePoint; de NAS blijft ongewijzigd.</div>
+    <div style="margin-bottom:10px;"><label>Kies eerst nas-gekopieerd.txt (Downloads) <input type="file" accept=".txt" data-nasdone ${dis}></label></div>`;
+  const n = nasn.data;
+  if(!n){ if(!nasn.loading && !nasn.error) setTimeout(loadNasNames,0); return head + `<div class="sub">${nasn.error ? '⚠ '+esc(nasn.error)+' <button class="pill-btn" data-nasnretry>Opnieuw</button>' : 'Laden…'}</div>${msg}</div>`; }
+  if(!n.ready) return head + `<div class="sub">${n.sync.running ? `Klanten uit Teamleader ophalen… ${n.sync.count} gelezen. Dit duurt enkele minuten.` : `⚠ Teamleader: ${esc(n.sync.error||'nog geen klanten opgehaald')} <button class="pill-btn" data-nasnsync ${dis}>Opnieuw ophalen</button>`}</div>${msg}</div>`;
+  const by = k => n.items.filter(x=>x.status===k), q = nasn.q.trim().toLowerCase();
+  const list = by(nasn.tab).filter(x=>!q || `${x.name} ${x.to||''} ${x.sources.join(' ')} ${x.before.join(' ')}`.toLowerCase().includes(q)), sure = by('sure').length;
+  const tab = (k,l) => `<button class="pill-btn" data-nasntab="${k}" style="${nasn.tab===k?'font-weight:700; border-width:2px;':''}">${nasn.tab===k?'● ':''}${l} (${by(k).length})</button>`;
+  const rows = list.slice(0, NAS_MAX).map(x=>{
+    const id = x.ids[0], choose = x.status==='doubt' || nasn.edit===id;
+    const c = x.candidates.map(k=>`<button class="pill-btn" data-nasnset="${id}" data-cust="${esc(k.name)}" ${dis}>${esc(k.name)}${k.city?` <span class="sub">${esc(k.city)}</span>`:''}${k.type==='company'?' 🏢':''}</button>`).join(' ');
+    return `<tr><td><b>${esc(x.name)}</b>${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener">bekijk map</a>`:''}${x.before.length?`<div class="sub">was: ${x.before.map(esc).join(', ')}</div>`:''}<div class="sub mono" style="font-size:11px;">${x.sources.slice(0,6).map(esc).join('<br>')}${x.sources.length>6?`<br>+ ${x.sources.length-6}`:''}</div></td>
+      <td>${x.status==='copying' ? '<span class="sub">nog niet volledig gekopieerd</span>' : !choose ? `${x.to ? (x.to===x.name ? '✓ naam klopt' : `→ <b>${esc(x.to)}</b>`) : '✓ nagekeken'} <button class="backlink" data-nasnedit="${id}" style="margin:0; font-family:inherit; font-size:12px;">wijzigen</button>` : `${c?`<div style="margin-bottom:5px;">${c}</div>`:''}
+        <div style="display:flex; gap:6px; flex-wrap:wrap;"><input type="text" list="nasTlList" data-nasnpick="${id}" value="${esc(nasn.pick[id]||'')}" placeholder="zoek klant in Teamleader…" style="max-width:260px;"><button class="pill-btn" data-nasnok="${id}" ${dis}>Toewijzen</button>
+        <button class="pill-btn" data-nasnkeep="${id}" ${dis} title="De map houdt deze naam">Overslaan (naam zo laten)</button><button class="pill-btn" data-nasnnone="${id}" ${dis} title="Naar de map _Zonder klant (NAS)">Hoort bij geen klant</button></div>`}</td></tr>`; }).join('');
+  return head + `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">${tab('doubt','Zelf kiezen')}${tab('sure','Zeker')}${tab('done','Klaar')}${by('copying').length?tab('copying','Nog niet gekopieerd'):''}
+      <input type="search" id="nasnQ" value="${esc(nasn.q)}" placeholder="zoek…" style="max-width:180px;"></div>
+    ${nasn.tab==='sure' && sure ? `<div style="margin-bottom:10px;"><button class="btn-primary" data-nasnapply ${dis}>Alle ${sure} zekere namen aanpassen</button></div>` : ''}
+    ${rows ? `<table class="ledger"><thead><tr><th>Klantmap nu</th><th>Naam in Teamleader</th></tr></thead><tbody>${rows}</tbody></table>${list.length>NAS_MAX?`<div class="sub">Eerste ${NAS_MAX} van ${list.length} getoond.</div>`:''}` : '<div class="sub">Niets in deze lijst.</div>'}
+    <div class="sub" style="margin-top:8px;">${n.sync.count} klanten uit Teamleader. <button class="backlink" data-nasnsync style="margin:0; font-family:inherit; font-size:12px;">opnieuw ophalen</button></div>${msg}</div>`;
+}
 function viewNas(){
   const head = `<div class="pagehead"><h1>NAS-verhuis</h1><div class="desc">Alle projectmappen van de NAS (W: Projecten, ook "Afgewerkte projecten") kopiëren naar SharePoint: één map per klant, met daaronder zijn projecten. De NAS blijft ongewijzigd en in SharePoint wordt nooit iets overschreven.</div></div>`;
   if(!state.connected) return head + '<div class="panel"><div class="sub">Enkel met een live koppeling.</div></div>';
@@ -7000,10 +7033,10 @@ function viewNas(){
       <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="pill-btn" data-nasplan ${nasv.busy||!planned.length?'disabled':''}>Kopieerplan downloaden</button>
         <button class="pill-btn" data-nasscript>Script downloaden</button></div>${msg}
     </div>
+    ${nasNamesPanel(dis, msg)}
     <div class="panel" style="font-size:13px;">
-      <h3>4. Verdelen over het klantdossier</h3>
-      <div class="sub" style="margin-bottom:8px;">Overkoepelend per klant: 01 Offerte &amp; bestelling, 02 Algemene plannen, 03 Foto's, 04 As-built. Per project of techniek: Technisch &amp; plannen en Keuring &amp; AREI. Mappen per gebouw blijven samen; wat niet herkend wordt, komt in "Nog te sorteren". Er wordt nooit iets overschreven, en enkel lege oude mappen verdwijnen. Gekopieerd: ${copied}/${planned.length} · verdeeld: ${sorted}/${planned.length}.</div>
-      <label>Kies nas-gekopieerd.txt (Downloads) <input type="file" accept=".txt" data-nasdone ${dis}></label>
+      <h3>5. Verdelen over het klantdossier</h3>
+      <div class="sub" style="margin-bottom:8px;">Overkoepelend per klant: 01 Offerte &amp; bestelling, 02 Algemene plannen, 03 Foto's, 04 As-built. Per project of techniek: Technisch &amp; plannen en Keuring &amp; AREI. Mappen per gebouw blijven samen; wat niet herkend wordt, komt in "Nog te sorteren". Er wordt nooit iets overschreven, en enkel lege oude mappen verdwijnen. Mappen waarvan de klantnaam nog open staat bij stap 4, wachten. Gekopieerd: ${copied}/${planned.length} · verdeeld: ${sorted}/${planned.length}.</div>
       <button class="pill-btn" data-nassort ${dis}>Alle dossiers herschikken${copied>sorted?` (${copied-sorted} van de NAS)`:''}</button>${msg}
     </div>`;
 }
@@ -7055,8 +7088,29 @@ function bindNas(){
     const f = el.files && el.files[0]; if(!f) return; const have = new Set(nasv.data.items.map(x=>x.id));
     const ids = [...new Set((await f.text()).split(/\D+/).filter(Boolean).map(Number))].filter(n=>have.has(n));
     if(!ids.length) throw new Error('Geen gekopieerde mappen gevonden in dit bestand.');
-    await nasCall('/copied', 'POST', {ids}); await loadNas(); await nasSortAll();
+    const r = await nasCall('/copied', 'POST', {ids}); nasv.msg = `${ids.length} mappen zijn gekopieerd (${r.count} in dit bestand). Kijk nu de klantnamen na.`; await loadNas(); await loadNasNames();
   }, 'change');
+  const grp = id => { const x = nasn.data.items.find(y=>y.ids[0]===+id); if(!x) throw new Error('Vernieuw het scherm.'); return x; };
+  const assign = async (id, body, txt) => { const x = grp(id); await nasCall('/names/assign', 'POST', {ids:x.ids, ...body}); nasn.edit = null; delete nasn.pick[id]; nasv.msg = `${x.name} ${txt}`; await loadNasNames(); };
+  document.querySelectorAll('[data-nasntab]').forEach(b=>b.addEventListener('click', ()=>{ nasn.tab = b.dataset.nasntab; nasn.edit = null; render(); }));
+  document.querySelectorAll('[data-nasnedit]').forEach(b=>b.addEventListener('click', ()=>{ nasn.edit = +b.dataset.nasnedit; render(); }));
+  document.querySelectorAll('[data-nasnpick]').forEach(el=>el.addEventListener('input', ()=>{ nasn.pick[el.dataset.nasnpick] = el.value; }));
+  document.querySelectorAll('#nasnQ').forEach(el=>el.addEventListener('input', ()=>{ nasn.q = el.value; clearTimeout(nasn.t); nasn.t = setTimeout(()=>{ render(); const n = document.getElementById('nasnQ'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 300); }));
+  act('[data-nasnretry]', async ()=>{ nasn.error = null; await loadNasNames(); });
+  act('[data-nasnsync]', async ()=>{ await nasCall('/names/refresh', 'POST'); nasn.names = null; (document.getElementById('nasTlList')||{remove(){}}).remove(); await loadNasNames(); });
+  act('[data-nasnset]', el=>assign(el.dataset.nasnset, {customer: el.dataset.cust}, '→ '+el.dataset.cust));
+  act('[data-nasnok]', async el=>{
+    const id = el.dataset.nasnok, v = (nasn.pick[id]||'').trim(); if(!v) throw new Error('Kies een klant (begin te typen).');
+    const hit = (nasn.names||[]).find(x=>x.toLowerCase()===v.toLowerCase());
+    if(!hit && !confirm(`"${v}" staat niet in Teamleader. Toch deze naam gebruiken?`)) return;
+    await assign(id, {customer: hit||v}, '→ '+(hit||v));
+  });
+  act('[data-nasnkeep]', el=>assign(el.dataset.nasnkeep, {keep:true}, 'houdt deze naam'));
+  act('[data-nasnnone]', el=>assign(el.dataset.nasnnone, {none:true}, 'staat nu bij _Zonder klant (NAS)'));
+  act('[data-nasnapply]', async ()=>{
+    let r, done = 0; const errors = []; do { r = await nasCall('/names/apply', 'POST'); done += r.done; errors.push(...r.errors); nasv.msg = `Namen aanpassen… ${done} klaar, nog ${r.left}. Laat dit scherm open.`; render(); } while(r.left > 0 && r.done > 0);
+    await loadNasNames(); nasv.msg = `${done} klantnamen in orde.${errors.length ? ` ${errors.length} fout(en): ${errors.slice(0,3).join(' | ')}` : ''}`;
+  });
   act('[data-nassort]', nasSortAll);
 }
 /* ---------- Leveringsmails van leveranciers ---------- */
