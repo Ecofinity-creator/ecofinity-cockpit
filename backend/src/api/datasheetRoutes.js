@@ -25,7 +25,7 @@ function buildDatasheetRouter({ datasheets, allowedOrigins }) {
   router.post('/fetch', wrap(() => datasheets.fetchMissing()));
   router.post('/terms', wrap((req) => datasheets.setTerms((req.body || {}).fileId, (req.body || {}).terms, req.user && req.user.name)));
   router.post('/auto', wrap((req) => datasheets.setAuto((req.body || {}).on === true)));
-  router.post('/run', wrap((req) => { if ((req.body || {}).confirm !== true) throw Object.assign(new Error('Bevestiging ontbreekt.'), { status: 400 }); return datasheets.run(); }));
+  router.post('/run', wrap((req) => { if ((req.body || {}).confirm !== true) throw Object.assign(new Error('Bevestiging ontbreekt.'), { status: 400 }); return datasheets.run({ projectId: req.body.projectId ? String(req.body.projectId) : null }); }));
   return router;
 }
 module.exports = buildDatasheetRouter;

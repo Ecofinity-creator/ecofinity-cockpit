@@ -128,12 +128,12 @@ class DatasheetService {
   }
 
   /* ---------- kopiëren ---------- */
-  async run({ budgetMs = 40000, max = 200 } = {}) {
+  async run({ budgetMs = 40000, max = 200, projectId = null } = {}) {
     if (this._busy) throw graphError(409, 'Er loopt al een ronde. Probeer het over een minuut opnieuw.');
     this._busy = true; const until = Date.now() + budgetMs; const out = { copied: 0, present: 0, errors: [] };
     try {
       const { projects } = await this._plan(); const { driveId } = await this.documents.drive();
-      const todo = projects.map((p) => ({ ...p, files: p.files.filter((f) => !f.done) })).filter((p) => p.files.length);
+      const todo = projects.map((p) => ({ ...p, files: p.files.filter((f) => !f.done) })).filter((p) => p.files.length && (!projectId || p.projectId === projectId));
       for (const p of todo) {
         if (Date.now() > until || out.copied + out.present >= max) break;
         try {

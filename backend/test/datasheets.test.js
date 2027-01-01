@@ -69,6 +69,7 @@ const html = { 'https://www.x.be/nl-be/start-100.html': '<a href="/nl-be/ay-2241
   assert.deepEqual(await s.fill(), { done: 1, left: 0 }); tree['as-p4'] = [];
   o = await s.overview(); assert.equal(o.toCopy, 4);
 
+  assert.deepEqual(await s.run({ projectId: 'bestaat-niet' }), { copied: 0, present: 0, errors: [] }, 'proef met één project raakt de andere niet'); assert.equal(posts.length, 0);
   const r = await s.run(); assert.deepEqual(r, { copied: 3, present: 1, errors: [] });
   assert.ok(posts.every(([u]) => /conflictBehavior=fail/.test(u)), 'nooit overschrijven'); assert.equal(posts.filter(([, b]) => b.parentReference.id === 'as-p2').length, 1, 'bestond al: niet opnieuw');
   tree['as-p1'] = []; await s.run(); assert.equal(posts.length, 3, 'bewust verwijderd: komt niet terug'); assert.equal((await s.overview()).toCopy, 0);
