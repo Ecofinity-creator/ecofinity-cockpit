@@ -18,12 +18,23 @@ function wordRe(w) {
   const star = w.endsWith('*'); const core = star ? w.slice(0, -1) : w;
   return new RegExp(`(?<![a-z0-9])${esc(core)}${star ? '' : /\d$/.test(core) ? '(?!\\d)' : '(?![a-z0-9])'}`);
 }
-/** Zoektermen, gescheiden door komma of nieuwe lijn; binnen één term moeten alle woorden in dezelfde offertelijn staan. */
+/** Zoektermen, gescheiden door komma of nieuwe lijn; binnen één term moeten alle woorden in dezelfde offertelijn staan.
+ *  Met & vraag je twee toestellen in hetzelfde project: "suz-shwm40vah & erst20d-vm6e". */
 function compile(terms) {
   return plain(terms).split(/[,;\n]+/).map((t) => t.trim()).filter((t) => t.replace(/[^a-z0-9]/g, '').length >= 3)
-    .map((t) => t.split(/\s+/).filter((w) => w.replace(/\*$/, '')).map(wordRe));
+    .map((t) => t.split('&').map((p) => p.trim()).filter((p) => p.replace(/[^a-z0-9]/g, '').length >= 2).map((p) => p.split(/\s+/).filter((w) => w.replace(/\*$/, '')).map(wordRe))).filter((t) => t.length);
 }
-const hits = (compiled, text) => compiled.some((t) => t.every((re) => re.test(text)));
+const partHits = (part, text) => part.every((re) => re.test(text));
+const hits = (compiled, text) => compiled.some((t) => t.every((part) => partHits(part, text)));
+/** Welke offertelijnen van dit project horen bij deze zoektermen? [] = het toestel zit niet in dit project. */
+function matchItems(compiled, items) {
+  const out = new Set();
+  for (const t of compiled) {
+    const per = t.map((part) => items.filter((i) => i.texts.some((x) => partHits(part, x))));
+    if (per.every((l) => l.length)) per.flat().forEach((i) => out.add(i));
+  }
+  return items.filter((i) => out.has(i));
+}
 
 const REMARK = /^\s*(opmerking|opm[a-z]{2,4}\b|afspraken|gemaakte afspraken|onderhoud|documentatie|regie)/i;
 /** Materiaal van de offerte -> [{ name, texts }]. Opmerkingen en afspraken tellen niet: daar staat vaak tekst over andere toestellen. */
@@ -35,4 +46,4 @@ function itemsOf(work) {
   });
 }
 
-module.exports = { defaultTerms, compile, hits, itemsOf };
+module.exports = { defaultTerms, compile, hits, matchItems, itemsOf };

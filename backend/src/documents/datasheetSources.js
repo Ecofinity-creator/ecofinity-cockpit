@@ -1,5 +1,5 @@
 /**
- * Waar de cockpit datasheets haalt: enkel de sites van de fabrikanten zelf.
+ * Waar de cockpit datasheets haalt: documenten van de fabrikant, zo veel mogelijk van zijn eigen site.
  *  - CATALOG: vaste links, elk nagekeken op model (januari 2027);
  *  - SITES: sites die de cockpit zelf doorloopt en waar elke productfiche het model in haar naam heeft.
  * Liever geen datasheet dan die van een ander model: twijfelgevallen staan hier bewust niet in.
@@ -8,6 +8,9 @@ const A = 'https://www.alphaess.com/Public/Uploads/uploadfile/files';
 const ME = 'https://www.mitsubishi-les.com/assets/documents/57344';
 const MODEL = /\b(?:MXZ|MUZ|MSZ|SUZ|PUZ|PUHZ|MUFZ|MFZ|MLZ|SLZ|SEZ|SFZ|PLA|PCA|PKA|PEAD|ERST|ERSD|ERSC|ERPX|ERPT|ERSE|EHST)-[A-Z0-9]*\d[A-Z0-9]*(?:-[A-Z]+\d+[A-Z]*)?/g;
 const INDOOR = /^(MSZ|MFZ|MLZ|SLZ|SEZ|SFZ|PLA|PCA|PKA|PEAD)-/;
+const ecodan = (tank, out, id) => ({ name: `Mitsubishi Electric Ecodan ${out} met ${tank} (FR).pdf`, url: `https://confort.mitsubishielectric.fr/documents/link/${id}/stream/1783410980-ECODAN-SET-${tank}_${out}-FIP.pdf`,
+  terms: [tank, tank.replace(/^ERST/, 'ERST-')].map((t) => `${out} & ${t}`.toLowerCase()).join(', ') });
+const HIK = 'https://assets.hikvision.com/prd/public/all/doc';
 const CATALOG = [
   { name: 'Alpha ESS SMILE-G3-BAT-9.3S datasheet.pdf', url: `${A}/20251125/Datasheet-SMILE-G3-BAT-9.3S_EN_V2.0_AlphaESS_15062025-442.pdf`, terms: 'alphag3bat903, g3 bat 9.3kwh, g3 bat 9.3' },
   { name: 'Alpha ESS SMILE-G3-S3.6 S5 B5 datasheet.pdf', url: `${A}/20240621/Datasheet_EN_SMILE-G3-S3.6&S5&B5_V11.22052024.pdf`, terms: 'alphag3s5, alphag3s3.6, alphag3b5, g3s3.6, g3b5, g3s5, g3 s5, g3 s3.6, g3 b5' },
@@ -20,6 +23,13 @@ const CATALOG = [
   { name: 'Easee Equalizer P1 productfiche.pdf', url: 'https://download.easee.com/m/7845f1486aa940be/original/NL_Easee_Equalizer_P1_Productsheet.pdf', terms: 'easeqp1, easee equalizer' },
   { name: 'SMA Sunny Boy 3.0-6.0 AV-41 datasheet.pdf', url: 'https://files.sma.de/downloads/SB30-60-DS-nl-61.pdf', terms: 'sunny boy 1av41, smasb501av41, smasb361av41' },
   { name: 'Atlantic warmtepompboilers Explorer en Calypso 2024.pdf', url: 'https://atlanticclimate.nl/wp-content/uploads/sites/3/2024/05/Atlantic_Warmtepompboilers_2024.pdf', terms: 'atlantic explorer, atlantic calypso' },
+  { name: 'QCells Q.TRON BLK S-G3R.12+ BFG 435-445Wp datasheet.pdf', url: 'https://www.energiepositief.nl/wp-content/uploads/Qcells_Data_sheet_Q.TRON_BLK_S-G3R.12-BFG_435-445_2024-05_Rev01_NL.pdf', terms: 'qtron440, qcells q.tron 440wp' },
+  { name: 'Chint DTSU666 energiemeter handleiding.pdf', url: 'https://www.chintglobal.com/content/dam/chint/global/product-center/instruments-meters/electricity-meter/din-rail-meter/dtsu666/manual/DTSU666%20DSSU666%20User%20Manual.pdf', terms: 'alphadtsu3, alphadtsu6, dtsu meter, dtsu666' },
+  { name: 'Zehnder ComfoAir Q350 Q450 Q600 technische specificatie.pdf', url: 'https://zehnder.compano.com/Data/Environments/000001/Attachment/Bijlage/PRD/CSY/WTW/ComfoAir_Q/Documenten/Technische-specificatie-zehnder-comfoair-q.pdf', terms: 'comfoair q350, comfoair q450, comfoair q600' },
+  { name: 'Hikvision DS-KIS602(B) videofoonkit datasheet.pdf', url: `${HIK}/m000066094/DS-KIS602B_Video-Intercom-Bundle_Datasheet_20240311.pdf`, terms: 'ds-kis602(b)' },
+  { name: 'Hikvision DS-KD7003EY-IME2 buitenpost datasheet.pdf', url: `${HIK}/m000073330/DS-KD7003EY-IME2_Datasheet_20240528.pdf`, terms: 'ds-kd7003ey-ime2' },
+  { name: 'Hikvision DS-7608NXI-K1-8P(D) recorder datasheet.pdf', url: 'https://assets.hikvision.com/prd/normal/all/doc/m000141843/DS-7608NXI-K1_8PD_Datasheet_20261010.pdf', terms: 'ds-7608nxi-k1/8p' },
+  ecodan('ERST20D-VM6E', 'SUZ-SHWM30VAH', 13100), ecodan('ERST20D-VM6E', 'SUZ-SHWM40VAH', 13098), ecodan('ERST30D-VM6EE', 'SUZ-SHWM30VAH', 13165), ecodan('ERST30D-VM6EE', 'SUZ-SHWM40VAH', 13164),
   ...[['2F33VF4', 58750], ['2F42VF4', 58751], ['2F53VF4', 58752], ['2F53VFHZ2', 58753], ['3F54VF4', 58756], ['3F68VF4', 58757], ['4F72VF4', 58759], ['4F80VF4', 58760], ['4F83VF2', 58761], ['4F83VFHZ2', 58762], ['5F102VF2', 58763], ['6F120VF2', 58764]]
     .map(([m, id]) => mitsubishi(`PS MXZ-${m}`, `${ME}/${id}/ps-mxz-${m.toLowerCase()}-${id}.pdf`)),
   ...[['25', 58380], ['35', 58381], ['50', 58382], ['60', 58383]].map(([n, id]) => mitsubishi(`PS MFZ-KT${n}VG SUZ-M${n}VA`, `${ME}/${id}/ps-${n}-mfz-ktvg-suz-m-${id}.pdf`)),

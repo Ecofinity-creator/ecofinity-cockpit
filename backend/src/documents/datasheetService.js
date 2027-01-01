@@ -102,11 +102,10 @@ class DatasheetService {
     const done = new Set((await this.pool.query('SELECT project_id, file_id FROM project_datasheets')).rows.map((r) => `${r.project_id}|${r.file_id}`));
     const missing = new Map(); // offertelijn zonder datasheet -> projecten
     const projects = rows.map((r) => {
-      const items = M.itemsOf(r.work); const found = new Map();
+      const items = M.itemsOf(r.work); const found = new Map(); const covered = new Set();
+      for (const f of files) { const l = M.matchItems(f.re, items); if (l.length) found.set(f.id, l[0].name); l.forEach((i) => covered.add(i)); }
       for (const it of items) {
-        const match = files.filter((f) => it.texts.some((t) => M.hits(f.re, t)));
-        match.forEach((f) => { if (!found.has(f.id)) found.set(f.id, it.name); });
-        if (!match.length) { if (!missing.has(it.name)) missing.set(it.name, new Set()); missing.get(it.name).add(r.project_id); }
+        if (!covered.has(it)) { if (!missing.has(it.name)) missing.set(it.name, new Set()); missing.get(it.name).add(r.project_id); }
       }
       return { projectId: r.project_id, title: r.title, customer: r.customer, known: r.known, folder: r.folder, items: items.length,
         files: [...found].map(([id, line]) => ({ id, name: files.find((f) => f.id === id).name, line, done: done.has(`${r.project_id}|${id}`) })) };
@@ -199,12 +198,12 @@ class DatasheetService {
     this._busy = true; const until = Date.now() + budgetMs; const out = { added: [], errors: [], left: 0 };
     try {
       const all = await this.sources();
-      const texts = (await this.pool.query('SELECT DISTINCT m.deal_id, m.work FROM deal_materials m JOIN projects p ON p.deal_id = m.deal_id WHERE NOT p.closed AND m.work IS NOT NULL')).rows.flatMap((r) => M.itemsOf(r.work)).flatMap((i) => i.texts);
+      const offers = (await this.pool.query('SELECT DISTINCT m.deal_id, m.work FROM deal_materials m JOIN projects p ON p.deal_id = m.deal_id WHERE NOT p.closed AND m.work IS NOT NULL')).rows.map((r) => M.itemsOf(r.work));
       // al opgehaald (ook als het nadien bewust verwijderd werd): niet opnieuw; een mislukte poging na een dag wel
       const known = new Set((await this.pool.query("SELECT url FROM datasheet_sources WHERE file_id IS NOT NULL OR tried_at > now() - interval '1 day'")).rows.map((r) => r.url));
       const { driveId } = await this.manuals.drive(); const root = await this.manuals._rootFolder();
       const have = new Map((await this.manuals._children(driveId, root.id)).map((i) => [i.name.toLowerCase(), i.id]));
-      const todo = all.filter((f) => !known.has(f.url)).filter((f) => { const re = M.compile(f.terms); return texts.some((t) => M.hits(re, t)); });
+      const todo = all.filter((f) => !known.has(f.url)).filter((f) => { const re = M.compile(f.terms); return offers.some((items) => M.matchItems(re, items).length); });
       out.left = todo.length;
       for (const f of todo) {
         if (Date.now() > until) break;
