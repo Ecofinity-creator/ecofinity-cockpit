@@ -7005,8 +7005,10 @@ function viewNas(){
         <button class="pill-btn" data-nasok="${x.id}" ${dis}>Koppelen</button><button class="pill-btn" data-nasskip="${x.id}" ${dis}>Overslaan</button></div>`}</td></tr>`;
   }).join('');
   const tab = (k, l) => `<button class="pill-btn" data-nasfilter="${k}" style="${nasv.filter===k?'font-weight:700; border-width:2px;':''}">${nasv.filter===k?'● ':''}${l}</button>`;
-  const msg = `${nasv.busy ? '<div class="sub" style="margin-top:8px;">Bezig…</div>' : ''}${nasv.msg ? `<div style="margin-top:8px; font-weight:600;">${esc(nasv.msg)}</div>` : ''}`;
-  return head + `
+  const msg = '';
+  // voortgang altijd zichtbaar, ook onder een lange lijst
+  const bar = nasv.busy || nasv.msg ? `<div role="status" style="position:fixed; left:50%; transform:translateX(-50%); bottom:18px; z-index:60; width:max-content; max-width:min(720px, 92vw); background:var(--ink); color:var(--paper-raised); padding:12px 18px; border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:14px; font-weight:600;">${nasv.busy ? '⏳ ' : ''}${esc(nasv.msg || 'Bezig… even geduld.')}</div>` : '';
+  return head + bar + `
     <div class="panel" style="font-size:13px; margin-bottom:14px;">
       <h3>1. Mappenlijst van de NAS inlezen</h3>
       <div class="sub" style="margin-bottom:8px;">Maak de lijst op een pc met schijf W: (PowerShell) en kies daarna het bestand. Opnieuw inlezen mag: je eigen keuzes blijven.</div>
@@ -7041,7 +7043,7 @@ function viewNas(){
     </div>`;
 }
 async function nasSortAll(){
-  const tot = {moved:0, kept:0, folders:0, errors:[]}; let r, idle = 0;
+  const tot = {moved:0, kept:0, folders:0, errors:[]}; let r, idle = 0; nasv.msg = 'Dossiers herschikken… Dit kan lang duren. Laat dit scherm open.'; render();
   do { r = await nasCall('/sort', 'POST'); tot.moved += r.moved; tot.kept += r.kept; tot.folders += r.folders; tot.errors.push(...r.errors); idle = r.moved || r.folders ? 0 : idle+1;
     nasv.msg = `Herschikken… ${tot.folders} klant(en) klaar, nog ${r.left}. Laat dit scherm open.`; render(); } while(r.left > 0 && idle < 2);
   nasv.msg = `Klaar: ${tot.folders} klantdossier(s), ${tot.moved} bestanden of mappen verplaatst.${r.left ? ` Nog ${r.left} te doen: klik opnieuw.` : ''}${tot.errors.length ? ` ${tot.errors.length} fout(en): ${tot.errors.slice(0,3).join(' | ')}` : ''}`;
@@ -7050,7 +7052,7 @@ async function nasSortAll(){
 function bindNas(){
   if(state.view!=='nasmove') return;
   const act = (sel, fn, ev='click') => document.querySelectorAll(sel).forEach(el=>el.addEventListener(ev, async ()=>{
-    if(nasv.busy) return; nasv.busy = true; nasv.msg = '';
+    if(nasv.busy) return; nasv.busy = true; nasv.msg = ''; render(); // meteen tonen dat het bezig is
     try{ await fn(el); }catch(err){ nasv.msg = '⚠ ' + err.message; }
     nasv.busy = false; render();
   }));
@@ -7108,6 +7110,7 @@ function bindNas(){
   act('[data-nasnkeep]', el=>assign(el.dataset.nasnkeep, {keep:true}, 'houdt deze naam'));
   act('[data-nasnnone]', el=>assign(el.dataset.nasnnone, {none:true}, 'staat nu bij _Zonder klant (NAS)'));
   act('[data-nasnapply]', async ()=>{
+    const n0 = nasn.data.items.filter(x=>x.status==='sure').length; nasv.msg = `${n0} namen aanpassen… Dit kan een minuut duren. Laat dit scherm open.`; render();
     let r, done = 0; const errors = []; do { r = await nasCall('/names/apply', 'POST'); done += r.done; errors.push(...r.errors); nasv.msg = `Namen aanpassen… ${done} klaar, nog ${r.left}. Laat dit scherm open.`; render(); } while(r.left > 0 && r.done > 0);
     await loadNasNames(); nasv.msg = `${done} klantnamen in orde.${errors.length ? ` ${errors.length} fout(en): ${errors.slice(0,3).join(' | ')}` : ''}`;
   });
