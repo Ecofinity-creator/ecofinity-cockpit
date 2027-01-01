@@ -180,14 +180,22 @@ function QueueDate($id, [System.IO.FileInfo]$file) {
   if ($dates.Count -ge 20) { FlushDates }
 }
 
-function PutFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
-  # -InputFilePath leest [ ] in een bestandsnaam als jokertekens ("overdruk [2015-11-25].pdf"): dan via een tijdelijke kopie
-  $path = $file.FullName; $tmp = $null
-  if ($path -match '[\[\]]') { $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("nas-{0}.tmp" -f [guid]::NewGuid()); [System.IO.File]::Copy($path, $tmp); $path = $tmp }
-  try { PutPath $path $file $parentId $name } finally { if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+# Windows PowerShell struikelt over [ ] in een naam (jokertekens) en over paden langer dan 260 tekens.
+# Zulke bestanden eerst naar een korte tijdelijke plaats; robocopy kan lange paden wel aan.
+$MAXPATH = 250
+function LocalPath([System.IO.FileInfo]$file) {
+  if ($file.FullName -notmatch '[\[\]]' -and $file.FullName.Length -lt $MAXPATH) { return $null }
+  $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("nas-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  [void][System.IO.Directory]::CreateDirectory($dir)
+  $i = $file.FullName.Length - $file.Name.Length
+  & robocopy $file.FullName.Substring(0, $i).TrimEnd('\') $dir $file.Name /R:2 /W:2 /NP /NJH /NJS /NDL /NFL | Out-Null
+  $copy = @([System.IO.Directory]::GetFiles($dir))
+  if ($copy.Count -ne 1) { [System.IO.Directory]::Delete($dir, $true); throw "Tijdelijke kopie mislukt (pad van $($file.FullName.Length) tekens)" }
+  $short = Join-Path $dir 'bestand.tmp'; [System.IO.File]::Move($copy[0], $short)
+  return $short
 }
 
-function PutPath([string]$path, [System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
+function PutFile([string]$path, [System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
   $uri = "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/content?@microsoft.graph.conflictBehavior=fail"
   for ($i = 1; $i -le 5; $i++) {
     try { $item = Invoke-MgGraphRequest -Method PUT -Uri $uri -InputFilePath $path -ContentType 'application/octet-stream'; QueueDate $item.id $file; return }
@@ -202,12 +210,19 @@ function PutPath([string]$path, [System.IO.FileInfo]$file, [string]$parentId, [s
 }
 
 function UploadFile([System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
-  if ($file.Length -le $SMALL) { PutFile $file $parentId $name; return }
+  $tmp = LocalPath $file
+  $path = $(if ($tmp) { $tmp } else { $file.FullName })
+  try { UploadPath $path $file $parentId $name }
+  finally { if ($tmp) { try { [System.IO.Directory]::Delete([System.IO.Path]::GetDirectoryName($tmp), $true) } catch {} } }
+}
+
+function UploadPath([string]$path, [System.IO.FileInfo]$file, [string]$parentId, [string]$name) {
+  if ($file.Length -le $SMALL) { PutFile $path $file $parentId $name; return }
   # geen fileSystemInfo in deze oproep: SharePoint weigert die (400); de datum komt nadien
   try { $session = Graph POST "https://graph.microsoft.com/v1.0/drives/$driveId/items/${parentId}:/$(Esc $name):/createUploadSession" @{ item = @{ '@microsoft.graph.conflictBehavior' = 'fail' } } }
-  catch { if ($file.Length -le $PUTMAX) { PutFile $file $parentId $name; return }; throw }
+  catch { if ($file.Length -le $PUTMAX) { PutFile $path $file $parentId $name; return }; throw }
   $url = $session.uploadUrl
-  $stream = [System.IO.File]::OpenRead($file.FullName)
+  $stream = [System.IO.File]::OpenRead($path)
   try {
     $buffer = New-Object byte[] $CHUNK
     $pos = 0L; $total = $file.Length
@@ -271,11 +286,26 @@ foreach ($job in $jobs) {
   $src = Join-Path $root $job.source
   if (-not (Test-Path -LiteralPath $src)) { Log ("[{0}/{1}] NIET GEVONDEN: {2}" -f $n, $jobs.Count, $src) 'Yellow'; continue }
   Log ("[{0}/{1}] {2}  ->  {3}" -f $n, $jobs.Count, $src, $job.target) 'White'
-  $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
+  $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable listErr | Where-Object {
       $_.FullName -notmatch $SKIP_DIRS -and ($SKIP_NAMES -notcontains $_.Name.ToLower()) -and -not $_.Name.StartsWith('~$')
     })
   $copied = 0; $skipped = 0; $errors = 0; $beside = 0
-  if (-not $files.Count) { Log '   leeg, niets te doen'; Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8; continue }
+  # submappen die Windows PowerShell niet kan openen (pad te lang): met robocopy tijdelijk naar een korte plaats
+  $relOf = @{}; $staged = @()
+  foreach ($le in @($listErr)) {
+    $deep = [string]$le.TargetObject
+    if (-not $deep -or $deep -match $SKIP_DIRS -or $deep.Length -le $src.Length) { $errors++; Log ("   FOUT map niet leesbaar: {0}" -f (ErrText $le)) 'Red'; continue }
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("nas-" + [guid]::NewGuid().ToString('N').Substring(0, 8)); $staged += $dir
+    [void][System.IO.Directory]::CreateDirectory($dir)
+    & robocopy $deep $dir /E /R:2 /W:2 /NP /NJH /NJS /NDL /NFL | Out-Null
+    $got = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue)
+    Log ("   lange submap: {0} bestand(en) in {1}" -f $got.Count, $deep)
+    foreach ($g in $got) {
+      if ($SKIP_NAMES -contains $g.Name.ToLower() -or $g.Name.StartsWith('~$')) { continue }
+      $relOf[$g.FullName] = ($deep.Substring($src.TrimEnd('\').Length).Trim('\') + '\' + $g.DirectoryName.Substring($dir.Length).Trim('\')).Trim('\'); $files += $g
+    }
+  }
+  if (-not $files.Count -and -not $errors) { Log '   leeg, niets te doen'; Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8; continue }
   # doelmap in SharePoint: bestaande mappen worden gebruikt, ontbrekende aangemaakt
   $base = $job.targetId
   try { foreach ($part in @($job.sub)) { if ($part) { $base = EnsureFolder $base (SafeName $part) } } }
@@ -299,7 +329,7 @@ foreach ($job in $jobs) {
     $seen++
     if ($seen % 100 -eq 0) { Log ("   {0} van {1}" -f $seen, $files.Count) }
     try {
-      $rel = $f.DirectoryName.Substring($src.TrimEnd('\').Length).Trim('\')
+      $rel = if ($relOf.ContainsKey($f.FullName)) { $relOf[$f.FullName] } else { $f.DirectoryName.Substring($src.TrimEnd('\').Length).Trim('\') }
       $parent = $base
       if ($rel) { foreach ($part in $rel.Split('\')) { if ($part) { $parent = EnsureFolder $parent (SafeName $part) } } }
       $name = SafeName $f.Name
@@ -315,6 +345,7 @@ foreach ($job in $jobs) {
     }
   }
   FlushDates
+  foreach ($dir in $staged) { try { [System.IO.Directory]::Delete($dir, $true) } catch {} }
   $totFiles += $copied; $totSkipped += $skipped; $totErrors += $errors; $totBeside += $beside
   Log ("   {0} gekopieerd, {1} stonden er al, {2} fout(en)" -f $copied, $skipped, $errors) $(if ($errors) { 'Yellow' } else { 'Green' })
   if (-not $errors) { Add-Content -LiteralPath $doneFile -Value $job.id -Encoding UTF8 }
