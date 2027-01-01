@@ -22,7 +22,7 @@ function wordRe(w) {
  *  Met & vraag je twee toestellen in hetzelfde project: "suz-shwm40vah & erst20d-vm6e". */
 function compile(terms) {
   return plain(terms).split(/[,;\n]+/).map((t) => t.trim()).filter((t) => t.replace(/[^a-z0-9]/g, '').length >= 3)
-    .map((t) => t.split('&').map((p) => p.trim()).filter((p) => p.replace(/[^a-z0-9]/g, '').length >= 2).map((p) => p.split(/\s+/).filter((w) => w.replace(/\*$/, '')).map(wordRe))).filter((t) => t.length);
+    .map((t) => t.split('&').map((p) => p.trim()).filter((p) => p.replace(/[^a-z0-9]/g, '').length >= 2).map((p) => { const ws = p.split(/\s+/).filter((w) => w.replace(/\*$/, '')); return Object.assign(ws.map(wordRe), { model: ws.some((w) => /^[a-z]{2,}-[a-z]*\d/.test(w)) }); })).filter((t) => t.length);
 }
 const partHits = (part, text) => part.every((re) => re.test(text));
 const hits = (compiled, text) => compiled.some((t) => t.every((part) => partHits(part, text)));
@@ -30,7 +30,8 @@ const hits = (compiled, text) => compiled.some((t) => t.every((part) => partHits
 function matchItems(compiled, items) {
   const out = new Set();
   for (const t of compiled) {
-    const per = t.map((part) => items.filter((i) => i.texts.some((x) => partHits(part, x))));
+    // in de uitleg onder een lijn staan vaak andere toestellen ("compatibel met G3 T10"): daar telt enkel een volledig modelnummer, bv. mxz-3f68vf
+    const per = t.map((part) => items.filter((i) => i.texts.some((x, n) => (!n || part.model) && partHits(part, x))));
     if (per.every((l) => l.length)) per.flat().forEach((i) => out.add(i));
   }
   return items.filter((i) => out.has(i));
