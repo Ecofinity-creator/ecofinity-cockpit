@@ -2010,3 +2010,20 @@ CREATE TABLE IF NOT EXISTS datasheet_sources (
   error    TEXT,
   tried_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Eigen machines en gereedschap: waar hoort elk toestel te zitten (bestelwagen, magazijn)? Locaties = repair_locations.
+CREATE TABLE IF NOT EXISTS machines (
+  id          SERIAL PRIMARY KEY,
+  brand       TEXT,
+  name        TEXT NOT NULL,          -- omschrijving, bv. "Accu-Haakse Slijper"
+  model       TEXT,                   -- artikelnummer, bv. "DGA 506"
+  serial      TEXT,
+  location_id INTEGER REFERENCES repair_locations(id) ON DELETE SET NULL,
+  manual      TEXT,                   -- naam van de handleiding als die anders heet dan het artikelnummer
+  note        TEXT,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  updated_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_machines_location ON machines(location_id);

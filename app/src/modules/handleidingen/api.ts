@@ -15,6 +15,16 @@ export function manualIdFromScan(text: string): string | null {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
+export interface DocRef { id: string; name: string }
+export interface Machine { id: number; brand: string | null; name: string; model: string | null; serial: string | null; note: string | null; locationId: number | null; location: string | null; locationNote: string | null; accessory: boolean; docs: DocRef[]; safety: DocRef[] }
+export interface MachineList { items: Machine[]; locations: { id: number; name: string; note: string | null }[] }
+export interface MachineFor { inMachines: boolean; item: { id: string; name: string; isFolder: boolean; path: string } | null; units: Machine[]; docs: DocRef[]; safety: DocRef[] }
+export const machineList = () => api<MachineList>('/api/machines');
+export const machineInfo = (id: string) => api<{ machine: Machine; same: Machine[] }>(`/api/machines/${encodeURIComponent(id)}`);
+export const machineFor = (itemId: string) => api<MachineFor>(`/api/machines/for/${encodeURIComponent(itemId)}`);
+/** Nummer uit de sticker van één toestel (…#machine=<id> of …#/machine/<id>). */
+export const machineIdFromScan = (text: string): string | null => { const m = /[#&?]machine=(\d{1,9})\b/.exec(text) || /#\/machine\/(\d{1,9})\b/.exec(text); return m ? m[1] : null; };
+
 /** Bestand openen: venster meteen openen (anders blokkeert de gsm het), daarna het adres invullen. */
 export async function openFile(id: string): Promise<void> {
   const w = window.open('', '_blank');

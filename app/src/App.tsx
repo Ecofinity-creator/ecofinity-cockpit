@@ -5,7 +5,7 @@ import { apiBase } from './core/config';
 import { Link, match, navigate, usePath } from './core/router';
 import { Button, Card, Empty, ErrorBox, Field, Input, Page, Row, Spinner } from './core/ui';
 import { QrScanner } from './core/QrScanner';
-import { manualIdFromScan, manualPath } from './modules/handleidingen/api';
+import { machineIdFromScan, manualIdFromScan, manualPath } from './modules/handleidingen/api';
 import { processQueue, queued, removeQueued, retryQueued, startQueueWorker, subscribeQueue, type QueuedPhoto } from './core/photos';
 import { startOutboxWorker } from './core/outbox';
 import { api } from './core/api';
@@ -222,6 +222,8 @@ function Scan() {
   const lookup = async (raw: string) => {
     const manualId = manualIdFromScan(raw.trim());
     if (manualId) { navigate(manualPath(manualId), true); return; }
+    const machineId = machineIdFromScan(raw.trim());
+    if (machineId) { navigate(`/machine/${machineId}`, true); return; }
     const pm = /#\/project\/([A-Za-z0-9-]{1,64})/.exec(raw.trim());
     if (pm) { navigate(`/project/${pm[1]}`, true); return; }
     const text = raw.trim().toUpperCase();
