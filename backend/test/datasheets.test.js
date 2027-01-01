@@ -64,7 +64,7 @@ const html = { 'https://www.x.be/nl-be/start-100.html': '<a href="/nl-be/ay-2241
     throw new Error(s);
   } };
   const tree = { 'as-p1': [], 'as-p2': [{ id: 'x', name: 'osda 460wp datasheet.pdf', file: {} }] }; const posts = [];
-  const manuals = { drive: async () => ({ driveId: 'D' }), _rootFolder: async () => ({ id: 'root' }), _children: async () => [{ id: 'file1', name: 'Osda 460Wp datasheet.pdf', file: {} }, { id: 'file2', name: 'laadpaal.pdf', file: {} }, { id: 'map01', name: 'Warmtepompen', folder: {} }] };
+  const manuals = { drive: async () => ({ driveId: 'D' }), _rootFolder: async () => ({ id: 'root' }), _children: async (d, id) => (id !== 'root' ? [] : [{ id: 'file1', name: 'Osda 460Wp datasheet.pdf', file: {} }, { id: 'file2', name: 'laadpaal.pdf', file: {} }, { id: 'map01', name: 'Warmtepompen', folder: {} }]) };
   const documents = { configured: true, drive: async () => ({ driveId: 'D' }), sharedFolder: async (id, k) => { assert.equal(k, 'asbuilt'); return { id: `as-${id}` }; }, _children: async (d, id) => tree[id],
     graph: { request: async (m, url, body) => { posts.push([url, body]); tree[body.parentReference.id].push({ name: body.name, file: {} }); return null; } } };
   const client = { call: async (n) => (n === 'deals.info' ? { data: { quotations: [{ id: 'q' }] } } : { data: { status: 'accepted', grouped_lines: [{ line_items: [{ description: 'Osda N Pro 460Wp', purchase_price: { amount: 50 } }] }] } }) };
@@ -84,7 +84,7 @@ const html = { 'https://www.x.be/nl-be/start-100.html': '<a href="/nl-be/ay-2241
   assert.ok(posts.every(([u]) => /conflictBehavior=fail/.test(u)), 'nooit overschrijven'); assert.equal(posts.filter(([, b]) => b.parentReference.id === 'as-p2').length, 1, 'bestond al: niet opnieuw');
   tree['as-p1'] = []; await s.run(); assert.equal(posts.length, 3, 'bewust verwijderd: komt niet terug'); assert.equal((await s.overview()).toCopy, 0);
   // zelf ophalen: enkel wat nodig is, enkel echte pdf's, en niet opnieuw
-  const ups = []; const root = [{ id: 'file1', name: 'Osda 460Wp datasheet.pdf', file: {} }]; manuals._children = async () => root;
+  const ups = []; const root = [{ id: 'file1', name: 'Osda 460Wp datasheet.pdf', file: {} }]; manuals._children = async (d, id) => (id === 'root' ? root : []); manuals._ensureChild = async (d, p, n) => ({ id: n });
   manuals.upload = async (id, name, buf) => { ups.push(name); root.push({ id: `up-${ups.length}xx`, name, file: {} }); return { id: `up-${ups.length}xx` }; };
   const got = []; const bodies = { 'https://f/easee': '%PDF-1.7 x', 'https://f/kabel': '<html>weg</html>' };
   const s3 = new DatasheetService({ pool, client, documents, manuals, wait: 1, sites: [], catalog: [{ name: 'Easee.pdf', url: 'https://f/easee', terms: 'easee charge up' }, { name: 'Kabel.pdf', url: 'https://f/kabel', terms: 'kabel' }, { name: 'Zehnder.pdf', url: 'https://f/z', terms: 'zehnder' }],
@@ -93,5 +93,20 @@ const html = { 'https://www.x.be/nl-be/start-100.html': '<a href="/nl-be/ay-2241
   assert.deepEqual(got, ['https://f/easee', 'https://f/kabel'], 'Zehnder staat in geen offerte'); assert.equal(db.terms.at(-1).terms, 'easee charge up');
   await s3.fetchMissing(); assert.equal(got.length, 2, 'niet opnieuw ophalen');
   await s.setAuto(true); s.fetchMissing = async () => ({}); assert.deepEqual((await s.tick()).copied >= 0, true);
+  { // map per merk: losse bestanden verhuizen, herkenning blijft werken, Machines telt niet mee
+    const { brandOf } = require('../src/documents/datasheetService');
+    assert.deepEqual(['Alpha ESS SMILE-G3.pdf', 'AlphaESS_SMILE.pdf', 'Mitsubishi Electric MXZ.pdf', 'SMA Sunny Boy.pdf', 'Smappee x.pdf', 'laadpaal.pdf', 'ClickFit Evo.pdf', 'Small pomp.pdf'].map(brandOf), ['Alpha ESS', 'Alpha ESS', 'Mitsubishi Electric', 'SMA', 'Smappee', null, 'ClickFit', null]);
+    assert.ok(S.CATALOG.every((c) => brandOf(c.name)), 'elk document van de cockpit heeft een merkmap');
+    const F = { root: [{ id: 'aaaaa', name: 'Osda 460Wp datasheet.pdf', file: {} }, { id: 'bbbbb', name: 'laadpaal.pdf', file: {} }, { id: 'ccccc', name: 'SMA x.pdf', file: {} }, { id: 'mach', name: 'Machines', folder: { childCount: 1 } }, { id: 'sma', name: 'SMA', folder: { childCount: 1 } }],
+      mach: [{ id: 'ddddd', name: 'Osda boor.pdf', file: {} }], sma: [{ id: 'eeeee', name: 'sma x.pdf', file: {} }] };
+    const mm = { drive: async () => ({ driveId: 'D' }), _rootFolder: async () => ({ id: 'root' }), _children: async (d, id) => F[id] || [],
+      _ensureChild: async (d, p, n) => { let x = F[p].find((y) => y.name === n); if (!x) { x = { id: n, name: n, folder: { childCount: 1 } }; F[p].push(x); F[n] = []; } return x; },
+      graph: { request: async (m, url, b) => { assert.equal(m, 'PATCH'); const id = url.split('/').pop(); const i = F.root.findIndex((x) => x.id === id); F[b.parentReference.id].push(...F.root.splice(i, 1)); } } };
+    const sv = new DatasheetService({ pool, client, documents, manuals: mm, wait: 0 });
+    const before = (await sv.files()).map((f) => f.id).sort(); assert.ok(!before.includes('ddddd'), 'Machines nooit naar een klant');
+    const o = await sv.organize(); assert.deepEqual([o.moved, o.left, o.errors.length], [1, ['laadpaal.pdf'], 1]); assert.equal(F.Osda[0].id, 'aaaaa');
+    const after = await sv.files(); assert.deepEqual(after.map((f) => f.id).sort(), before); assert.equal(after.find((f) => f.id === 'aaaaa').brand, 'Osda');
+    assert.equal((await sv.organize()).moved, 0);
+  }
   console.log('DATASHEETS TESTS OK');
 })().catch((e) => { console.error(e); process.exit(1); });
