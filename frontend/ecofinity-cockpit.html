@@ -7103,7 +7103,8 @@ function bindNas(){
   act('[data-nasnset]', el=>assign(el.dataset.nasnset, {customer: el.dataset.cust}, '→ '+el.dataset.cust));
   act('[data-nasnok]', async el=>{
     const id = el.dataset.nasnok, v = (nasn.pick[id]||'').trim(); if(!v) throw new Error('Kies een klant (begin te typen).');
-    const hit = (nasn.names||[]).find(x=>x.toLowerCase()===v.toLowerCase());
+    const bare = t => { const n = t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\b([bn])\.v\.?/g,'$1v').replace(/[^a-z0-9]+/g,' ').trim(); return n.replace(/\b(bv|bvba|nv|vzw|cv|cvba|srl|sprl|sa|vof|comm|commv|gcv|ebvba)\b/g,' ').replace(/ +/g,' ').trim() || n; };
+    const same = (nasn.names||[]).filter(x=>bare(x)===bare(v)), hit = (nasn.names||[]).find(x=>x.toLowerCase()===v.toLowerCase()) || (same.length===1 ? same[0] : null); // "bvba Jan Peeters" = "Jan Peeters"
     if(!hit && !confirm(`"${v}" staat niet in Teamleader. Toch deze naam gebruiken?`)) return;
     await assign(id, {customer: hit||v}, '→ '+(hit||v));
   });
