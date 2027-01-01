@@ -147,6 +147,7 @@ async function main() {
     const { GraphClient } = require('./m365/graphClient');
     const { DocumentService } = require('./documents/documentService');
     const graph = new GraphClient({ tenantId: config.mail.tenantId, clientId: config.mail.clientId, clientSecret: config.mail.clientSecret });
+    let datasheets = null;
     const documents = new DocumentService({ graph, pool, siteUrl: process.env.SHAREPOINT_SITE_URL || '' });
     app.use('/api/documents', require('./api/documentRoutes')({ documents }));
     // QR-code naar de Ecofinity-app (enkel adressen op de eigen hosting, eindigend op /app/).
@@ -382,6 +383,9 @@ async function main() {
     app.use('/api/mail', require('./api/mailRoutes')({ mailService, allowedOrigins: config.allowedOrigins, getWatcher: () => mailboxWatcher, getPremiums: () => premiums, getFolderMover: () => folderMover, getReplyWatcher: () => replyWatcher, getInspections: () => inspections, getReports: () => inspectionReports, getContactForms: () => contactForms }));
     // Materiaalfiche (A5 op het geleverde materiaal) bij "Geleverd, wachten op OK"
     const { MaterialFicheService } = require('./projects/materialFicheService');
+    const { DatasheetService } = require('./documents/datasheetService');
+    datasheets = new DatasheetService({ pool, client, documents, manuals });
+    app.use('/api/datasheets', require('./api/datasheetRoutes')({ datasheets, allowedOrigins: config.allowedOrigins }));
     app.use('/api/materiaalfiche', require('./api/materialFicheRoutes')({ fiches: new MaterialFicheService({ pool, client, qrcode: require('qrcode'), allowedOrigins: config.allowedOrigins, documents }), allowedOrigins: config.allowedOrigins }));
     // Planning: weekrooster per medewerker (voorlopig met de Teamleader-agenda als bron)
     const { AgendaService, TeamleaderAgendaSource } = require('./planning/agendaService');
@@ -710,6 +714,8 @@ async function main() {
           .catch((err) => console.warn(`[${source}] financiële stand bewaren mislukt:`, err.message))
           .then(() => documents.ensureFoldersBatch(10))
           .catch((err) => console.warn(`[${source}] documentmappen aanmaken mislukt:`, err.message))
+          .then(() => (datasheets ? datasheets.tick() : null))
+          .catch((err) => console.warn(`[${source}] datasheets in de dossiers mislukt:`, err.message))
           .finally(() => { chainRunning = false; doneChain(); require('./memlog').memlog('keten einde (dealwaarden/financieel/mappen)'); });
       }
       // Projectfacturen en agenda los van de keten (hebben elk hun eigen bewaking tegen dubbel lopen).
