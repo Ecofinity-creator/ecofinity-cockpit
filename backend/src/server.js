@@ -309,8 +309,10 @@ async function main() {
     mailboxWatcher.deliveries = deliveryMails;
     // verhuis NAS -> SharePoint (koppeling, kopieerplan, sorteren)
     const { NasMigrationService } = require('./documents/nasMigration');
-    const nasMigration = new NasMigrationService({ pool, documents, dossiers: new (require('./documents/dossierLayout').DossierService)({ pool, documents }) });
-    app.use('/api/nas', require('./api/nasRoutes')({ nas: nasMigration, allowedOrigins: config.allowedOrigins }));
+    const dossiers = new (require('./documents/dossierLayout').DossierService)({ pool, documents });
+    const nasMigration = new NasMigrationService({ pool, documents, dossiers });
+    const nasNames = new (require('./documents/nasNames').NasNameService)({ pool, client, documents, dossiers });
+    app.use('/api/nas', require('./api/nasRoutes')({ nas: nasMigration, names: nasNames, allowedOrigins: config.allowedOrigins }));
     app.use('/api/leveringsmails', require('./api/deliveryMailRoutes')({ deliveries: deliveryMails, allowedOrigins: config.allowedOrigins }));
     const { LoanReminderService } = require('./mail/loanReminderService');
     loanReminders = new LoanReminderService({ pool, client, mailService });

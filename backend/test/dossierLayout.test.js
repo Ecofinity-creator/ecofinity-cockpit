@@ -57,7 +57,7 @@ assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bu
   put('_EPC op adres/EPC Type A - Dorp 1/00 Van NAS/Project/plan.pdf');
 
   const proj = [['zon', 'Zonnepanelen', 'Divine Crappé', '2025-06-19'], ['wp', 'Geothermische warmtepomp', 'Divine Crappé', '2025-06-19'], ['reg', 'Regiewerken elektriciteit', 'Divine Crappé', '2025-09-11'], ['aan', 'Vloerverwarming - aanpassing', 'Divine Crappé', '2026-10-02'], ['k23', 'Zonnepanelen', 'Karel', '2023-01-01'], ['k26', 'Airco', 'Karel', '2026-01-01']];
-  const row = (id, customer, target, o = {}) => ({ id, source: 'projecten', category: null, name: customer, finished: false, decision: null, chosen_project_id: null, auto_project_id: null, auto_customer: customer, target_customer: null, target_name: target, copied_at: new Date(Date.now() - 1000), ...o });
+  const row = (id, customer, target, o = {}) => ({ id, source: 'projecten', category: null, name: customer, finished: false, decision: null, chosen_project_id: null, auto_project_id: null, auto_customer: customer, target_customer: null, target_name: target, copied_at: new Date(Date.now() - 1000), name_checked_at: new Date(), ...o });
   const nas = [row(1, 'Divine Crappé', T, { category: 'Totaalprojecten technieken' }), row(2, 'Gemeente Zwalm', 'Algemeen'), row(3, 'Karel', 'Batterij (afgewerkt)', { finished: true, copied_at: null }), row(4, '_EPC op adres', 'EPC Type A - Dorp 1', { finished: true })];
   const done = new Map(); const sortedIds = [];
   const pool = { query: async (sql, p) => {
@@ -96,6 +96,8 @@ assert.deepStrictEqual(['2023', '2026', 'nas:airco (afgewerkt)'].map((k) => D.bu
   // later gekopieerde archiefmap: enkel die klant komt terug aan de beurt
   await new Promise((ok) => setTimeout(ok, 5)); nas[2].copied_at = new Date(); r = await svc.run(); assert.deepStrictEqual([r.folders, r.left], [1, 0]);
   assert.ok(files('Karel').includes("03 Foto's/Batterij (afgewerkt)/half.jpg")); assert.ok(!tree().some((x) => x.includes('00 Van NAS')));
+  // klantnaam nog niet vergeleken met Teamleader: wacht
+  { const d0 = done.get(items.get([...items.values()].find((x) => x.name === 'Gemeente Zwalm').id).id); d0.version = 0; nas[1].name_checked_at = null; r = await svc.run(); assert.deepStrictEqual([r.folders, r.left], [0, 0]); nas[1].name_checked_at = new Date(); d0.version = 1; }
   // opnieuw: niets meer te doen, en geen enkel bestand verdwenen
   done.clear(); const snap = tree(); const del = deletes; r = await svc.run(); assert.deepStrictEqual([r.moved, r.left, deletes], [0, 0, del]); assert.deepStrictEqual(tree(), snap);
   assert.strictEqual(tree().filter((x) => !x.endsWith('/')).length, before);
