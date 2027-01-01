@@ -54,11 +54,18 @@ assert.deepStrictEqual(m('Va').candidates, []); assert.ok(m('Wouter').candidates
   const n = files().length; let r = await svc.applySure(); assert.deepStrictEqual([r.done, r.left, r.errors], [3, 0, []]);
   await svc.assign([id[0]], { customer: 'Hubert De Guchteneire' }, 'Steven'); await svc.assign([id[2]], { customer: 'Wouter Dernau' }); await svc.assign([id[5]], { none: true }); await svc.assign([id[7]], { keep: true });
   await assert.rejects(svc.assign([id[8]], { customer: 'X' }), /nog gekopieerd/); await assert.rejects(svc.assign([id[6]], { customer: ' ' }), /Kies/);
-  assert.deepStrictEqual(files(), ['ZB - Meter/00 Van NAS/Project/f5.pdf'].map((x) => `_Zonder klant (NAS)/${x}`).concat([`Ann De Mulder/${Z}/00 Van NAS/Project/f4.pdf`, `Hubert De Guchteneire/${Z}/00 Van NAS/Project/f1.pdf`, 'Hubert De Guchteneire/Zonneboiler 2 (afgewerkt)/00 Van NAS/Project/f0.pdf', 'Hubert De Guchteneire/eigen.pdf',
+  assert.deepStrictEqual(files(), ['ZB - Meter/00 Van NAS/Project/f5.pdf'].map((x) => `_Zonder klant (NAS)/${x}`).concat([`Ann De Mulder/${Z}/00 Van NAS/Project/f4.pdf`, `Hubert De Guchteneire/${Z}/00 Van NAS/Project/f1.pdf`, 'Hubert De Guchteneire/Zonneboiler - Va (afgewerkt)/00 Van NAS/Project/f0.pdf', 'Hubert De Guchteneire/eigen.pdf',
     `Klus/${Z}/00 Van NAS/Project/f7.pdf`, 'Meter/Keuring (afgewerkt)/00 Van NAS/Project/f6.pdf', `Nieuw/${Z}/00 Van NAS/Project/f8.pdf`, `Sarah Daenekynt/${Z}/00 Van NAS/Project/f3.pdf`, 'Wouter Dernau/2026 Airco/plan.pdf', `Wouter Dernau/${Z}/00 Van NAS/Project/f2.pdf`, 'Wouter Dernau/los.txt']).sort());
   assert.strictEqual(files().length, n); assert.ok(!tree().includes('Va/') && !tree().includes('Wouter/'));
   // vergissing rechtzetten: enkel de eigen projectmap verhuist terug
-  await svc.assign([id[0]], { customer: 'Jan De Witte' }); assert.ok(files().includes('Jan De Witte/Zonneboiler 2 (afgewerkt)/00 Van NAS/Project/f0.pdf') && files().includes('Hubert De Guchteneire/eigen.pdf'));
+  await svc.assign([id[0]], { customer: 'Jan De Witte' }); assert.ok(files().includes('Jan De Witte/Zonneboiler - Va (afgewerkt)/00 Van NAS/Project/f0.pdf') && files().includes('Hubert De Guchteneire/eigen.pdf'));
+  // verzamelklant: de naam van de eindklant blijft in de projectmap, ook als er al toegewezen was zonder die naam
+  const reb = []; for (const [c, t, nm] of [['REBOTEC', 'Zonnepanelen (afgewerkt)', 'Wim Gezels'], ['REBOTEC', 'Zonnepanelen 2 (afgewerkt)', 'Walter Criel'], ['Rebotec - Holvoet', 'Zonnepanelen (afgewerkt)', 'Holvoet']]) {
+    put(`${c}/${t}/00 Van NAS/Project/${nm}.pdf`);
+    reb.push((await pool.query(`INSERT INTO nas_folders (source, path, name, auto_customer, finished, target_name, copied_at) VALUES ('projecten', $1, $1, $2, TRUE, $3, now()) RETURNING id`, [`PV - Rebotec - ${nm}`, c, t])).rows[0].id);
+  }
+  await svc.assign([reb[0], reb[1]], { customer: 'REBOTEC' }); await svc.assign([reb[2]], { customer: 'REBOTEC' });
+  assert.deepStrictEqual(files().filter((x) => /rebotec/i.test(x)), ['Holvoet', 'Walter Criel', 'Wim Gezels'].map((x) => `REBOTEC/Zonnepanelen - ${x} (afgewerkt)/00 Van NAS/Project/${x}.pdf`).sort());
   // al verdeeld: gedeeld dossier niet meer uit elkaar trekken
   const hub = kids(root.id).find((x) => x.name === 'Wouter Dernau'); await pool.query(`INSERT INTO document_dossiers (folder_id, version) VALUES ($1, 1)`, [hub.id]); await assert.rejects(svc.assign([id[2]], { customer: 'Wouter Vandenabeele' }), /al verdeeld/);
   l = await svc.list(); assert.strictEqual(st('Klus'), 'done'); assert.deepStrictEqual(l.items.find((x) => x.name === 'Jan De Witte').before, ['Va']); assert.strictEqual(st('Meter'), 'doubt');

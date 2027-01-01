@@ -105,6 +105,18 @@ function matcher(list, known = new Set()) {
   return find;
 }
 
+/**
+ * Naam van de projectmap onder de klant, met wat de naam van de NAS méér zegt dan de klantnaam:
+ * "PV - Rebotec - Carlo Loman" onder Rebotec -> "Zonnepanelen - Carlo Loman (afgewerkt)".
+ */
+function projectName(f, customer) {
+  const base = f.target_name || N.customerSubfolder(f, customer); const have = [...words(customer), ...words(base)]; const flat = words(customer).join('');
+  const extra = N.cleanName(f.name).split(/\s+/).filter((t) => { const w = words(t); return !w.length || !w.every((x) => have.some((y) => near(x, y)) || LEGAL.has(x)); });
+  const rest = extra.join(' ').replace(/^[\s,&–-]+|[\s,&–-]+$/g, '').replace(/(\s[-–])+(?=\s[-–]\s)/g, '');
+  const w = words(rest); if (!w.some((x) => !SMALL.has(x)) || flat === words(N.cleanName(f.name)).join('') || N.oneOff(N.cleanName(f.name), customer)) return base;
+  const m = /^(.*?)(?: \d{1,2})?( \(afgewerkt\))?$/.exec(base); return `${m[1]} - ${rest}${m[2] || ''}`; // volgnummer is niet meer nodig
+}
+
 class NasNameService {
   constructor({ pool, client, documents, dossiers = null }) { Object.assign(this, { pool, client, documents, dossiers }); this._sync = null; this._busy = false; this._memo = null; this._urls = null; }
 
@@ -234,30 +246,40 @@ class NasNameService {
     const here = (key) => all.filter((f) => keyOf((N.targetOf(f) || {}).customer || '') === key && (N.targetOf(f) || {}).customer);
     const toKey = keyOf(to); const whole = here(from[0]).length === rows.length;
     const kids = await w.kids(rootId); const src = kids.get(from[0]); const dst = kids.get(toKey);
-    const target = new Map(rows.map((f) => [f.id, f.target_name]));
-    if (src && toKey !== from[0]) {
+    const target = new Map(rows.map((f) => [f.id, f.target_name])); const same = toKey === from[0];
+    if (src) {
       const shared = (await this.pool.query('SELECT 1 FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE lower(d.customer) = lower($1) LIMIT 1', [(N.targetOf(rows[0]) || {}).customer])).rows.length > 0;
       const sorted = (await this.pool.query('SELECT 1 FROM document_dossiers WHERE folder_id = $1', [src.id])).rows.length > 0;
-      if ((!whole || shared) && sorted) throw fail(409, 'Dit dossier is al verdeeld en bevat ook andere projecten: verplaats deze map met de hand in SharePoint.');
-      if (whole && !shared && !dst && to !== N.NO_CUSTOMER) await w.moveAs(src, rootId, to);
-      else {
-        const box = dst || await w.dir(rootId, [to]); const used = new Set([...(await w.kids(box.id)).keys(), ...here(toKey).map((f) => keyOf(f.target_name || ''))]);
-        for (const f of rows) { // twee projectmappen met dezelfde naam blijven twee mappen
-          const base = safeName(to === N.NO_CUSTOMER ? f.name : f.target_name || N.customerSubfolder(f, to)); let name = base;
-          for (let k = 2; used.has(keyOf(name)); k += 1) name = / \(afgewerkt\)$/.test(base) ? base.replace(/ \(afgewerkt\)$/, ` ${k} (afgewerkt)`) : `${base} ${k}`;
-          used.add(keyOf(name)); const it = (await w.kids(src.id)).get(keyOf(f.target_name || ''));
-          if (it) await w.moveAs(it, box.id, name);
-          target.set(f.id, name);
+      if (!same && (!whole || shared) && sorted) throw fail(409, 'Dit dossier is al verdeeld en bevat ook andere projecten: verplaats deze map met de hand in SharePoint.');
+      const rename = same || (whole && !shared && !dst && to !== N.NO_CUSTOMER);
+      const box = rename ? src : dst || await w.dir(rootId, [to]); const mine = new Set(rows.map((f) => f.id));
+      if (rename && !(same && shared)) await w.moveAs(src, rootId, to);
+      const inBox = new Set((await w.kids(box.id)).keys()); if (rename) for (const f of rows) inBox.delete(keyOf(f.target_name || ''));
+      const used = new Set([...inBox, ...here(toKey).filter((f) => !mine.has(f.id)).map((f) => keyOf(f.target_name || ''))]);
+      const plan = rows.map((f) => { // twee projectmappen met dezelfde naam blijven twee mappen; een verdeeld dossier houdt zijn namen
+        const base = safeName(to === N.NO_CUSTOMER ? f.name : sorted ? f.target_name || N.customerSubfolder(f, to) : projectName(f, to)); let name = base;
+        for (let k = 2; used.has(keyOf(name)); k += 1) name = / \(afgewerkt\)$/.test(base) ? base.replace(/ \(afgewerkt\)$/, ` ${k} (afgewerkt)`) : `${base} ${k}`;
+        used.add(keyOf(name)); return { f, name };
+      });
+      for (let round = 0; round < 2; round += 1) { // eerst wie een vrije naam krijgt, dan de rest
+        for (const x of plan) {
+          if (x.ok) continue; const k = await w.kids(src.id); const it = x.it || k.get(keyOf(x.f.target_name || ''));
+          if (!it || !it.folder) { x.ok = true; target.set(x.f.id, x.name); continue; }
+          x.it = it; const there = (await w.kids(box.id)).get(keyOf(x.name)); if (there && there.id !== it.id && round === 0) continue;
+          if (there && there.id !== it.id) throw fail(409, `Er bestaat al een map "${x.name}" bij ${to}.`);
+          await w.moveAs(it, box.id, x.name); x.ok = true; target.set(x.f.id, x.name);
         }
+      }
+      if (!rename) {
         if (whole && !shared) for (const it of [...(await w.kids(src.id)).values()]) await w.move(it, box.id);
         await w.removeIfEmpty(src);
         await this.pool.query('DELETE FROM document_dossiers WHERE folder_id = ANY($1)', [[src.id, box.id]]); // opnieuw verdelen
       }
-    } else if (src) await w.moveAs(src, rootId, to); // enkel hoofdletters
+    }
     await this.pool.query(`UPDATE nas_folders f SET name_before = COALESCE(f.name_before, f.target_customer, f.auto_customer), decision = 'customer', target_customer = $3, target_name = x.name, name_checked_at = now(), name_tl = $5,
       decided_by = COALESCE($4, f.decided_by) FROM unnest($1::int[], $2::text[]) AS x(id, name) WHERE f.id = x.id`, [rows.map((f) => f.id), rows.map((f) => target.get(f.id)), to, user, tl && keyOf(tl) !== toKey ? tl : null]);
   }
   /* eslint-enable no-await-in-loop */
 }
 
-module.exports = { NasNameService, matcher, keyOf, niceName, givenNames };
+module.exports = { NasNameService, matcher, keyOf, niceName, givenNames, projectName };
