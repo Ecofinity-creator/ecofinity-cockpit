@@ -174,6 +174,9 @@ class MaterialFicheService {
       // eslint-disable-next-line no-await-in-loop
       if (!f.folder.childCount) continue; for (const s of (await dirs(f.id)).slice(0, 10)) folders.push({ ...s, name: `${f.name} / ${s.name}` }); // eslint-disable-line no-await-in-loop
     }
+    // as-builtmap: enkel de datasheets die de cockpit er zelf in zette (er staan ook premieattesten met bedragen in)
+    const sheets = (await this.pool.query('SELECT name, folder_id FROM project_datasheets WHERE project_id = $1', [projectId]).catch(() => ({ rows: [] }))).rows || [];
+    for (const id of [...new Set(sheets.map((x) => x.folder_id).filter(Boolean))]) folders.push({ id, name: 'Datasheets & handleidingen', only: new Set(sheets.filter((x) => x.folder_id === id).map((x) => x.name.toLowerCase())) });
     return { driveId, folders };
   }
 
@@ -184,8 +187,9 @@ class MaterialFicheService {
     const out = [];
     for (const f of w.folders) {
       // eslint-disable-next-line no-await-in-loop
-      const items = (await g.request('GET', `/drives/${w.driveId}/items/${f.id}/children?$select=id,name,size,file,folder,lastModifiedDateTime&$top=200`)).value || [];
+      const items = ((await g.request('GET', `/drives/${w.driveId}/items/${f.id}/children?$select=id,name,size,file,folder,lastModifiedDateTime&$top=200`).catch((e) => { if (f.only && e.status === 404) return {}; throw e; })) || {}).value || [];
       const files = items.filter((i) => i.file).map((i) => ({ id: i.id, name: i.name, size: i.size || 0, mimeType: i.file.mimeType || null, modifiedAt: i.lastModifiedDateTime || null }))
+        .filter((i) => !f.only || f.only.has(i.name.toLowerCase()))
         .sort((a, b) => a.name.localeCompare(b.name, 'nl', { numeric: true }));
       out.push({ name: f.name, files });
     }
@@ -198,7 +202,7 @@ class MaterialFicheService {
     const w = await this._werfFolders(String(projectId || ''));
     if (!w) throw fail(404, 'Geen dossier voor dit project.');
     const r = await this.documents.graph.request('GET', `/drives/${w.driveId}/items/${itemId}?$select=id,name,parentReference,file,@microsoft.graph.downloadUrl`);
-    if (!r.file || !w.folders.some((f) => r.parentReference && r.parentReference.id === f.id)) throw fail(403, 'Dit bestand hoort niet bij de werfdocumenten van dit project.');
+    if (!r.file || !w.folders.some((f) => r.parentReference && r.parentReference.id === f.id && (!f.only || f.only.has(String(r.name).toLowerCase())))) throw fail(403, 'Dit bestand hoort niet bij de werfdocumenten van dit project.');
     return { url: await this.documents.graph.downloadUrl(w.driveId, itemId, r), name: r.name };
   }
 

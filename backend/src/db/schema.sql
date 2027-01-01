@@ -1981,3 +1981,32 @@ CREATE TABLE IF NOT EXISTS awaited_reply_from (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (address, reply_from)
 );
+
+-- Datasheets uit "Handleidingen" automatisch in de klantdossiers (documents/datasheetService.js)
+CREATE TABLE IF NOT EXISTS deal_materials (
+  deal_id    TEXT PRIMARY KEY,
+  work       JSONB,                       -- materiaal van de aanvaarde offerte, zonder prijzen; NULL = geen aanvaarde offerte
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS datasheet_terms (
+  file_id    TEXT PRIMARY KEY,
+  terms      TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS project_datasheets (
+  project_id TEXT NOT NULL,
+  file_id    TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  folder_id  TEXT NOT NULL,
+  copied_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, file_id)
+);
+-- Waar een datasheet vandaan komt (site van de fabrikant)
+CREATE TABLE IF NOT EXISTS datasheet_sources (
+  url      TEXT PRIMARY KEY,
+  name     TEXT NOT NULL,
+  file_id  TEXT,
+  error    TEXT,
+  tried_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

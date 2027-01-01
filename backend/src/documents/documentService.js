@@ -288,6 +288,7 @@ class DocumentService {
   }
 
   async createFolder(parentId, name, user) {
+    this._walks = null;
     const { item, driveId } = await this._checkedItem(parentId, user);
     if (!item.folder) throw graphError(400, 'Kies een map.');
     const created = await this.graph.request('POST', `/drives/${driveId}/items/${item.id}/children`,
@@ -297,6 +298,7 @@ class DocumentService {
 
   /** Upload (buffer). Klein: rechtstreeks; groot: uploadsessie in stukken. Bestaat de naam al -> hernoemd. */
   async upload(parentId, filename, buffer, user) {
+    this._walks = null;
     const { item, driveId } = await this._checkedItem(parentId, user);
     if (!item.folder) throw graphError(400, 'Kies een map.');
     const name = safeName(filename, 'bestand');
@@ -326,6 +328,7 @@ class DocumentService {
   }
 
   async rename(itemId, name, user) {
+    this._walks = null;
     const { item, rel, driveId } = await this._checkedItem(itemId, user);
     if (rel.length < this.minEditDepth) throw graphError(400, this.minEditDepth >= 3 ? 'De hoofdmap, klant- en projectmappen hernoem je best in SharePoint zelf.' : 'De hoofdmap kan niet hernoemd worden.');
     const r = await this.graph.request('PATCH', `/drives/${driveId}/items/${item.id}`, { name: safeName(name) });
@@ -334,6 +337,7 @@ class DocumentService {
 
   /** Naar de prullenbak van SharePoint (93 dagen terug te halen). */
   async remove(itemId, user) {
+    this._walks = null;
     const { item, rel, driveId } = await this._checkedItem(itemId, user);
     if (rel.length < this.minEditDepth) throw graphError(400, this.minEditDepth >= 3 ? 'Klant- en projectmappen kunnen niet vanuit de cockpit verwijderd worden.' : 'De hoofdmap kan niet verwijderd worden.');
     await this.graph.request('DELETE', `/drives/${driveId}/items/${item.id}`);
@@ -405,6 +409,55 @@ class DocumentService {
     for (const { it, hits } of tops.slice(0, maxTop)) await walk(it, [it.name], 1, words.filter((w) => !hits.includes(w))); // eslint-disable-line no-await-in-loop
     out.sort((x, y) => String(y.modifiedAt || '').localeCompare(String(x.modifiedAt || '')));
     return { items: [...(only ? [] : tops.slice(0, 20).map(({ it }) => ({ ...DocumentService.view(it), path: '' }))), ...out.slice(0, 100)], more: Math.max(0, tops.length - maxTop) };
+  }
+
+  /**
+   * Zoeken op naam binnen één map en al haar submappen (mappen én bestanden). Alle woorden moeten in de naam of in het
+   * pad vanaf deze map zitten; treffers op de naam zelf eerst. De boom wordt een minuut onthouden (zoeken tijdens het typen).
+   * In de hoofdmap (alle klanten) is doorlopen te zwaar: daar geldt de gewone zoekfunctie op klantnaam.
+   */
+  async searchIn(itemId, q, user, { maxFolders = 400 } = {}) {
+    const words = norm(String(q || '').slice(0, 100)).split(' ').filter(Boolean);
+    const { item, rel, driveId } = await this._checkedItem(itemId, user);
+    if (!item.folder) throw graphError(400, 'Dit is geen map.');
+    if (norm(q).length < 2) return { items: [], total: 0 };
+    if (!rel.length) { const r = await this.search(q, user); return { items: r.items, total: r.items.length, byCustomer: this.settingsKey === SETTINGS_KEY }; }
+    if (!this._walks) this._walks = new Map();
+    const walks = this._walks; // een schrijfactie intussen maakt this._walks leeg
+    for (const [k, v] of walks) if (Date.now() - v.at > 60 * 1000) walks.delete(k);
+    if (!walks.has(item.id)) {
+      const tree = this._walk(driveId, item.id, maxFolders);
+      walks.set(item.id, { at: Date.now(), tree });
+      tree.catch(() => walks.delete(item.id));
+    }
+    const { items, truncated } = await walks.get(item.id).tree;
+    const { restricted } = await this.getSettings();
+    const blocked = canSeeRestricted(user) ? [] : restricted.map((x) => x.toLowerCase());
+    const found = items.filter(({ it, path }) => ![...path, it.name].some((s) => blocked.includes(s.toLowerCase())))
+      .map(({ it, path }) => { const name = norm(it.name); const full = `${norm(path.join(' '))} ${name}`; return { it, path, hit: words.every((w) => full.includes(w)), own: words.every((w) => name.includes(w)) }; })
+      .filter((x) => x.hit)
+      .sort((a, b) => (b.own - a.own) || (!!b.it.folder - !!a.it.folder) || a.it.name.localeCompare(b.it.name, 'nl', { numeric: true }));
+    return { items: found.slice(0, 200).map(({ it, path }) => ({ ...DocumentService.view(it), path: path.join(' / ') })), total: found.length, truncated };
+  }
+
+  /** Alles onder een map, per niveau en met hoogstens 6 aanvragen tegelijk. */
+  async _walk(driveId, rootId, maxFolders) {
+    const items = []; let level = [{ id: rootId, path: [] }]; let n = 0; let truncated = false;
+    while (level.length && !truncated) {
+      const next = [];
+      for (let i = 0; i < level.length; i += 6) {
+        if (n >= maxFolders) { truncated = true; break; }
+        const part = level.slice(i, i + 6); n += part.length;
+        // eslint-disable-next-line no-await-in-loop
+        const kids = await Promise.all(part.map((f) => this._children(driveId, f.id)));
+        kids.forEach((list, k) => list.forEach((it) => {
+          items.push({ it, path: part[k].path });
+          if (it.folder && it.folder.childCount !== 0) next.push({ id: it.id, path: [...part[k].path, it.name] });
+        }));
+      }
+      level = next;
+    }
+    return { items, truncated };
   }
 
   /** Verbindingstest voor de instellingen. */

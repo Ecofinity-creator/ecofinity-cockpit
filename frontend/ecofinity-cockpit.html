@@ -10961,6 +10961,60 @@ function fileIcon(it){
   const n = it.name.toLowerCase();
   return /\.(jpe?g|png|heic|gif|webp)$/.test(n) ? '🖼' : /\.pdf$/.test(n) ? '📕' : /\.(docx?|odt)$/.test(n) ? '📘' : /\.(xlsx?|csv)$/.test(n) ? '📗' : '📄';
 }
+/* Zoeken in de geopende map en haar submappen; tijdens het typen, enkel dit blok wordt bijgewerkt (cursor blijft staan). */
+function docsIn(){
+  const id = docs.listing && docs.listing.folder ? docs.listing.folder.id : null;
+  if(!docs.inn || docs.inn.id!==id) docs.inn = {id, q:'', res:null, loading:false, error:null, seq:0};
+  return docs.inn;
+}
+function docsInResults(){
+  const s = docsIn(); if(s.q.trim().length<2) return '';
+  if(s.error) return `<div class="warnbox crit" style="margin-bottom:10px;">Zoeken mislukt: ${esc(s.error)}</div>`;
+  if(!s.res) return '<div class="sub" style="padding:10px 0;">Zoeken in alle submappen…</div>';
+  const r = s.res;
+  return `<table class="ledger"><thead><tr><th>Gevonden${s.loading ? ' (bijwerken…)' : ` (${r.total})`}</th><th>In map</th><th>Gewijzigd</th><th style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
+    ${r.items.map(it=>`<tr><td>${fileIcon(it)} <a href="#" data-docopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}" data-weburl="${esc(it.webUrl||'')}">${esc(it.name)}</a></td>
+      <td class="sub">${esc(it.path||'—')}</td><td class="sub">${it.modifiedAt ? new Date(it.modifiedAt).toLocaleDateString('nl-BE') : ''}</td>
+      <td class="sub" style="text-align:right;">${it.isFolder ? '' : fmtSize(it.size)}</td>
+      <td class="docs-row-acts" style="text-align:right; white-space:nowrap;">${it.isFolder ? '' : `<button data-docdl="${esc(it.id)}">Downloaden</button>`}</td></tr>`).join('') || `<tr><td colspan="5" class="sub" style="padding:18px;">Niets gevonden.${r.byCustomer ? ' Typ hier de naam van de klant, eventueel met een deel van de bestandsnaam.' : ''}</td></tr>`}
+  </tbody></table>
+  ${r.total>r.items.length ? `<div class="sub" style="margin-top:6px;">Enkel de eerste ${r.items.length} van ${r.total} worden getoond. Typ een extra woord om te verfijnen.</div>` : ''}
+  ${r.truncated ? '<div class="sub" style="margin-top:6px;">⚠ Deze map is zo groot dat niet alle submappen doorzocht zijn. Open een submap en zoek daar.</div>' : ''}`;
+}
+function docsInPaint(){
+  const box = document.getElementById('docsInRes'), list = document.getElementById('docsDrop'); if(!box) return;
+  const html = docsInResults(); box.innerHTML = html; if(list) list.style.display = html ? 'none' : '';
+  bindDocsLinks(box);
+}
+function docsInSearch(v){
+  const s = docsIn(); s.q = v; clearTimeout(s.timer); const seq = ++s.seq; s.error = null;
+  if(v.trim().length<2){ s.res = null; s.loading = false; docsInPaint(); return; }
+  s.loading = true; docsInPaint();
+  s.timer = setTimeout(async ()=>{
+    try{
+      const r = state.connected ? await docsApi('/items/' + encodeURIComponent(s.id) + '/search?q=' + encodeURIComponent(v)) : demoSearchIn(s.id, v);
+      if(seq!==s.seq) return; s.res = r;
+    }catch(err){ if(seq!==s.seq) return; s.error = err.message; }
+    s.loading = false; if(docs.inn===s) docsInPaint();
+  }, 350);
+}
+function demoSearchIn(id, v){
+  const words = v.toLowerCase().split(/\s+/).filter(Boolean), out = [];
+  const walk = (pid, path) => Object.values(DOCS_DEMO.t).filter(x=>x.parent===pid).forEach(x=>{ if(words.every(w=>[...path, x.name].join(' ').toLowerCase().includes(w))) out.push({...x, path:path.join(' / ')}); if(x.isFolder) walk(x.id, [...path, x.name]); });
+  walk(id, []); return {items:out, total:out.length};
+}
+function bindDocsLinks(main){
+  main.querySelectorAll('[data-docopen]').forEach(a=>a.addEventListener('click', e=>{
+    e.preventDefault();
+    if(a.getAttribute('data-isfolder')==='1'){ docs.found = null; openDocsItem(a.getAttribute('data-docopen')); }
+    else{ const w = a.getAttribute('data-weburl'); if(w && w!=='#') window.open(w, '_blank', 'noopener'); else if(!w) openDocsItem(a.getAttribute('data-docopen')); }
+  }));
+  main.querySelectorAll('[data-docdl]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!state.connected) return;
+    try{ const r = await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docdl')) + '/download'); window.location.href = r.url; }
+    catch(err){ docs.error = err.message; render(); }
+  }));
+}
 function viewDocs(){
   if(!docs.cfg && !docs.cfgError) setTimeout(async ()=>{ await loadDocsCfg(); render(); }, 0);
   const cfg = docs.cfg;
@@ -11006,7 +11060,9 @@ function viewDocs(){
       </div>
       ${docs.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${docs.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
       ${(L.shared||[]).length ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:13px;"><span class="sub">Overkoepelend voor deze klant:</span>${L.shared.map(x=>`<a href="#" class="pill-btn" style="text-decoration:none;" data-docopen="${esc(x.id)}" data-isfolder="1">📁 ${esc(x.name)}${x.childCount?` (${x.childCount})`:''}</a>`).join('')}</div>` : ''}
-      <div class="docs-drop" id="docsDrop">
+      <input type="search" id="docsInSearch" value="${esc(docsIn().q)}" placeholder="${crumbs.length>1 ? `Zoek mappen en bestanden in ${esc(crumbs[crumbs.length-1].name)} (ook in submappen)…` : 'Zoek op klantnaam, eventueel met bestandsnaam…'}" aria-label="Zoeken in deze map" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); border-radius:6px; margin-bottom:10px;">
+      <div id="docsInRes">${docsInResults()}</div>
+      <div class="docs-drop" id="docsDrop" ${docsIn().q.trim().length>=2 ? 'style="display:none;"' : ''}>
         <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th class="r" style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
           ${L.items.length ? L.items.map(it=>`<tr>
             <td>${fileIcon(it)} <a href="#" data-docopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}" data-weburl="${esc(it.webUrl||'')}">${esc(it.name)}</a></td>
@@ -11064,16 +11120,9 @@ function bindDocs(main){
   }));
   main.querySelectorAll('[data-docproj]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-docproj'))));
   main.querySelectorAll('[data-doccust]').forEach(b=>b.addEventListener('click', ()=>openCustomerDocs(b.getAttribute('data-doccust'))));
-  main.querySelectorAll('[data-docopen]').forEach(a=>a.addEventListener('click', e=>{
-    e.preventDefault();
-    if(a.getAttribute('data-isfolder')==='1'){ docs.found = null; openDocsItem(a.getAttribute('data-docopen')); }
-    else{ const w = a.getAttribute('data-weburl'); if(w && w!=='#') window.open(w, '_blank', 'noopener'); else if(!w) openDocsItem(a.getAttribute('data-docopen')); }
-  }));
-  main.querySelectorAll('[data-docdl]').forEach(b=>b.addEventListener('click', async ()=>{
-    if(!state.connected) return;
-    try{ const r = await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docdl')) + '/download'); window.location.href = r.url; }
-    catch(err){ docs.error = err.message; render(); }
-  }));
+  bindDocsLinks(main);
+  const ins = main.querySelector('#docsInSearch');
+  if(ins) ins.addEventListener('input', ()=>docsInSearch(ins.value));
   main.querySelectorAll('[data-docren]').forEach(b=>b.addEventListener('click', async ()=>{
     const name = prompt('Nieuwe naam:', b.getAttribute('data-name')); if(!name || name===b.getAttribute('data-name')) return;
     try{
@@ -11112,7 +11161,6 @@ function bindDocs(main){
    HANDLEIDINGEN — SharePoint: Handleidingen / categorie / merk / toestel
    ============================================================ */
 const man = {listing:null, loading:false, error:null, busy:null, uploads:[], found:null, fq:'', pendingId:null, started:false};
-const MAN_LEVELS = ['categorie', 'merk', 'toestel'];
 const MAN_DEMO = (()=>{
   const t = {}; let n = 0;
   const add = (name, parent, isFolder=true, size=0) => { const id = 'm'+(++n)+'xxxxx'; t[id] = {id, name, isFolder, parent, size, modifiedAt:new Date().toISOString(), modifiedBy:'Demo'}; return id; };
@@ -11144,18 +11192,104 @@ async function openManItem(id){
   }catch(err){ man.error = err.message; }
   man.loading = false; render();
 }
+/* ---------- datasheets in de klantdossiers: proeflijst, herkenningswoorden, run ---------- */
+const ds = {open:false, data:null, busy:null, error:null, msg:null, tab:'files'};
+const dsAllowed = () => !auth.user || auth.user.role!=='user';
+const DS_DEMO = {auto:false, total:12, unread:0, noMaterial:1, toCopy:3,
+  files:[{id:'dsdemo1', name:'Alpha ESS SMILE-G3-S5 datasheet.pdf', terms:'G3 S5, AlphaG3S5', own:true, auto:'alpha ess smile-g3-s5', projects:1},{id:'dsdemo2', name:'Osda 460Wp datasheet.pdf', terms:'osda 460wp', own:false, auto:'osda 460wp', projects:2},{id:'dsdemo3', name:'Zehnder Q350.pdf', terms:'zehnder q350', own:false, auto:'zehnder q350', projects:0}],
+  projects:[{projectId:'x1', customer:'Familie Janssens', title:'Zonnepanelen + batterij', folder:true, files:[{id:'dsdemo1', name:'Alpha ESS SMILE-G3-S5 datasheet.pdf', line:'AlphaG3S5: AlphaEss G3 S5 Omvormer', done:false},{id:'dsdemo2', name:'Osda 460Wp datasheet.pdf', line:'Osda460: Osda N Pro 460Wp', done:false}]},{projectId:'x2', customer:'Familie Peeters', title:'Zonnepanelen', folder:true, files:[{id:'dsdemo2', name:'Osda 460Wp datasheet.pdf', line:'Osda460: Osda N Pro 460Wp', done:false}]}],
+  missing:[{name:'EASCHARGEUP: Easee Charge Up 22kW', projects:3}]};
+async function dsApi(path, body){
+  const r = await fetch(state.apiBase + '/api/datasheets' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined);
+  const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j;
+}
+async function dsDo(label, fn){
+  if(ds.busy) return; ds.busy = label; ds.error = null; render();
+  try{ await fn(); }catch(err){ ds.error = err.message; }
+  ds.busy = null; render();
+}
+async function dsLoad(){
+  if(!state.connected){ ds.data = JSON.parse(JSON.stringify(DS_DEMO)); return; }
+  ds.data = await dsApi('');
+  // offertes die nog niet gelezen zijn: in porties ophalen, daarna de lijst vernieuwen
+  for(let n=0, left=ds.data.unread; left>0 && n<60; n++){
+    ds.busy = `Offertes lezen: nog ${left}…`; if(state.view==='manuals') render();
+    const r = await dsApi('/fill', {});
+    if(r.busy){ await new Promise(x=>setTimeout(x, 5000)); continue; }
+    if(!r.done) break; left = r.left;
+    if(!left) break;
+  }
+  ds.data = await dsApi('');
+}
+function dsPanel(){
+  const d = ds.data;
+  const top = `${ds.error ? `<div class="warnbox crit" style="margin-bottom:10px;">${esc(ds.error)}</div>` : ''}${ds.msg ? `<div class="warnbox" style="margin-bottom:10px;">${esc(ds.msg)}</div>` : ''}`;
+  if(!d) return `<div class="panel" style="margin-bottom:14px;">${top}<div class="sub">${esc(ds.busy || 'Laden…')}</div></div>`;
+  const tabs = [['files',`Documenten (${d.files.length})`],['projects',`Proeflijst (${d.projects.length} projecten)`],['missing','Nog zonder datasheet']];
+  const body = ds.tab==='files' ? `<div class="sub" style="margin:8px 0;">De cockpit leidt de herkenning af uit de bestandsnaam. Klopt dat niet, vul dan zelf woorden in. Woorden van één toestel staan samen op dezelfde offertelijn; scheid alternatieven met een komma. Een * mag op het einde, bv. <b>MSZ-AY*</b>.</div>
+      <table class="ledger"><thead><tr><th>Document</th><th>Herkenningswoorden</th><th class="r">Lopende projecten</th></tr></thead><tbody>${d.files.map(f=>`<tr><td>${fileIcon(f)} ${esc(f.name)}</td>
+        <td><input data-dsterms="${esc(f.id)}" value="${esc(f.terms)}" placeholder="bv. G3 S5, AlphaG3S5" aria-label="Herkenningswoorden voor ${esc(f.name)}" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:5px 8px; border:1px solid var(--line-strong);">${f.own ? `<div class="sub">zelf ingevuld</div>` : ''}</td>
+        <td class="r">${f.projects || '<span style="color:var(--amber-dark);">0</span>'}</td></tr>`).join('') || '<tr><td colspan="3" class="sub" style="padding:18px;">Nog geen documenten in Handleidingen. Klik op "Datasheets zoeken bij de fabrikant".</td></tr>'}</tbody></table>`
+    : ds.tab==='projects' ? `<table class="ledger"><thead><tr><th>Klant / project</th><th>Document</th><th>Herkend in de offerte</th><th></th></tr></thead><tbody>${d.projects.map(p=>p.files.map((f,i)=>`<tr><td>${i?'':`<b>${esc(p.customer||'')}</b><div class="sub">${esc(p.title||'')}</div>`}</td><td>${esc(f.name)}</td><td class="sub">${esc(f.line)}</td><td>${f.done ? '<span class="sub">✓ in dossier</span>' : 'te kopiëren'}</td></tr>`).join('')).join('') || '<tr><td colspan="4" class="sub" style="padding:18px;">Nog niets herkend.</td></tr>'}</tbody></table>`
+    : `<div class="sub" style="margin:8px 0;">Offertelijnen waarvoor nog geen document gevonden werd, de meest voorkomende eerst. Kabels en klein materiaal mag je negeren.</div><table class="ledger"><thead><tr><th>Offertelijn</th><th class="r">Lopende projecten</th></tr></thead><tbody>${d.missing.map(m=>`<tr><td>${esc(m.name)}</td><td class="r">${m.projects}</td></tr>`).join('')}</tbody></table>`;
+  return `<div class="panel" style="margin-bottom:14px;">${top}
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+      <button class="q-btn" data-dsrun ${ds.busy || !d.toCopy ? 'disabled' : ''}>${d.toCopy ? `${d.toCopy} bestand${d.toCopy===1?'':'en'} in de dossiers zetten` : 'Alles staat in de dossiers'}</button>
+      <button class="pill-btn" data-dsfetch ${ds.busy?'disabled':''} title="Zoekt op de sites van de fabrikanten wat jullie lopende projecten nodig hebben">🔎 Datasheets zoeken bij de fabrikant</button>
+      <button class="pill-btn" data-dsreload ${ds.busy?'disabled':''}>↻ Vernieuwen</button>
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-dsauto ${d.auto?'checked':''} ${ds.busy?'disabled':''}> Automatisch zoeken en aanvullen, ook bij nieuwe dossiers</label>
+      ${ds.busy ? `<span class="sub">${esc(ds.busy)}</span>` : ''}
+    </div>
+    <div class="sub" style="margin-bottom:10px;">${d.total} lopende projecten${d.unread ? ` · ${d.unread} offertes nog te lezen` : ''}${d.noMaterial ? ` · ${d.noMaterial} zonder materiaal in de offerte` : ''}. Documenten komen in de as-builtmap van de klant. Bestaande bestanden worden nooit overschreven.</div>
+    <div class="q-toolbar">${tabs.map(([k,l])=>`<button class="q-chip ${ds.tab===k?'active':''}" data-dstab="${k}">${l}</button>`).join('')}</div>
+    <div style="overflow-x:auto; max-height:60vh; overflow-y:auto;">${body}</div></div>`;
+}
+function bindDatasheets(main){
+  const on = (sel, ev, fn) => main.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, ()=>fn(b)));
+  on('[data-dsopen]', 'click', ()=>{ ds.open = !ds.open; if(ds.open) dsDo('Laden…', dsLoad); else render(); });
+  on('[data-dsreload]', 'click', ()=>{ ds.msg = null; dsDo('Vernieuwen…', dsLoad); });
+  on('[data-dsfetch]', 'click', ()=>dsDo('Zoeken bij de fabrikanten…', async ()=>{
+    if(!state.connected){ ds.msg = 'Demo: er wordt niets opgehaald.'; return; }
+    ds.msg = null; if(ds.data && ds.data.unread) await dsLoad();
+    const added = [], errors = [];
+    for(let i=0;i<40;i++){
+      const r = await dsApi('/fetch', {}); added.push(...r.added); errors.push(...r.errors);
+      if(!r.left) break; ds.busy = `Datasheets ophalen: nog ${r.left}…`; if(state.view==='manuals') render();
+    }
+    ds.data = await dsApi(''); ds.msg = `${added.length} datasheet${added.length===1?'':'s'} toegevoegd aan Handleidingen.${errors.length ? ' Niet gelukt: ' + errors.slice(0,6).join(' · ') : ''}`;
+    if(man.listing) openManItem(man.listing.folder.id);
+  }));
+  on('[data-dstab]', 'click', b=>{ ds.tab = b.dataset.dstab; render(); });
+  on('[data-dsterms]', 'change', b=>{ const f = ds.data.files.find(x=>x.id===b.dataset.dsterms), v = b.value.trim(); dsDo('Bewaren…', async ()=>{
+    if(!state.connected){ f.terms = v || f.auto; f.own = !!v; return; }
+    await dsApi('/terms', {fileId:f.id, terms: v===f.auto ? '' : v}); ds.data = await dsApi(''); }); });
+  on('[data-dsauto]', 'change', b=>dsDo('Bewaren…', async ()=>{ if(!state.connected){ ds.data.auto = b.checked; return; } ds.data.auto = (await dsApi('/auto', {on:b.checked})).auto; }));
+  on('[data-dsrun]', 'click', ()=>{
+    const d = ds.data, n = d.projects.filter(p=>p.files.some(f=>!f.done)).length;
+    if(!confirm(`${d.toCopy} bestand(en) kopiëren naar de dossiers van ${n} project(en)?\n\nEr wordt niets overschreven.`)) return;
+    dsDo('Kopiëren…', async ()=>{
+      if(!state.connected){ d.projects.forEach(p=>p.files.forEach(f=>{ f.done = true; })); d.toCopy = 0; ds.msg = 'Demo: niets echt gekopieerd.'; return; }
+      let copied = 0, present = 0, errors = [];
+      for(let i=0;i<60;i++){
+        const r = await dsApi('/run', {confirm:true}); copied += r.copied; present += r.present; errors = r.errors;
+        ds.data = await dsApi(''); if(!ds.data.toCopy || !(r.copied + r.present)) break;
+        ds.busy = `Kopiëren: nog ${ds.data.toCopy}…`; if(state.view==='manuals') render();
+      }
+      ds.msg = `${copied} gekopieerd${present ? `, ${present} stond${present===1?'':'en'} er al` : ''}.${ds.data.toCopy ? ` Nog ${ds.data.toCopy} te doen.` : ''}${errors.length ? ' Problemen: ' + errors.slice(0,5).join(' · ') : ''}`;
+    });
+  });
+}
 const manDepth = () => man.listing ? man.listing.crumbs.length - 1 : 0;
 function viewManuals(){
   if(!man.started && !man.loading){ man.started = true; const id = man.pendingId; man.pendingId = null; setTimeout(()=>openManItem(id), 0); }
   const L = man.listing;
   const head = `<div class="eyebrow">Handleidingen</div><h1>Handleidingen van toestellen</h1>
-    <div class="sub" style="margin:-6px 0 16px;">Ingedeeld per categorie → merk → toestel. Elk toestel heeft een QR-code (sticker) die na aanmelden rechtstreeks naar zijn handleidingen leidt.</div>`;
+    <div class="sub" style="margin:-6px 0 16px;">Alle datasheets en handleidingen staan samen in deze map. De cockpit zoekt ze bij de fabrikant, herkent het toestel in de offerte en zet het juiste document in het klantdossier.</div>`;
   if(man.loading && !L) return head + '<div class="sub">Laden…</div>';
   if(!L) return head + (man.error ? `<div class="warnbox crit">${esc(man.error)}${/SHAREPOINT|Microsoft 365/i.test(man.error) ? '<br>De documenten in SharePoint zijn nog niet ingesteld (zie Instellingen → Documenten).' : ''}</div>` : '<div class="sub">Laden…</div>');
   const crumbs = L.crumbs || [];
   const depth = crumbs.length - 1;
-  const level = MAN_LEVELS[depth];
-  const newLabel = level ? `+ Nieuw${level==='categorie'?'e':''} ${level}` : '+ Nieuwe map';
+  const newLabel = '+ Nieuwe map';
   const isDevice = depth >= 3;
   return head + `
     <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center;">
@@ -11166,13 +11300,14 @@ function viewManuals(){
     ${man.found ? `<div class="panel" style="margin-bottom:14px;"><h3 style="margin-top:0;">Zoekresultaten <button class="pill-btn" data-manclosefind style="float:right;">Sluiten</button></h3>
       ${man.found.length ? man.found.map(it=>`<div style="padding:5px 0; border-bottom:1px solid var(--line); font-size:13px;">${fileIcon(it)} <a href="#" data-manopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}">${esc(it.name)}</a> <span class="sub">${esc(it.path||'')}</span></div>`).join('') : '<div class="sub">Niets gevonden.</div>'}</div>` : ''}
     <div class="docs-crumbs">${crumbs.map((c,i)=>i<crumbs.length-1 ? `<button data-manopen="${esc(c.id)}" data-isfolder="1">${esc(c.name)}</button><span class="sub">/</span>` : `<b>${esc(c.name)}</b>`).join('')}
-      ${level ? `<span class="sub" style="margin-left:8px;">(kies of maak een ${level})</span>` : ''}</div>
+      </div>
     <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-      ${depth>=1 ? `<label class="q-btn" style="cursor:pointer;">⬆ Uploaden<input type="file" id="manUpload" multiple style="display:none;"></label>` : ''}
+      <label class="q-btn" style="cursor:pointer;">⬆ Uploaden<input type="file" id="manUpload" multiple style="display:none;"></label>
       <button class="pill-btn" data-mannewfolder>${esc(newLabel)}</button>
+      ${depth===0 && dsAllowed() ? `<button class="pill-btn ${ds.open?'active':''}" data-dsopen>Datasheets in dossiers ${ds.open?'▾':'▸'}</button>` : ''}
       ${isDevice ? `<button class="pill-btn" data-manqr="${esc(L.folder.id)}">▦ QR-code / sticker afdrukken</button>` : ''}
     </div>
-    ${depth>=1 && depth<3 ? `<div class="sub" style="margin-bottom:8px;">Tip: zet handleidingen bij voorkeur in de map van het toestel, zodat de QR-code ze toont.</div>` : ''}
+    ${depth===0 && ds.open ? dsPanel() : ''}
     ${man.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${man.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
     <div class="docs-drop" id="manDrop">
       <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
@@ -11181,13 +11316,13 @@ function viewManuals(){
           <td class="sub">${it.modifiedAt ? new Date(it.modifiedAt).toLocaleDateString('nl-BE') : ''}${it.modifiedBy ? ' · '+esc(it.modifiedBy) : ''}</td>
           <td class="sub" style="text-align:right;">${it.isFolder ? '' : fmtSize(it.size)}</td>
           <td class="docs-row-acts" style="text-align:right; white-space:nowrap;">${it.isFolder && depth===2 ? `<button data-manqr="${esc(it.id)}">QR</button>` : ''}${it.isFolder ? '' : `<button data-mandl="${esc(it.id)}">Downloaden</button>`}${auth.user && auth.user.role!=='user' || !auth.user ? `<button data-manren="${esc(it.id)}" data-name="${esc(it.name)}">Hernoemen</button><button data-mandel="${esc(it.id)}" data-name="${esc(it.name)}" data-isfolder="${it.isFolder?1:0}">Verwijderen</button>` : ''}</td>
-        </tr>`).join('') : `<tr><td colspan="4" class="sub" style="padding:18px;">${depth===0 ? 'Nog geen categorieën. Maak er een aan, bv. "Warmtepompen", "Omvormers", "Batterijen".' : isDevice ? 'Nog geen handleidingen. Sleep pdf-bestanden hierheen of klik op Uploaden.' : `Nog leeg. Maak een ${level || 'map'} aan.`}</td></tr>`}
+        </tr>`).join('') : `<tr><td colspan="4" class="sub" style="padding:18px;">${'Nog geen documenten. Sleep pdf-bestanden hierheen of klik op Uploaden.'}</td></tr>`}
       </tbody></table>
       <div class="sub" style="margin-top:6px;">Max. 100 MB per bestand. Verwijderde items staan 93 dagen in de prullenbak van SharePoint.</div>
     </div>`;
 }
 async function manUploadFiles(files){
-  const L = man.listing; if(!L || !files || !files.length || manDepth()<1) return;
+  const L = man.listing; if(!L || !files || !files.length) return;
   const parentId = L.folder.id;
   man.uploads = [...files].map(f=>({name:f.name, done:false, error:null})); render();
   for(let i=0;i<files.length;i++){
@@ -11230,6 +11365,7 @@ async function manPrintQr(id){
 }
 function bindManuals(main){
   if(state.view!=='manuals') return;
+  bindDatasheets(main);
   const fs = main.querySelector('#manSearch');
   if(fs) fs.addEventListener('keydown', async e=>{
     if(e.key!=='Enter') return;
@@ -11275,9 +11411,7 @@ function bindManuals(main){
     }catch(err){ man.error = err.message; render(); }
   }));
   main.querySelectorAll('[data-mannewfolder]').forEach(b=>b.addEventListener('click', async ()=>{
-    const level = MAN_LEVELS[manDepth()];
-    const ex = {categorie:'bv. Warmtepompen', merk:'bv. Daikin', toestel:'bv. Altherma 3 H HT'}[level] || '';
-    const name = prompt(`Naam van de nieuwe ${level||'map'}${ex?` (${ex})`:''}:`); if(!name) return;
+    const name = prompt('Naam van de nieuwe map:'); if(!name) return;
     try{
       if(!state.connected) MAN_DEMO.add(name, man.listing.folder.id);
       else await manApi('/items/' + encodeURIComponent(man.listing.folder.id) + '/folder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
@@ -11287,7 +11421,7 @@ function bindManuals(main){
   const up = main.querySelector('#manUpload');
   if(up) up.addEventListener('change', ()=>manUploadFiles(up.files));
   const drop = main.querySelector('#manDrop');
-  if(drop && manDepth()>=1){
+  if(drop){
     drop.addEventListener('dragover', e=>{ if(e.dataTransfer && [...e.dataTransfer.types].includes('Files')){ e.preventDefault(); drop.classList.add('over'); } });
     drop.addEventListener('dragleave', ()=>drop.classList.remove('over'));
     drop.addEventListener('drop', e=>{ e.preventDefault(); drop.classList.remove('over'); manUploadFiles(e.dataTransfer.files); });

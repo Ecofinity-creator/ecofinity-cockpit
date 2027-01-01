@@ -58,6 +58,7 @@ function buildDocumentRouter({ documents, projects = true, allowedOrigins = [], 
     const folder = await documents.ensureProjectFolder(req.params.projectId);
     res.json(await documents.list(folder.id, req.user));
   }));
+  router.get('/items/:id/search', wrap(async (req, res) => res.json(await documents.searchIn(req.params.id, req.query.q, req.user))));
   router.get('/items/:id', wrap(async (req, res) => {
     const [listing, crumbs] = await Promise.all([documents.list(req.params.id, req.user), documents.breadcrumb(req.params.id, req.user)]);
     res.json({ ...listing, crumbs });
