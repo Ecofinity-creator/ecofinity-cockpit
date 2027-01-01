@@ -1304,6 +1304,17 @@ ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS target_name TEXT;      -- mapna
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS auto_new BOOLEAN NOT NULL DEFAULT FALSE;  -- klant staat niet in de cockpit: nieuwe klantmap
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS finished BOOLEAN NOT NULL DEFAULT FALSE;  -- uit "Afgewerkte projecten"
 ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS last_at DATE;          -- jongste bestand in de map
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS name_checked_at TIMESTAMPTZ;  -- klantnaam vergeleken met Teamleader (documents/nasNames.js)
+ALTER TABLE nas_folders ADD COLUMN IF NOT EXISTS name_before TEXT;             -- klantmap vóór die aanpassing
+-- Namen van alle Teamleader-klanten (ook zonder telefoonnummer), om klantmappen mee te vergelijken.
+CREATE TABLE IF NOT EXISTS tl_customer_names (
+  customer_type TEXT NOT NULL,
+  customer_id   TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  city          TEXT,
+  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (customer_type, customer_id)
+);
 
 -- Voorraad: grote stukken die op voorraad gekocht worden (goede prijs) en later aan bestellingen toegewezen.
 -- Een aankoop = één partij (aantal x aankoopprijs). Toewijzingen nemen stukken uit een partij (oudste eerst).

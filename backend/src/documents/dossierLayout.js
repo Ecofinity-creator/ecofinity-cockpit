@@ -119,7 +119,7 @@ class DossierService {
     const [folders, projects, rows, done] = await Promise.all([
       q('SELECT project_id, folder_id FROM document_folders'),
       q(`SELECT p.project_id, p.project_title, d.title AS deal_title, d.customer, d.deal_closed_at::text AS ordered_at FROM projects p JOIN deals d ON d.deal_id = p.deal_id`),
-      q('SELECT id, source, category, name, finished, decision, chosen_project_id, auto_project_id, auto_customer, target_customer, target_name, copied_at FROM nas_folders'),
+      q('SELECT id, source, category, name, finished, decision, chosen_project_id, auto_project_id, auto_customer, target_customer, target_name, copied_at, name_checked_at FROM nas_folders'),
       q('SELECT folder_id, version, done_at FROM document_dossiers'),
     ]);
     const { safeName } = require('./documentService');
@@ -137,8 +137,11 @@ class DossierService {
   }
 
   _pending(c, ctx) {
+    const key = low(c.name); const rows = ctx.nas.get(key) || [];
+    // klantnaam nog niet vergeleken met Teamleader: eerst de naam, dan pas verdelen
+    if (!key.startsWith('_') && !ctx.projects.has(key) && rows.some((r) => r.to.customer && r.copied_at && !r.name_checked_at)) return false;
     const d = ctx.done.get(c.id); if (Date.now() - (this._failed.get(c.id) || 0) < 600e3) return false;
-    return !d || d.version < VERSION || (ctx.nas.get(low(c.name)) || []).some((r) => r.copied_at && new Date(r.copied_at) > new Date(d.done_at));
+    return !d || d.version < VERSION || rows.some((r) => r.copied_at && new Date(r.copied_at) > new Date(d.done_at));
   }
 
   /** Dossiers omzetten, in porties (elke aanvraag blijft kort). customer = enkel deze klantmap (proef). */

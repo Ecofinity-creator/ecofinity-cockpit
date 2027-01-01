@@ -3,7 +3,7 @@ const cors = require('cors');
 const { parseCsv, customerFolders } = require('../documents/nasMigration');
 
 /** /api/nas — verhuis van de NAS-projectmappen naar de dossiers in SharePoint (enkel supervisors/beheerders). */
-function buildNasRouter({ nas, allowedOrigins }) {
+function buildNasRouter({ nas, names, allowedOrigins }) {
   const router = express.Router();
   const isAllowed = (origin) => !origin || allowedOrigins.includes(origin);
   router.use(cors({ origin: (origin, cb) => cb(null, isAllowed(origin)) }));
@@ -31,6 +31,11 @@ function buildNasRouter({ nas, allowedOrigins }) {
     return nas.importFolders(folders, { user: who(req) });
   }));
   router.post('/decide-many', wrap((req) => nas.decideMany((req.body || {}).ids, req.body || {}, who(req))));
+  // klantnamen vergelijken met Teamleader
+  router.get('/names', wrap((req) => names.list({ names: req.query.names === '1' })));
+  router.post('/names/refresh', wrap(() => { names.refresh(); return { ok: true }; }));
+  router.post('/names/apply', wrap(() => names.applySure()));
+  router.post('/names/assign', wrap((req) => names.assign((req.body || {}).ids, req.body || {}, who(req))));
   router.post('/prepare', wrap(() => nas.prepare()));
   router.post('/:id/decision', wrap((req) => nas.decide(req.params.id, req.body || {}, who(req))));
   router.get('/plan', wrap(() => nas.plan()));
