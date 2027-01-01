@@ -10904,6 +10904,60 @@ function fileIcon(it){
   const n = it.name.toLowerCase();
   return /\.(jpe?g|png|heic|gif|webp)$/.test(n) ? '🖼' : /\.pdf$/.test(n) ? '📕' : /\.(docx?|odt)$/.test(n) ? '📘' : /\.(xlsx?|csv)$/.test(n) ? '📗' : '📄';
 }
+/* Zoeken in de geopende map en haar submappen; tijdens het typen, enkel dit blok wordt bijgewerkt (cursor blijft staan). */
+function docsIn(){
+  const id = docs.listing && docs.listing.folder ? docs.listing.folder.id : null;
+  if(!docs.inn || docs.inn.id!==id) docs.inn = {id, q:'', res:null, loading:false, error:null, seq:0};
+  return docs.inn;
+}
+function docsInResults(){
+  const s = docsIn(); if(s.q.trim().length<2) return '';
+  if(s.error) return `<div class="warnbox crit" style="margin-bottom:10px;">Zoeken mislukt: ${esc(s.error)}</div>`;
+  if(!s.res) return '<div class="sub" style="padding:10px 0;">Zoeken in alle submappen…</div>';
+  const r = s.res;
+  return `<table class="ledger"><thead><tr><th>Gevonden${s.loading ? ' (bijwerken…)' : ` (${r.total})`}</th><th>In map</th><th>Gewijzigd</th><th style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
+    ${r.items.map(it=>`<tr><td>${fileIcon(it)} <a href="#" data-docopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}" data-weburl="${esc(it.webUrl||'')}">${esc(it.name)}</a></td>
+      <td class="sub">${esc(it.path||'—')}</td><td class="sub">${it.modifiedAt ? new Date(it.modifiedAt).toLocaleDateString('nl-BE') : ''}</td>
+      <td class="sub" style="text-align:right;">${it.isFolder ? '' : fmtSize(it.size)}</td>
+      <td class="docs-row-acts" style="text-align:right; white-space:nowrap;">${it.isFolder ? '' : `<button data-docdl="${esc(it.id)}">Downloaden</button>`}</td></tr>`).join('') || `<tr><td colspan="5" class="sub" style="padding:18px;">Niets gevonden.${r.byCustomer ? ' Typ hier de naam van de klant, eventueel met een deel van de bestandsnaam.' : ''}</td></tr>`}
+  </tbody></table>
+  ${r.total>r.items.length ? `<div class="sub" style="margin-top:6px;">Enkel de eerste ${r.items.length} van ${r.total} worden getoond. Typ een extra woord om te verfijnen.</div>` : ''}
+  ${r.truncated ? '<div class="sub" style="margin-top:6px;">⚠ Deze map is zo groot dat niet alle submappen doorzocht zijn. Open een submap en zoek daar.</div>' : ''}`;
+}
+function docsInPaint(){
+  const box = document.getElementById('docsInRes'), list = document.getElementById('docsDrop'); if(!box) return;
+  const html = docsInResults(); box.innerHTML = html; if(list) list.style.display = html ? 'none' : '';
+  bindDocsLinks(box);
+}
+function docsInSearch(v){
+  const s = docsIn(); s.q = v; clearTimeout(s.timer); const seq = ++s.seq; s.error = null;
+  if(v.trim().length<2){ s.res = null; s.loading = false; docsInPaint(); return; }
+  s.loading = true; docsInPaint();
+  s.timer = setTimeout(async ()=>{
+    try{
+      const r = state.connected ? await docsApi('/items/' + encodeURIComponent(s.id) + '/search?q=' + encodeURIComponent(v)) : demoSearchIn(s.id, v);
+      if(seq!==s.seq) return; s.res = r;
+    }catch(err){ if(seq!==s.seq) return; s.error = err.message; }
+    s.loading = false; if(docs.inn===s) docsInPaint();
+  }, 350);
+}
+function demoSearchIn(id, v){
+  const words = v.toLowerCase().split(/\s+/).filter(Boolean), out = [];
+  const walk = (pid, path) => Object.values(DOCS_DEMO.t).filter(x=>x.parent===pid).forEach(x=>{ if(words.every(w=>[...path, x.name].join(' ').toLowerCase().includes(w))) out.push({...x, path:path.join(' / ')}); if(x.isFolder) walk(x.id, [...path, x.name]); });
+  walk(id, []); return {items:out, total:out.length};
+}
+function bindDocsLinks(main){
+  main.querySelectorAll('[data-docopen]').forEach(a=>a.addEventListener('click', e=>{
+    e.preventDefault();
+    if(a.getAttribute('data-isfolder')==='1'){ docs.found = null; openDocsItem(a.getAttribute('data-docopen')); }
+    else{ const w = a.getAttribute('data-weburl'); if(w && w!=='#') window.open(w, '_blank', 'noopener'); else if(!w) openDocsItem(a.getAttribute('data-docopen')); }
+  }));
+  main.querySelectorAll('[data-docdl]').forEach(b=>b.addEventListener('click', async ()=>{
+    if(!state.connected) return;
+    try{ const r = await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docdl')) + '/download'); window.location.href = r.url; }
+    catch(err){ docs.error = err.message; render(); }
+  }));
+}
 function viewDocs(){
   if(!docs.cfg && !docs.cfgError) setTimeout(async ()=>{ await loadDocsCfg(); render(); }, 0);
   const cfg = docs.cfg;
@@ -10949,7 +11003,9 @@ function viewDocs(){
       </div>
       ${docs.uploads.length ? `<div class="panel" style="margin-bottom:10px; font-size:12px;">${docs.uploads.map(u=>`<div>${u.error?'⚠':u.done?'✓':'…'} ${esc(u.name)} ${u.error?`<span style="color:#b5502b;">${esc(u.error)}</span>`:''}</div>`).join('')}</div>` : ''}
       ${(L.shared||[]).length ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:13px;"><span class="sub">Overkoepelend voor deze klant:</span>${L.shared.map(x=>`<a href="#" class="pill-btn" style="text-decoration:none;" data-docopen="${esc(x.id)}" data-isfolder="1">📁 ${esc(x.name)}${x.childCount?` (${x.childCount})`:''}</a>`).join('')}</div>` : ''}
-      <div class="docs-drop" id="docsDrop">
+      <input type="search" id="docsInSearch" value="${esc(docsIn().q)}" placeholder="${crumbs.length>1 ? `Zoek mappen en bestanden in ${esc(crumbs[crumbs.length-1].name)} (ook in submappen)…` : 'Zoek op klantnaam, eventueel met bestandsnaam…'}" aria-label="Zoeken in deze map" style="width:100%; box-sizing:border-box; font-family:'Open Sans'; font-size:13px; padding:8px 10px; border:1px solid var(--line-strong); border-radius:6px; margin-bottom:10px;">
+      <div id="docsInRes">${docsInResults()}</div>
+      <div class="docs-drop" id="docsDrop" ${docsIn().q.trim().length>=2 ? 'style="display:none;"' : ''}>
         <table class="ledger"><thead><tr><th>Naam</th><th>Gewijzigd</th><th class="r" style="text-align:right;">Grootte</th><th></th></tr></thead><tbody>
           ${L.items.length ? L.items.map(it=>`<tr>
             <td>${fileIcon(it)} <a href="#" data-docopen="${esc(it.id)}" data-isfolder="${it.isFolder?1:0}" data-weburl="${esc(it.webUrl||'')}">${esc(it.name)}</a></td>
@@ -11007,16 +11063,9 @@ function bindDocs(main){
   }));
   main.querySelectorAll('[data-docproj]').forEach(b=>b.addEventListener('click', ()=>openProjectDocs(b.getAttribute('data-docproj'))));
   main.querySelectorAll('[data-doccust]').forEach(b=>b.addEventListener('click', ()=>openCustomerDocs(b.getAttribute('data-doccust'))));
-  main.querySelectorAll('[data-docopen]').forEach(a=>a.addEventListener('click', e=>{
-    e.preventDefault();
-    if(a.getAttribute('data-isfolder')==='1'){ docs.found = null; openDocsItem(a.getAttribute('data-docopen')); }
-    else{ const w = a.getAttribute('data-weburl'); if(w && w!=='#') window.open(w, '_blank', 'noopener'); else if(!w) openDocsItem(a.getAttribute('data-docopen')); }
-  }));
-  main.querySelectorAll('[data-docdl]').forEach(b=>b.addEventListener('click', async ()=>{
-    if(!state.connected) return;
-    try{ const r = await docsApi('/items/' + encodeURIComponent(b.getAttribute('data-docdl')) + '/download'); window.location.href = r.url; }
-    catch(err){ docs.error = err.message; render(); }
-  }));
+  bindDocsLinks(main);
+  const ins = main.querySelector('#docsInSearch');
+  if(ins) ins.addEventListener('input', ()=>docsInSearch(ins.value));
   main.querySelectorAll('[data-docren]').forEach(b=>b.addEventListener('click', async ()=>{
     const name = prompt('Nieuwe naam:', b.getAttribute('data-name')); if(!name || name===b.getAttribute('data-name')) return;
     try{

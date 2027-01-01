@@ -107,7 +107,18 @@ function fakeGraph() {
   assert.ok(!names(await docs.search('smet', user)).includes('Factuur 12.pdf')); assert.deepEqual(names(await docs.search('keuringsverslag Sm\u00e9t', user)), ['Familie De Smet', 'Keuringsverslag 2026-12-01.pdf']);
   const only = await docs.search('de smet', user, { only: /keuring/i }); assert.deepEqual(names(only), ['Keuringsverslag 2026-12-01.pdf']); assert.equal(only.items[0].path, 'Familie De Smet / 2026-11-28 Lucht-water warmtepomp / Keuring & AREI');
   const man = new DocumentService({ graph, pool, siteUrl: 'https://ecofinity.sharepoint.com/sites/Dossiers', settingsKey: 'manuals' }); assert.deepEqual(names(await man.search('smet keuringsverslag', user)), ['Keuringsverslag 2026-12-01.pdf']);
-  await docs.remove(kv.id, admin); await docs.remove(fa.id, admin);
+  // zoeken binnen de geopende map: mappen en bestanden, alle submappen, afgeschermde map verborgen
+  const klant = [...graph.items.values()].find((i) => i.name === 'Familie De Smet');
+  let si = await docs.searchIn(klant.id, 'keuring', user);
+  assert.deepEqual(names(si), ['Keuring & AREI', 'Keuringsverslag 2026-12-01.pdf']); assert.equal(si.items[1].path, '2026-11-28 Lucht-water warmtepomp / Keuring & AREI');
+  assert.deepEqual(names(await docs.searchIn(klant.id, 'factu', admin)), ['05 Facturen', 'Factuur 12.pdf']);
+  const before = graph.calls.length; assert.deepEqual(names(await docs.searchIn(klant.id, 'factu', user)), [], 'financiële map en inhoud verborgen');
+  assert.ok(graph.calls.slice(before).every(([, p]) => !p.includes('/children')), 'boom onthouden tijdens het typen');
+  assert.deepEqual(names(await docs.searchIn(klant.id, 'warmtepomp verslag', admin)), ['Keuringsverslag 2026-12-01.pdf'], 'woorden uit map en naam samen');
+  await assert.rejects(docs.searchIn(fact.id, 'fac', user), /Geen toegang/);
+  await docs.remove(kv.id, admin); assert.ok(!names(await docs.searchIn(klant.id, 'verslag', admin)).length, 'na verwijderen meteen weg');
+  docs._walks = null; assert.equal((await docs.searchIn(klant.id, 'keuring', admin, { maxFolders: 1 })).truncated, true);
+  docs._walks = null; await docs.remove(fa.id, admin);
   // groot bestand -> uploadsessie
   graph.request = ((orig) => async (m, p, b, o) => (p.includes('createUploadSession') ? { uploadUrl: 'https://upload/x' } : orig(m, p, b, o)))(graph.request);
   const big = await docs.upload(foto.id, 'groot.pdf', Buffer.alloc(5 * 1024 * 1024), admin);
