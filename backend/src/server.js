@@ -67,7 +67,7 @@ async function main() {
   let repairService = null;
   let returnService = null;
   let timeService = null;
-  let ledgerService = null;
+  let ledgerService = null; let assemblies = null;
   let agendaCopy = null;
   let awaitReplies = null;
   let callService = null;
@@ -288,6 +288,8 @@ async function main() {
     const companyProfile = new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService });
     ledgerService = new (require('./billing/ledgerService').LedgerService)({ pool, client });
     app.use('/api/finance/materiaal', require('./api/invoiceMaterialRoutes')({ materials: new (require('./billing/invoiceMaterials').InvoiceMaterials)({ pool, client, ledger: ledgerService }), allowedOrigins: config.allowedOrigins }));
+    assemblies = new (require('./products/assemblyService').AssemblyService)({ pool, client, billing });
+    app.use('/api/finance/samenstellingen', require('./api/assemblyRoutes')({ assemblies, allowedOrigins: config.allowedOrigins }));
     app.use('/api/finance/facturatie', require('./api/ledgerRoutes')({ ledger: ledgerService, allowedOrigins: config.allowedOrigins }));
     const regieProjects = new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client });
     const openWork = new (require('./regie/openWorkService').OpenWorkService)({ pool, client, timeService, regieProjects });
@@ -728,6 +730,7 @@ async function main() {
       financeService.refreshProjectsBatch(40).catch((err) => console.warn(`[${source}] projectfacturen bijwerken mislukt:`, err.message))
         .finally(() => { doneFin(); require('./memlog').memlog('projectfacturen einde'); });
       if (ledgerService) ledgerService.run().catch((err) => console.warn(`[${source}] facturatieoverzicht mislukt:`, err.message));
+      if (assemblies) assemblies.run().catch((err) => console.warn(`[${source}] prijzen van onderdelen mislukt:`, err.message));
       if (awaitReplies) awaitReplies.run().catch((err) => console.warn(`[${source}] wacht op antwoord mislukt:`, err.message));
       if (agendaCopy) agendaCopy.run().catch((err) => console.warn(`[${source}] kopie van de agenda mislukt:`, err.message));
       if (timeService) timeService.run().catch((err) => console.warn(`[${source}] uren ophalen mislukt:`, err.message));

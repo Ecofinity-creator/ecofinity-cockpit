@@ -1362,6 +1362,7 @@ const NAV = [
     {key:'stock', label:'Voorraad'},
     {key:'returns', label:'Retours'},
     {key:'materials', label:'Materiaal & leveranciers'},
+    {key:'assemblies', label:'Samengestelde artikelen'},
     {key:'supturn', label:'Omzet per leverancier'},
   ]},
   {group:'fin', n:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 7a7 7 0 1 0 0 10M4 10h9M4 14h9"/></svg>', label:'Financieel', items:[
@@ -1389,7 +1390,7 @@ const navClosed = (()=>{ try{ return new Set(JSON.parse(localStorage.getItem('ec
 function saveNavOpen(){ try{ localStorage.setItem('ecofinity_nav_open', JSON.stringify([...navOpen])); localStorage.setItem('ecofinity_nav_closed', JSON.stringify([...navClosed])); }catch(e){} }
 
 /* ---------- menu per gebruiker (Instellingen → Gebruikers) ---------- */
-const NAV_FIN = ['billcheck','regieweek','mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn']; // nooit voor de rol Gebruiker (bedragen)
+const NAV_FIN = ['billcheck','regieweek','mailings','finance','ledger','margins','nasmove','loose','premies','profile','supturn','assemblies']; // nooit voor de rol Gebruiker (bedragen)
 const APPQR = {key:'appqr', label:'App op je gsm'};
 const roleSees = (key, role) => role!=='user' || !NAV_FIN.includes(key);
 const userHides = (key, u) => !!(u && Array.isArray(u.menuHidden) && u.menuHidden.includes(key) && !(key==='settings' && u.role==='admin'));
@@ -10135,6 +10136,103 @@ function bindAwaiting(main){
     awr.t = setTimeout(async ()=>{ let f = [], e = null; try{ f = state.connected ? (await awrApi('/deals?q='+encodeURIComponent(q))).items : [{dealId:'d1', reference:'2026/3312', customer:'Familie Peeters', title:'Zonnepanelen'}]; }catch(x){ e = x.message; } if(g.q.trim()!==q) return; g.found = f; g.searching = false; g.error = e; draw(); }, 300); });
 }
 /* ============================================================
+   SAMENGESTELDE ARTIKELEN — onderdelen + werkuren als één artikel in Teamleader
+   ============================================================ */
+const sm = { d:null, loading:false, error:null, msg:null, warn:null, tab:'lijst', g:null, busy:false, q:'', find:null, grp:null };
+async function smApi(path, body){ const r = await fetch(state.apiBase + '/api/finance/samenstellingen' + (path||''), body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : undefined); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || ('HTTP '+r.status)); return j; }
+/** Zelfde berekening als op de server (getest op gelijkheid). */
+function smCalc(items, hours, rate){
+  const R = n => Math.round((Number(n)+Number.EPSILON)*100)/100; let p = 0, m = 0, np = 0, ng = 0;
+  for(const i of items){ if(i.purchase==null) np++; else p += i.quantity*i.purchase; if(i.markup==null) ng++; else if(i.purchase!=null) m += i.quantity*i.purchase*(1+i.markup/100); }
+  const labour = R((hours||0)*(rate||0)); return {purchase:R(p), material:R(m), labour, selling:R(R(m)+labour), missing:{price:np, group:ng}, complete:items.length>0 && !np && !ng};
+}
+const smNum = v => { const s = String(v==null?'':v).replace(/[€%\s]/g,'').replace(',','.'); return s==='' || !Number.isFinite(Number(s)) ? null : Number(s); };
+const smShow = v => v==null ? '' : String(v).replace('.',',');
+function smDemo(){
+  const P = (id,code,name,purchase,unit,groupId,markup) => ({id, code, name, purchase, unit, gone:false, groupId, ownMarkup:null, markup}), products = [P('a','170-33105','Niko stopcontact sokkel 2P+A',4.1,'stuk',1,35), P('b','7652','Inbouwdoos 65mm dubbel',0.9,'stuk',1,35), P('c','101-66601','Centraalplaat stopcontact wit',1.6,'stuk',1,35), P('d','101-76200','Afdekplaat tweevoudig wit',1.9,'stuk',1,35), P('e','XVB3G2,5-CCA','Installatiekabel 3G2,5',0.85,'meter',2,25), P('f','7651','Inbouwdoos 65mm',null,'stuk',null,null)];
+  const items = [['a',2],['b',1],['c',2],['d',1],['e',10]].map(([productId,quantity])=>({productId, quantity})), full = l => l.map(i=>({...products.find(p=>p.id===i.productId), quantity:i.quantity}));
+  const one = {id:1, name:'Dubbel stopcontact, geplaatst', code:'SAM-STOP2', description:'', showItems:true, hours:0.75, rate:null, items, inTeamleader:true}; one.price = smCalc(full(items), 0.75, 65); one.pushed = {purchase:21.7, selling:76.1, at:new Date().toISOString(), by:'Steven'}; one.status = 'gewijzigd';
+  const two = {id:2, name:'Enkel stopcontact, materiaal', code:'SAM-STOP1', description:'', showItems:false, hours:0, rate:null, items:[{productId:'a',quantity:1},{productId:'f',quantity:1}], inTeamleader:false, pushed:null, status:'onvolledig'}; two.price = smCalc(full(two.items), 0, 65);
+  return {groups:[{id:1, name:'Schakelmateriaal', markup:35, products:4},{id:2, name:'Kabel', markup:25, products:1}], products, assemblies:[one,two], settings:{hourlyRate:65}, lastRun:null};
+}
+async function smLoad(){ if(sm.loading) return; sm.loading = true; try{ sm.d = state.connected ? await smApi() : smDemo(); sm.error = null; }catch(e){ sm.error = e.message; } sm.loading = false; if(state.view==='assemblies') render(); }
+async function smDo(fn, msg){
+  if(sm.busy) return false; sm.busy = true; sm.error = sm.msg = sm.warn = null; render(); let ok = false;
+  try{ if(!state.connected) throw new Error('Demo-modus: er wordt niets bewaard.'); const r = await fn(); if(r && r.assemblies) sm.d = r; if(r && r.warning) sm.warn = r.warning; else sm.msg = msg; ok = true; }catch(e){ sm.error = e.message; }
+  sm.busy = false; render(); return ok;
+}
+const SM_ST = {nieuw:['Nog niet in Teamleader','#8a6d1f'], gewijzigd:['Prijs of inhoud gewijzigd','#b5502b'], ok:['✓ In Teamleader','#3f7a16'], onvolledig:['Nog niet volledig','#b5502b']};
+const smProd = id => sm.d.products.find(p=>p.id===id) || {id, name:'?', purchase:null, markup:null};
+const smRows = g => g.items.map(i=>{ const p = smProd(i.productId); return {quantity:smNum(i.quantity)||0, purchase:p.gone?null:p.purchase, markup:p.markup}; });
+const smPrice = g => smCalc(smRows(g), smNum(g.hours)||0, smNum(g.rate)==null ? sm.d.settings.hourlyRate : smNum(g.rate));
+function smSums(g){
+  const c = smPrice(g), miss = [c.missing.price?`${c.missing.price} onderdeel${c.missing.price===1?'':'en'} zonder aankoopprijs in Teamleader`:'', c.missing.group?`${c.missing.group} onderdeel${c.missing.group===1?'':'en'} zonder productgroep`:''].filter(Boolean);
+  return `<div style="display:flex; gap:26px; flex-wrap:wrap; font-size:13px;"><div><div class="k">AANKOOP (MATERIAAL)</div><b>${eur2(c.purchase)}</b></div><div><div class="k">VERKOOP MATERIAAL</div><b>${eur2(c.material)}</b></div>${c.labour?`<div><div class="k">WERKUREN</div><b>${eur2(c.labour)}</b></div>`:''}<div><div class="k">VERKOOPPRIJS EXCL. BTW</div><b style="font-size:17px;">${eur2(c.selling)}</b></div></div>${miss.length?`<div class="warnbox" style="margin-top:8px;">⚠ ${miss.join(' en ')}. Het bedrag is nog niet volledig.</div>`:''}`;
+}
+function viewAssemblies(){
+  if(!sm.d && !sm.loading && !sm.error) setTimeout(smLoad, 0);
+  const head = `<div class="pagehead"><h1>Samengestelde artikelen</h1><div class="desc">Meerdere artikelen samen, als één artikel in Teamleader. De prijs volgt de onderdelen; er gaat pas iets naar Teamleader als jij op de knop klikt.</div></div>`, d = sm.d, dis = sm.busy?'disabled':'';
+  const note = `${sm.error?`<div class="warnbox crit" style="margin-bottom:10px;">${esc(sm.error)}</div>`:''}${sm.warn?`<div class="warnbox" style="margin-bottom:10px;">⚠ ${esc(sm.warn)}</div>`:''}${sm.msg?`<div class="warnbox" style="margin-bottom:10px;">✓ ${esc(sm.msg)}</div>`:''}`;
+  if(!d) return head + note + (sm.error?'<button class="q-btn" data-smretry>Opnieuw proberen</button>':'<div class="sub">Laden…</div>');
+  const tabs = `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;"><div class="ag-seg"><button class="${sm.tab==='lijst'?'on':''}" data-smtab="lijst">Samenstellingen (${d.assemblies.length})</button><button class="${sm.tab==='groepen'?'on':''}" data-smtab="groepen">Productgroepen en opslag (${d.groups.length})</button></div><span style="flex:1;"></span>${sm.tab==='lijst'&&!sm.g?`<button class="q-btn ghost" data-smrefresh ${dis}>Aankoopprijzen vernieuwen</button><button class="q-btn" data-smnew ${dis}>+ Samenstelling</button>`:''}</div>`;
+  return head + note + tabs + (sm.tab==='groepen' ? smGroups(dis) : sm.g ? smEdit(dis) : smList(dis));
+}
+function smList(dis){
+  const d = sm.d; if(!d.assemblies.length) return `<div class="panel" style="padding:16px;">Nog geen samenstellingen.${d.groups.length?'':' Begin met je <button class="backlink" data-smtab="groepen" style="margin:0;">productgroepen en hun opslag</button>.'}</div>`;
+  return `<div style="overflow-x:auto;"><table class="ledger"><thead><tr><th>Samenstelling</th><th>Onderdelen</th><th class="r">Aankoop</th><th class="r">Verkoop</th><th>Status</th><th></th></tr></thead><tbody>${d.assemblies.map(a=>{ const [l,c] = SM_ST[a.status], diff = a.pushed && a.status==='gewijzigd' && Math.abs(a.pushed.selling-a.price.selling)>0.004;
+    return `<tr><td><b>${esc(a.name)}</b><div class="sub">${esc(a.code)}</div></td><td style="white-space:normal; max-width:340px;"><span class="sub">${a.items.map(i=>`${smShow(i.quantity)}× ${esc(smProd(i.productId).name)}`).join(', ')}${a.hours?`, ${smShow(a.hours)} u werk`:''}</span></td><td class="r">${eur2(a.price.purchase)}</td><td class="r"><b>${eur2(a.price.selling)}</b>${diff?`<div class="sub">was ${eur2(a.pushed.selling)}</div>`:''}</td><td style="white-space:normal;"><span style="color:${c}; font-weight:600;">${l}</span>${a.pushed?`<div class="sub">${esc(fmtDateTime(a.pushed.at))}${a.pushed.by?`, ${esc(a.pushed.by)}`:''}</div>`:''}</td><td style="text-align:right; white-space:nowrap;"><button class="q-btn ghost" data-smopen="${a.id}" ${dis}>Openen</button>${['nieuw','gewijzigd'].includes(a.status)?` <button class="q-btn" data-smpush="${a.id}" ${dis}>${a.inTeamleader?'Bijwerken in Teamleader':'Naar Teamleader'}</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function smEdit(dis){
+  const g = sm.g, d = sm.d, f = sm.find, inp = (k,l,v,w,ph) => `<label style="font-size:13px;"><div class="k">${l}</div><input type="text" data-smf="${k}" value="${esc(v==null?'':v)}" ${ph?`placeholder="${esc(ph)}"`:''} ${dis} style="width:${w}; box-sizing:border-box; padding:6px 8px;"></label>`;
+  const rows = g.items.map((i,n)=>{ const p = smProd(i.productId), bad = p.gone ? 'gewist in Teamleader' : p.purchase==null ? 'geen aankoopprijs' : ''; return `<tr><td style="white-space:normal;"><b>${esc(p.name)}</b><div class="sub">${esc(p.code||'zonder code')}</div></td><td><input type="text" inputmode="decimal" data-smq="${n}" value="${esc(smShow(i.quantity))}" aria-label="Aantal ${esc(p.name)}" ${dis} style="width:64px; text-align:right; padding:4px 6px;"> ${esc(p.unit||'')}</td><td class="r">${bad?`<span style="color:#b5502b;">${bad}</span>`:eur2(p.purchase)}</td>
+      <td><select data-smgrp="${esc(p.id)}" ${dis} aria-label="Productgroep" style="padding:4px 6px; max-width:190px;"><option value="">— kies —</option>${d.groups.map(x=>`<option value="${x.id}" ${x.id===p.groupId?'selected':''}>${esc(x.name)} (${smShow(x.markup)}%)</option>`).join('')}</select></td><td><input type="text" inputmode="decimal" data-smown="${esc(p.id)}" value="${esc(smShow(p.ownMarkup))}" placeholder="—" title="Enkel invullen als dit artikel afwijkt van zijn productgroep. Geldt overal." aria-label="Eigen opslag in procent" ${dis} style="width:54px; text-align:right; padding:4px 6px;"> %</td><td><button class="pill-btn" data-smdel="${n}" aria-label="Onderdeel verwijderen" ${dis}>✕</button></td></tr>`; }).join('');
+  return `<div class="panel"><div style="display:flex; gap:14px; flex-wrap:wrap; align-items:end;">${inp('name','NAAM (ZOALS OP DE OFFERTE)',g.name,'360px','Dubbel stopcontact')}${inp('code','CODE',g.code,'160px','SAM-STOP2')}</div>
+    <div style="overflow-x:auto; margin-top:14px;"><table class="ledger"><thead><tr><th>Onderdeel</th><th>Aantal</th><th class="r">Aankoop per eenheid</th><th>Productgroep</th><th>Eigen opslag</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="6" class="sub">Zoek hieronder de onderdelen.</td></tr>'}</tbody></table></div>
+    <div style="margin-top:10px;"><input type="search" id="smQ" value="${esc(sm.q)}" placeholder="Onderdeel zoeken op naam of code…" aria-label="Onderdeel zoeken" autocomplete="off" ${dis} style="width:340px; padding:7px 9px;"><div id="smRes">${smFound()}</div></div>
+    <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:end; margin-top:14px;">${inp('hours','WERKUREN (LEEG = ENKEL MATERIAAL)',g.hours,'130px','0')}${inp('rate','UURTARIEF',g.rate,'90px',smShow(d.settings.hourlyRate))}</div>
+    <label style="display:block; margin-top:12px; font-size:13px;"><div class="k">OMSCHRIJVING VOOR DE KLANT</div><textarea data-smf="description" rows="2" ${dis} style="width:100%; box-sizing:border-box; padding:6px 8px; font:inherit;">${esc(g.description)}</textarea></label>
+    <label style="display:flex; gap:8px; align-items:center; margin-top:6px; font-size:13px; cursor:pointer;"><input type="checkbox" data-smshow ${g.showItems?'checked':''} ${dis}> onderdelen en aantallen mee in de omschrijving zetten (zonder prijzen)</label>
+    <div id="smSum" style="margin-top:14px; padding:12px; border:1px solid var(--line); border-radius:10px;">${smSums(g)}</div>
+    <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;"><button class="q-btn" data-smsave ${dis}>${sm.busy?'Bezig…':'Bewaren in de cockpit'}</button><button class="q-btn ghost" data-smcancel ${dis}>${g.dirty?'Annuleren':'Terug'}</button><span style="flex:1;"></span>${g.id?`<button class="q-btn ghost" data-smcopy ${dis}>Kopie maken</button><button class="q-btn ghost" data-smremove ${dis}>Verwijderen</button>`:''}</div></div>`;
+}
+function smFound(){ const f = sm.find; return !f ? '' : f.loading ? '<div class="sub" style="margin-top:6px;">Zoeken in Teamleader…</div>' : f.error ? `<div class="warnbox crit">${esc(f.error)}</div>` : f.items.length ? `<div style="max-height:230px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:6px; max-width:680px;">${f.items.map((p,i)=>`<div style="display:flex; gap:10px; align-items:center; padding:5px 10px; border-bottom:1px solid var(--line); font-size:13px;"><span style="flex:1;">${esc(p.name)} <span class="sub" style="display:inline;">${esc(p.code||'')}</span></span><button class="q-btn ghost" data-smadd="${i}" style="padding:3px 10px;" ${sm.g.items.some(x=>x.productId===p.id)?'disabled':''}>Toevoegen</button></div>`).join('')}</div>` : '<div class="sub" style="margin-top:6px;">Niets gevonden in Teamleader.</div>'; }
+function smGroups(dis){
+  const d = sm.d, e = sm.grp;
+  const row = x => e && e.id===x.id ? `<tr><td><input type="text" id="smGn" value="${esc(x.name||'')}" placeholder="bv. Schakelmateriaal" ${dis} style="width:240px; padding:5px 8px;"></td><td class="r"><input type="text" inputmode="decimal" id="smGm" value="${esc(smShow(x.markup))}" placeholder="30" ${dis} style="width:70px; text-align:right; padding:5px 8px;"> %</td><td></td><td></td><td style="text-align:right;"><button class="q-btn" data-smgok ${dis}>Bewaren</button> <button class="q-btn ghost" data-smgx ${dis}>Annuleren</button></td></tr>`
+    : `<tr><td><b>${esc(x.name)}</b></td><td class="r">${smShow(x.markup)} %</td><td class="r">${eur2(100*(1+x.markup/100))}</td><td class="r">${x.products}</td><td style="text-align:right;"><button class="q-btn ghost" data-smgedit="${x.id}" ${dis}>Wijzigen</button>${x.products?'':` <button class="q-btn ghost" data-smgdel="${x.id}" ${dis}>Verwijderen</button>`}</td></tr>`;
+  return `<div class="panel"><div class="sub" style="margin-bottom:10px;">De opslag komt bovenop de aankoopprijs: € 100 met 30% wordt € 130. Wijzig je een opslag, dan verschijnen de samenstellingen die erdoor veranderen als "gewijzigd". In Teamleader verandert er pas iets als je ze daar bijwerkt.</div>
+    <table class="ledger"><thead><tr><th>Productgroep</th><th class="r">Opslag</th><th class="r">€ 100 wordt</th><th class="r">Artikelen</th><th></th></tr></thead><tbody>${d.groups.map(row).join('')}${e&&e.id===null?row({id:null}):''}${!d.groups.length&&!e?'<tr><td colspan="5" class="sub">Nog geen productgroepen.</td></tr>':''}</tbody></table>
+    ${e?'':`<button class="q-btn" data-smgnew ${dis} style="margin-top:10px;">+ Productgroep</button>`}
+    <div style="margin-top:18px; font-size:13px;"><div class="k">STANDAARD UURTARIEF IN SAMENSTELLINGEN</div>€ <input type="text" inputmode="decimal" id="smRate" value="${esc(smShow(d.settings.hourlyRate))}" ${dis} style="width:70px; text-align:right; padding:5px 8px;"> <button class="q-btn ghost" data-smrate ${dis}>Bewaren</button></div></div>`;
+}
+const smOpen = a => { sm.g = a ? {id:a.id, name:a.name, code:a.code, description:a.description, showItems:a.showItems, hours:a.hours?smShow(a.hours):'', rate:smShow(a.rate), items:a.items.map(i=>({...i})), dirty:false} : {id:null, name:'', code:'', description:'', showItems:true, hours:'', rate:'', items:[], dirty:false}; sm.q = ''; sm.find = null; sm.error = sm.msg = sm.warn = null; };
+function bindAssemblies(main){
+  const on = (s, ev, fn) => main.querySelectorAll(s).forEach(el=>el.addEventListener(ev, ()=>fn(el))), sums = () => { const e = document.getElementById('smSum'); if(e) e.innerHTML = smSums(sm.g); }, touch = () => { sm.g.dirty = true; };
+  const leave = () => !sm.g || !sm.g.dirty || confirm('Je wijzigingen zijn nog niet bewaard. Toch verlaten?');
+  on('[data-smretry]','click', ()=>{ sm.error = null; smLoad(); render(); });
+  on('[data-smtab]','click', el=>{ if(!leave()) return; sm.g = null; sm.grp = null; sm.tab = el.dataset.smtab; render(); });
+  on('[data-smrefresh]','click', ()=>smDo(()=>smApi('/vernieuwen', {}), 'Aankoopprijzen opnieuw gelezen uit Teamleader.'));
+  on('[data-smnew]','click', ()=>{ smOpen(null); render(); }); on('[data-smopen]','click', el=>{ smOpen(sm.d.assemblies.find(a=>a.id===+el.dataset.smopen)); render(); });
+  on('[data-smpush]','click', async el=>{ const a = sm.d.assemblies.find(x=>x.id===+el.dataset.smpush); if(!confirm(`"${a.name}" ${a.inTeamleader?'bijwerken':'aanmaken'} in Teamleader?\n\nAankoop ${eur2(a.price.purchase)}\nVerkoop ${eur2(a.price.selling)} excl. btw`)) return; if(!(await smDo(()=>smApi('/teamleader', {id:a.id, expected:{purchase:a.price.purchase, selling:a.price.selling}}), `"${a.name}" staat in Teamleader.`)) && state.connected){ const e = sm.error; await smLoad(); sm.error = e; render(); } });
+  on('[data-smf]','input', el=>{ sm.g[el.dataset.smf] = el.value; touch(); if(['hours','rate'].includes(el.dataset.smf)) sums(); });
+  on('[data-smshow]','change', el=>{ sm.g.showItems = el.checked; touch(); });
+  on('[data-smq]','input', el=>{ sm.g.items[+el.dataset.smq].quantity = el.value; touch(); sums(); });
+  on('[data-smdel]','click', el=>{ sm.g.items.splice(+el.dataset.smdel,1); touch(); render(); });
+  const product = async (id, ch) => { sm.error = null; try{ if(!state.connected) throw new Error('Demo-modus: er wordt niets bewaard.'); const p = (await smApi('/artikel/groep', {productId:id, ...ch})).product, n = sm.d.products.findIndex(x=>x.id===id); sm.d.products[n] = p; }catch(e){ sm.error = e.message; } render(); };
+  on('[data-smgrp]','change', el=>product(el.dataset.smgrp, {groupId:el.value||null})); on('[data-smown]','change', el=>product(el.dataset.smown, {ownMarkup:el.value.trim()}));
+  const adds = () => main.querySelectorAll('[data-smadd]').forEach(el=>{ el.onclick = async ()=>{ const p = sm.find.items[+el.dataset.smadd]; el.disabled = true; sm.error = null;
+    try{ const x = state.connected ? (await smApi('/artikel', {productId:p.id})).product : smProd(p.id), n = sm.d.products.findIndex(y=>y.id===x.id); if(n>=0) sm.d.products[n] = x; else sm.d.products.push(x); if(!sm.g.items.some(i=>i.productId===x.id)) sm.g.items.push({productId:x.id, quantity:1}); touch(); sm.q = ''; sm.find = null; }catch(e){ sm.error = e.message; } render(); const q = document.getElementById('smQ'); if(q) q.focus(); }; }); adds();
+  on('#smQ','input', el=>{ const draw = ()=>{ const r = document.getElementById('smRes'); if(r){ r.innerHTML = smFound(); adds(); } }, q = sm.q = el.value, t = q.trim(); clearTimeout(sm.t); if(t.length<2){ sm.find = null; return draw(); } sm.find = {loading:true}; draw();
+    sm.t = setTimeout(async ()=>{ let f; try{ f = state.connected ? await smApi('/zoeken?q='+encodeURIComponent(t)) : {items:sm.d.products.filter(p=>(p.name+' '+p.code).toLowerCase().includes(t.toLowerCase()))}; }catch(e){ f = {error:e.message, items:[]}; } if(sm.q!==q) return; sm.find = f; draw(); }, 350); });
+  on('[data-smcancel]','click', ()=>{ if(leave()){ sm.g = null; render(); } });
+  on('[data-smsave]','click', async ()=>{ const g = sm.g; if(await smDo(()=>smApi('', {id:g.id, name:g.name, code:g.code, description:g.description, showItems:g.showItems, hours:g.hours, rate:g.rate, items:g.items}), 'Bewaard in de cockpit. Zet ze hieronder in Teamleader als de prijs klopt.')){ sm.g = null; render(); } });
+  on('[data-smcopy]','click', ()=>{ const g = sm.g; g.id = null; g.name += ' (kopie)'; g.code = ''; touch(); render(); });
+  on('[data-smremove]','click', async ()=>{ const g = sm.g; if(!confirm(`"${g.name}" uit de cockpit verwijderen? Staat het artikel al in Teamleader, dan blijft het daar staan met zijn laatste prijs.`)) return; if(await smDo(()=>smApi('/weg', {id:g.id}), 'Verwijderd uit de cockpit.')){ sm.g = null; render(); } });
+  on('[data-smgnew]','click', ()=>{ sm.grp = {id:null}; render(); document.getElementById('smGn').focus(); }); on('[data-smgedit]','click', el=>{ sm.grp = {id:+el.dataset.smgedit}; render(); document.getElementById('smGm').focus(); }); on('[data-smgx]','click', ()=>{ sm.grp = null; render(); });
+  on('[data-smgok]','click', async ()=>{ const b = {id:sm.grp.id, name:document.getElementById('smGn').value, markup:document.getElementById('smGm').value}; if(await smDo(()=>smApi('/groep', b), 'Productgroep bewaard.')){ sm.grp = null; render(); } });
+  on('[data-smgdel]','click', el=>smDo(()=>smApi('/groep/weg', {id:+el.dataset.smgdel}), 'Productgroep verwijderd.')); on('[data-smrate]','click', ()=>{ const v = document.getElementById('smRate').value; smDo(()=>smApi('/uurtarief', {hourlyRate:v}), 'Uurtarief bewaard.'); });
+}
+/* ============================================================
    AL GEFACTUREERD MATERIAAL — per klant, uit de factuurlijnen (los venster, hertekent zichzelf)
    ============================================================ */
 const mt = { o:null, d:null, loading:false, error:null, q:'', by:'factuur', own:false, all:false, busy:false, seq:0, open:new Set(), shut:new Set(), changed:false };
@@ -16778,6 +16876,7 @@ function render(){
       case 'openpoints': html = viewOpenPoints(); break;
       case 'deliveries': html = viewDeliveries(); break;
       case 'nasmove': html = viewNas(); break;
+      case 'assemblies': html = canFin() ? viewAssemblies() : viewDashboard(); break;
       case 'supturn': html = canFin() ? viewSupTurn() : viewDashboard(); break;
       case 'finance': html = canFin() ? viewFinance() : viewDashboard(); break;
       case 'profile': html = canFin() ? viewProfile() : viewDashboard(); break;
@@ -16862,6 +16961,7 @@ function render(){
   if(state.view==='billcheck') bindBillCheck(main);
   if(state.view==='awaiting') bindAwaiting(main);
   if(state.view==='regieweek') bindRegieWeek(main);
+  if(state.view==='assemblies') bindAssemblies(main);
   if(state.view==='ledger') bindLedger(main);
   bindNoProj(main);
   bindProjectClose(main);

@@ -2048,3 +2048,53 @@ CREATE TABLE IF NOT EXISTS customer_groups (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_customer_groups_key ON customer_groups(group_key);
+
+-- Productgroepen met opslag op de aankoopprijs (30 = 100 wordt 130)
+CREATE TABLE IF NOT EXISTS product_groups (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  markup     NUMERIC(7,2) NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Teamleader-artikelen die in een samenstelling gebruikt worden, met hun laatst gelezen aankoopprijs
+CREATE TABLE IF NOT EXISTS priced_products (
+  product_id TEXT PRIMARY KEY,
+  code       TEXT,
+  name       TEXT NOT NULL,
+  purchase   NUMERIC(14,4),
+  unit       TEXT,
+  group_id   INTEGER REFERENCES product_groups(id) ON DELETE SET NULL,
+  markup     NUMERIC(7,2),                            -- eigen opslag; NULL = die van de productgroep
+  gone       BOOLEAN NOT NULL DEFAULT FALSE,          -- gewist in Teamleader
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Samengestelde artikelen: staan in Teamleader als één gewoon artikel
+CREATE TABLE IF NOT EXISTS assemblies (
+  id              SERIAL PRIMARY KEY,
+  name            TEXT NOT NULL,
+  code            TEXT NOT NULL,
+  description     TEXT,
+  show_items      BOOLEAN NOT NULL DEFAULT FALSE,     -- onderdelen in de omschrijving op de offerte
+  hours           NUMERIC(8,2) NOT NULL DEFAULT 0,
+  hourly_rate     NUMERIC(8,2),                       -- NULL = standaard uurtarief
+  tl_product_id   TEXT UNIQUE,
+  pushed_purchase NUMERIC(14,2),
+  pushed_selling  NUMERIC(14,2),
+  pushed_at       TIMESTAMPTZ,
+  pushed_by       TEXT,
+  dirty           BOOLEAN NOT NULL DEFAULT FALSE,     -- gewijzigd sinds de laatste keer naar Teamleader
+  archived        BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by      TEXT,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS assembly_items (
+  id          SERIAL PRIMARY KEY,
+  assembly_id INTEGER NOT NULL REFERENCES assemblies(id) ON DELETE CASCADE,
+  position    INTEGER NOT NULL DEFAULT 0,
+  product_id  TEXT NOT NULL REFERENCES priced_products(product_id),
+  quantity    NUMERIC(12,3) NOT NULL CHECK (quantity > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_assembly_items_assembly ON assembly_items(assembly_id);
+CREATE INDEX IF NOT EXISTS idx_assembly_items_product ON assembly_items(product_id);
