@@ -6,7 +6,7 @@ const { buildDays, regieLines } = require('../src/regie/regieService');
   // soort: twijfel = materiaal
   const k = (d, q = 1) => lineKind(splitCode(d).description, q);
   for (const d of ['R9F64216: RESI9 automaat 2P 16A C  3kA', 'Stopcontact Niko', 'Werkdoos', 'Onderhoudsset filter', 'Glycol 30% 10 liter', 'Zonnepaneel Q.TRON', 'Diverse kosten']) assert.equal(k(d), 'materiaal', d);
-  for (const [d, x] of [['Werkuren Arne', 'uren'], ['Werk boring', 'uren'], ['Diamantboring kachel', 'uren'], ['Verplaatsing: Verplaatsing', 'verplaatsing'], ['Voorrijkosten ', 'verplaatsing'], ['30% bij bestelling', 'schijf'], ['Saldo 70% na afwerking', 'schijf'], ['Uitvoering ingepland', 'schijf'], ['Documentatie', 'nota'], ['OpmerkingAlg: Opmerking', 'nota']]) assert.equal(k(d), x, d);
+  for (const [d, x] of [['Werkuren Arne', 'uren'], ['Werk boring', 'uren'], ['Diamantboring kachel', 'uren'], ['Verplaatsing: Verplaatsing', 'verplaatsing'], ['Voorrijkosten ', 'verplaatsing'], ['30% bij bestelling', 'schijf'], ['Saldo 70% na afwerking', 'schijf'], ['Bij levering van de materialen', 'schijf'], ['Werkure Jeffrey', 'uren'], ['Uitvoering ingepland', 'schijf'], ['Documentatie', 'nota'], ['OpmerkingAlg: Opmerking', 'nota']]) assert.equal(k(d), x, d);
   assert.equal(k('REL08: relaismodule', 0), 'nota', 'aantal 0 is niet gefactureerd');
   assert.deepStrictEqual(splitCode('R9F64220: Automaat\nextra'), { code: 'R9F64220', description: 'Automaat' });
   assert.deepStrictEqual(splitCode('XGB3G1,5-CCA: XGB3G1,5-CCA'), { code: null, description: 'XGB3G1,5-CCA' });
@@ -29,7 +29,7 @@ const { buildDays, regieLines } = require('../src/regie/regieService');
   if (!process.env.TEST_DATABASE_URL) { console.log('INVOICE MATERIALS OK (zonder database)'); return; }
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL }); const { LedgerService } = require('../src/billing/ledgerService');
   const FinanceService = require('../src/billing/financeService'); const { DraftLinks } = require('../src/billing/draftLinks');
-  const wipe = () => pool.query("DELETE FROM tl_invoices; DELETE FROM regie_invoices WHERE project_id LIKE 'im%'; DELETE FROM project_invoice_totals WHERE project_id LIKE 'im%'; DELETE FROM projects WHERE project_id LIKE 'im%'; DELETE FROM deals WHERE deal_id LIKE '%im-%'; DELETE FROM material_line_kinds");
+  const wipe = () => pool.query("DELETE FROM tl_invoices; DELETE FROM regie_invoices WHERE project_id LIKE 'im%'; DELETE FROM project_invoice_totals WHERE project_id LIKE 'im%'; DELETE FROM projects WHERE project_id LIKE 'im%'; DELETE FROM deals WHERE deal_id LIKE '%im-%'; DELETE FROM material_line_kinds; DELETE FROM ledger_edits WHERE key LIKE 'i:%'; DELETE FROM settings WHERE key = 'ledger_editors'");
   await wipe();
   await pool.query("INSERT INTO deals (deal_id, customer, title, deal_closed_at, customer_id, customer_tl_id) VALUES ('regie-im-1','Jan','Regie','2026-12-28','imC','imC'), ('im-2','Jan','PV','2026-01-01','imC',NULL)");
   await pool.query("INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, local_only, legacy_project_id) VALUES ('imp1','regie-im-1','Regiewerken','06',TRUE,NULL), ('imp2','im-2','Zonnepanelen','06',FALSE,'imL2')");
@@ -43,7 +43,7 @@ const { buildDays, regieLines } = require('../src/regie/regieService');
   } };
   const ledger = new LedgerService({ pool, client }); await ledger._save('factuur', Object.values(inv)); await ledger._save('creditnota', (await client.call('creditNotes.list')).data);
   await pool.query("INSERT INTO regie_invoices (project_id, invoice_id) VALUES ('imp1','d')");
-  const s = new InvoiceMaterials({ pool, client }); let r = await s.forCustomer('imC');
+  const s = new InvoiceMaterials({ pool, client, ledger }); const isa = { email: 'isabel@ecofinity.eu' }; let r = await s.forCustomer('imC');
   assert.deepStrictEqual(r.invoices.map((i) => [i.id, i.project && i.project.title, i.credited]), [['d', 'Regiewerken', null], ['b', 'Zonnepanelen', 'volledig'], ['a', null, null]], 'ook zonder project; nooit van een andere klant');
   assert.deepStrictEqual(r.invoices[0].lines.map((l) => l.material), [false, true]); assert.equal(r.pending, 0);
   infos = []; await s.forCustomer('imC'); assert.deepStrictEqual(infos, [], 'niets opnieuw gelezen');
@@ -53,7 +53,13 @@ const { buildDays, regieLines } = require('../src/regie/regieService');
   await s.setKind({ key: 'buis', material: false }, 'S'); r = await s.forCustomer('imC'); assert.deepStrictEqual([r.invoices[2].lines[1].material, r.invoices[2].lines[1].manual], [false, true]);
   await s.setKind({ key: 'buis', material: null }); assert.equal((await s.forCustomer('imC')).invoices[2].lines[1].material, true);
   await assert.rejects(s.setKind({ key: 'BUIS', material: true }), (e) => e.status === 400); await assert.rejects(s.forCustomer("x'"), (e) => e.status === 400);
-  const slow = new InvoiceMaterials({ pool, client, budgetMs: -1 }); await pool.query('UPDATE tl_invoices SET lines = NULL, lines_at = NULL'); assert.equal((await slow.forCustomer('imC')).pending, 3);
+  // zelf toewijzen: enkel in de cockpit, ook zichtbaar in het facturatieoverzicht
+  assert.equal(r.canEdit, false); assert.equal((await s.forCustomer('imC', isa)).canEdit, true); assert.deepStrictEqual(r.choices.map((c) => c.key).sort(), ['d:im-2', 'd:regie-im-1']);
+  const calls = []; const real = client.call; client.call = (ep, b) => { calls.push(ep); return real(ep, b); };
+  await ledger.edit({ key: 'i:a', field: 'item', value: 'd:regie-im-1' }, isa); const at = async () => (await s.forCustomer('imC')).invoices.find((i) => i.id === 'a').project;
+  assert.deepStrictEqual(await at(), { key: 'd:regie-im-1', id: 'imp1', title: 'Regiewerken' }); await ledger.edit({ key: 'i:a', field: 'item', value: null }, isa); assert.equal(await at(), null);
+  assert.deepStrictEqual(calls.filter((x) => !/\.(info|list)$/.test(x)), [], 'niets gewijzigd in Teamleader'); client.call = real;
+  const slow = new InvoiceMaterials({ pool, client, ledger, budgetMs: -1 }); await pool.query('UPDATE tl_invoices SET lines = NULL, lines_at = NULL'); assert.equal((await slow.forCustomer('imC')).pending, 3);
   delete inv.d; assert.deepStrictEqual((await s.forCustomer('imC')).invoices.map((i) => i.id), ['b', 'a'], 'gewist concept'); inv.d = mk('d', 'imC', { status: 'draft', invoice_number: null });
 
   // concept van een regieproject hangt al aan dat project

@@ -44,12 +44,12 @@ class RegieWeekService {
     }
     // facturen van deze klant zonder project (rechtstreeks in Teamleader gemaakt), sinds het eerste werk: staat dit er misschien al op?
     if (out.size) {
-      const inv = await this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.title, i.customer_id FROM tl_invoices i
+      const inv = await this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.title, i.customer_id, e.data->>'item' AS item FROM tl_invoices i LEFT JOIN ledger_edits e ON e.key = 'i:' || i.id
         WHERE i.kind = 'factuur' AND i.project_ref IS NULL AND i.deal_ref IS NULL AND i.customer_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM tl_invoices c WHERE c.kind = 'creditnota' AND c.invoice_ref = i.id AND c.excl >= i.excl)
           AND NOT EXISTS (SELECT 1 FROM cockpit_invoices c WHERE c.invoice_id = i.id) AND NOT EXISTS (SELECT 1 FROM invoice_project_links c WHERE c.invoice_id = i.id) AND NOT EXISTS (SELECT 1 FROM regie_invoices c WHERE c.invoice_id = i.id)
           AND NOT EXISTS (SELECT 1 FROM loose_orders c WHERE c.invoice_id = i.id) AND NOT EXISTS (SELECT 1 FROM interventions c WHERE c.invoice_id = i.id)
         ORDER BY i.invoice_date NULLS LAST`, [[...out.values()].flatMap((x) => x.ids)]);
-      for (const x of out.values()) { x.loose = inv.filter((i) => x.ids.includes(i.customer_id) && (i.status === 'draft' || !i.date || i.date >= x.from)).map((i) => ({ id: i.id, number: i.number, draft: i.status === 'draft', date: i.date, excl: i.excl, title: i.title || '' })); x.old = x.from < addDays(to, -35); delete x.ids; }
+      for (const x of out.values()) { x.loose = inv.filter((i) => x.ids.includes(i.customer_id) && (!i.item || x.projects.some((p) => i.item === `d:${p.dealId}`)) && (i.status === 'draft' || !i.date || i.date >= x.from)).map((i) => ({ id: i.id, number: i.number, draft: i.status === 'draft', date: i.date, excl: i.excl, title: i.title || '' })); x.old = x.from < addDays(to, -35); delete x.ids; }
     }
     const missing = rows.filter((r) => r.state === 'verslag' && r.visitType === 'werk' && r.endDate <= to && r.endDate >= SINCE).length;
     return { until: to, today: FMT_DAY.format(now), lastSunday: lastSunday(FMT_DAY.format(now)), items: [...out.values()], later: [...new Set(later)], missing };

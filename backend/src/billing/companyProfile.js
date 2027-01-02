@@ -239,8 +239,9 @@ class CompanyProfileService {
       if (!/^[a-z][a-z0-9_]{0,30}$/.test(k) || typeof v !== 'string') continue;
       if (v.trim()) texts[k] = v.slice(0, 4000); else delete texts[k];
     }
-    const s = (v) => String(v == null ? '' : v).trim().slice(0, 120);
-    const team = b.patch && !Array.isArray(b.team) ? old.team : (Array.isArray(b.team) ? b.team : []).slice(0, 40).map((t) => ({ name: s(t.name), role: s(t.role), form: s(t.form), time: s(t.time) })).filter((t) => t.name || t.role);
+    const s = (v) => String(v == null ? '' : v).trim().slice(0, 120); const day = (v) => (/^(19|20)\d\d-\d\d-\d\d$/.test(String(v || '')) && !Number.isNaN(Date.parse(v)) ? String(v) : '');
+    const team = b.patch && !Array.isArray(b.team) ? old.team : (Array.isArray(b.team) ? b.team : []).slice(0, 40).map((t) => ({ name: s(t.name), role: s(t.role), form: s(t.form), time: s(t.time),
+      kind: ['arbeider', 'bediende'].includes(t.kind) ? t.kind : '', pct: Number(t.pct) > 0 && Number(t.pct) <= 100 ? Number(t.pct) : null, from: day(t.from), to: day(t.to) })).filter((t) => t.name || t.role);
     const group = b.patch && !b.group ? old.group : cleanGroup(b.group);
     await this.pool.query("INSERT INTO settings (key, value) VALUES ('company_profile', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ texts, team, group, savedAt: new Date().toISOString() })]);
     return this.answers();

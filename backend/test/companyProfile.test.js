@@ -32,6 +32,12 @@ assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual
 const wages = new Function(`${/function cpWages\(rows\)\{.*\}/.exec(html)[0]}; return cpWages;`)(); // eslint-disable-line no-new-func
 assert.deepStrictEqual(wages([{ name: 'Bezoldigingen arbeiders', amount: 100 }, { name: 'Werkgeversbijdragen RSZ bedienden', amount: 40 }, { name: 'Terug voorz vakgeld arbeiders', amount: -10 }, { name: 'Maaltijdcheques', amount: 5 }]), { workers: 90, staff: 40, shared: 5, total: 135 });
 assert.strictEqual(wages(undefined).total, 0);
+// FTE: percentage maal deel van het jaar in dienst; lopend jaar over de verstreken dagen
+const fte = new Function(`${/function cpFte\(team, year, asOf\)\{[\s\S]*?\n\}/.exec(html)[0]}; return cpFte;`)(); // eslint-disable-line no-new-func
+const staff = [{ kind: 'arbeider' }, { kind: 'arbeider', pct: 60, from: '2024-03-01' }, { kind: 'bediende', pct: 50, to: '2025-06-30' }, { kind: '', name: 'bestuurder' }];
+const near = (o, w) => assert.ok(Object.keys(w).every((k) => Math.abs(o[k] - w[k]) < 0.005), JSON.stringify(o));
+near(fte(staff, 2025, '2025-12-31'), { workers: 1.6, staff: 0.248, total: 1.848 }); near(fte(staff, 2026, '2026-12-31'), { workers: 1.6, staff: 0, total: 1.6 });
+near(fte([{ kind: 'arbeider', from: '2026-02-01' }], 2026, '2026-02-28'), { workers: 28 / 59 }); assert.strictEqual(fte([{ name: 'x' }], 2026), null);
 
 (async () => {
   const acc = (o) => Object.entries(o).map(([code, [description, amount]]) => ({ code, description, amount }));
@@ -44,7 +50,9 @@ assert.strictEqual(wages(undefined).total, 0);
   assert.deepStrictEqual(b.marketing.map((x) => x.amount), [60]); assert.deepStrictEqual(b.director.map((x) => x.amount), [30]); assert.deepStrictEqual(b.fixed.map((x) => x.name), ['Installaties, machines en gereedschap']);
   assert.strictEqual(b.financialDebt, 120); assert.strictEqual(b.netDebt, -80); assert.strictEqual(b.totalDebts, 210);
   await svc.save({ texts: { goals: 'groeien', 'x-y': 'nee', a: 5 }, team: [{ name: 'Jan', role: 'Technieker', extra: 1 }, {}], group: { name: 'B', years: {} } });
-  const a = await svc.answers(); assert.deepStrictEqual(a.texts, { goals: 'groeien' }); assert.deepStrictEqual(a.team, [{ name: 'Jan', role: 'Technieker', form: '', time: '' }]);
+  const a = await svc.answers(); assert.deepStrictEqual(a.texts, { goals: 'groeien' }); assert.deepStrictEqual(a.team, [{ name: 'Jan', role: 'Technieker', form: '', time: '', kind: '', pct: null, from: '', to: '' }]);
+  await svc.save({ patch: true, team: [{ name: 'An', kind: 'arbeider', pct: '60', from: '2024-01-01', to: 'x' }, { name: 'Jan', kind: 'baas', pct: 500 }] }); assert.deepStrictEqual((await svc.answers()).team.map((x) => [x.kind, x.pct, x.from, x.to]), [['arbeider', 60, '2024-01-01', ''], ['', null, '', '']]);
+  await svc.save({ patch: true, team: [{ name: 'Jan', role: 'Technieker' }] });
   // automatisch bewaren: enkel wat meegestuurd is wijzigt, ook als twee bewaringen tegelijk binnenkomen
   await Promise.all([svc.save({ patch: true, texts: { usp: 'service' } }), svc.save({ patch: true, texts: { market: 'groeit' } })]);
   const pt = await svc.answers(); assert.deepStrictEqual(pt.texts, { goals: 'groeien', usp: 'service', market: 'groeit' }); assert.strictEqual(pt.team.length, 1);
