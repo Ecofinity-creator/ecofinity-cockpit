@@ -54,7 +54,7 @@ const BillingService = require('../src/billing/billingService');
   await assert.rejects(() => dl.link('weg', 'lp1'), /bestaat niet meer/);
   await assert.rejects(() => dl.link('i4', 'lp3'), /niet gekoppeld aan de projectmodule/);
   await pool.query("INSERT INTO cockpit_invoices (project_id, installment, invoice_id) VALUES ('lp2','bestelling','i4')");
-  await assert.rejects(() => dl.link('i4', 'lp1'), /ander project/);
+  await assert.rejects(() => dl.link('i4', 'lp1'), /gemaakt voor het project "Zonnepanelen"/);
   await pool.query("DELETE FROM cockpit_invoices WHERE project_id = 'lp2'");
   ignore = true;
   await assert.rejects(() => dl.link('i4', 'lp1'), /niet overgenomen/);

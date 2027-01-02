@@ -11,6 +11,8 @@ const { setEventProject } = require('../planning/eventProject');
 const { isRegieDeal } = require('./regieDeal');
 const { cleanTariffs, getTariffs } = require('./tariffs');
 
+const { createHash } = require('crypto');
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ID_RE = /^[A-Za-z0-9-]{1,80}$/;
@@ -49,7 +51,7 @@ const fmtDate = (d) => d.split('-').reverse().join('/');
  * Wat al op een regiefactuur staat, komt niet terug. Materiaal komt aan € 0: prijs in te vullen op het concept.
  */
 function regieLines(days, { rate, kmPrice, travelRate, perPerson, minHours = 0, route, title = '' }) {
-  const lines = []; const keys = []; let hours = 0; let km = 0; let travel = 0; let trips = 0; let materials = 0;
+  const lines = []; const keys = []; let hours = 0; let km = 0; let travel = 0; let trips = 0; let materials = 0; let late = 0;
   for (const d of days) {
     const rows = d.rows.filter((r) => r.on && !r.billed); const section = [/^regie/i.test(title) ? null : 'Regiewerken', title, fmtDate(d.date)].filter(Boolean).join(' ');
     const add = (l) => lines.push({ section, date: d.date, ...l });
@@ -72,9 +74,27 @@ function regieLines(days, { rate, kmPrice, travelRate, perPerson, minHours = 0, 
       for (const [description, quantity] of list) if (quantity > 0) { add({ description, quantity, unit: 'uur', amount: price }); travel += quantity; }
       km += dist; trips += d.trips; keys.push(`t:${d.date}`);
     }
-    for (const m of d.materials) if (!m.billed && m.on !== false) { add({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); }
+    for (const m of d.materials) if (!m.billed && m.on !== false) { add({ description: m.desc, quantity: m.qty, amount: 0 }); materials += 1; if (!keys.includes(m.key)) keys.push(m.key); if (m.billKey) keys.push(m.billKey); if (m.late) late += 1; }
   }
-  return { lines, keys, hours: r2(hours), km: r2(km), travel: r2(travel), trips, materials, total: r2(lines.reduce((s, l) => s + r2(l.quantity * l.amount), 0)) };
+  return { lines, keys, hours: r2(hours), km: r2(km), travel: r2(travel), trips, materials, late, total: r2(lines.reduce((s, l) => s + r2(l.quantity * l.amount), 0)) };
+}
+
+/**
+ * Materiaal van een werkbon: wat al gefactureerd is en wat er nog op moet. "m:<werkbon>" = er is materiaal van die bon
+ * gefactureerd; "m:<werkbon>:<omschrijving>:<aantal>:<volgnummer>" = welk. Zo komt materiaal dat later op de bon bijkomt
+ * (of een hoger aantal) toch nog op een factuur. Facturen van voor deze sleutels: enkel de eerste, alles geldt als gefactureerd.
+ */
+const matHash = (desc) => createHash('sha1').update(String(desc || '').toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 10);
+function splitMaterials(w, billed) {
+  const base = `m:${w.id}`; const had = billed.has(base); const left = new Map(); const seq = new Map(); let detailed = false;
+  if (had) for (const k of billed) if (k.startsWith(`${base}:`)) { const [, , h, q, n] = k.split(':'); detailed = true; left.set(h, (left.get(h) || 0) + Number(q)); seq.set(h, Math.max(seq.get(h) || 0, Number(n) || 0)); }
+  return (w.materials || []).flatMap((m) => {
+    const qty = Number(m.qty) || 1; const h = matHash(m.desc); const done = !had ? 0 : !detailed ? qty : Math.min(qty, left.get(h) || 0); const open = Math.round((qty - done) * 10000) / 10000;
+    const x = { desc: m.desc, ref: w.ref, key: base }; const out = []; left.set(h, Math.max(0, (left.get(h) || 0) - done));
+    if (done > 0) out.push({ ...x, qty: done, billed: true });
+    if (open > 0) { const n = (seq.get(h) || 0) + 1; seq.set(h, n); out.push({ ...x, qty: open, billed: false, billKey: `${base}:${h}:${open}:${n}`, ...(had ? { late: true } : {}) }); }
+    return out;
+  });
 }
 
 /** Uren en werkbonnen -> dagen met totalen (pure functie, getest). */
@@ -90,7 +110,7 @@ function buildDays({ entries = [], workOrders = [], state = {}, billed = new Set
   const timed = new Set([...days.keys()]);
   for (const w of workOrders) {
     const d = day(w.date); const double = timed.has(w.date); const key = `w:${w.id}`;
-    d.orders.push(w); d.materials.push(...(w.materials || []).map((m) => ({ desc: m.desc, qty: Number(m.qty) || 1, ref: w.ref, key: `m:${w.id}`, on: !off[`m:${w.id}`], billed: billed.has(`m:${w.id}`) })));
+    d.orders.push(w); d.materials.push(...splitMaterials(w, billed).map((m) => ({ ...m, on: !off[`m:${w.id}`] })));
     if (w.hours > 0) d.rows.push({ key, kind: 'werkbon', ref: w.ref, workOrderId: w.id, user: w.technicians || w.createdBy || null, start: w.start, end: w.end, hours: r2(w.hours), text: w.text || '', invoiceable: null, double, on: key in off ? !off[key] : !double, billed: billed.has(key) });
   }
   const out = [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => {
@@ -181,7 +201,7 @@ class RegieService {
     else if (!(prices.rate > 0)) blocked = 'Vul het uurtarief in bij het regie-overzicht op de projectpagina.';
     else if (x.trips && route.km == null) blocked = 'De afstand is niet gekend. Vul ze in bij het regie-overzicht op de projectpagina.';
     else if (x.trips && prices.kmPrice == null) blocked = 'Vul de prijs per kilometer in bij het regie-overzicht op de projectpagina (0 mag ook).';
-    return { ...x, blocked, warnings: x.materials ? [`${x.materials} materiaallijn${x.materials === 1 ? '' : 'en'} aan € 0: vul de prijs in op het concept.`] : [], lastDay: days.filter((d) => d.hours > 0 || d.trips > 0).map((d) => d.date).pop() || null };
+    return { ...x, blocked, warnings: [...(x.materials ? [`${x.materials} materiaallijn${x.materials === 1 ? '' : 'en'} aan € 0: vul de prijs in op het concept.`] : []), ...(x.late ? [`${x.late} keer materiaal dat op een werkbon bijkwam of wijzigde nadat die al gefactureerd was. Kijk na of het nog niet op een vorige factuur staat.`] : [])], lastDay: days.filter((d) => d.hours > 0 || d.trips > 0).map((d) => d.date).pop() || null };
   }
 
   /** Voor de conceptfactuur bij het doorschuiven: null bij een project met vaste prijs. */
@@ -285,7 +305,7 @@ class RegieService {
     const [prices, route, billed] = await Promise.all([this._prices(state), this._route(p.project_id, state), this._billed(p.project_id)]); const built = buildDays({ entries, workOrders: wos, state, billed: billed.set });
     const { lines, keys, ...draft } = this._draft(built.days, prices, route);
     const told = ((await this.pool.query('SELECT told FROM project_regie WHERE project_id = $1', [p.project_id])).rows[0] || {}).told || null;
-    return { projectId: p.project_id, customer: p.customer, title: p.project_title || p.deal_title, ordered: p.ordered, regieProject: isRegieDeal(p.deal_id), told, ...built, prices, route, draft, invoices: billed.invoices, state,
+    return { projectId: p.project_id, customer: p.customer, customerId: p.customer_id || null, title: p.project_title || p.deal_title, ordered: p.ordered, regieProject: isRegieDeal(p.deal_id), told, ...built, prices, route, draft, invoices: billed.invoices, state,
       open: open.filter((e) => !isCall(e.text)).map((e) => ({ id: e.id, date: e.date, user: e.user, start: e.start, end: e.end, hours: r2(e.hours), text: cleanText(e.text) })), refreshedAt: (this.time.lastRun && this.time.lastRun.at) || null };
   }
 
@@ -349,4 +369,4 @@ class RegieService {
   }
 }
 
-module.exports = { RegieService, buildDays, regieLines, firstNames, missingHours, cleanState, daySummary };
+module.exports = { splitMaterials, RegieService, buildDays, regieLines, firstNames, missingHours, cleanState, daySummary };

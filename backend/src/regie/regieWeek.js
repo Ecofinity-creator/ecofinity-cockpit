@@ -36,7 +36,7 @@ class RegieWeekService {
       const days = buildDays({ entries, workOrders: wos, state, billed: billed.get(p.project_id) || new Set() }).days.filter((d) => (!p.closed || d.date >= SINCE) && (d.rows.some((r) => r.on && !r.billed && r.hours > 0) || (d.trips > 0 && !d.tripBilled) || d.materials.some((m) => !m.billed && m.on !== false)));
       const now2 = days.filter((d) => d.date <= to); if (days.length && !now2.length) later.push(p.customer); if (!now2.length) continue;
       const viaTicket = p.ticket_id && isRegieDeal(p.deal_id); const key = viaTicket ? `t:${p.ticket_id}` : `p:${p.project_id}`; const ids = [p.customer_id, p.customer_tl_id].filter(Boolean);
-      if (!out.has(key)) out.set(key, { key, customer: p.customer, ticket: viaTicket ? { id: p.ticket_id, number: p.ticket, subject: p.subject } : null, projects: [], from: now2[0].date, to: now2[now2.length - 1].date, hours: 0, open: [], ids: [] });
+      if (!out.has(key)) out.set(key, { key, customer: p.customer, customerId: p.customer_tl_id || p.customer_id || null, ticket: viaTicket ? { id: p.ticket_id, number: p.ticket, subject: p.subject } : null, projects: [], from: now2[0].date, to: now2[now2.length - 1].date, hours: 0, open: [], ids: [] });
       const x = out.get(key); x.ids.push(...ids); x.projects.push({ id: p.project_id, dealId: p.deal_id, title: p.title, final: p.final && !viaTicket }); x.hours = r2(x.hours + now2.reduce((s, d) => s + d.rows.filter((r) => r.on && !r.billed).reduce((a, r) => a + r.hours, 0), 0));
       x.from = [x.from, now2[0].date].sort()[0]; x.to = [x.to, now2[now2.length - 1].date].sort().pop();
       // werk van deze klant waarvan de werkbon of het project nog ontbreekt: eerst oplossen, anders moet er later een tweede factuur komen

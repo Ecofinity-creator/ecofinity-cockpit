@@ -287,6 +287,7 @@ async function main() {
     timeService.stock = stockService;
     const companyProfile = new (require('./billing/companyProfile').CompanyProfileService)({ pool, yuki: yukiService });
     ledgerService = new (require('./billing/ledgerService').LedgerService)({ pool, client });
+    app.use('/api/finance/materiaal', require('./api/invoiceMaterialRoutes')({ materials: new (require('./billing/invoiceMaterials').InvoiceMaterials)({ pool, client }), allowedOrigins: config.allowedOrigins }));
     app.use('/api/finance/facturatie', require('./api/ledgerRoutes')({ ledger: ledgerService, allowedOrigins: config.allowedOrigins }));
     const regieProjects = new (require('./regie/regieProjectService').RegieProjectService)({ pool, projectsRepo, syncEngine, client });
     const openWork = new (require('./regie/openWorkService').OpenWorkService)({ pool, client, timeService, regieProjects });

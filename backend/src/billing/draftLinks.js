@@ -45,8 +45,8 @@ class DraftLinks {
     if (!p.local_only && !p.legacy_project_id) throw fail(409, 'Dit project is niet gekoppeld aan de projectmodule van Teamleader. Koppel het concept in Teamleader zelf.');
     const before = await this._draft(invoiceId);
     // schijf die de cockpit zelf maakte: hoort bij dat project, anders wordt ze daar opnieuw gefactureerd
-    const own = (await this.pool.query('SELECT project_id FROM cockpit_invoices WHERE invoice_id = $1 UNION SELECT project_id FROM regie_invoices WHERE invoice_id = $1', [invoiceId])).rows;
-    if (own.length && !own.some((r) => r.project_id === projectId)) throw fail(409, 'Dit concept werd door de cockpit gemaakt voor een ander project en kan niet verhangen worden.');
+    const own = (await this.pool.query('SELECT x.project_id, COALESCE(p.project_title, d.title) AS title FROM (SELECT project_id FROM cockpit_invoices WHERE invoice_id = $1 UNION SELECT project_id FROM regie_invoices WHERE invoice_id = $1) x LEFT JOIN projects p ON p.project_id = x.project_id LEFT JOIN deals d ON d.deal_id = p.deal_id', [invoiceId])).rows;
+    if (own.length && !own.some((r) => r.project_id === projectId)) throw fail(409, `Dit concept is gemaakt voor het project "${own[0].title || 'onbekend'}" en hoort daar al bij. Is dat het verkeerde project, verplaats dan de uren of maak het concept opnieuw.`);
     const old = (await this.pool.query(
       `SELECT t.project_id, p.legacy_project_id, p.local_only, p.deal_id FROM project_invoice_totals t JOIN projects p ON p.project_id = t.project_id
         WHERE t.project_id <> $2 AND COALESCE(t.invoices, '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id', $1::text))`, [invoiceId, projectId])).rows;

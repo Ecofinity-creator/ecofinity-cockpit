@@ -2027,3 +2027,15 @@ CREATE TABLE IF NOT EXISTS machines (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_machines_location ON machines(location_id);
+
+-- Al gefactureerd materiaal: lijnen van de factuur ([{ s: blok, d: omschrijving, q: aantal, p: prijs, t: totaal, u: eenheid }]); NULL = nog in te lezen
+ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS lines JSONB;
+ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS lines_at TIMESTAMPTZ;
+ALTER TABLE tl_invoices ADD COLUMN IF NOT EXISTS tl_updated TEXT;
+-- Verbetering per omschrijving: wel of geen materiaal
+CREATE TABLE IF NOT EXISTS material_line_kinds (
+  key        TEXT PRIMARY KEY,
+  material   BOOLEAN NOT NULL,
+  author     TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
