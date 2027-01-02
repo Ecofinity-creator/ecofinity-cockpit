@@ -11,5 +11,7 @@ module.exports = function buildInvoiceMaterialRouter({ materials, allowedOrigins
   const wrap = (fn) => async (req, res) => { try { res.json(await fn(req)); } catch (err) { const s = err.status && err.status < 500 ? err.status : 502; if (s === 502) console.error('[gefactureerd materiaal]', err.message); res.status(s).json({ error: err.message }); } };
   router.get('/', wrap((req) => materials.forCustomer(req.query.klant, req.user || null)));
   router.post('/soort', wrap((req) => materials.setKind(req.body || {}, (req.user && req.user.name) || null)));
+  router.post('/samen', wrap((req) => materials.join(req.body || {}, req.user || null)));
+  router.post('/los', wrap((req) => materials.leave(req.body || {}, req.user || null)));
   return router;
 };

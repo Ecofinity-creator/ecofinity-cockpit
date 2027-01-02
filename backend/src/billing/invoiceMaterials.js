@@ -61,10 +61,45 @@ class InvoiceMaterials {
     } catch (e) { if (e.status === 404) return false; throw e; }
   }
 
+  /** Alle id's waaronder deze klanten gekend zijn (contact en bedrijf op dezelfde deal). */
+  async _ids(list) {
+    return [...new Set([...list, ...(await this._q('SELECT DISTINCT customer_id, customer_tl_id FROM deals WHERE customer_id = ANY($1) OR customer_tl_id = ANY($1)', [list])).flatMap((r) => [r.customer_id, r.customer_tl_id])].filter(Boolean))];
+  }
+
+  /** Klanten die samen horen met deze klant, deze klant zelf inbegrepen; leeg = geen koppeling. */
+  async _group(customerId) {
+    const ids = await this._ids([customerId]);
+    return (await this._q('SELECT customer_id AS id, name FROM customer_groups WHERE group_key IN (SELECT group_key FROM customer_groups WHERE customer_id = ANY($1)) ORDER BY created_at, customer_id', [ids])).map((g) => ({ ...g, self: ids.includes(g.id) }));
+  }
+
+  /** Twee klanten samennemen (bestaande groepen vloeien samen). Enkel in de cockpit. */
+  async join({ a, b } = {}, user = null) {
+    await this.ledger._assertEdit(user); const ok = (x) => x && ID_RE.test(String(x.id || '')) && String(x.name || '').trim();
+    if (!ok(a) || !ok(b)) throw fail(400, 'Kies een klant.'); if ((await this._ids([a.id])).includes(b.id)) throw fail(400, 'Dat is dezelfde klant.');
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      const had = new Map(); for (const x of [a, b]) had.set(x.id, ((await c.query('SELECT group_key FROM customer_groups WHERE customer_id = ANY($1) LIMIT 1', [await this._ids([x.id])])).rows[0] || {}).group_key); // eslint-disable-line no-await-in-loop
+      const key = had.get(a.id) || had.get(b.id) || a.id;
+      if (had.get(b.id) && had.get(b.id) !== key) await c.query('UPDATE customer_groups SET group_key = $1 WHERE group_key = $2', [key, had.get(b.id)]);
+      for (const x of [a, b]) if (!had.get(x.id)) await c.query('INSERT INTO customer_groups (customer_id, group_key, name, author) VALUES ($1,$2,$3,$4) ON CONFLICT (customer_id) DO NOTHING', [x.id, key, String(x.name).trim().slice(0, 200), (user && user.name) || null]); // eslint-disable-line no-await-in-loop
+      await c.query('COMMIT');
+    } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+    return { ok: true };
+  }
+
+  /** Eén klant uit de groep halen; blijft er maar één over, dan vervalt de groep. */
+  async leave({ id } = {}, user = null) {
+    await this.ledger._assertEdit(user); if (!ID_RE.test(String(id || ''))) throw fail(400, 'Ongeldige klant.');
+    const r = (await this._q('DELETE FROM customer_groups WHERE customer_id = $1 RETURNING group_key', [id]))[0];
+    if (r) await this.pool.query('DELETE FROM customer_groups WHERE group_key = $1 AND (SELECT count(*) FROM customer_groups WHERE group_key = $1) < 2', [r.group_key]);
+    return { ok: true };
+  }
+
   async forCustomer(customerId, user = null) {
     if (!ID_RE.test(String(customerId || ''))) throw fail(400, 'Ongeldige klant.');
-    const ids = [...new Set([customerId, ...(await this._q('SELECT DISTINCT customer_id, customer_tl_id FROM deals WHERE customer_id = $1 OR customer_tl_id = $1', [customerId])).flatMap((r) => [r.customer_id, r.customer_tl_id])].filter(Boolean))];
-    const load = () => this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.web_url, i.lines, i.lines_at,
+    const group = await this._group(customerId); const ids = await this._ids([customerId, ...group.map((g) => g.id)]);
+    const load = () => this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.customer_name, i.web_url, i.lines, i.lines_at,
         COALESCE((SELECT sum(c.excl) FROM tl_invoices c WHERE c.kind = 'creditnota' AND c.invoice_ref = i.id), 0)::float8 AS credited
       FROM tl_invoices i WHERE i.kind = 'factuur' AND i.customer_id = ANY($1) ORDER BY (i.status = 'draft') DESC, i.invoice_date DESC NULLS LAST, i.number DESC`, [ids]);
     let rows = await load(); const start = Date.now(); const gone = new Set(); let error = null;
@@ -78,12 +113,12 @@ class InvoiceMaterials {
     const [{ homes, choices }, kinds, units, canEdit] = await Promise.all([this._homes(ids), this._q('SELECT key, material FROM material_line_kinds'), this._unitNames(), this.ledger.canEdit(user)]);
     const own = new Map(kinds.map((k) => [k.key, k.material]));
     const invoices = rows.filter((r) => r.lines).map((r) => ({
-      id: r.id, number: r.number, draft: r.status === 'draft', date: r.date, excl: r.excl, url: r.web_url, project: homes.get(r.id) || null,
+      id: r.id, number: r.number, draft: r.status === 'draft', date: r.date, excl: r.excl, customer: r.customer_name || null, url: r.web_url, project: homes.get(r.id) || null,
       credited: r.credited > 0 ? (r.credited >= r.excl - 0.01 ? 'volledig' : 'deels') : null,
       lines: r.lines.map((l) => { const x = splitCode(l.d); const key = keyOf(l.d); const kind = lineKind(x.description, l.q); const manual = own.has(key);
         return { section: l.s, code: x.code, description: x.description, quantity: l.q, unit: units.get(l.u) || null, price: l.p, total: l.t, kind, key, manual, material: !!Number(l.q) && (manual ? own.get(key) : kind === 'materiaal') }; }),
     }));
-    return { customerId, invoices, choices, canEdit, pending: rows.filter((r) => !r.lines).length, error, quoteOnly: invoices.filter((i) => i.lines.some((l) => l.kind === 'schijf') && !i.lines.some((l) => l.material)).length };
+    return { customerId, group: group.length > 1 ? group : [], invoices, choices, canEdit, pending: rows.filter((r) => !r.lines).length, error, quoteOnly: invoices.filter((i) => i.lines.some((l) => l.kind === 'schijf') && !i.lines.some((l) => l.material)).length };
   }
 
   /**
@@ -96,7 +131,7 @@ class InvoiceMaterials {
       const mine = ids.includes(c.customerId);
       for (const w of c.items) {
         if (!w.loose) for (const l of w.lines) if (l.key && l.key.startsWith('i:')) homes.set(l.key.slice(2), { key: w.key, id: w.projectId || null, title: w.title || 'Project' });
-        if (mine && !w.loose) choices.push({ key: w.key, title: w.title || 'Project', closed: !!w.closed, date: w.ok || w.date || null });
+        if (mine && !w.loose) choices.push({ key: w.key, title: w.title || 'Project', customer: c.customer, closed: !!w.closed, date: w.ok || w.date || null });
       }
     }
     return { homes, choices: choices.reverse() };
