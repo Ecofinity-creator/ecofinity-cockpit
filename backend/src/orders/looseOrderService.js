@@ -264,6 +264,13 @@ class LooseOrderService {
   }
 
   /** Artikels zoeken in de Teamleader-productendatabank (naam, code, verkoopprijs excl. btw). */
+  /** Verkoopprijs van één artikel: products.list geeft die niet mee, products.info wel. */
+  async productPrice(id) {
+    if (!/^[0-9a-f-]{8,64}$/i.test(String(id || '')) || !this.client) return { price: null };
+    const p = ((await this.client.call('products.info', { id })) || {}).data || {};
+    return { price: p.selling_price && p.selling_price.amount != null ? Number(p.selling_price.amount) : null };
+  }
+
   async products(q) {
     const term = txt(q, 80);
     if (!term || term.length < 2 || !this.client) return [];

@@ -192,6 +192,7 @@ class AssemblyService {
         try { tl = (await this.client.call('products.add', { ...body, ...(cat ? { product_category_id: cat } : {}) })).data.id; } catch (e) { throw fail(e.status && e.status < 500 ? 409 : 502, `Teamleader weigert het artikel: ${e.message}`); }
       }
       await this.pool.query('UPDATE assemblies SET tl_product_id = $2, pushed_purchase = $3, pushed_selling = $4, pushed_at = now(), pushed_by = $5, dirty = FALSE WHERE id = $1', [n, tl, a.price.purchase, a.price.selling, author]);
+      await this.pool.query('INSERT INTO assembly_versions (assembly_id, tl_product_id, hours, items) VALUES ($1,$2,$3,$4)', [n, tl, a.hours, JSON.stringify(a.items.map((i) => { const p = byId.get(i.productId); return { name: p.name, code: p.code, unit: p.unit, quantity: i.quantity }; }))]);
       console.log(`[samenstelling] ${a.code} -> ${tl} (${author || 'onbekend'})`);
       // nalezen wat Teamleader ervan gemaakt heeft
       const after = ((await this.client.call('products.info', { id: tl }).catch(() => null)) || {}).data; let warning = null;

@@ -629,7 +629,7 @@ class InspectionReportService {
     if (inv.state === 'done') throw fail(409, 'Er werd al een conceptfactuur gemaakt.');
     const last = (await this._prices())[r.kind] || {};
     const label = KIND_LABEL[r.kind] ? KIND_LABEL[r.kind].toLowerCase() : 'elektrische installatie';
-    const [vat, products] = await Promise.all([this.orders.vatSuggestion(r.customer_tl_type, r.customer_tl_id), this.orders.products('keuring').catch(() => [])]);
+    const [vat, products] = await Promise.all([this.orders.vatSuggestion(r.customer_tl_type, r.customer_tl_id), this.orders.products('keuring').then((l) => Promise.all(l.map(async (p, i) => (p.price == null && i < 8 && this.orders.productPrice ? { ...p, ...(await this.orders.productPrice(p.id).catch(() => ({}))) } : p)))).catch(() => [])]);
     return { customer: r.customer, order: inv.order || null, error: inv.error || null, products,
       description: last.description || `Keuring ${label}`, productId: last.productId || null, unitPrice: last.unitPrice != null ? last.unitPrice : null, vatRate: vat.rate, vatSource: vat.source };
   }

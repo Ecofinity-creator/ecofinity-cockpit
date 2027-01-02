@@ -39,6 +39,7 @@ const build = require('../src/api/looseOrderRoutes');
     if (ep === 'invoices.info') return { data: { invoice_number: '2026/0412', invoice_date: '2026-11-03', grouped_lines: [{ line_items: [{ tax: { id: 't6' } }, { tax: { id: 't6' } }] }] } };
     if (ep === 'contacts.info') return { data: { payment_term: { type: 'after_invoice_date', days: 14 } } };
     if (ep === 'invoices.draft') { drafts.push(body); return { data: { id: 'draft-1' } }; }
+    if (ep === 'products.info') return { data: { id: body.id, selling_price: { amount: 7.1 } } };
     if (ep === 'products.list') return { data: [{ id: 'p1', name: 'Stopcontact Niko', code: 'NK1', selling_price: { amount: 12.5 } }] };
     throw new Error(ep);
   } };

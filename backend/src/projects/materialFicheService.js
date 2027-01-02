@@ -9,6 +9,7 @@
  */
 const { phaseByCode, COCKPIT_PHASES } = require('../phases/phaseModel');
 const { pickAcceptedQuotation } = require('../billing/billingPlan');
+const { assembliesOn, productOf } = require('../products/assemblyContent');
 
 /** Platte tekst uit een (markdown-)omschrijving van Teamleader. */
 const plain = (t) => String(t || '').replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
@@ -35,23 +36,27 @@ function isMaterial(l, strict = false) {
   return !strict;
 }
 /** Wat moet er mee naar de werf: enkel materiaal van de aanvaarde offerte, ZONDER prijzen en zonder werk (pure functie, getest). */
-function workLines(quotation) {
+/** assemblies: inhoud van samengestelde artikelen; hun onderdelen staan bij de lijn en opgeteld in een laatste blok. */
+function workLines(quotation, assemblies = new Map()) {
   if (!quotation) return null;
   const all = (quotation.grouped_lines || []).flatMap((g) => g.line_items || []);
-  const strict = all.some((l) => (purchaseOf(l) || 0) > 0);
-  const groups = [];
+  const strict = all.some((l) => !assemblies.has(productOf(l)) && (purchaseOf(l) || 0) > 0); // een samenstelling heeft er altijd een
+  const groups = []; const parts = new Map(); const nr = (n) => String(Math.round(n * 1000) / 1000).replace('.', ',');
+  const isSet = (l) => assemblies.has(productOf(l)) && Number(l.quantity) > 0;
+  const partsOf = (l) => { const q = Number(l.quantity); return assemblies.get(productOf(l)).items.map((i) => { const k = `${i.code || ''}|${i.name}|${i.unit || ''}`; const n = q * Number(i.quantity); const p = parts.get(k) || { quantity: 0, unit: i.unit || null, description: String(i.name).slice(0, 300), details: null }; p.quantity = Math.round((p.quantity + n) * 1000) / 1000; parts.set(k, p); return `${nr(n)} ${i.unit || 'x'} ${i.name}`; }); };
   for (const g of quotation.grouped_lines || []) {
-    if (WORK_SECTION.test(String((g.section && g.section.title) || '').trim())) continue; // hele sectie "Werk", "Arbeid", ...
+    const work = WORK_SECTION.test(String((g.section && g.section.title) || '').trim()); if (work && !(g.line_items || []).some(isSet)) continue; // hele sectie "Werk", "Arbeid", ...
     const notes = NOTE_SECTION.test(String((g.section && g.section.title) || '').trim());
     // opmerkingen (bv. "equalizer aan de P1-poort") blijven: nuttig op de werf, geen werk of prijzen
-    const items = (g.line_items || []).filter((l) => notes || /^\s*opmerking/i.test(plain(l.description)) || isMaterial(l, strict)).map((l) => ({
+    const items = (g.line_items || []).filter((l) => isSet(l) || (!work && (notes || /^\s*opmerking/i.test(plain(l.description)) || isMaterial(l, strict)))).map((l) => ({
       quantity: l.quantity == null ? null : Number(l.quantity),
       unit: l.unit && l.unit.name ? String(l.unit.name) : null,
       description: plain(l.description).slice(0, 300),
-      details: plain(l.extended_description).slice(0, 1500) || null,
+      details: (isSet(l) ? `Onderdelen voor ${nr(Number(l.quantity))} x:\n${partsOf(l).join('\n')}` : plain(l.extended_description)).slice(0, 1500) || null,
     })).filter((l) => l.description);
     if (items.length) groups.push({ section: g.section && g.section.title ? String(g.section.title) : null, items });
   }
+  if (parts.size) groups.push({ section: 'Onderdelen voor de samengestelde artikelen (totaal)', items: [...parts.values()] });
   return { quotation: quotation.name || null, groups };
 }
 
@@ -96,7 +101,7 @@ class MaterialFicheService {
           // eslint-disable-next-line no-await-in-loop
           try { qs.push((await this.client.call('quotations.info', { id: q.id })).data); } catch (e) { console.warn('[materiaalfiche] offerte:', e.message); }
         }
-        lines = workLines(pickAcceptedQuotation(qs));
+        const accepted = pickAcceptedQuotation(qs); lines = workLines(accepted, await assembliesOn(this.pool, accepted));
         const lead = (d.lead && d.lead.customer) || null;
         if (lead) { custType = lead.type; custId = lead.id; }
       } catch (e) { console.warn('[materiaalfiche] deal:', e.message); }
