@@ -2117,3 +2117,6 @@ SELECT a.id, a.tl_product_id, COALESCE(a.hours, 0),
   FROM assemblies a
  WHERE a.tl_product_id IS NOT NULL AND EXISTS (SELECT 1 FROM assembly_items i WHERE i.assembly_id = a.id)
    AND NOT EXISTS (SELECT 1 FROM assembly_versions v WHERE v.assembly_id = a.id);
+-- Toeslag regie: werkuren in de prijs van een samenstelling (tellen niet mee in regie) en prijssoort van een losse bestelling
+ALTER TABLE assembly_versions ADD COLUMN IF NOT EXISTS labour NUMERIC(12,2);
+ALTER TABLE loose_orders ADD COLUMN IF NOT EXISTS regie_prices BOOLEAN NOT NULL DEFAULT FALSE;

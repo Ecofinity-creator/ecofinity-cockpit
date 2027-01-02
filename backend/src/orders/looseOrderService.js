@@ -12,6 +12,8 @@
  *  - enkel kantoor (supervisor/beheerder).
  */
 const plan = require('../billing/billingPlan');
+const { regiePrice, getRegiePct, labourIn } = require('../products/regiePrice');
+const { getTariffs } = require('../regie/tariffs');
 
 const SETTINGS_KEY = 'loose_orders';
 const DEFAULTS = { hourlyRate: 65, staleDays: 7, defaultVat: 0.21 };
@@ -78,6 +80,7 @@ class LooseOrderService {
       hourlyRate: num(v.hourlyRate, 0, 1000, DEFAULTS.hourlyRate),
       staleDays: Math.round(num(v.staleDays, 1, 90, DEFAULTS.staleDays)),
       defaultVat: VAT_OK(v.defaultVat) ? Number(v.defaultVat) : DEFAULTS.defaultVat,
+      regiePct: await getRegiePct(this.pool).catch(() => 10), // in te stellen bij de productgroepen
     };
   }
 
@@ -89,7 +92,7 @@ class LooseOrderService {
       defaultVat: b.defaultVat !== undefined && VAT_OK(b.defaultVat) ? Number(b.defaultVat) : cur.defaultVat,
     };
     await this.pool.query(`INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [SETTINGS_KEY, JSON.stringify(next)]);
-    return next;
+    return { ...next, regiePct: cur.regiePct };
   }
 
   async _nextNumber() {
@@ -193,8 +196,8 @@ class LooseOrderService {
       const number = await this._nextNumber();
       try {
         // eslint-disable-next-line no-await-in-loop
-        const r = await this.pool.query(`INSERT INTO loose_orders (number, customer_type, customer_id, customer_name, title, note, vat_rate, vat_source, created_by, updated_by, ticket_id)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10) RETURNING id`, [number, custId ? type : null, custId, name, title, txt(b.note, 2000), vat.rate, vat.source, author || null, ticket ? ticket.id : null]);
+        const r = await this.pool.query(`INSERT INTO loose_orders (number, customer_type, customer_id, customer_name, title, note, vat_rate, vat_source, created_by, updated_by, ticket_id, regie_prices)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11) RETURNING id`, [number, custId ? type : null, custId, name, title, txt(b.note, 2000), vat.rate, vat.source, author || null, ticket ? ticket.id : null, b.regiePrices === true]);
         const id = r.rows[0].id;
         if (ticket) {
           // eslint-disable-next-line no-await-in-loop
@@ -226,6 +229,7 @@ class LooseOrderService {
     const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
     if ('title' in b) { const t = txt(b.title, 200); if (!t) throw fail(400, 'De omschrijving mag niet leeg zijn.'); set('title', t); }
     if ('note' in b) set('note', txt(b.note, 2000));
+    if (typeof b.regiePrices === 'boolean') set('regie_prices', b.regiePrices);
     if ('vatRate' in b) {
       if (!VAT_OK(b.vatRate)) throw fail(400, 'Ongeldig btw-tarief.');
       if (Number(b.vatRate) !== o.vat_rate) { set('vat_rate', Number(b.vatRate)); set('vat_source', 'manueel gekozen'); }
@@ -263,13 +267,16 @@ class LooseOrderService {
     return { entries, total: r2(entries.filter((e) => !e.onProject).reduce((s, e) => s + e.hours, 0)) };
   }
 
-  /** Artikels zoeken in de Teamleader-productendatabank (naam, code, verkoopprijs excl. btw). */
-  /** Verkoopprijs van één artikel: products.list geeft die niet mee, products.info wel. */
+  /** Projectprijs (Teamleader) en regieprijs van één artikel: products.list geeft geen verkoopprijs mee, products.info wel. */
   async productPrice(id) {
-    if (!/^[0-9a-f-]{8,64}$/i.test(String(id || '')) || !this.client) return { price: null };
+    if (!/^[0-9a-f-]{8,64}$/i.test(String(id || '')) || !this.client) return { price: null, regie: null };
     const p = ((await this.client.call('products.info', { id })) || {}).data || {};
-    return { price: p.selling_price && p.selling_price.amount != null ? Number(p.selling_price.amount) : null };
+    const price = p.selling_price && p.selling_price.amount != null ? Number(p.selling_price.amount) : null; const pct = await getRegiePct(this.pool);
+    const labour = await labourIn(this.pool, id, async () => { const v = ((await this.pool.query("SELECT value FROM settings WHERE key = 'samenstellingen'")).rows[0] || {}).value || {}; return v.hourlyRate != null ? Number(v.hourlyRate) : (await getTariffs(this.pool)).rate; });
+    return { price, regie: regiePrice(price, pct, labour), pct, labour };
   }
+
+  /** Artikels zoeken in de Teamleader-productendatabank (naam en code). */
 
   async products(q) {
     const term = txt(q, 80);
