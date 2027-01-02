@@ -29,7 +29,7 @@ const { buildDays, regieLines } = require('../src/regie/regieService');
   if (!process.env.TEST_DATABASE_URL) { console.log('INVOICE MATERIALS OK (zonder database)'); return; }
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL }); const { LedgerService } = require('../src/billing/ledgerService');
   const FinanceService = require('../src/billing/financeService'); const { DraftLinks } = require('../src/billing/draftLinks');
-  const wipe = () => pool.query("DELETE FROM tl_invoices; DELETE FROM regie_invoices WHERE project_id LIKE 'im%'; DELETE FROM project_invoice_totals WHERE project_id LIKE 'im%'; DELETE FROM projects WHERE project_id LIKE 'im%'; DELETE FROM deals WHERE deal_id LIKE '%im-%'; DELETE FROM material_line_kinds; DELETE FROM ledger_edits WHERE key LIKE 'i:%'; DELETE FROM settings WHERE key = 'ledger_editors'");
+  const wipe = () => pool.query("DELETE FROM tl_invoices; DELETE FROM regie_invoices WHERE project_id LIKE 'im%'; DELETE FROM project_invoice_totals WHERE project_id LIKE 'im%'; DELETE FROM projects WHERE project_id LIKE 'im%'; DELETE FROM deals WHERE deal_id LIKE '%im-%'; DELETE FROM material_line_kinds; DELETE FROM ledger_edits WHERE key LIKE 'i:%'; DELETE FROM customer_groups; DELETE FROM settings WHERE key = 'ledger_editors'");
   await wipe();
   await pool.query("INSERT INTO deals (deal_id, customer, title, deal_closed_at, customer_id, customer_tl_id) VALUES ('regie-im-1','Jan','Regie','2026-12-28','imC','imC'), ('im-2','Jan','PV','2026-01-01','imC',NULL)");
   await pool.query("INSERT INTO projects (project_id, deal_id, project_title, current_phase_code, local_only, legacy_project_id) VALUES ('imp1','regie-im-1','Regiewerken','06',TRUE,NULL), ('imp2','im-2','Zonnepanelen','06',FALSE,'imL2')");
@@ -59,6 +59,14 @@ const { buildDays, regieLines } = require('../src/regie/regieService');
   await ledger.edit({ key: 'i:a', field: 'item', value: 'd:regie-im-1' }, isa); const at = async () => (await s.forCustomer('imC')).invoices.find((i) => i.id === 'a').project;
   assert.deepStrictEqual(await at(), { key: 'd:regie-im-1', id: 'imp1', title: 'Regiewerken' }); await ledger.edit({ key: 'i:a', field: 'item', value: null }, isa); assert.equal(await at(), null);
   assert.deepStrictEqual(calls.filter((x) => !/\.(info|list)$/.test(x)), [], 'niets gewijzigd in Teamleader'); client.call = real;
+  // klanten die samen horen: aan beide kanten zichtbaar, en weer los te maken
+  const J = { id: 'imC', name: 'Jan' }; const Z = { id: 'ander', name: 'Jan BV' }; const Q = { id: 'derde', name: 'X' }; const see = async (id) => (await s.forCustomer(id)).invoices.map((i) => i.id).sort();
+  await assert.rejects(s.join({ a: J, b: Z }, { email: 'x@y.be' }), (e) => e.status === 403); await assert.rejects(s.join({ a: J, b: J }, isa), (e) => e.status === 400);
+  await s.join({ a: J, b: Z }, isa); await s.join({ a: J, b: Z }, isa); assert.deepStrictEqual([await see('imC'), await see('ander')], [['a', 'b', 'd', 'z'], ['a', 'b', 'd', 'z']]);
+  const gr = await s.forCustomer('ander'); assert.deepStrictEqual(gr.group.map((g) => [g.id, g.self]).sort(), [['ander', true], ['imC', false]]); assert.equal(gr.choices.length, 2, 'ook de projecten van de andere klant');
+  await s.join({ a: Q, b: { id: 'vierde', name: 'Y' } }, isa); await s.join({ a: Q, b: Z }, isa); assert.equal((await s.forCustomer('imC')).group.length, 4, 'groepen vloeien samen');
+  for (const id of ['derde', 'vierde', 'ander']) await s.leave({ id }, isa); // eslint-disable-line no-await-in-loop
+  assert.deepStrictEqual([await see('imC'), (await s.forCustomer('imC')).group, (await pool.query('SELECT 1 FROM customer_groups')).rows.length], [['a', 'b', 'd'], [], 0]);
   const slow = new InvoiceMaterials({ pool, client, ledger, budgetMs: -1 }); await pool.query('UPDATE tl_invoices SET lines = NULL, lines_at = NULL'); assert.equal((await slow.forCustomer('imC')).pending, 3);
   delete inv.d; assert.deepStrictEqual((await s.forCustomer('imC')).invoices.map((i) => i.id), ['b', 'a'], 'gewist concept'); inv.d = mk('d', 'imC', { status: 'draft', invoice_number: null });
 

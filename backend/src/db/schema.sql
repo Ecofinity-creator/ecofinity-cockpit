@@ -2039,3 +2039,12 @@ CREATE TABLE IF NOT EXISTS material_line_kinds (
   author     TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Klanten die samen horen (bv. een koppel en hun bedrijf): samen getoond in "Al gefactureerd materiaal". Enkel in de cockpit.
+CREATE TABLE IF NOT EXISTS customer_groups (
+  customer_id TEXT PRIMARY KEY,
+  group_key   TEXT NOT NULL,
+  name        TEXT,
+  author      TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_customer_groups_key ON customer_groups(group_key);
