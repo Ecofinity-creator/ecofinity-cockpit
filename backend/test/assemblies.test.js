@@ -11,7 +11,7 @@ const { AssemblyService, calc } = require('../src/products/assemblyService');
 
   if (!process.env.TEST_DATABASE_URL) { console.log('ASSEMBLIES OK (zonder database)'); return; }
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
-  const wipe = () => pool.query("DELETE FROM assemblies; DELETE FROM priced_products; DELETE FROM product_groups; DELETE FROM settings WHERE key = 'samenstellingen'"); await wipe();
+  const wipe = () => pool.query("DELETE FROM assembly_versions; DELETE FROM assemblies; DELETE FROM priced_products; DELETE FROM product_groups; DELETE FROM settings WHERE key = 'samenstellingen'"); await wipe();
   const id = (n) => `aaaaaaaa-0000-0000-0000-00000000000${n}`; const E = (amount) => (amount == null ? null : { amount, currency: 'EUR' });
   const tl = new Map([[id(1), { id: id(1), code: 'ST', name: 'Stopcontact', purchase_price: E(4), unit: { id: 'u' } }], [id(2), { id: id(2), code: 'KB', name: 'Kabel', purchase_price: E(1) }], [id(3), { id: id(3), code: 'X', name: 'Zonder prijs', purchase_price: null }]]);
   const writes = []; let odd = false; let fail = null;
@@ -37,6 +37,11 @@ const { AssemblyService, calc } = require('../src/products/assemblyService');
   const two = await Promise.allSettled([s.push({ id: a().id, expected: exp() }, 'S'), s.push({ id: a().id, expected: exp() }, 'S')]); assert.deepStrictEqual(two.map((x) => x.status).sort(), ['fulfilled', 'rejected']); assert.equal(writes.length, 1, 'nooit twee artikelen');
   assert.deepStrictEqual(writes[0], ['products.add', { name: 'Dubbel', code: 'SAM-1', description: '- 2 stuk Stopcontact\n- 1,5 x Kabel', purchase_price: E(9.5), selling_price: E(43.4), product_category_id: 'cat-dep' }]);
   o = await s.overview(); assert.equal(a().status, 'ok'); assert.deepStrictEqual((await s.search('dubbel')).items, [], 'geen samenstelling in een samenstelling'); await assert.rejects(s.addProduct({ productId: id(9) }), (e) => e.status === 409);
+  // de offerte volgt de versie van toen ze gemaakt werd
+  const { assembliesOn } = require('../src/products/assemblyContent'); const Qt = (at, pid = id(9)) => ({ updated_at: at, grouped_lines: [{ line_items: [{ quantity: 1, product: { id: pid } }, { quantity: 1 }] }] });
+  await pool.query("UPDATE assembly_versions SET pushed_at = '2027-01-10'"); await pool.query("INSERT INTO assembly_versions (assembly_id, tl_product_id, hours, items, pushed_at) VALUES ($1,$2,2,'[]','2027-03-01')", [a().id, id(9)]);
+  const hrs = async (at) => (await assembliesOn(pool, Qt(at))).get(id(9)).hours; assert.deepStrictEqual([await hrs('2027-02-01T10:00:00+00:00'), await hrs('2027-04-01T10:00:00+00:00'), await hrs('2026-12-01T10:00:00+00:00'), await hrs(undefined)], [0.5, 2, 0.5, 2]);
+  assert.deepStrictEqual((await assembliesOn(pool, Qt('2027-02-01'))).get(id(9)).items.map((i) => [i.quantity, i.unit, i.name]), [[2, 'stuk', 'Stopcontact'], [1.5, null, 'Kabel']]); assert.equal((await assembliesOn(pool, Qt(null, id(1)))).size, 0); assert.equal((await assembliesOn({ query: () => { throw new Error('mag niet'); } }, null)).size, 0);
   // aankoopprijs van een onderdeel wijzigt: melden, pas na akkoord naar Teamleader, op hetzelfde artikel
   tl.get(id(1)).purchase_price = E(5); await s.run(); assert.equal((await s.run()).skipped, true); o = await s.overview(); assert.deepStrictEqual([a().status, a().price.purchase, a().pushed.purchase], ['gewijzigd', 11.5, 9.5]); assert.equal(writes.length, 1);
   await s.push({ id: a().id, expected: exp() }); assert.deepStrictEqual([writes[1][0], writes[1][1].id, writes[1][1].purchase_price.amount], ['products.update', id(9), 11.5]); o = await s.overview(); assert.equal(a().status, 'ok');

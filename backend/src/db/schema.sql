@@ -2098,3 +2098,22 @@ CREATE TABLE IF NOT EXISTS assembly_items (
 );
 CREATE INDEX IF NOT EXISTS idx_assembly_items_assembly ON assembly_items(assembly_id);
 CREATE INDEX IF NOT EXISTS idx_assembly_items_product ON assembly_items(product_id);
+-- Wat er in een samenstelling zat, telkens ze naar Teamleader ging ([{ name, code, unit, quantity }]); voor materiaallijst en voorziene uren
+CREATE TABLE IF NOT EXISTS assembly_versions (
+  id            SERIAL PRIMARY KEY,
+  assembly_id   INTEGER NOT NULL,
+  tl_product_id TEXT NOT NULL,
+  hours         NUMERIC(8,2) NOT NULL DEFAULT 0,
+  items         JSONB NOT NULL,
+  pushed_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_assembly_versions_product ON assembly_versions(tl_product_id);
+-- Samenstellingen die al in Teamleader stonden voor deze tabel bestond
+INSERT INTO assembly_versions (assembly_id, tl_product_id, hours, items, pushed_at)
+SELECT a.id, a.tl_product_id, COALESCE(a.hours, 0),
+       (SELECT jsonb_agg(jsonb_build_object('name', p.name, 'code', p.code, 'unit', p.unit, 'quantity', i.quantity) ORDER BY i.position)
+          FROM assembly_items i JOIN priced_products p ON p.product_id = i.product_id WHERE i.assembly_id = a.id),
+       COALESCE(a.pushed_at, now())
+  FROM assemblies a
+ WHERE a.tl_product_id IS NOT NULL AND EXISTS (SELECT 1 FROM assembly_items i WHERE i.assembly_id = a.id)
+   AND NOT EXISTS (SELECT 1 FROM assembly_versions v WHERE v.assembly_id = a.id);

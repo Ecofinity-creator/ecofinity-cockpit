@@ -28,6 +28,7 @@ function buildLooseOrderRouter({ orders, allowedOrigins }) {
   router.get('/instellingen', wrap(() => orders.getSettings()));
   router.post('/instellingen', wrap((req) => orders.saveSettings(req.body || {})));
   router.get('/producten', wrap((req) => orders.products(req.query.q)));
+  router.get('/producten/:id/prijs', wrap((req) => orders.productPrice(req.params.id)));
   router.get('/btw', wrap((req) => orders.vatSuggestion(String(req.query.type || ''), String(req.query.id || ''))));
   router.post('/', wrap((req) => orders.create(req.body || {}, who(req))));
   router.get('/:id', wrap((req) => orders.get(req.params.id)));

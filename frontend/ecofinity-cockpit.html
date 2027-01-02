@@ -5191,7 +5191,7 @@ function loCustResults(){
 function loProdResults(){
   const d = lo.dlg; if(!d || !d.prodRes) return '';
   if(!d.prodRes.length) return '<div class="sub" style="margin-top:4px;">Geen artikels gevonden.</div>';
-  return `<div style="margin-top:4px;">${d.prodRes.map((p,i)=>`<button class="w-res" data-loprod="${i}">${esc(p.name)} <span class="sub">${esc([p.code||'', p.price!=null?loEur(p.price):'geen prijs'].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>`;
+  return `<div style="margin-top:4px;">${d.prodRes.map((p,i)=>`<button class="w-res" data-loprod="${i}">${esc(p.name)} <span class="sub">${esc([p.code||'', p.price!=null?loEur(p.price):''].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>`;
 }
 function loCapture(){
   const d = lo.dlg; if(!d || d.loading) return;
@@ -5223,7 +5223,10 @@ function loBindResults(root){
     else { d.vatRate = 0.06; d.vatSource = 'demo: laatste factuur 2026/0412'; render(); }
   });
   on('[data-locustfree]', ()=>{ const d = lo.dlg; loCapture(); d.customer = {name:d.custQ.trim(), type:null, id:null}; d.custRes = null; d.vatSource = 'standaard (klant niet in Teamleader)'; render(); });
-  on('[data-loprod]', b=>{ const d = lo.dlg, p = d.prodRes[+b.dataset.loprod]; loCapture(); d.lines.push({kind:'artikel', productId:p.id, description:p.name, quantity:1, unitPrice:p.price}); d.prodRes = null; d.prodQ = ''; render(); });
+  on('[data-loprod]', b=>{ const d = lo.dlg, p = d.prodRes[+b.dataset.loprod]; loCapture(); const l = {kind:'artikel', productId:p.id, description:p.name, quantity:1, unitPrice:p.price}; d.lines.push(l); d.prodRes = null; d.prodQ = ''; render();
+    // de zoeklijst van Teamleader bevat geen verkoopprijs: apart ophalen, zonder iets te overschrijven wat intussen getypt is
+    if(p.price==null && state.connected) loApi(`/producten/${encodeURIComponent(p.id)}/prijs`).then(r=>{ if(lo.dlg!==d || r.price==null) return; loCapture(); const i = d.lines.indexOf(l); if(i<0 || l.unitPrice!=null) return; const inp = document.querySelector(`[data-lol="${i}"][data-f="unitPrice"]`);
+      if(!inp){ l.unitPrice = r.price; render(); } else if(inp!==document.activeElement){ inp.value = String(r.price).replace('.',','); inp.dispatchEvent(new Event('input', {bubbles:true})); } }).catch(()=>{}); });
 }
 function bindLoose(main){
   if(state.view!=='loose') return;

@@ -58,6 +58,12 @@ assert.throws(() => appLink('https://ecofinity-creator.github.io/x/', 'p-1', ori
   assert.deepStrictEqual(w2.groups[0].items.map((x) => x.description), ['Koelleiding', 'Aansluiten en vacuümtrekken'], 'zonder aankoopprijzen: enkel de woordenlijst');
   assert.ok(!JSON.stringify(w).match(/6500|4000|amount/), 'geen prijzen');
   assert.strictEqual(workLines(null), null);
+  // samengestelde artikelen: onderdelen bij de lijn en opgeteld; ook als ze in de sectie Werk staan of "geplaatst" in de naam hebben
+  const sets = new Map([['S1', { hours: 1, items: [{ name: 'Stopcontact', code: 'ST', unit: 'stuk', quantity: 2 }, { name: 'Kabel', code: 'K', unit: 'meter', quantity: 7.5 }] }], ['S2', { hours: 0, items: [{ name: 'Kabel', code: 'K', unit: 'meter', quantity: 0.1 }] }]]);
+  const S = (id, quantity, description, extra = {}) => ({ quantity, description, product: { id }, purchase_price: { amount: 9 }, ...extra });
+  const q3 = { grouped_lines: [{ section: { title: 'Elek' }, line_items: [S('S1', 4, 'Dubbel stopcontact, plaatsing inbegrepen'), { quantity: 1, description: 'Klem' }] }, { section: { title: 'Werk' }, line_items: [S('S2', 3, 'Lichtpunt'), { quantity: 8, description: 'Monteren' }] }] };
+  const w3 = workLines(q3, sets); assert.deepStrictEqual(w3.groups.map((g) => g.items.map((i) => [i.quantity, i.description])), [[[4, 'Dubbel stopcontact, plaatsing inbegrepen'], [1, 'Klem']], [[3, 'Lichtpunt']], [[8, 'Stopcontact'], [30.3, 'Kabel']]]);
+  assert.strictEqual(w3.groups[0].items[0].details, 'Onderdelen voor 4 x:\n8 stuk Stopcontact\n30 meter Kabel'); assert.ok(!JSON.stringify(w3).match(/amount/)); assert.strictEqual(workLines(q3).groups.length, 0, 'zonder samenstellingen: zoals voorheen (plaatsing en lijn zonder aankoopprijs vallen weg)');
   console.log('workLines OK');
 }
 {

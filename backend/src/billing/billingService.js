@@ -1,6 +1,7 @@
 const { addCost, getExtraCost } = require('./extraCost');
 const { DeliveryAddressService, parseChoice } = require('./deliveryAddress');
 const { plannedHours } = require('./plannedHours');
+const { assembliesOn } = require('../products/assemblyContent');
 const plan = require('./billingPlan');
 
 const CACHE_MS = 60 * 60 * 1000;
@@ -116,7 +117,7 @@ class BillingService {
       taxes: quotation && quotation.total ? JSON.stringify((quotation.total.taxes || []).map((t) => ({ rate: Number(t.rate), taxable: Number(t.taxable.amount) }))) : '[]',
       scheme: plan.detectScheme(deal),
     };
-    const ph = plannedHours(quotation);
+    const ph = plannedHours(quotation, await assembliesOn(this.pool, quotation));
     await this.pool.query(
       `INSERT INTO deal_financials (deal_id, quotation_id, quotation_name, total_excl, purchase_price, taxes, scheme, fetched_at, planned_hours, planned_unclear, planned_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7, now(), $8, $9, now())
@@ -220,7 +221,7 @@ class BillingService {
     for (const { deal_id: id } of rows) {
       let ph = { hours: null, unclear: [] };
       try {
-        ph = plannedHours((await this._dealWithAcceptedQuotation(id)).quotation); done += 1; // eslint-disable-line no-await-in-loop
+        const { quotation } = await this._dealWithAcceptedQuotation(id); ph = plannedHours(quotation, await assembliesOn(this.pool, quotation)); done += 1; // eslint-disable-line no-await-in-loop
       } catch (e) { if (e.status === 429) break; console.warn(`[voorziene uren] deal ${id}: ${e.message}`); }
       await this.pool.query('UPDATE deal_financials SET planned_hours = $2, planned_unclear = $3, planned_at = now() WHERE deal_id = $1', [id, ph.hours, ph.unclear.join('; ') || null]); // eslint-disable-line no-await-in-loop
     }
