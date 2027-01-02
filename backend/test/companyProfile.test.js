@@ -28,6 +28,11 @@ assert.deepStrictEqual([cons(E, { ...I, fees: 60, tantiemes: 20 }).revenue, cons
 assert.deepStrictEqual([cons(E, { ...I, fees: 100, tantiemes: 0 }).revenue, cons(E, { ...I, fees: 100, tantiemes: 0 }).net], [1000, 180]);
 assert.strictEqual(cons(E, { ...I, dividends: 25 }).net, 55); assert.strictEqual(cons(E, { net: 5 }).revenue, null, 'niet ingevuld: niet optellen');
 
+// loonkost: arbeiders, bedienden en gemeenschappelijk tellen samen exact het totaal
+const wages = new Function(`${/function cpWages\(rows\)\{.*\}/.exec(html)[0]}; return cpWages;`)(); // eslint-disable-line no-new-func
+assert.deepStrictEqual(wages([{ name: 'Bezoldigingen arbeiders', amount: 100 }, { name: 'Werkgeversbijdragen RSZ bedienden', amount: 40 }, { name: 'Terug voorz vakgeld arbeiders', amount: -10 }, { name: 'Maaltijdcheques', amount: 5 }]), { workers: 90, staff: 40, shared: 5, total: 135 });
+assert.strictEqual(wages(undefined).total, 0);
+
 (async () => {
   const acc = (o) => Object.entries(o).map(([code, [description, amount]]) => ({ code, description, amount }));
   const bal = { '2025-12-31': acc({ 700000: ['Omzet', -900], 620000: ['Lonen', 100], 300000: ['Voorraad', 50] }), '2026-01-01': acc({ 700000: ['Omzet', -900], 620000: ['Lonen', 100] }) };

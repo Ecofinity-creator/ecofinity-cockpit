@@ -13491,6 +13491,8 @@ const CP_GX = [['fees','Vergoeding en huur van Ecofinity (bij Ecofinity als kost
 const cpPct = (a,b) => b>0 && a!=null ? (Math.round(a/b*1000)/10).toLocaleString('nl-BE')+'%' : '—';
 const cpNum = v => v==null ? '—' : Number(v).toLocaleString('nl-BE',{maximumFractionDigits:1});
 const cpT = (head, rows) => `<table class="ledger cp-t"><thead><tr>${head.map((h,i)=>`<th${i?' class="r"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr${r.b?' class="tot"':''}>${(r.c||r).map((c,i)=>`<td${i?' class="r"':''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+/** Loonkost van een jaar (rekeningen 62) verdeeld over arbeiders, bedienden en wat voor iedereen samen geboekt is. */
+function cpWages(rows){ const o = {workers:0, staff:0, shared:0, total:0}; for(const r of rows||[]){ o[/arbeider/i.test(r.name||'') ? 'workers' : /bediende/i.test(r.name||'') ? 'staff' : 'shared'] += r.amount; o.total += r.amount; } return o; }
 /** Cijfers per thema, gebruikt op het scherm en op de afdruk. */
 function cpFigures(n, edit){
   const d = cp.d, y = cp.year, b = d.books[0], s = d.sales, out = [], years = d.books.map(x=>cpOwn(x.year));
@@ -13515,6 +13517,9 @@ function cpFigures(n, edit){
       if(b.fixed.length) out.push(`<h4>Vaste activa</h4>` + cpT(['Boekwaarde',''], b.fixed.map(x=>[esc(x.name),eur0(x.amount)])));
       if(edit) out.push(`<details style="margin-top:10px;"><summary style="cursor:pointer;" class="sub">Rekeningen achter tegoeden, winstverdeling en rekening-courant</summary>${d.books.map(x=>`<div class="sub" style="margin-top:6px;"><b>${x.year}</b> · ${(x.related||[]).map(r=>`${esc(r.code)} ${esc(r.name)} ${eur0(r.amount)}`).join(' · ')||'geen'}</div>`).join('')}<div class="sub" style="margin-top:6px;">Positief = tegoed of kost, negatief = schuld.</div></details>`);
       if(b.director.length) out.push(`<h4>Vergoeding bestuurder en tantièmes bij Ecofinity</h4>` + cpT(['', ...d.books.map(x=>String(x.year))], [...new Set(d.books.flatMap(x=>x.director.map(r=>r.name)))].map(nm=>[esc(nm), ...d.books.map(x=>{ const h = x.director.filter(r=>r.name===nm); return h.length ? eur0(h.reduce((a,r)=>a+r.amount,0)) : '—'; })])));
+      if(d.books.some(x=>(x.wagesDetail||[]).length)){ const W = d.books.map(x=>cpWages(x.wagesDetail)), names = [...new Set(d.books.flatMap(x=>(x.wagesDetail||[]).map(r=>r.name)))], yrs = ['', ...d.books.map(x=>x.year + (x.final?'':' <span class="sub">(voorlopig)</span>'))], cell = v => Math.abs(v)>=1 ? eur0(v) : '—';
+        out.push(`<h4>Loonkost bij Ecofinity</h4>` + cpT(yrs, [['Arbeiders',...W.map(w=>cell(w.workers))],['Bedienden',...W.map(w=>cell(w.staff))],['Voor iedereen samen <span class="sub">(maaltijdcheques, groepsverzekering, werkkledij …)</span>',...W.map(w=>cell(w.shared))],{b:1,c:['Totale loonkost',...W.map(w=>eur0(w.total))]}])
+          + `<div class="sub">Lonen, RSZ van de werkgever, vakantiegeld en verzekeringen. De bestuurder staat apart hierboven.</div>` + (edit ? `<details style="margin-top:8px;"><summary style="cursor:pointer;" class="sub">Per rekening</summary>${cpT(yrs, names.map(nm=>[esc(nm), ...d.books.map(x=>cell((x.wagesDetail||[]).filter(r=>r.name===nm).reduce((a,r)=>a+r.amount,0)))]))}</details>` : '')); }
       const G2 = cp.gb && cp.gb.linked && cp.gb.year===y ? cp.gb : null, py = G2 ? d.books.map(x=>x.year).filter(z=>G2.years[z]) : [], pn = [...new Set(py.flatMap(z=>(G2.years[z].pay||[]).map(r=>r.name)))];
       if(pn.length) out.push(`<h4>Bezoldiging en loonkost bij ${esc(G2.name)}</h4>` + cpT(['', ...py.map(String)], pn.map(nm=>[esc(nm), ...py.map(z=>{ const h = G2.years[z].pay.filter(r=>r.name===nm); return h.length ? eur0(h.reduce((a,r)=>a+r.amount,0)) : '—'; })])));
     }
