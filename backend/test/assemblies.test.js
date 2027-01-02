@@ -24,6 +24,8 @@ const { AssemblyService, calc } = require('../src/products/assemblyService');
   const s = new AssemblyService({ pool, client, billing: { _taxRates: async () => [{ department: { id: 'dep' } }], _ledgerCategoryId: async (d) => `cat-${d}` } });
   await assert.rejects(s.saveGroup({ name: 'A', markup: 'x' }), (e) => e.status === 400); await s.saveGroup({ name: 'Schakel', markup: '30' }); let o = await s.saveGroup({ name: 'Kabel', markup: '12,5' }); const [kab, sch] = o.groups; assert.equal(kab.markup, 12.5); await assert.rejects(s.saveGroup({ name: 'kabel', markup: 1 }), (e) => e.status === 409);
   assert.equal(o.settings.hourlyRate, 65); assert.equal((await s.saveSettings({ hourlyRate: '60' })).settings.hourlyRate, 60);
+  // toeslag regie en uurtarief laten elkaar met rust
+  assert.equal(o.settings.regiePct, 10); assert.deepEqual((await s.saveSettings({ regiePct: '12,5' })).settings, { hourlyRate: 60, regiePct: 12.5 }); assert.equal((await s.saveSettings({ regiePct: 0 })).settings.regiePct, 0); await assert.rejects(s.saveSettings({ regiePct: '' }), /toeslag/); await assert.rejects(s.saveSettings({}), /uurtarief/); await s.saveSettings({ regiePct: 10 });
   for (const n of [1, 2, 3]) await s.addProduct({ productId: id(n) }); await assert.rejects(s.addProduct({ productId: id(8) }), (e) => e.status === 404); // eslint-disable-line no-await-in-loop
   await s.setProduct({ productId: id(1), groupId: sch.id }); await assert.rejects(s.deleteGroup({ id: sch.id }), (e) => e.status === 409);
   const base = { name: 'Dubbel', code: 'SAM-1', showItems: true, hours: '0,5', items: [{ productId: id(1), quantity: '2' }, { productId: id(2), quantity: '1,5' }] };

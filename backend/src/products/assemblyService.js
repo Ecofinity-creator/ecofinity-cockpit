@@ -6,6 +6,7 @@
  * Naar Teamleader gaat er enkel iets als iemand op de knop klikt, met de bedragen die hij op dat moment zag.
  */
 const { getTariffs } = require('../regie/tariffs');
+const { getRegiePct } = require('./regiePrice');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -40,12 +41,15 @@ class AssemblyService {
   // ---------- productgroepen en artikelen ----------
   async settings() {
     const v = ((await this._q('SELECT value FROM settings WHERE key = $1', [SETTINGS]))[0] || {}).value || {};
-    return { hourlyRate: v.hourlyRate != null ? Number(v.hourlyRate) : (await getTariffs(this.pool)).rate };
+    return { hourlyRate: v.hourlyRate != null ? Number(v.hourlyRate) : (await getTariffs(this.pool)).rate, regiePct: await getRegiePct(this.pool) };
   }
 
-  async saveSettings({ hourlyRate } = {}) {
-    const n = num(hourlyRate, { max: 1000, label: 'het uurtarief', zero: false }); if (n == null) throw fail(400, 'Geef een uurtarief in.');
-    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [SETTINGS, JSON.stringify({ hourlyRate: r2(n) })]);
+  /** Enkel wat meegegeven wordt, verandert: uurtarief of toeslag regie. */
+  async saveSettings({ hourlyRate, regiePct } = {}) {
+    const next = {};
+    if (hourlyRate !== undefined || regiePct === undefined) { const n = num(hourlyRate, { max: 1000, label: 'het uurtarief', zero: false }); if (n == null) throw fail(400, 'Geef een uurtarief in.'); next.hourlyRate = r2(n); }
+    if (regiePct !== undefined) { const n = num(regiePct, { max: 200, label: 'de toeslag regie' }); if (n == null) throw fail(400, 'Geef de toeslag voor regie in procent in (0 mag ook).'); next.regiePct = r2(n); }
+    await this.pool.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value', [SETTINGS, JSON.stringify(next)]);
     return this.overview();
   }
 
@@ -192,7 +196,7 @@ class AssemblyService {
         try { tl = (await this.client.call('products.add', { ...body, ...(cat ? { product_category_id: cat } : {}) })).data.id; } catch (e) { throw fail(e.status && e.status < 500 ? 409 : 502, `Teamleader weigert het artikel: ${e.message}`); }
       }
       await this.pool.query('UPDATE assemblies SET tl_product_id = $2, pushed_purchase = $3, pushed_selling = $4, pushed_at = now(), pushed_by = $5, dirty = FALSE WHERE id = $1', [n, tl, a.price.purchase, a.price.selling, author]);
-      await this.pool.query('INSERT INTO assembly_versions (assembly_id, tl_product_id, hours, items) VALUES ($1,$2,$3,$4)', [n, tl, a.hours, JSON.stringify(a.items.map((i) => { const p = byId.get(i.productId); return { name: p.name, code: p.code, unit: p.unit, quantity: i.quantity }; }))]);
+      await this.pool.query('INSERT INTO assembly_versions (assembly_id, tl_product_id, hours, labour, items) VALUES ($1,$2,$3,$4,$5)', [n, tl, a.hours, a.price.labour, JSON.stringify(a.items.map((i) => { const p = byId.get(i.productId); return { name: p.name, code: p.code, unit: p.unit, quantity: i.quantity }; }))]);
       console.log(`[samenstelling] ${a.code} -> ${tl} (${author || 'onbekend'})`);
       // nalezen wat Teamleader ervan gemaakt heeft
       const after = ((await this.client.call('products.info', { id: tl }).catch(() => null)) || {}).data; let warning = null;

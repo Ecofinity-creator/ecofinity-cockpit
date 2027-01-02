@@ -82,6 +82,16 @@ const build = require('../src/api/looseOrderRoutes');
     r = await call(`/${id2}/gefactureerd`, {}); assert.equal(r.b.status, 'gefactureerd');
 
     r = await call('/producten?q=stop'); assert.equal(r.b[0].price, 12.5);
+    // regieprijs: +10% op de verkoopprijs; van een samenstelling enkel het materiaal
+    await pool.query("DELETE FROM settings WHERE key = 'samenstellingen'"); await pool.query('DELETE FROM assembly_versions');
+    const A = 'aaaaaaaa-0000-0000-0000-0000000000aa'; const prijs = async () => (await call(`/producten/${A}/prijs`)).b;
+    assert.deepEqual(await prijs(), { price: 7.1, regie: 7.81, pct: 10, labour: 0 });
+    await pool.query("INSERT INTO assembly_versions (assembly_id, tl_product_id, hours, labour, items, pushed_at) VALUES (999,$1,1,3,'[]','2027-01-01'),(999,$1,0.05,2.1,'[]','2027-01-02')", [A]);
+    assert.deepEqual(await prijs(), { price: 7.1, regie: 5.5, pct: 10, labour: 2.1 });
+    await pool.query("UPDATE assembly_versions SET labour = NULL"); await pool.query("INSERT INTO settings (key, value) VALUES ('samenstellingen', '{\"hourlyRate\": 60, \"regiePct\": 20}')");
+    assert.deepEqual(await prijs(), { price: 7.1, regie: 4.92, pct: 20, labour: 3 }, 'oudere versie zonder bedrag: uren x uurtarief');
+    assert.equal((await call('/instellingen')).b.regiePct, 20); await pool.query("DELETE FROM settings WHERE key = 'samenstellingen'"); await pool.query('DELETE FROM assembly_versions');
+    { const o = (await call('', { customer: { name: 'Regie' }, title: 'x', regiePrices: true })).b; assert.equal(o.regie_prices, true); assert.equal((await call(`/${o.id}`, { regiePrices: false })).b.regie_prices, false); await pool.query('DELETE FROM loose_orders WHERE id = $1', [o.id]); }
 
     // vanuit een ticket: klant + onderwerp overgenomen, samen met de interventie gefactureerd
     await pool.query(`DELETE FROM tickets WHERE number = 'T-2099-0001'`);

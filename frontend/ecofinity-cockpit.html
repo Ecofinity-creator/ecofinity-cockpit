@@ -5115,12 +5115,12 @@ function viewLoose(){
     ${loDialog()}`;
 }
 /* ---- dialoog ---- */
-function loNewDlg(){ return {mode:'new', customer:null, custQ:'', custRes:null, title:'', note:'', vatRate:null, vatSource:null, lines:[], prodQ:'', prodRes:null, hours:null, busy:false, error:null}; }
+function loNewDlg(){ return {mode:'new', customer:null, custQ:'', custRes:null, title:'', note:'', vatRate:null, vatSource:null, lines:[], regie:false, prodQ:'', prodRes:null, hours:null, busy:false, error:null}; }
 async function loOpen(id){
   lo.dlg = {mode:'edit', id, loading:true}; render();
   try{
     const o = state.connected ? await loApi('/' + id) : Object.assign({lines:[{kind:'artikel', description:'Stopcontact Niko wit', quantity:2, unitPrice:12.5},{kind:'regie', description:'Regiewerk', quantity:1.5, unitPrice:65}]}, lo.data.orders.find(x=>x.id===id));
-    lo.dlg = {mode:'edit', id, o, ticket:o.ticket||null, customer:{name:o.customer_name, type:o.customer_type, id:o.customer_id}, title:o.title, note:o.note||'', vatRate:o.vat_rate, vatSource:o.vat_source, lines:o.lines.map(l=>({...l})), prodQ:'', prodRes:null, hours:null, busy:false, error:null};
+    lo.dlg = {mode:'edit', id, o, ticket:o.ticket||null, customer:{name:o.customer_name, type:o.customer_type, id:o.customer_id}, title:o.title, note:o.note||'', vatRate:o.vat_rate, vatSource:o.vat_source, lines:o.lines.map(l=>({...l})), regie:!!o.regie_prices, prodQ:'', prodRes:null, hours:null, busy:false, error:null};
   }catch(err){ lo.dlg = null; lo.notice = {ok:false, text:err.message}; }
   render();
 }
@@ -5160,7 +5160,8 @@ function loDialog(){
       <button class="pill-btn" data-loaddfree>+ Vrije lijn</button>
       <button class="pill-btn" data-loaddregie>+ Regiewerk (${loEur(rate)}/u)</button>
       ${d.mode==='edit' && d.customer && d.customer.id ? `<button class="pill-btn" data-lohours>Uren uit Teamleader…</button>` : ''}
-    </div><div id="loProdRes">${loProdResults()}</div>`}
+    </div><div id="loProdRes">${loProdResults()}</div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px; font-size:13px;"><span>Artikelen aan</span><div class="ag-seg"><button class="${d.regie?'':'on'}" data-loregie="0">projectprijs</button><button class="${d.regie?'on':''}" data-loregie="1">regieprijs (+${loPct()}%)</button></div>${d.repricing?'<span class="sub">Prijzen ophalen…</span>':''}</div>`}
     ${d.hours ? `<div class="panel" style="margin-top:8px; font-size:12px;">${d.hours.error ? '⚠ '+esc(d.hours.error) : d.hours.loading ? 'Laden…' : !d.hours.entries.length ? 'Geen geregistreerde uren bij deze klant rond deze bestelling.' : `
       <div class="k" style="margin-bottom:4px;">GEREGISTREERDE UREN BIJ DEZE KLANT (VANAF EEN WEEK VOOR DE BESTELLING)</div>
       <table class="ledger" style="font-size:12px;"><tbody>${d.hours.entries.map(e=>`<tr><td>${fmt(e.day)}</td><td class="r">${String(e.hours).replace('.',',')} u</td><td style="white-space:normal;">${esc(e.description||'')}${e.onProject?' <span class="sub">(al bij een project)</span>':''}</td></tr>`).join('')}</tbody></table>
@@ -5214,6 +5215,18 @@ async function loFiche(d){
 }
 let loTimer = null;
 /** Klik op een zoekresultaat (klant of artikel); apart, zodat het opnieuw binden na het zoeken niets dubbel bindt. */
+const loPct = () => { const v = ((lo.data||{}).settings||{}).regiePct; return String(v==null?10:v).replace('.',','); };
+/** Projectprijs en regieprijs van een artikel; r.regie = enkel materiaal + toeslag. */
+async function loPrice(p){ return state.connected ? loApi(`/producten/${encodeURIComponent(p.id)}/prijs`) : {price:p.price==null?12.5:p.price, regie:Math.round((p.price==null?12.5:p.price)*110)/100, pct:10}; }
+/** Wisselen tussen project- en regieprijs: enkel prijzen die nog de gewone artikelprijs zijn, veranderen mee. */
+async function loSetRegie(on){
+  const d = lo.dlg; if(!d || !!d.regie===on || d.repricing) return; loCapture(); d.regie = on; const R = n => n==null ? null : Math.round(Number(n)*100)/100;
+  const todo = d.lines.filter(l=>l.kind!=='regie' && l.productId), before = new Map(todo.map(l=>[l, R(l.unitPrice)])); d.repricing = todo.length>0; render(); let kept = 0, failed = 0;
+  const got = new Map(); for(const l of todo){ try{ got.set(l, await loPrice({id:l.productId})); }catch(e){ failed++; } if(lo.dlg!==d) return; }
+  // pas op het einde invullen: wat intussen getypt is, staat dan al in de lijnen
+  loCapture(); for(const [l,r] of got){ const from = R(on?r.price:r.regie), to = R(on?r.regie:r.price), now = R(l.unitPrice); if(!d.lines.includes(l) || to==null || now===to) continue; if(now===before.get(l) && (now==null || now===from)) l.unitPrice = to; else kept++; }
+  d.repricing = false; d.error = [kept?`${kept} ${kept===1?'prijs is':'prijzen zijn'} niet aangepast, want die heb je zelf ingevuld.`:'', failed?`Van ${failed} artikel${failed===1?'':'en'} kon de prijs niet opgehaald worden. Kijk die na.`:''].filter(Boolean).join(' ') || null; render();
+}
 function loBindResults(root){
   const on = (sel, fn, ev='click') => root.querySelectorAll(sel).forEach(b=>b.addEventListener(ev, e=>fn(b, e)));
   on('[data-locust]', b=>{
@@ -5223,10 +5236,10 @@ function loBindResults(root){
     else { d.vatRate = 0.06; d.vatSource = 'demo: laatste factuur 2026/0412'; render(); }
   });
   on('[data-locustfree]', ()=>{ const d = lo.dlg; loCapture(); d.customer = {name:d.custQ.trim(), type:null, id:null}; d.custRes = null; d.vatSource = 'standaard (klant niet in Teamleader)'; render(); });
-  on('[data-loprod]', b=>{ const d = lo.dlg, p = d.prodRes[+b.dataset.loprod]; loCapture(); const l = {kind:'artikel', productId:p.id, description:p.name, quantity:1, unitPrice:p.price}; d.lines.push(l); d.prodRes = null; d.prodQ = ''; render();
+  on('[data-loprod]', b=>{ const d = lo.dlg, p = d.prodRes[+b.dataset.loprod]; loCapture(); const l = {kind:'artikel', productId:p.id, description:p.name, quantity:1, unitPrice:null}; d.lines.push(l); d.prodRes = null; d.prodQ = ''; render();
     // de zoeklijst van Teamleader bevat geen verkoopprijs: apart ophalen, zonder iets te overschrijven wat intussen getypt is
-    if(p.price==null && state.connected) loApi(`/producten/${encodeURIComponent(p.id)}/prijs`).then(r=>{ if(lo.dlg!==d || r.price==null) return; loCapture(); const i = d.lines.indexOf(l); if(i<0 || l.unitPrice!=null) return; const inp = document.querySelector(`[data-lol="${i}"][data-f="unitPrice"]`);
-      if(!inp){ l.unitPrice = r.price; render(); } else if(inp!==document.activeElement){ inp.value = String(r.price).replace('.',','); inp.dispatchEvent(new Event('input', {bubbles:true})); } }).catch(()=>{}); });
+    loPrice(p).then(r=>{ if(lo.dlg!==d) return; loCapture(); const v = d.regie ? r.regie : r.price, i = d.lines.indexOf(l); if(v==null || i<0 || l.unitPrice!=null) return; const inp = document.querySelector(`[data-lol="${i}"][data-f="unitPrice"]`);
+      if(!inp){ l.unitPrice = v; render(); } else if(inp!==document.activeElement){ inp.value = String(v).replace('.',','); inp.style.borderColor = 'var(--line-strong)'; inp.dispatchEvent(new Event('input', {bubbles:true})); } }).catch(()=>{}); });
 }
 function bindLoose(main){
   if(state.view!=='loose') return;
@@ -5280,6 +5293,7 @@ function bindLoose(main){
       const box = document.getElementById('loProdRes'); if(box){ box.innerHTML = loProdResults(); loBindResults(box); }
     }, 300);
   });
+  on('[data-loregie]', b=>loSetRegie(b.dataset.loregie==='1'));
   on('[data-loaddfree]', ()=>{ loCapture(); lo.dlg.lines.push({kind:'artikel', description:'', quantity:1, unitPrice:null}); render(); });
   on('[data-loaddregie]', ()=>{ loCapture(); lo.dlg.lines.push({kind:'regie', description:'Regiewerk', quantity:1, unitPrice:(lo.data.settings||{}).hourlyRate||65}); render(); });
   on('[data-lodel]', b=>{ loCapture(); lo.dlg.lines.splice(+b.dataset.lodel, 1); render(); });
@@ -5299,13 +5313,13 @@ function bindLoose(main){
       if(!close && r && r.id){ await loOpen(r.id); }
     }catch(err){ d.busy = false; d.error = err.message; render(); }
   };
-  const payload = () => { const d = lo.dlg; return {title:d.title, note:d.note, vatRate:d.vatRate!=null?d.vatRate:undefined, lines:d.lines.map(l=>({kind:l.kind, productId:l.productId||null, description:l.description, quantity:l.quantity, unitPrice:l.unitPrice}))}; };
+  const payload = () => { const d = lo.dlg; return {title:d.title, note:d.note, regiePrices:!!d.regie, vatRate:d.vatRate!=null?d.vatRate:undefined, lines:d.lines.map(l=>({kind:l.kind, productId:l.productId||null, description:l.description, quantity:l.quantity, unitPrice:l.unitPrice}))}; };
   on('[data-losave]', ()=>{
     const d = lo.dlg; loCapture();
     if(d.mode==='new'){
       if(!d.customer){ d.error = 'Kies een klant.'; return render(); }
       if(!d.title.trim()){ d.error = 'Geef een korte omschrijving.'; return render(); }
-      act(async ()=>{ const o = await loApi('', {customer:d.customer, title:d.title, note:d.note, lines:payload().lines, ticketId: d.ticket ? d.ticket.id : null}); if(d.vatRate!=null && d.vatRate!==o.vat_rate) await loApi('/' + o.id, {vatRate:d.vatRate}); return o; }, o=>`✓ ${o.number} aangemaakt.`);
+      act(async ()=>{ const o = await loApi('', {customer:d.customer, title:d.title, note:d.note, regiePrices:!!d.regie, lines:payload().lines, ticketId: d.ticket ? d.ticket.id : null}); if(d.vatRate!=null && d.vatRate!==o.vat_rate) await loApi('/' + o.id, {vatRate:d.vatRate}); return o; }, o=>`✓ ${o.number} aangemaakt.`);
     } else act(()=>loApi('/' + d.id, payload()), o=>`✓ ${o.number} bewaard.`);
   });
   on('[data-loready]', ()=>{ const d = lo.dlg; loCapture(); act(async ()=>{ await loApi('/' + d.id, payload()); return loApi('/' + d.id, {action:'ready'}); }, o=>`✓ ${o.number} staat klaar om te factureren.`); });
@@ -10156,8 +10170,11 @@ function smDemo(){
   const items = [['a',2],['b',1],['c',2],['d',1],['e',10]].map(([productId,quantity])=>({productId, quantity})), full = l => l.map(i=>({...products.find(p=>p.id===i.productId), quantity:i.quantity}));
   const one = {id:1, name:'Dubbel stopcontact, geplaatst', code:'SAM-STOP2', description:'', showItems:true, hours:0.75, rate:null, items, inTeamleader:true}; one.price = smCalc(full(items), 0.75, 65); one.pushed = {purchase:21.7, selling:76.1, at:new Date().toISOString(), by:'Steven'}; one.status = 'gewijzigd';
   const two = {id:2, name:'Enkel stopcontact, materiaal', code:'SAM-STOP1', description:'', showItems:false, hours:0, rate:null, items:[{productId:'a',quantity:1},{productId:'f',quantity:1}], inTeamleader:false, pushed:null, status:'onvolledig'}; two.price = smCalc(full(two.items), 0, 65);
-  return {groups:[{id:1, name:'Schakelmateriaal', markup:35, products:4},{id:2, name:'Kabel', markup:25, products:1}], products, assemblies:[one,two], settings:{hourlyRate:65}, lastRun:null};
+  return {groups:[{id:1, name:'Schakelmateriaal', markup:35, products:4},{id:2, name:'Kabel', markup:25, products:1}], products, assemblies:[one,two], settings:{hourlyRate:65, regiePct:10}, lastRun:null};
 }
+/** Regieprijs: enkel het materiaal (de uren worden bij regie apart gerekend) plus de toeslag. */
+const smRegie = m => Math.round((m*(1+(sm.d.settings.regiePct==null?10:sm.d.settings.regiePct)/100)+Number.EPSILON)*100)/100;
+const smPct = () => smShow(sm.d.settings.regiePct==null?10:sm.d.settings.regiePct);
 async function smLoad(){ if(sm.loading) return; sm.loading = true; try{ sm.d = state.connected ? await smApi() : smDemo(); sm.error = null; }catch(e){ sm.error = e.message; } sm.loading = false; if(state.view==='assemblies') render(); }
 async function smDo(fn, msg){
   if(sm.busy) return false; sm.busy = true; sm.error = sm.msg = sm.warn = null; render(); let ok = false;
@@ -10170,7 +10187,7 @@ const smRows = g => g.items.map(i=>{ const p = smProd(i.productId); return {quan
 const smPrice = g => smCalc(smRows(g), smNum(g.hours)||0, smNum(g.rate)==null ? sm.d.settings.hourlyRate : smNum(g.rate));
 function smSums(g){
   const c = smPrice(g), miss = [c.missing.price?`${c.missing.price} onderdeel${c.missing.price===1?'':'en'} zonder aankoopprijs in Teamleader`:'', c.missing.group?`${c.missing.group} onderdeel${c.missing.group===1?'':'en'} zonder productgroep`:''].filter(Boolean);
-  return `<div style="display:flex; gap:26px; flex-wrap:wrap; font-size:13px;"><div><div class="k">AANKOOP (MATERIAAL)</div><b>${eur2(c.purchase)}</b></div><div><div class="k">VERKOOP MATERIAAL</div><b>${eur2(c.material)}</b></div>${c.labour?`<div><div class="k">WERKUREN</div><b>${eur2(c.labour)}</b></div>`:''}<div><div class="k">VERKOOPPRIJS EXCL. BTW</div><b style="font-size:17px;">${eur2(c.selling)}</b></div></div>${miss.length?`<div class="warnbox" style="margin-top:8px;">⚠ ${miss.join(' en ')}. Het bedrag is nog niet volledig.</div>`:''}`;
+  return `<div style="display:flex; gap:26px; flex-wrap:wrap; font-size:13px;"><div><div class="k">AANKOOP (MATERIAAL)</div><b>${eur2(c.purchase)}</b></div><div><div class="k">VERKOOP MATERIAAL</div><b>${eur2(c.material)}</b></div>${c.labour?`<div><div class="k">WERKUREN</div><b>${eur2(c.labour)}</b></div>`:''}<div><div class="k">PROJECTPRIJS EXCL. BTW (IN TEAMLEADER)</div><b style="font-size:17px;">${eur2(c.selling)}</b></div><div><div class="k">REGIEPRIJS (MATERIAAL + ${smPct()}%)</div><b style="font-size:17px;">${eur2(smRegie(c.material))}</b></div></div>${c.labour?'<div class="sub" style="margin-top:6px;">In regie tellen enkel de materialen: de gewerkte uren reken je daar apart aan.</div>':''}${miss.length?`<div class="warnbox" style="margin-top:8px;">⚠ ${miss.join(' en ')}. Het bedrag is nog niet volledig.</div>`:''}`;
 }
 function viewAssemblies(){
   if(!sm.d && !sm.loading && !sm.error) setTimeout(smLoad, 0);
@@ -10182,8 +10199,8 @@ function viewAssemblies(){
 }
 function smList(dis){
   const d = sm.d; if(!d.assemblies.length) return `<div class="panel" style="padding:16px;">Nog geen samenstellingen.${d.groups.length?'':' Begin met je <button class="backlink" data-smtab="groepen" style="margin:0;">productgroepen en hun opslag</button>.'}</div>`;
-  return `<div style="overflow-x:auto;"><table class="ledger"><thead><tr><th>Samenstelling</th><th>Onderdelen</th><th class="r">Aankoop</th><th class="r">Verkoop</th><th>Status</th><th></th></tr></thead><tbody>${d.assemblies.map(a=>{ const [l,c] = SM_ST[a.status], diff = a.pushed && a.status==='gewijzigd' && Math.abs(a.pushed.selling-a.price.selling)>0.004;
-    return `<tr><td><b>${esc(a.name)}</b><div class="sub">${esc(a.code)}</div></td><td style="white-space:normal; max-width:340px;"><span class="sub">${a.items.map(i=>`${smShow(i.quantity)}× ${esc(smProd(i.productId).name)}`).join(', ')}${a.hours?`, ${smShow(a.hours)} u werk`:''}</span></td><td class="r">${eur2(a.price.purchase)}</td><td class="r"><b>${eur2(a.price.selling)}</b>${diff?`<div class="sub">was ${eur2(a.pushed.selling)}</div>`:''}</td><td style="white-space:normal;"><span style="color:${c}; font-weight:600;">${l}</span>${a.pushed?`<div class="sub">${esc(fmtDateTime(a.pushed.at))}${a.pushed.by?`, ${esc(a.pushed.by)}`:''}</div>`:''}</td><td style="text-align:right; white-space:nowrap;"><button class="q-btn ghost" data-smopen="${a.id}" ${dis}>Openen</button>${['nieuw','gewijzigd'].includes(a.status)?` <button class="q-btn" data-smpush="${a.id}" ${dis}>${a.inTeamleader?'Bijwerken in Teamleader':'Naar Teamleader'}</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div style="overflow-x:auto;"><table class="ledger"><thead><tr><th>Samenstelling</th><th>Onderdelen</th><th class="r">Aankoop</th><th class="r">Projectprijs</th><th class="r">Regieprijs</th><th>Status</th><th></th></tr></thead><tbody>${d.assemblies.map(a=>{ const [l,c] = SM_ST[a.status], diff = a.pushed && a.status==='gewijzigd' && Math.abs(a.pushed.selling-a.price.selling)>0.004;
+    return `<tr><td><b>${esc(a.name)}</b><div class="sub">${esc(a.code)}</div></td><td style="white-space:normal; max-width:340px;"><span class="sub">${a.items.map(i=>`${smShow(i.quantity)}× ${esc(smProd(i.productId).name)}`).join(', ')}${a.hours?`, ${smShow(a.hours)} u werk`:''}</span></td><td class="r">${eur2(a.price.purchase)}</td><td class="r"><b>${eur2(a.price.selling)}</b>${diff?`<div class="sub">was ${eur2(a.pushed.selling)}</div>`:''}</td><td class="r">${eur2(smRegie(a.price.material))}${a.hours?'<div class="sub">enkel materiaal</div>':''}</td><td style="white-space:normal;"><span style="color:${c}; font-weight:600;">${l}</span>${a.pushed?`<div class="sub">${esc(fmtDateTime(a.pushed.at))}${a.pushed.by?`, ${esc(a.pushed.by)}`:''}</div>`:''}</td><td style="text-align:right; white-space:nowrap;"><button class="q-btn ghost" data-smopen="${a.id}" ${dis}>Openen</button>${['nieuw','gewijzigd'].includes(a.status)?` <button class="q-btn" data-smpush="${a.id}" ${dis}>${a.inTeamleader?'Bijwerken in Teamleader':'Naar Teamleader'}</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function smEdit(dis){
   const g = sm.g, d = sm.d, f = sm.find, inp = (k,l,v,w,ph) => `<label style="font-size:13px;"><div class="k">${l}</div><input type="text" data-smf="${k}" value="${esc(v==null?'':v)}" ${ph?`placeholder="${esc(ph)}"`:''} ${dis} style="width:${w}; box-sizing:border-box; padding:6px 8px;"></label>`;
@@ -10201,11 +10218,12 @@ function smEdit(dis){
 function smFound(){ const f = sm.find; return !f ? '' : f.loading ? '<div class="sub" style="margin-top:6px;">Zoeken in Teamleader…</div>' : f.error ? `<div class="warnbox crit">${esc(f.error)}</div>` : f.items.length ? `<div style="max-height:230px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:6px; max-width:680px;">${f.items.map((p,i)=>`<div style="display:flex; gap:10px; align-items:center; padding:5px 10px; border-bottom:1px solid var(--line); font-size:13px;"><span style="flex:1;">${esc(p.name)} <span class="sub" style="display:inline;">${esc(p.code||'')}</span></span><button class="q-btn ghost" data-smadd="${i}" style="padding:3px 10px;" ${sm.g.items.some(x=>x.productId===p.id)?'disabled':''}>Toevoegen</button></div>`).join('')}</div>` : '<div class="sub" style="margin-top:6px;">Niets gevonden in Teamleader.</div>'; }
 function smGroups(dis){
   const d = sm.d, e = sm.grp;
-  const row = x => e && e.id===x.id ? `<tr><td><input type="text" id="smGn" value="${esc(x.name||'')}" placeholder="bv. Schakelmateriaal" ${dis} style="width:240px; padding:5px 8px;"></td><td class="r"><input type="text" inputmode="decimal" id="smGm" value="${esc(smShow(x.markup))}" placeholder="30" ${dis} style="width:70px; text-align:right; padding:5px 8px;"> %</td><td></td><td></td><td style="text-align:right;"><button class="q-btn" data-smgok ${dis}>Bewaren</button> <button class="q-btn ghost" data-smgx ${dis}>Annuleren</button></td></tr>`
-    : `<tr><td><b>${esc(x.name)}</b></td><td class="r">${smShow(x.markup)} %</td><td class="r">${eur2(100*(1+x.markup/100))}</td><td class="r">${x.products}</td><td style="text-align:right;"><button class="q-btn ghost" data-smgedit="${x.id}" ${dis}>Wijzigen</button>${x.products?'':` <button class="q-btn ghost" data-smgdel="${x.id}" ${dis}>Verwijderen</button>`}</td></tr>`;
+  const row = x => e && e.id===x.id ? `<tr><td><input type="text" id="smGn" value="${esc(x.name||'')}" placeholder="bv. Schakelmateriaal" ${dis} style="width:240px; padding:5px 8px;"></td><td class="r"><input type="text" inputmode="decimal" id="smGm" value="${esc(smShow(x.markup))}" placeholder="30" ${dis} style="width:70px; text-align:right; padding:5px 8px;"> %</td><td></td><td></td><td></td><td style="text-align:right;"><button class="q-btn" data-smgok ${dis}>Bewaren</button> <button class="q-btn ghost" data-smgx ${dis}>Annuleren</button></td></tr>`
+    : `<tr><td><b>${esc(x.name)}</b></td><td class="r">${smShow(x.markup)} %</td><td class="r">${eur2(100*(1+x.markup/100))}</td><td class="r">${eur2(smRegie(100*(1+x.markup/100)))}</td><td class="r">${x.products}</td><td style="text-align:right;"><button class="q-btn ghost" data-smgedit="${x.id}" ${dis}>Wijzigen</button>${x.products?'':` <button class="q-btn ghost" data-smgdel="${x.id}" ${dis}>Verwijderen</button>`}</td></tr>`;
   return `<div class="panel"><div class="sub" style="margin-bottom:10px;">De opslag komt bovenop de aankoopprijs: € 100 met 30% wordt € 130. Wijzig je een opslag, dan verschijnen de samenstellingen die erdoor veranderen als "gewijzigd". In Teamleader verandert er pas iets als je ze daar bijwerkt.</div>
-    <table class="ledger"><thead><tr><th>Productgroep</th><th class="r">Opslag</th><th class="r">€ 100 wordt</th><th class="r">Artikelen</th><th></th></tr></thead><tbody>${d.groups.map(row).join('')}${e&&e.id===null?row({id:null}):''}${!d.groups.length&&!e?'<tr><td colspan="5" class="sub">Nog geen productgroepen.</td></tr>':''}</tbody></table>
+    <table class="ledger"><thead><tr><th>Productgroep</th><th class="r">Opslag</th><th class="r">€ 100 wordt: project</th><th class="r">regie</th><th class="r">Artikelen</th><th></th></tr></thead><tbody>${d.groups.map(row).join('')}${e&&e.id===null?row({id:null}):''}${!d.groups.length&&!e?'<tr><td colspan="6" class="sub">Nog geen productgroepen.</td></tr>':''}</tbody></table>
     ${e?'':`<button class="q-btn" data-smgnew ${dis} style="margin-top:10px;">+ Productgroep</button>`}
+    <div style="margin-top:18px; font-size:13px;"><div class="k">TOESLAG REGIE OP MATERIAAL</div><input type="text" inputmode="decimal" id="smPct" value="${esc(smPct())}" aria-label="Toeslag regie in procent" ${dis} style="width:70px; text-align:right; padding:5px 8px;"> % <button class="q-btn ghost" data-smpct ${dis}>Bewaren</button><div class="sub" style="margin-top:4px;">Komt bovenop de projectprijs: € 130 wordt ${eur2(smRegie(130))}. Geldt niet voor werkuren en verplaatsing. In Teamleader staat altijd de projectprijs.</div></div>
     <div style="margin-top:18px; font-size:13px;"><div class="k">STANDAARD UURTARIEF IN SAMENSTELLINGEN</div>€ <input type="text" inputmode="decimal" id="smRate" value="${esc(smShow(d.settings.hourlyRate))}" ${dis} style="width:70px; text-align:right; padding:5px 8px;"> <button class="q-btn ghost" data-smrate ${dis}>Bewaren</button></div></div>`;
 }
 const smOpen = a => { sm.g = a ? {id:a.id, name:a.name, code:a.code, description:a.description, showItems:a.showItems, hours:a.hours?smShow(a.hours):'', rate:smShow(a.rate), items:a.items.map(i=>({...i})), dirty:false} : {id:null, name:'', code:'', description:'', showItems:true, hours:'', rate:'', items:[], dirty:false}; sm.q = ''; sm.find = null; sm.error = sm.msg = sm.warn = null; };
@@ -10234,6 +10252,7 @@ function bindAssemblies(main){
   on('[data-smgnew]','click', ()=>{ sm.grp = {id:null}; render(); document.getElementById('smGn').focus(); }); on('[data-smgedit]','click', el=>{ sm.grp = {id:+el.dataset.smgedit}; render(); document.getElementById('smGm').focus(); }); on('[data-smgx]','click', ()=>{ sm.grp = null; render(); });
   on('[data-smgok]','click', async ()=>{ const b = {id:sm.grp.id, name:document.getElementById('smGn').value, markup:document.getElementById('smGm').value}; if(await smDo(()=>smApi('/groep', b), 'Productgroep bewaard.')){ sm.grp = null; render(); } });
   on('[data-smgdel]','click', el=>smDo(()=>smApi('/groep/weg', {id:+el.dataset.smgdel}), 'Productgroep verwijderd.')); on('[data-smrate]','click', ()=>{ const v = document.getElementById('smRate').value; smDo(()=>smApi('/uurtarief', {hourlyRate:v}), 'Uurtarief bewaard.'); });
+  on('[data-smpct]','click', ()=>{ const v = document.getElementById('smPct').value; smDo(()=>smApi('/uurtarief', {regiePct:v}), 'Toeslag regie bewaard.'); });
 }
 /* ============================================================
    AL GEFACTUREERD MATERIAAL — per klant, uit de factuurlijnen (los venster, hertekent zichzelf)
@@ -10368,7 +10387,7 @@ const rwNoPrice = key => { const d = (rw.det[key]||{}).d; return d ? d.lines.map
 const rwTotal = key => { const d = (rw.det[key]||{}).d; return d ? d.lines.reduce((s,l,i)=>s + Math.round((l.amount===0 ? rwPrice(key,i)||0 : l.amount)*l.quantity*100)/100, 0) : 0; };
 const rwEur = n => '€ ' + Number(n||0).toLocaleString('nl-BE',{minimumFractionDigits:2, maximumFractionDigits:2});
 async function rwLoad(keep){
-  const seq = ++rw.seq; rw.loading = true; rw.error = null; if(!keep){ rw.det = {}; rw.msg = null; rw.sel.clear(); rw.prices = {}; rw.done = {}; } if(state.view==='regieweek') render();
+  const seq = ++rw.seq; rwf = null; rw.loading = true; rw.error = null; if(!keep){ rw.det = {}; rw.msg = null; rw.sel.clear(); rw.prices = {}; rw.done = {}; } if(state.view==='regieweek') render();
   try{ const d = state.connected ? await rwApi(rw.until ? '?tot='+rw.until : '') : rwDemo(); if(seq!==rw.seq) return; rw.d = d; rw.until = d.until; }
   catch(e){ if(seq!==rw.seq) return; rw.error = e.message; }
   rw.loading = false; if(state.view==='regieweek') render(); if(!rw.d || rw.error) return;
@@ -10379,16 +10398,33 @@ async function rwDetail(key, seq){
   rw.det[key] = {loading:true}; let r;
   try{ r = {d: state.connected ? await rwApi('/detail?' + new URLSearchParams({key, tot:rw.until})) : rwDemoDet(key)}; }catch(e){ r = {error:e.message}; }
   if(seq!=null && seq!==rw.seq) return; rw.det[key] = r; const x = rw.d.items.find(i=>i.key===key); if(x && rwClean(x)) rw.sel.add(key);
-  if(state.view==='regieweek' && !(document.activeElement && document.activeElement.matches('[data-rwprice]'))) render();
+  if(state.view==='regieweek' && !(document.activeElement && document.activeElement.matches('[data-rwprice], #rwFq'))) render();
 }
 const RW_WHY = {verslag:'werkbon of verslag ontbreekt', project:'nog geen project', uren:'geen uren op het project', interventie:'betalend of garantie nog te kiezen'};
+/* Materiaal van een werkbon is vrije tekst: artikel opzoeken, de regieprijs wordt ingevuld (nog aan te passen) */
+let rwf = null, rwfT;
+function rwfRes(){
+  const f = rwf; if(!f) return ''; if(f.error) return `<div class="warnbox crit" style="margin-top:6px;">${esc(f.error)}</div>`; if(f.loading) return '<div class="sub" style="margin-top:6px;">Zoeken in Teamleader…</div>'; if(!f.res) return '';
+  if(!f.res.length) return '<div class="sub" style="margin-top:6px;">Niets gevonden. Probeer een korter woord of de code.</div>';
+  return `<div style="max-height:230px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:6px;">${f.res.map((p,i)=>`<button class="w-res" data-rwfp="${i}" ${f.busy?'disabled':''}>${esc(p.name)} <span class="sub">${esc(p.code||'')}</span></button>`).join('')}</div>`;
+}
+function rwfDraw(){ const r = document.getElementById('rwFr'); if(!r) return; r.innerHTML = rwfRes(); r.querySelectorAll('[data-rwfp]').forEach(b=>{ b.onclick = ()=>rwfPick(rwf.res[+b.dataset.rwfp]); }); }
+function rwfSearch(q){
+  const f = rwf; f.q = q; f.error = null; clearTimeout(rwfT); const t = q.trim(); if(t.length<2){ f.res = null; f.loading = false; return rwfDraw(); } f.loading = true; rwfDraw();
+  rwfT = setTimeout(async ()=>{ let res = [], error = null; try{ res = state.connected ? await loApi('/producten?q=' + encodeURIComponent(t)) : [{id:'p1', name:t+' (demo)', code:'D1', price:7.1}]; }catch(e){ error = e.message; } if(rwf!==f || f.q!==q) return; Object.assign(f, {res, error, loading:false}); rwfDraw(); }, 300);
+}
+async function rwfPick(p){
+  const f = rwf; if(f.busy) return; f.busy = true; rwfDraw();
+  try{ const r = await loPrice(p); if(rwf!==f) return; if(r.regie==null) throw new Error(`"${p.name}" heeft geen verkoopprijs in Teamleader. Vul de prijs zelf in.`); (rw.prices[f.key] = rw.prices[f.key]||{})[f.i] = String(r.regie).replace('.',','); rw.open.add(f.key); rwf = null; render(); }
+  catch(e){ if(rwf!==f) return; f.busy = false; f.error = e.message; rwfDraw(); }
+}
 function viewRegieWeek(){
   if(!rw.d && !rw.loading && !rw.error) setTimeout(()=>rwLoad(), 0);
   const d = rw.d, head = `<div class="pagehead"><h1>Regie factureren</h1><div class="desc">Alle regiewerken die nog te factureren zijn. Vink aan en maak de concepten in één keer. Nakijken, boeken en versturen doe je in Teamleader.</div></div>`;
   if(!d) return head + (rw.error ? `<div class="warnbox crit">${esc(rw.error)} <button class="backlink" data-rwretry>opnieuw proberen</button></div>` : '<div class="sub">Laden…</div>');
   const sel = d.items.filter(x=>rw.sel.has(x.key) && rwCan(x)), tot = sel.reduce((s,x)=>s+rwTotal(x.key),0), wait = d.items.filter(x=>(rw.det[x.key]||{loading:true}).loading).length, dis = rw.busy?'disabled':'';
   const card = x => { const t = rw.det[x.key]||{loading:true}, v = t.d, done = rw.done[x.key], can = rwCan(x), open = rw.open.has(x.key) || (v && rwNoPrice(x.key).length>0 && !done), np = rwNoPrice(x.key).length;
-    const lrow = (l,i) => `<tr><td style="white-space:normal;">${esc(l.description)}</td><td class="r">${String(l.quantity).replace('.',',')} ${esc(l.unit||'')}</td><td class="r">${l.amount===0 && !x.ticket && !done ? `<input type="text" inputmode="decimal" data-rwprice="${esc(x.key)}|${i}" value="${esc((rw.prices[x.key]||{})[i]==null?'':rw.prices[x.key][i])}" placeholder="prijs" aria-label="Prijs per stuk voor ${esc(l.description)}" ${dis} style="width:80px; text-align:right; padding:3px 6px;">` : rwEur(l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)}</td><td class="r">${rwEur((l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)*l.quantity)}</td></tr>`;
+    const lrow = (l,i) => `<tr><td style="white-space:normal;">${esc(l.description)}</td><td class="r">${String(l.quantity).replace('.',',')} ${esc(l.unit||'')}</td><td class="r">${l.amount===0 && !x.ticket && !done ? `<input type="text" inputmode="decimal" data-rwprice="${esc(x.key)}|${i}" value="${esc((rw.prices[x.key]||{})[i]==null?'':rw.prices[x.key][i])}" placeholder="prijs" aria-label="Prijs per stuk voor ${esc(l.description)}" ${dis} style="width:80px; text-align:right; padding:3px 6px;"> <button class="pill-btn" data-rwfind="${esc(x.key)}|${i}" title="Artikel opzoeken en de regieprijs invullen" aria-label="Regieprijs opzoeken voor ${esc(l.description)}" ${dis}>🔍</button>` : rwEur(l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)}</td><td class="r">${rwEur((l.amount===0 ? rwPrice(x.key,i)||0 : l.amount)*l.quantity)}</td></tr>${rwf && rwf.key===x.key && rwf.i===i && !done ? `<tr><td colspan="4" style="white-space:normal;"><div style="display:flex; gap:8px; align-items:center;"><input type="search" id="rwFq" value="${esc(rwf.q)}" placeholder="Artikel zoeken in Teamleader op naam of code…" aria-label="Artikel zoeken" autocomplete="off" style="flex:1; max-width:420px; padding:6px 8px;"><button class="q-btn ghost" data-rwfx>Sluiten</button></div><div id="rwFr">${rwfRes()}</div></td></tr>`:''}`;
     const days = v && !x.ticket && !done ? v.days||[] : [], dayRow = g => `<tr><td colspan="4" style="background:#F4F7EF;${g.on?'':' opacity:.6;'}"><label style="display:flex; gap:10px; align-items:center; cursor:pointer;"><input type="checkbox" data-rwday="${esc(x.key)}|${g.date}" ${g.on?'checked':''} ${dis||(t.saving?'disabled':'')} style="width:16px; height:16px;"><b>${bcDay(g.date)}${g.date.slice(0,4)!==d.today.slice(0,4)||x.old?`/${g.date.slice(0,4)}`:''}</b><span>${owH(g.hours)}${g.who?` · ${esc(g.who)}`:''}${g.on?'':' · niet factureren'}</span></label></td></tr>`;
     const lines = !v || !open ? '' : `<div style="overflow-x:auto; margin-top:8px;">${days.length?`<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;"><span class="sub" style="flex:1; min-width:240px;">Vink een dag uit om ze niet te factureren. Dat blijft bewaard. Hoort ze bij een ander project of een andere klant, verplaats ze dan.</span><button class="q-btn ghost" data-rwmove="${esc(x.key)}" ${dis}>Verplaatsen naar ander project…</button></div>`:''}<table class="ledger" style="font-size:13px;"><tbody>${days.length ? days.map(g=>dayRow(g) + v.lines.map((l,i)=>l.date===g.date ? lrow(l,i) : '').join('')).join('') : v.lines.map((l,i)=>`${l.section && (!i || v.lines[i-1].section!==l.section) ? `<tr><td colspan="4" style="background:#F4F7EF;"><b>${esc(l.section)}</b></td></tr>` : ''}${lrow(l,i)}`).join('')}</tbody></table></div>`;
     return `<div class="panel rw-c ${done&&done.id?'done':''}"><div class="rw-h"><input type="checkbox" data-rwsel="${esc(x.key)}" ${rw.sel.has(x.key)&&can?'checked':''} ${dis||(can?'':'disabled')} aria-label="${esc(x.customer)} factureren">
@@ -10405,7 +10441,7 @@ function viewRegieWeek(){
     ${d.items.length?`<div class="rw-bar"><span><b>${sel.length}</b> aangevinkt · <b id="rwSum">${rwEur(tot)}</b> excl. btw</span><button class="q-btn" data-rwgo ${dis||(sel.length?'':'disabled')}>${rw.busy?esc(rw.busy):`${sel.length||''} concept${sel.length===1?'':'en'} maken in Teamleader`}</button></div>`:''}${rgm.d&&rgm.d.list?rgmDlg(rgm.d.p):''}`;
 }
 async function rwDay(key, date, on){
-  const t = rw.det[key]; if(!t || !t.d || t.saving || rw.busy) return; t.saving = true; rw.error = null; rw.open.add(key); render();
+  const t = rw.det[key]; if(!t || !t.d || t.saving || rw.busy) return; t.saving = true; rwf = null; rw.error = null; rw.open.add(key); render();
   try{ if(!state.connected) throw new Error('demo-modus, er wordt niets bewaard.'); const d = await rwApi('/dag', {key, date, on, until:rw.until}); rw.det[key] = {d}; delete rw.prices[key]; rgChanged(); bc.data = null; }catch(e){ t.saving = false; rw.error = 'Niet bewaard: ' + e.message; }
   if(state.view==='regieweek') render();
 }
@@ -10432,6 +10468,8 @@ function bindRegieWeek(main){
   on('[data-rwopen]','click', el=>{ const k = el.dataset.rwopen; if(rw.open.has(k)) rw.open.delete(k); else rw.open.add(k); render(); });
   on('[data-rwmat]','click', el=>{ const x = rw.d.items.find(i=>i.key===el.dataset.rwmat); if(x) mtOpen({customerId:x.customerId, customer:x.customer, projectId:x.projects.length===1?x.projects[0].id:null}); });
   on('[data-rwprice]','change', el=>{ const [k,i] = el.dataset.rwprice.split('|'); (rw.prices[k] = rw.prices[k]||{})[i] = el.value.trim(); rw.open.add(k); setTimeout(render, 0); });
+  on('[data-rwfind]','click', el=>{ const c = el.dataset.rwfind.lastIndexOf('|'), key = el.dataset.rwfind.slice(0,c), i = +el.dataset.rwfind.slice(c+1); if(rwf && rwf.key===key && rwf.i===i){ rwf = null; return render(); } rw.open.add(key); rwf = {key, i, q:rw.det[key].d.lines[i].description}; render(); const q = document.getElementById('rwFq'); if(q){ q.focus(); q.select(); } rwfSearch(rwf.q); });
+  on('[data-rwfx]','click', ()=>{ rwf = null; render(); }); on('#rwFq','input', el=>rwfSearch(el.value)); rwfDraw();
   on('[data-rwproj]','click', async el=>{ const id = el.dataset.rwproj; if(!id) return; if(!PROJECTS.some(p=>p.id===id)) await refreshCockpitData(); if(PROJECTS.some(p=>p.id===id)) openProject(id); });
   on('[data-rwcheck]','click', ()=>{ bc.week = null; bc.data = null; goTo('billcheck'); });
   on('[data-rwday]','change', el=>{ const [k,g] = el.dataset.rwday.split('|'); rwDay(k, g, el.checked); });
