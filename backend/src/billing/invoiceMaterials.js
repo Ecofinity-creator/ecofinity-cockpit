@@ -25,9 +25,9 @@ function splitCode(text) {
 function lineKind(description, quantity) {
   const d = fold(description);
   if (!d || !Number(quantity) || /^(documentatie|onderhoud|opmerking(alg)?)\b|^wachten\b/.test(d)) return 'nota';
-  if (/^((saldo|voorschot|schijf)\s+)?\d{1,3}([.,]\d+)?\s?%/.test(d) || /^(voorschot|saldo|bij bestelling|uitvoering (ingepland|afgewerkt)|administratie afgewerkt)\b/.test(d)) return 'schijf';
+  if (/^((saldo|voorschot|schijf)\s+)?\d{1,3}([.,]\d+)?\s?%/.test(d) || /^(voorschot|saldo|bij (bestelling|levering)|uitvoering (ingepland|afgewerkt)|administratie afgewerkt)\b/.test(d)) return 'schijf';
   if (/verplaatsing|vervoerskost|voorrijkost|transportkost|kilometervergoeding/.test(d)) return 'verplaatsing';
-  if (/werkuren|werkuur|regie ?-?uren|^uren\b|^werk\b|arbeidsloon|^arbeid\b|^diamantboring\b|^service$/.test(d)) return 'uren';
+  if (/werkuren?|werkuur|regie ?-?uren|^uren\b|^werk\b|arbeidsloon|^arbeid\b|^diamantboring\b|^service$/.test(d)) return 'uren';
   return 'materiaal';
 }
 
@@ -42,7 +42,7 @@ function compactLines(grouped) {
 const keyOf = (description) => fold(splitCode(description).description).slice(0, 200);
 
 class InvoiceMaterials {
-  constructor({ pool, client, budgetMs = 12000 }) { Object.assign(this, { pool, client, budgetMs }); this._units = null; }
+  constructor({ pool, client, ledger, budgetMs = 12000 }) { Object.assign(this, { pool, client, ledger, budgetMs }); this._units = null; }
 
   async _q(sql, p = []) { return (await this.pool.query(sql, p)).rows; }
 
@@ -61,10 +61,10 @@ class InvoiceMaterials {
     } catch (e) { if (e.status === 404) return false; throw e; }
   }
 
-  async forCustomer(customerId) {
+  async forCustomer(customerId, user = null) {
     if (!ID_RE.test(String(customerId || ''))) throw fail(400, 'Ongeldige klant.');
     const ids = [...new Set([customerId, ...(await this._q('SELECT DISTINCT customer_id, customer_tl_id FROM deals WHERE customer_id = $1 OR customer_tl_id = $1', [customerId])).flatMap((r) => [r.customer_id, r.customer_tl_id])].filter(Boolean))];
-    const load = () => this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.project_ref, i.deal_ref, i.web_url, i.lines, i.lines_at,
+    const load = () => this._q(`SELECT i.id, i.number, i.status, i.invoice_date::text AS date, i.excl::float8 AS excl, i.web_url, i.lines, i.lines_at,
         COALESCE((SELECT sum(c.excl) FROM tl_invoices c WHERE c.kind = 'creditnota' AND c.invoice_ref = i.id), 0)::float8 AS credited
       FROM tl_invoices i WHERE i.kind = 'factuur' AND i.customer_id = ANY($1) ORDER BY (i.status = 'draft') DESC, i.invoice_date DESC NULLS LAST, i.number DESC`, [ids]);
     let rows = await load(); const start = Date.now(); const gone = new Set(); let error = null;
@@ -75,32 +75,31 @@ class InvoiceMaterials {
     }
     if (done) rows = await load();
     rows = rows.filter((r) => !gone.has(r.id));
-    const [projects, kinds, units] = await Promise.all([this._projects(rows), this._q('SELECT key, material FROM material_line_kinds'), this._unitNames()]);
+    const [{ homes, choices }, kinds, units, canEdit] = await Promise.all([this._homes(ids), this._q('SELECT key, material FROM material_line_kinds'), this._unitNames(), this.ledger.canEdit(user)]);
     const own = new Map(kinds.map((k) => [k.key, k.material]));
     const invoices = rows.filter((r) => r.lines).map((r) => ({
-      id: r.id, number: r.number, draft: r.status === 'draft', date: r.date, excl: r.excl, url: r.web_url, project: projects.get(r.id) || null,
+      id: r.id, number: r.number, draft: r.status === 'draft', date: r.date, excl: r.excl, url: r.web_url, project: homes.get(r.id) || null,
       credited: r.credited > 0 ? (r.credited >= r.excl - 0.01 ? 'volledig' : 'deels') : null,
       lines: r.lines.map((l) => { const x = splitCode(l.d); const key = keyOf(l.d); const kind = lineKind(x.description, l.q); const manual = own.has(key);
         return { section: l.s, code: x.code, description: x.description, quantity: l.q, unit: units.get(l.u) || null, price: l.p, total: l.t, kind, key, manual, material: !!Number(l.q) && (manual ? own.get(key) : kind === 'materiaal') }; }),
     }));
-    return { customerId, invoices, pending: rows.filter((r) => !r.lines).length, error, quoteOnly: invoices.filter((i) => i.lines.some((l) => l.kind === 'schijf') && !i.lines.some((l) => l.material)).length };
+    return { customerId, invoices, choices, canEdit, pending: rows.filter((r) => !r.lines).length, error, quoteOnly: invoices.filter((i) => i.lines.some((l) => l.kind === 'schijf') && !i.lines.some((l) => l.material)).length };
   }
 
-  /** Project van elke factuur: door de cockpit gemaakt of gekoppeld, of via project of deal in Teamleader. */
-  async _projects(rows) {
-    const ids = rows.map((r) => r.id); const out = new Map(); if (!ids.length) return out;
-    const made = await this._q(`SELECT x.invoice_id, p.project_id, COALESCE(p.project_title, d.title) AS title FROM (
-        SELECT invoice_id, project_id, 1 AS o FROM invoice_project_links UNION ALL SELECT invoice_id, project_id, 2 FROM cockpit_invoices UNION ALL SELECT invoice_id, project_id, 3 FROM regie_invoices) x
-      JOIN projects p ON p.project_id = x.project_id JOIN deals d ON d.deal_id = p.deal_id WHERE x.invoice_id = ANY($1) ORDER BY x.o DESC`, [ids]);
-    const refs = rows.flatMap((r) => [r.project_ref, r.deal_ref]).filter(Boolean);
-    const known = refs.length ? await this._q('SELECT p.project_id, p.legacy_project_id, p.deal_id, COALESCE(p.project_title, d.title) AS title FROM projects p JOIN deals d ON d.deal_id = p.deal_id WHERE p.project_id = ANY($1) OR p.legacy_project_id = ANY($1) OR p.deal_id = ANY($1)', [refs]) : [];
-    const old = refs.length ? await this._q('SELECT id, title FROM tl_projects WHERE id = ANY($1)', [refs]) : [];
-    for (const r of rows) {
-      const p = known.find((x) => r.project_ref && (x.legacy_project_id === r.project_ref || x.project_id === r.project_ref)) || known.find((x) => r.deal_ref && x.deal_id === r.deal_ref); const o = old.find((x) => x.id === r.project_ref);
-      if (p) out.set(r.id, { id: p.project_id, title: p.title }); else if (o) out.set(r.id, { id: null, title: o.title });
+  /**
+   * Project van elke factuur, zoals in het Facturatieoverzicht (koppeling in Teamleader, door de cockpit gemaakt, herkend, of
+   * zelf gekozen: dat laatste staat enkel in de cockpit), en de werken van deze klant om uit te kiezen.
+   */
+  async _homes(ids) {
+    const homes = new Map(); const choices = [];
+    for (const c of (await this.ledger._build()).customers) {
+      const mine = ids.includes(c.customerId);
+      for (const w of c.items) {
+        if (!w.loose) for (const l of w.lines) if (l.key && l.key.startsWith('i:')) homes.set(l.key.slice(2), { key: w.key, id: w.projectId || null, title: w.title || 'Project' });
+        if (mine && !w.loose) choices.push({ key: w.key, title: w.title || 'Project', closed: !!w.closed, date: w.ok || w.date || null });
+      }
     }
-    for (const m of made) out.set(m.invoice_id, { id: m.project_id, title: m.title });
-    return out;
+    return { homes, choices: choices.reverse() };
   }
 
   /** Verbetering per omschrijving: wel of geen materiaal, geldt voor alle klanten. null = terug automatisch. */
