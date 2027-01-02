@@ -129,7 +129,7 @@ class BillingCheckService {
         const keys = billed.get(p.project_id) || new Map();
         const wos = orders.filter((o) => o.project_id === p.project_id || o.deal_id === p.deal_id).map((o) => ({ id: Number(o.id), ref: null, date: o.day, hours: Number(o.hours) || 0, travel: o.travel, materials: Array.isArray(o.materials) ? o.materials : [], technicians: o.technicians }));
         const built = buildDays({ entries: entries.filter((e) => e.project === p.project_id).map((e) => ({ id: e.id, user: who.get(e.user_id) || null, date: e.date, hours: e.duration_seconds / 3600, text: e.description, invoiceable: e.invoiceable })), workOrders: wos, state: p.state, billed: new Set(keys.keys()) });
-        for (const d of built.days) { d.rows.forEach((r) => { r.invoice = keys.get(r.key) || null; }); d.materials.forEach((m) => { m.invoice = keys.get(m.key) || null; }); }
+        for (const d of built.days) { d.rows.forEach((r) => { r.invoice = keys.get(r.key) || null; }); d.materials.forEach((m) => { m.invoice = m.billed ? keys.get(m.key) || null : null; }); }
         regieDays.set(p.project_id, new Map(built.days.map((d) => [d.date, d])));
       }
       return regieDays.get(p.project_id);

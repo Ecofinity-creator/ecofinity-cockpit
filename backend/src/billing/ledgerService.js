@@ -4,6 +4,7 @@
  */
 const { buildLedger, offerRef, invoiceLines, fold, cleanNumber } = require('./ledger');
 
+const { compactLines } = require('./invoiceMaterials');
 const { parseExcel, excelLayer, compareExcel } = require('./ledgerImport');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -62,13 +63,14 @@ class LedgerService {
     for (const i of rows) if (i && i.id) seen.set(i.id, i);
     const list = [...seen.values()].map((i) => { const c = (i.invoicee && i.invoicee.customer) || {}; const t = i.total || {};
       return { id: i.id, kind, number: (credit ? i.credit_note_number : i.invoice_number) || null, status: i.status || null, invoice_date: day(credit ? i.credit_note_date : i.invoice_date), excl: amt(t.tax_exclusive) || 0, incl: amt(t.tax_inclusive),
-        customer_id: c.id || null, customer_type: c.type || null, customer_name: (i.invoicee && i.invoicee.name) || null, project_ref: (i.project && i.project.id) || null, deal_ref: (i.deal && i.deal.id) || null, invoice_ref: (i.invoice && i.invoice.id) || null, web_url: i.web_url || null }; });
+        customer_id: c.id || null, customer_type: c.type || null, customer_name: (i.invoicee && i.invoicee.name) || null, project_ref: (i.project && i.project.id) || null, deal_ref: (i.deal && i.deal.id) || null, invoice_ref: (i.invoice && i.invoice.id) || null, web_url: i.web_url || null, tl_updated: i.updated_at || null }; });
     for (let n = 0; n < list.length; n += 500) {
       // eslint-disable-next-line no-await-in-loop
-      await this.pool.query(`INSERT INTO tl_invoices (id, kind, number, status, invoice_date, excl, incl, customer_id, customer_type, customer_name, project_ref, deal_ref, invoice_ref, web_url, seen_at)
-        SELECT id, kind, number, status, invoice_date, excl, incl, customer_id, customer_type, customer_name, project_ref, deal_ref, invoice_ref, web_url, now()
-          FROM jsonb_to_recordset($1::jsonb) AS x(id text, kind text, number text, status text, invoice_date date, excl numeric, incl numeric, customer_id text, customer_type text, customer_name text, project_ref text, deal_ref text, invoice_ref text, web_url text)
-        ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, status = EXCLUDED.status, invoice_date = EXCLUDED.invoice_date, excl = EXCLUDED.excl, incl = EXCLUDED.incl, step = CASE WHEN tl_invoices.excl = EXCLUDED.excl THEN tl_invoices.step END, customer_id = EXCLUDED.customer_id, customer_type = EXCLUDED.customer_type,
+      await this.pool.query(`INSERT INTO tl_invoices (id, kind, number, status, invoice_date, excl, incl, customer_id, customer_type, customer_name, project_ref, deal_ref, invoice_ref, web_url, tl_updated, seen_at)
+        SELECT id, kind, number, status, invoice_date, excl, incl, customer_id, customer_type, customer_name, project_ref, deal_ref, invoice_ref, web_url, tl_updated, now()
+          FROM jsonb_to_recordset($1::jsonb) AS x(id text, kind text, number text, status text, invoice_date date, excl numeric, incl numeric, customer_id text, customer_type text, customer_name text, project_ref text, deal_ref text, invoice_ref text, web_url text, tl_updated text)
+        ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, status = EXCLUDED.status, invoice_date = EXCLUDED.invoice_date, excl = EXCLUDED.excl, incl = EXCLUDED.incl, step = CASE WHEN tl_invoices.excl = EXCLUDED.excl THEN tl_invoices.step END,
+          lines_at = CASE WHEN tl_invoices.excl = EXCLUDED.excl AND tl_invoices.tl_updated IS NOT DISTINCT FROM EXCLUDED.tl_updated THEN tl_invoices.lines_at END, tl_updated = EXCLUDED.tl_updated, customer_id = EXCLUDED.customer_id, customer_type = EXCLUDED.customer_type,
           customer_name = EXCLUDED.customer_name, project_ref = EXCLUDED.project_ref, deal_ref = EXCLUDED.deal_ref, invoice_ref = EXCLUDED.invoice_ref, web_url = COALESCE(EXCLUDED.web_url, tl_invoices.web_url), seen_at = now()`, [JSON.stringify(list.slice(n, n + 500))]);
     }
     return [...seen.keys()];
@@ -129,19 +131,19 @@ class LedgerService {
 
   /** Omschrijving, offertenummer en schijf van de factuur zelf. Per ronde een beperkt aantal: eerst concepten en facturen zonder project, dan de rest. */
   async _titles(max = 150) {
-    const rows = await this._q(`SELECT i.id FROM tl_invoices i WHERE i.kind = 'factuur' AND (i.title IS NULL OR i.offer_ref IS NULL OR i.step IS NULL)
+    const rows = await this._q(`SELECT i.id FROM tl_invoices i WHERE i.kind = 'factuur' AND (i.title IS NULL OR i.offer_ref IS NULL OR i.step IS NULL OR i.lines_at IS NULL)
       ORDER BY (i.status = 'draft') DESC, (i.project_ref IS NULL AND i.deal_ref IS NULL) DESC, i.invoice_date DESC NULLS LAST LIMIT $1`, [max]);
     for (const r of rows) {
-      let title = ''; let ref = ''; let info = { step: '', stepTotal: 0, settled: 0 };
+      let title = ''; let ref = ''; let lines = []; let info = { step: '', stepTotal: 0, settled: 0 };
       try {
         const d = ((await this.client.call('invoices.info', { id: r.id })) || {}).data || {}; // eslint-disable-line no-await-in-loop
         const g = (d.grouped_lines || []).find((x) => (x.section && x.section.title) || (x.line_items || []).length) || {};
         title = (g.section && g.section.title) || ((g.line_items || [])[0] || {}).description || '';
-        info = invoiceLines(d.grouped_lines);
+        info = invoiceLines(d.grouped_lines); lines = compactLines(d.grouped_lines);
         const words = [d.note, ...(d.grouped_lines || []).flatMap((x) => [x.section && x.section.title, ...(x.line_items || []).flatMap((y) => [y.description, y.extended_description])])];
         ref = words.map(offerRef).find(Boolean) || '';
       } catch (e) { if (e.status !== 404) return; }
-      await this.pool.query('UPDATE tl_invoices SET title = $2, offer_ref = $3, step = $4, settled = $5, step_total = $6 WHERE id = $1', [r.id, String(title).split('\n')[0].trim().slice(0, 160), ref, info.step, info.settled, info.stepTotal]); // eslint-disable-line no-await-in-loop
+      await this.pool.query('UPDATE tl_invoices SET title = $2, offer_ref = $3, step = $4, settled = $5, step_total = $6, lines = $7, lines_at = now() WHERE id = $1', [r.id, String(title).split('\n')[0].trim().slice(0, 160), ref, info.step, info.settled, info.stepTotal, JSON.stringify(lines)]); // eslint-disable-line no-await-in-loop
     }
   }
 

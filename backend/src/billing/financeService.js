@@ -53,7 +53,7 @@ class FinanceService {
     }
     if (!legacyProjectId) {
       const have = new Set(all.map((i) => i.id));
-      const ids = (await this.pool.query('SELECT invoice_id FROM cockpit_invoices WHERE project_id = $1 AND invoice_id IS NOT NULL UNION SELECT invoice_id FROM invoice_project_links WHERE project_id = $1', [projectId])).rows.map((r) => r.invoice_id);
+      const ids = (await this.pool.query('SELECT invoice_id FROM cockpit_invoices WHERE project_id = $1 AND invoice_id IS NOT NULL UNION SELECT invoice_id FROM invoice_project_links WHERE project_id = $1 UNION SELECT invoice_id FROM regie_invoices WHERE project_id = $1', [projectId])).rows.map((r) => r.invoice_id);
       for (const id of ids) {
         if (have.has(id)) continue;
         try {
@@ -166,7 +166,9 @@ class FinanceService {
       `SELECT p.project_id, p.legacy_project_id, p.deal_id, p.project_title, p.closed, p.local_only
          FROM projects p WHERE p.legacy_project_id = ANY($1) OR p.project_id = ANY($1) OR p.deal_id = ANY($2)`,
       [projRefs, dealRefs])).rows : [];
-    const own = new Map((await this.pool.query('SELECT l.invoice_id, p.project_id, p.project_title, p.closed FROM invoice_project_links l JOIN projects p ON p.project_id = l.project_id WHERE l.invoice_id = ANY($1)', [ids])).rows.map((r) => [r.invoice_id, r]));
+    const own = new Map((await this.pool.query(`SELECT l.invoice_id, p.project_id, p.project_title, p.closed FROM (
+        SELECT invoice_id, project_id, 1 AS o FROM invoice_project_links UNION ALL SELECT invoice_id, project_id, 2 FROM cockpit_invoices UNION ALL SELECT invoice_id, project_id, 3 FROM regie_invoices) l
+      JOIN projects p ON p.project_id = l.project_id WHERE l.invoice_id = ANY($1) AND (l.o = 1 OR p.local_only) ORDER BY l.o DESC`, [ids])).rows.map((r) => [r.invoice_id, r]));
     const title = (p) => (p.project_title ? `"${p.project_title}"` : 'een project');
     const stale = new Set();
     for (const d of todo) {
@@ -174,7 +176,7 @@ class FinanceService {
       const byProj = d.projectRef ? projs.find((p) => p.legacy_project_id === d.projectRef || p.project_id === d.projectRef) : null;
       const byDeal = d.dealRef ? projs.filter((p) => p.deal_id === d.dealRef) : [];
       let r = null;
-      const mine = own.get(d.id); // in de cockpit gekoppeld aan een cockpitproject
+      const mine = own.get(d.id); // cockpitproject: in de cockpit gekoppeld, of het concept is ervoor gemaakt (ook regie)
       if (mine) { r = mine.closed ? { closed: true, reason: `hangt aan ${title(mine)}, dat in de cockpit al afgesloten is` } : { linkedProjectId: mine.project_id }; if (!mine.closed) stale.add(mine.project_id); }
       else if (byProj && !byProj.closed) { r = { linkedProjectId: byProj.project_id }; stale.add(byProj.project_id); }
       else if (c && c.closed) r = { closed: true, reason: `hangt aan ${title(c)}, dat in de cockpit al afgesloten is` };
